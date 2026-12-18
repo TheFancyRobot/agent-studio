@@ -14,3 +14,7 @@
 !web/*.ts
 !web/public/
 !web/public/**
+!LICENSE
+!THIRD_PARTY.md
+!scripts/
+!scripts/secret_service.py

@@ -1,0 +1,119 @@
+"""Linux integration check for the disposable Secret Service Docker targets."""
+
+import asyncio
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from contextlib import contextmanager
+from pathlib import Path
+
+import secretstorage
+
+from agent_studio.workspace import Workspace
+
+LAB = Path("lab")
+
+
+@contextmanager
+def keyring_session():
+    if not shutil.which("kwalletd6"):
+        subprocess.run(
+            ["gnome-keyring-daemon", "--unlock", "--components=secrets"],
+            input=b"disposable",
+            check=True,
+        )
+        yield
+        return
+
+    # KWallet 6.13's headless login takes a 56-byte test secret and an environment socket.
+    with Path("login").open("rb") as login, socket.socket(socket.AF_UNIX) as server:
+        address = os.environ["XDG_RUNTIME_DIR"] + "/env"
+        server.bind(address)
+        server.listen()
+        daemon = subprocess.Popen(
+            ["kwalletd6", "--pam-login", str(login.fileno()), str(server.fileno())],
+            pass_fds=(login.fileno(), server.fileno()),
+            env={**os.environ, "QT_QPA_PLATFORM": "offscreen", "PAM_KWALLET5_LOGIN": "1"},
+        )
+        with socket.socket(socket.AF_UNIX) as client:
+            client.connect(address)
+    try:
+        bus = secretstorage.dbus_init()
+        for _ in range(100):
+            if secretstorage.check_service_availability(bus):
+                break
+            time.sleep(0.05)
+        else:
+            raise RuntimeError("KWallet did not register Secret Service")
+        yield
+        # Flush pending writes before ending this isolated desktop session.
+        secretstorage.get_default_collection(bus).lock()
+        bus.close()
+    finally:
+        daemon.terminate()
+        daemon.wait(timeout=5)
+
+
+async def demo():
+    studio = Workspace(LAB)
+    try:
+        assert studio.encrypted
+        (run_id,) = studio.launch("confirm", "linux-smoke", None, False, None)
+        await studio.jobs[run_id]
+        assert studio.get(run_id)["verdict"] == "pass"
+    finally:
+        await studio.stop()
+
+
+def main():
+    os.umask(0o077)
+    os.environ.pop("STUDIO_KEY_FILE", None)
+    with tempfile.TemporaryDirectory() as home:
+        os.chdir(home)
+        os.environ["HOME"] = home
+        Path("login").write_bytes(os.urandom(56))
+        for step in ("init", "demo", "backup"):
+            with tempfile.TemporaryDirectory() as runtime:
+                subprocess.run(
+                    ["dbus-run-session", "--", sys.executable, __file__, step],
+                    env={**os.environ, "XDG_RUNTIME_DIR": runtime},
+                    check=True,
+                )
+
+        os.environ["DBUS_SESSION_BUS_ADDRESS"] = f"unix:path={home}/missing"
+        for args in (["init", "offline"], ["backup-key", "lab", "--output", "unexpected"]):
+            result = subprocess.run(["agent-studio", *args], check=False, capture_output=True)
+            assert result.returncode == 2 and b"STUDIO_KEY_FILE" in result.stderr
+        assert not Path("offline/.agent-studio").exists() and not Path("unexpected").exists()
+
+        os.environ["STUDIO_KEY_FILE"] = str(Path(home) / "recovery.key")
+        studio = Workspace(LAB)
+        try:
+            (saved,) = studio.history()
+            assert (
+                studio.encrypted and saved["change"] == "linux-smoke" and saved["verdict"] == "pass"
+            )
+        finally:
+            asyncio.run(studio.stop())
+    print("Linux Secret Service passed. Studio recovered the saved run without the session bus.")
+
+
+if __name__ == "__main__":
+    if Path(__file__) != Path("/studio/secret_service.py"):
+        sys.exit("Run the Secret Service Docker targets described in CONTRIBUTING.md")
+    if len(sys.argv) == 1:
+        main()
+    else:
+        with keyring_session():
+            if sys.argv[1] == "demo":
+                asyncio.run(demo())
+            elif sys.argv[1] == "init":
+                subprocess.run(["agent-studio", "init", "lab"], check=True)
+            else:
+                subprocess.run(
+                    ["agent-studio", "backup-key", "lab", "--output", "recovery.key"], check=True
+                )

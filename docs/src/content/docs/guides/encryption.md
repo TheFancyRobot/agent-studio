@@ -21,6 +21,18 @@ Studio decrypts evidence while running. Local clients, processes with key access
 
 By default Studio saves each new private key in the current user's **macOS Keychain** or **Linux Secret Service**. Unlock that store before `init`, `encrypt` or `serve`. A checkout with just a definition gets a new encrypted history on first serve. If the store is unavailable, Studio stops. It never automatically switches to plaintext.
 
+### Linux desktops and servers
+
+Studio talks to the [Secret Service API](https://specifications.freedesktop.org/secret-service/) over your user's D-Bus session. No particular desktop environment is required.
+
+- **KDE** — use KWallet with its Secret Service interface enabled. Unlock the default wallet. On minimal Debian 13 installs, check for `libqca-qt6-plugins` if the service is running but cannot open a session.
+- **GNOME or another desktop** — GNOME Keyring is another compatible provider. Unlock its default collection. Run Studio in the same login session as the service.
+- **SSH, containers or systems without a session keyring** — use the private file instructions below. A remote shell may have no access to your graphical session's unlocked keyring.
+
+Before changing desktops or providers, [export your recovery key](#back-up-and-recover). A different keyring does not automatically contain your original key.
+
+### Use a private key file
+
 For headless machines or a dedicated external key, run these commands from the source checkout after installation. Choose a new file in a private directory outside your workspaces and repositories.
 
 ```sh

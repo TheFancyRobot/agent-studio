@@ -9,7 +9,7 @@ Use a Git client with SHA-256 repository support, [uv](https://docs.astral.sh/uv
 
 ## Start a workspace
 
-New workspaces encrypt local history by default. Unlock macOS Keychain or Linux Secret Service before initialization. On a headless machine, [set up a private key file](/agent-studio/guides/encryption/#choose-where-to-keep-the-key) after `uv sync` and before `init`.
+New workspaces encrypt local history by default. Unlock macOS Keychain or Linux Secret Service before initialization. On a headless machine, [set up a private key file](/agent-studio/guides/encryption/#use-a-private-key-file) after `uv sync` and before `init`.
 
 ```sh
 git clone https://github.com/TheFancyRobot/agent-studio.git
