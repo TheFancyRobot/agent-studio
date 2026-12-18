@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Mic, Play, Send, Square } from "lucide-react";
+import { Mic, MicOff, Play, Send, Square } from "lucide-react";
 import type { Run } from "./types";
 
 function encode(samples: Float32Array) {
@@ -33,6 +33,8 @@ export function VoiceTurn({
   const [error, setError] = useState("");
   const [seconds, setSeconds] = useState<number>();
   const [clip, setClip] = useState<AudioBuffer>();
+  const [muted, setMuted] = useState(false);
+  const track = useRef<MediaStreamTrack | null>(null);
   const [playing, setPlaying] = useState(false);
   const node = useRef<AudioWorkletNode | null>(null);
   const player = useRef<AudioBufferSourceNode | null>(null);
@@ -72,7 +74,8 @@ export function VoiceTurn({
         });
         node.current = recorder;
         recorder.onprocessorerror = fail;
-        stream.getAudioTracks()[0].onended = fail;
+        track.current = stream.getAudioTracks()[0];
+        track.current.onended = fail;
         recorder.port.onmessage = ({ data }) => {
           if (disposed) return;
           if (typeof data === "number") return setSeconds(data);
@@ -108,6 +111,8 @@ export function VoiceTurn({
       node.current?.port.close();
       node.current = null;
       player.current = null;
+      track.current = null;
+      setMuted(false);
       void context?.close();
       setClip(undefined);
       setSeconds(undefined);
@@ -187,8 +192,21 @@ export function VoiceTurn({
             role="timer"
             aria-live="off"
           >
-            Recording · {seconds} / 30 s
+            {muted ? "Muted" : "Recording"} · {seconds} / 30 s
           </span>
+          <button
+            type="button"
+            className={muted ? "btn btn-warning" : "btn"}
+            onClick={() => {
+              if (!track.current) return;
+              track.current.enabled = muted;
+              node.current?.port.postMessage(!muted);
+              setMuted(!muted);
+            }}
+          >
+            {muted ? <MicOff /> : <Mic />}
+            {muted ? "Unmute" : "Mute"}
+          </button>
           <button
             autoFocus
             type="button"

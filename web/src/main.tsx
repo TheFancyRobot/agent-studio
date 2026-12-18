@@ -100,6 +100,7 @@ function Entry({ item, active }: { item: Item; active: boolean }) {
                     ? "Agent · transcribed audio"
                     : "Agent",
                 generated: "Generated reply",
+                interruption: "Interruption",
                 result: "Tool result",
                 tool: "Tool call",
                 recognition: "Caller as recognized by target",
@@ -712,7 +713,16 @@ function App() {
                       </button>
                       <button
                         className="btn btn-primary"
-                        disabled={loading || !adapter || setup.missing}
+                        disabled={
+                          loading ||
+                          !adapter ||
+                          setup.missing ||
+                          !!(
+                            s.interrupt &&
+                            mode === "Scripted" &&
+                            !adapter?.speech?.tts
+                          )
+                        }
                         onClick={() => launch(s.id)}
                       >
                         <Play />
@@ -795,9 +805,17 @@ function App() {
                             ? "Type a message or record up to 30 seconds per turn."
                             : "Send messages one at a time."}{" "}
                           End the conversation to grade the turns.
+                          {s.interrupt &&
+                            " Scripted interruptions are off in interactive mode."}
                         </p>
                       ) : (
                         <>
+                          {s.interrupt && !adapter?.speech?.tts && (
+                            <p role="alert" className="mt-3 text-error">
+                              Select a Pipecat audio target for this
+                              interruption or turn it off in Edit.
+                            </p>
+                          )}
                           <div className="thread">
                             {s.turns.map((v, i) => (
                               <div className="entry" key={i}>
@@ -809,6 +827,12 @@ function App() {
                                     Caller
                                   </div>
                                   <p>{v}</p>
+                                  {s.interrupt?.turn === i + 1 && (
+                                    <p className="mt-1 text-sm text-primary font-medium">
+                                      Interrupt {s.interrupt.after_ms} ms after
+                                      the agent starts speaking
+                                    </p>
+                                  )}
                                 </div>
                               </div>
                             ))}

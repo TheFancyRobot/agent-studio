@@ -351,3 +351,25 @@ async def test_mcp_error_visibility(status, monkeypatch):
     assert result.is_error
     assert ("stale revision" in result.content[0].text) == (status == 422)
     assert "private failure" not in result.content[0].text
+
+
+def test_scripted_interruption_limits(client):
+    project = client.get("/api/project").json()
+    definition = project["definition"]
+    scenario = definition["scenarios"][0]
+    for turn, delay in [(1, 0), (3, 0), (2, -1), (2, 10001), (2, True)]:
+        scenario["interrupt"] = {"turn": turn, "after_ms": delay}
+        with pytest.raises(ValueError):
+            Scenario.model_validate(scenario)
+    scenario["interrupt"] = {"turn": 2, "after_ms": 250}
+    with pytest.raises(ValueError):
+        Scenario.model_validate(dict(scenario, persona="Continue", max_turns=1))
+    with pytest.raises(ValueError):
+        Check(kind="interruption", name="Verify", expect="sent")
+    assert client.put(
+        "/api/project", json={"revision": project["revision"], "definition": definition}
+    ).is_success
+    for selection in ("booking", "reschedule"):
+        result = client.post("/api/runs", json={"selection": selection})
+        assert result.status_code == 422 and "Pipecat audio" in result.text
+    assert client.get("/api/runs").json() == []

@@ -48,6 +48,16 @@ async def check(rule, attempt, tools_visible, judge):
     if not events:
         return report("inconclusive", "No evidence for this turn.")
     replies = [e for e in events if e["kind"] == "agent"]
+    if rule.kind == "interruption":
+        signals = [e for e in events if e["kind"] == "interruption"]
+        sent = None
+        for signal in signals:
+            status = signal["data"].get("status")
+            if status == "sent":
+                sent = signal
+            elif status == "reported" and sent and signal["turn"] == sent["turn"]:
+                return report("pass", "Target reported an interruption.", [sent, signal])
+        return report("inconclusive", "No verified interruption for this turn.", signals)
     if rule.kind == "judge":
         if not judge:
             return report("inconclusive", "No judge configured.")

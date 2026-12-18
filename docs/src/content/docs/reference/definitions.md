@@ -49,6 +49,31 @@ Use unique, stable IDs of up to 80 letters, digits, hyphens, periods or undersco
 - **repeats** starts 1–20 independent attempts. **threshold** is the minimum passing fraction in (0, 1]. Studio rounds the required count up. Two passes satisfy 0.66 across three attempts. A critical failure always fails the set. Missing critical evidence leaves it inconclusive unless a verified failure already decides it.
 - **checks** is a list of up to 50 uniquely named rules. An empty list is unjudged. **turn** is one-based and optional. **required** defaults to true. An optional check cannot be critical.
 
+## Scripted interruptions
+
+Add this scenario to `scenarios` after [connecting a speaking bot](/agent-studio/guides/connect/#test-an-interruption). Run it with `.venv/bin/agent-studio run correct-day --wait` or pass `correct-day` as the selection in REST or MCP. Look for two interruption events and a passing check when the target confirms the interruption.
+
+```yaml
+- id: correct-day
+  name: Correct a date during the reply
+  target: pipecat-audio
+  turns:
+    - Please read me the available times on Thursday.
+    - Sorry, I meant Friday.
+  interrupt:
+    turn: 2
+    after_ms: 250
+  checks:
+    - name: Acknowledge interruption
+      kind: interruption
+      turn: 2
+      expect: reported
+```
+
+One optional `interrupt` applies to each attempt. Choose a scripted caller turn from 2 through the last line, within the persona turn budget if used. The integer delay ranges from 0 to 10,000 ms. Only `pipecat-audio` and `pipecat-speech` accept this schedule on scripted runs. Interactive runs ignore the script and its timing.
+
+The interrupting line keeps its own turn number. The transcript records `sent` with `elapsed_ms` for an attempted overlap or `missed` for a regular send. Only an explicit target signal after the attempted overlap and before the next inference produces `reported`. The check measures acknowledgment. Verify the content of the new reply separately.
+
 ## Evidence rules
 
 Quote numeric or boolean expectations. Every rule takes a string in `expect`.
@@ -59,6 +84,7 @@ Quote numeric or boolean expectations. Every rule takes a string in `expect`.
 | tool | The named tool was called. Use the tool name for both tool and expect |
 | argument | Check the exact top-level field of all observed calls to tool |
 | result | Check a top-level field in recorded results for tool |
+| interruption | Use `expect: reported`. A send and a subsequent target report on the same turn pass. Missing confirmation is inconclusive |
 | latency | Maximum time in milliseconds from sending the turn to receiving a reply event, including synthesis when used |
 | judge | The judge reads expect as a rubric and returns a verdict, reason and event references |
 

@@ -253,6 +253,8 @@ class Workspace:
                 raise ValueError("Configure a caller model for this persona")
             adapter = self.registry[name]
             profiles = self.speech.get(name, {})
+            if s.interrupt and not manual and "tts" not in profiles:
+                raise ValueError("Scripted interruptions require a Pipecat audio target")
             if record and "stt" not in profiles:
                 raise ValueError("Recording requires two-way Pipecat speech for every scenario")
             for role, value in overrides.items():
@@ -403,7 +405,8 @@ class Workspace:
             async with asyncio.timeout(60):
                 await session.start()
             limit = 50 if run["manual"] else (s.max_turns if s.persona else len(s.turns))
-            for i in range(limit):
+            turns = iter(range(1, limit + 1))
+            for turn in turns:
                 if run["manual"]:
                     run["execution"] = "waiting"
                     self.store(run)
@@ -411,8 +414,8 @@ class Workspace:
                     run["execution"] = "running"
                     if text is None:
                         break
-                elif i < len(s.turns):
-                    text = s.turns[i]
+                elif turn <= len(s.turns):
+                    text = s.turns[turn - 1]
                 else:
                     text = await self.caller.complete(
                         [
@@ -428,7 +431,7 @@ class Workspace:
                     )
                     if text == "[END]":
                         break
-                caller = {"id": len(events) + 1, "turn": i + 1, "kind": "caller", "at": now()}
+                caller = {"id": len(events) + 1, "turn": turn, "kind": "caller", "at": now()}
                 if isinstance(text, dict):
                     duration = text["duration_ms"]
                     caller.update(
@@ -441,17 +444,43 @@ class Workspace:
                 self.store(run)
                 start = time.monotonic()
                 received = False
-                async with asyncio.timeout(100):
+                pair = not run["manual"] and s.interrupt and s.interrupt.turn == turn + 1
+                if pair:
+                    text = {
+                        "text": text,
+                        "interrupt": s.turns[turn],
+                        "after_ms": s.interrupt.after_ms,
+                    }
+                async with asyncio.timeout(220 if pair else 100):
                     async for event in session.turn(text):
                         data = Event.model_validate(event).model_dump()
+                        if (
+                            pair
+                            and event.kind == "interruption"
+                            and event.data.get("status") in ("sent", "missed")
+                        ):
+                            # The worker played the next line without a round trip through storage.
+                            turn = next(turns)
+                            events.append(
+                                {
+                                    "id": len(events) + 1,
+                                    "turn": turn,
+                                    "kind": "caller",
+                                    "at": now(),
+                                    "text": s.turns[turn - 1],
+                                }
+                            )
+                            start = time.monotonic()
+                            received = False
+                            pair = False
                         if len(json.dumps(data)) > 128000 or len(events) >= 500:
                             raise ValueError("Event limit reached")
                         if event.kind == "agent":
                             received = True
                             data["latency_ms"] = round((time.monotonic() - start) * 1000)
-                        events.append(dict(id=len(events) + 1, turn=i + 1, at=now(), **data))
+                        events.append(dict(id=len(events) + 1, turn=turn, at=now(), **data))
                         self.store(run)
-                if not received:
+                if pair or not received:
                     raise ValueError("Missing agent response")
             if not any(event["kind"] == "agent" for event in events):
                 raise asyncio.CancelledError()

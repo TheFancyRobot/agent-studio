@@ -4,10 +4,27 @@ import os
 import subprocess
 import tempfile
 import threading
+import wave
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.util import find_spec
+from io import BytesIO
 from pathlib import Path
 
 from websockets.sync.server import serve
+
+
+class Speech(BaseHTTPRequestHandler):
+    def do_POST(self):
+        text = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["input"]
+        # Distinct PCM lets the bot distinguish the follow-up from another frame of turn one.
+        sample = b"ab" if text == "First question" else b"cd"
+        data = BytesIO()
+        with wave.open(data, "wb") as wav:
+            wav.setparams((1, 2, 16000, 0, "NONE", "none"))
+            wav.writeframes(sample * 1600)
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(data.getvalue())
 
 
 def bot(ws):
@@ -15,6 +32,7 @@ def bot(ws):
         ws.send(json.dumps({"label": "rtvi-ai", "type": kind, "data": data, "id": "1"}))
 
     replied = False
+    speaking = False
     for message in ws:
         item = json.loads(message)
         if item["type"] == "client-ready":
@@ -24,8 +42,22 @@ def bot(ws):
             and not replied
             and any(base64.b64decode(item["data"]["base64Audio"]))
         ):
-            emit("bot-llm-started")
-            emit("bot-llm-text", text="Received microphone audio.")
+            audio = base64.b64decode(item["data"]["base64Audio"])
+            if b"ab" * 32 in audio:
+                if not speaking:
+                    emit("bot-llm-started")
+                    emit("bot-started-speaking")
+                    speaking = True
+                continue
+            if speaking and b"cd" * 32 in audio:
+                emit("bot-interrupted")
+                emit("bot-llm-text", text="Stale reply")
+                emit("bot-llm-stopped")
+                emit("bot-llm-started")
+                emit("bot-llm-text", text="Heard the correction.")
+            else:
+                emit("bot-llm-started")
+                emit("bot-llm-text", text="Received microphone audio.")
             emit("bot-llm-stopped")
             replied = True
 
@@ -37,7 +69,11 @@ with tempfile.TemporaryDirectory() as temp, serve(bot, "127.0.0.1", 0) as server
     if find_spec("pipecat") is not None:
         threading.Thread(target=server.serve_forever, daemon=True).start()
         env["STUDIO_PIPECAT_URL"] = f"ws://127.0.0.1:{server.socket.getsockname()[1]}"
-        env["STUDIO_TTS_URL"] = "apple"
+        speech = ThreadingHTTPServer(("127.0.0.1", 0), Speech)
+        threading.Thread(target=speech.serve_forever, daemon=True).start()
+        env["STUDIO_TTS_URL"] = f"http://127.0.0.1:{speech.server_port}"
+        env["STUDIO_TTS_MODEL"] = "fixture"
+        env["STUDIO_TTS_VOICE"] = "caller"
     root = Path(temp) / "workspace"
     subprocess.run([exe, "keygen", env["STUDIO_KEY_FILE"]], env=env, check=True)
     subprocess.run([exe, "init", root], env=env, check=True)

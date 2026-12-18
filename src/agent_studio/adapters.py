@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 import httpx
 from pydantic import BaseModel, SecretStr
 
-from .providers import hosted, recognition_service, speak
+from .providers import hosted, recognition_service, speak, synthesize
 from .sdk import Adapter, Event
 
 
@@ -126,7 +126,14 @@ class Pipecat:
         self.stream.input_sent()
 
     async def turn(self, text):
+        followup = None
+        delay = 0
         if self.audio:
+            if isinstance(text, dict) and "interrupt" in text:
+                # Prepare before the first send so synthesis never runs on the interruption timer.
+                followup = await synthesize(text["interrupt"])
+                delay = text["after_ms"] / 1000
+                text = text["text"]
             await speak(self.client, text, self.boundary)
         else:
             self.boundary()
@@ -136,20 +143,76 @@ class Pipecat:
         # collects follow-ups, but never expires while a known tool is running.
         quiet_at = None
         pending = 0
+        started = interrupt_at = dispatch = None
+        responding = False
+        awaiting_report = False
         while True:
+            wake = deadline if dispatch else min(interrupt_at or quiet_at or deadline, deadline)
             try:
-                event = await self.stream.next_any(
-                    min(quiet_at, deadline) if quiet_at else deadline
-                )
+                event = await self.stream.next_any(wake)
             except TimeoutError:
-                if quiet_at and quiet_at <= deadline:
-                    if self.listen and not self.stream.bot_transcribed:
+                if wake == deadline:
+                    raise
+                if interrupt_at is None:
+                    if (
+                        pending
+                        or (self.listen and not self.stream.bot_transcribed)
+                        or (followup is not None and self.stream.bot_speaking)
+                    ):
                         quiet_at = time.monotonic() + 0.25
                         continue
-                    return
-                raise
+                    if followup is None:
+                        return
+                # Drain earlier replies and tool events on their original turn, even at 0 ms.
+                dispatch = {"type": "studio_dispatch"}
+                await self.stream.append(dispatch)
+                continue
             kind = event["type"]
-            if kind == "function_call":
+            if event is dispatch:
+                dispatch = None
+                overlap = interrupt_at is not None
+                if overlap:
+                    interrupt_at = None
+                    if (
+                        not self.stream.bot_speaking
+                        or self.stream.latest_event_times.get("bot_started_speaking") != started
+                    ):
+                        continue
+                elif quiet_at is None or quiet_at > time.monotonic() or self.stream.bot_speaking:
+                    continue
+                self.stream.input_sent()
+                elapsed = round((time.monotonic() - started) * 1000) if overlap else None
+                await self.client.play(followup)
+                followup = None
+                awaiting_report = overlap
+                quiet_at = None
+                deadline = time.monotonic() + 60
+                yield Event(
+                    kind="interruption",
+                    text=f"Caller sent {elapsed} ms into the reply."
+                    if overlap
+                    else "Missed the speaking window. Sent as a regular turn.",
+                    data={"status": "sent" if overlap else "missed", "elapsed_ms": elapsed},
+                )
+                continue
+            if (
+                kind == "bot_started_speaking"
+                and responding
+                and followup is not None
+                and started is None
+            ):
+                started = self.stream.latest_event_times[kind]
+                interrupt_at = started + delay
+            elif kind in ("bot_stopped_speaking", "bot_interrupted", "user_started_speaking"):
+                interrupt_at = None
+                if kind == "bot_interrupted" and awaiting_report:
+                    awaiting_report = False
+                    yield Event(
+                        kind="interruption",
+                        text="Target reported an interruption.",
+                        data={"status": "reported"},
+                    )
+            elif kind == "function_call":
                 pending += 1
                 quiet_at = None
                 if event.get("name"):
@@ -157,6 +220,8 @@ class Pipecat:
             elif kind == "function_call_stopped":
                 pending = max(0, pending - 1)
             elif kind == "llm_started":
+                responding = True
+                awaiting_report = False
                 quiet_at = None
             elif kind == "user_transcription" and event.get("transcript"):
                 yield Event(kind="recognition", text=event["transcript"])
@@ -165,8 +230,10 @@ class Pipecat:
                     yield Event(kind="generated", text=event["text"])
                 else:
                     yield Event(kind="agent", text=event["text"])
-                    if not pending:
-                        quiet_at = time.monotonic() + 0.8
+                    # Allow speech to start after the model has finished generating.
+                    quiet_at = time.monotonic() + (
+                        3 if followup is not None and started is None else 0.8
+                    )
             elif (
                 self.listen
                 and kind == "response"
@@ -174,8 +241,7 @@ class Pipecat:
                 and event["text"].strip()
             ):
                 yield Event(kind="agent", text=event["text"], data={"source": "audio"})
-                if not pending:
-                    quiet_at = time.monotonic() + 0.8
+                quiet_at = time.monotonic() + 0.8
 
 
 def configured_model(role):

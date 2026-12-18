@@ -13,6 +13,7 @@ export type Scenario = {
   name: string;
   target: string;
   turns: string[];
+  interrupt?: { turn: number; after_ms: number };
   checks: Check[];
   persona?: string;
   repeats?: number;

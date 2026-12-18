@@ -448,3 +448,61 @@ def test_manual_audio_turn(tmp_path, monkeypatch, target):
         assert caller["data"] == {"source": "audio", "duration_ms": 1000}
         assert heard["text"] == "Friday" and reply["kind"] == "agent"
         assert client.post(path + "/turn", json={"text": None}).is_success
+
+
+async def test_interruptions_keep_turn_numbers_across_attempts_and_rejudging(tmp_path, monkeypatch):
+    pytest.importorskip("pipecat")
+    init(tmp_path)
+    studio = Workspace(tmp_path)
+    calls = []
+
+    async def respond(self, value):
+        calls.append(value)
+        if isinstance(value, dict):
+            yield Event(kind="generated", text="Old draft")
+            yield Event(kind="interruption", data={"status": "sent"})
+            yield Event(kind="interruption", data={"status": "reported"})
+            yield Event(kind="agent", text="Corrected")
+        else:
+            yield Event(kind="agent", text="Done")
+
+    monkeypatch.setattr(VoiceProcess, "start", AsyncMock())
+    monkeypatch.setattr(VoiceProcess, "turn", respond)
+    try:
+        project = studio.project()
+        scenario = project["definition"]["scenarios"][0]
+        scenario.update(
+            target="pipecat-speech",
+            turns=["Hello", "Question", "Correction", "Thanks"],
+            repeats=2,
+            interrupt={"turn": 3, "after_ms": 250},
+            checks=[
+                {
+                    "kind": "interruption",
+                    "name": "Respond to caller",
+                    "turn": 3,
+                    "expect": "reported",
+                },
+                {"kind": "contains", "name": "Confirm", "turn": 3, "expect": "Corrected"},
+            ],
+        )
+        studio.save(project["revision"], None, project["definition"])
+        (run_id,) = studio.launch(scenario["id"], "", None, False, None)
+        await studio.jobs[run_id]
+        assert (
+            calls
+            == ["Hello", {"text": "Question", "interrupt": "Correction", "after_ms": 250}, "Thanks"]
+            * 2
+        )
+        run = studio.snapshot(run_id)
+        assert run["execution"] == "completed" and run["verdict"] == "pass"
+        for attempt in run["attempts"]:
+            assert [e["turn"] for e in attempt["events"]] == [1, 1, 2, 2, 3, 3, 3, 3, 4, 4]
+        scenario["checks"][0]["turn"] = 2
+        studio.save(studio.project()["revision"], None, project["definition"])
+        studio.rejudge(run_id)
+        await studio.jobs[run_id]
+        assert [g["verdict"] for g in studio.get(run_id)["grades"]] == ["pass", "inconclusive"]
+        assert len(calls) == 6
+    finally:
+        await studio.stop()

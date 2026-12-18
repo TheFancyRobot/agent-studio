@@ -13,6 +13,7 @@ Start with the failure you want to reproduce. The target controls which connecti
 | --- | --- | --- |
 | Did the agent choose the right tool? | Text, if supported | Tool name and arguments |
 | Did it hear Friday correctly? | Spoken audio | Submitted audio and recognition output |
+| Did the bot report my interruption? | [Scripted Pipecat audio](/agent-studio/guides/connect/#test-an-interruption) | Measured send delay, target report and next reply |
 | Did it talk over the caller? | Two-way audio | Playback timing and interruptions |
 | Did the transfer reach the destination? | Phone call | Carrier events and destination confirmation |
 
