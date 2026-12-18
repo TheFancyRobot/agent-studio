@@ -30,7 +30,8 @@ def _keyring():
 
 
 def _outside(path, root):
-    if path.resolve().is_relative_to(root.resolve()):
+    # Path spelling can differ on case-insensitive volumes and through directory links.
+    if any(parent.samefile(root) for parent in path.resolve().parents if parent.exists()):
         raise ValueError("Choose a private location outside the workspace")
 
 
@@ -158,8 +159,10 @@ def storage(root, *, plaintext=False):
                 if stage.exists():
                     shutil.rmtree(stage)
         db, key = _open(root, folder)
+        encrypted = key is not None
+        del key
         with closing(db):
-            yield db, key is not None
+            yield db, encrypted
 
 
 def backup_key(root, output):
@@ -184,9 +187,15 @@ def _verify(source, dest, files):
         if any(a != b for a, b in zip_longest(source.execute(query), dest.execute(query))):
             raise ValueError("History verification failed")
     for file in files:
-        row = dest.execute("SELECT audio FROM recordings WHERE name=?", (file.name,)).fetchone()
-        if not row or row[0] != file.read_bytes():
-            raise ValueError("Recording verification failed")
+        row = dest.execute("SELECT rowid FROM recordings WHERE name=?", (file.name,)).fetchone()
+        if not row:
+            raise ValueError("Missing encrypted recording")
+        with dest.open_blob("recordings", "audio", row[0], True) as audio, file.open("rb") as wav:
+            while chunk := wav.read(65536):
+                if audio.read(len(chunk)) != chunk:
+                    raise ValueError("Recording verification failed")
+            if audio.tell() != len(audio):
+                raise ValueError("Recording size changed during migration")
 
 
 def encrypt(root, backup):
@@ -232,9 +241,15 @@ def encrypt(root, backup):
                 source.execute("SELECT sqlcipher_export('vault')")
                 source.execute(AUDIO.format("vault."))
                 for file in files:
-                    source.execute(
-                        "INSERT INTO vault.recordings VALUES (?,?)", (file.name, file.read_bytes())
-                    )
+                    row = source.execute(
+                        "INSERT INTO vault.recordings VALUES (?,zeroblob(?))",
+                        (file.name, file.stat().st_size),
+                    ).lastrowid
+                    with (
+                        source.open_blob("recordings", "audio", row, False, "vault") as audio,
+                        file.open("rb") as wav,
+                    ):
+                        shutil.copyfileobj(wav, audio)
                 source.commit()
                 source.execute("DETACH DATABASE vault")
                 dest, _ = _open(root, stage)

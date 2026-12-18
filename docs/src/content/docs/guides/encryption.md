@@ -39,7 +39,7 @@ For a disposable lab with fictional data only, `agent-studio init ../scratch --p
 
 1. Finish runs and stop all servers and older clients that can write the workspace. Keep your usual independent backup. Allow free space for a full encrypted copy.
 2. Unlock your key store or set up a key file as above. Skip `init` for an existing workspace.
-3. Choose a **new** backup directory outside the workspace and outside Git, on the same filesystem. It will contain plaintext. Use a location on a protected volume.
+3. Choose a **new** backup directory outside the workspace and outside Git, on the same filesystem. Studio rejects paths that point back inside the workspace, including directory links. The backup will contain plaintext. Use a location on a protected volume.
 4. From the source checkout, run
 
 ```sh
@@ -47,7 +47,7 @@ For a disposable lab with fictional data only, `agent-studio init ../scratch --p
 .venv/bin/agent-studio serve ../booking-lab
 ```
 
-Expect **Encrypted and verified** before restarting. Studio copies history and every Studio WAV, reopens the encrypted copy, checks integrity and compares the original rows and recording bytes. It then moves the original directory to `../booking-original/.agent-studio/` and installs the verified copy. Your YAML stays in place.
+Expect **Encrypted and verified** before restarting. Studio copies history and streams each Studio WAV in chunks, reopens the encrypted copy, checks integrity and compares the original rows and recording bytes. It then moves the original directory to `../booking-original/.agent-studio/` and installs the verified copy. Your YAML stays in place.
 
 In another terminal, check `project`, open an earlier run, check the pinned comparison and play a saved call. **Back up your key** before retiring the originals. The rollback copy still contains plaintext, including any recordings you subsequently delete in Studio. Retain or dispose of it according to your data policy. Migration cannot erase earlier filesystem snapshots or backups.
 

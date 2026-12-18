@@ -42,6 +42,14 @@ async def test_default_lock_and_recovery(root, key_store, monkeypatch):
         storage.backup_key(root, recovery)
     with pytest.raises(ValueError, match="outside"):
         storage.backup_key(root, root / "leak")
+    alias = root.parent / "alias"
+    alias.symlink_to(root, target_is_directory=True)
+    with pytest.raises(ValueError, match="outside"):
+        storage.backup_key(root, alias / "key")
+    alternate = root.with_name(root.name.upper())
+    if alternate.exists() and alternate.samefile(root):
+        with pytest.raises(ValueError, match="outside"):
+            storage.backup_key(root, alternate / "key")
     key_store.clear()
     with pytest.raises(ValueError, match="original key"):
         Workspace(root)
@@ -120,7 +128,15 @@ async def test_migrate_and_restore(root, monkeypatch):
             storage.encrypt(root, backup)
     assert (folder / "history.sqlite").read_bytes() == original
     assert (folder / name).read_bytes() == audio
-    storage.encrypt(root, backup)
+    with monkeypatch.context() as patch:
+        read = Path.read_bytes
+
+        def guard(path):
+            assert path.suffix != ".wav", "Migrate in bounded chunks"
+            return read(path)
+
+        patch.setattr(Path, "read_bytes", guard)
+        storage.encrypt(root, backup)
     assert (backup / ".agent-studio" / name).read_bytes() == audio
     assert (backup / ".agent-studio/history.sqlite").read_bytes() == original
     assert not (folder / name).exists()
