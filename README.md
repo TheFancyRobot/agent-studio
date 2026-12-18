@@ -6,7 +6,7 @@ A local-first workspace for testing voice agents. Run repeatable conversations, 
 
 ## Run from source
 
-Use Python 3.12, uv, Node 24 with npm and a Git client that supports SHA-256 repositories. From this checkout on macOS or Linux, run
+Use Python 3.14, uv, Node 26 with npm and a Git client that supports SHA-256 repositories. From this checkout on macOS or Linux, run
 
 ```sh
 npm ci --prefix web
