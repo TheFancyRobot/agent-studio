@@ -4,6 +4,10 @@ Agent Studio is in development. Please [report a vulnerability privately](https:
 
 Revoke any exposed credentials at the provider immediately. Removing a file from a branch does not undo an earlier disclosure.
 
+## Workspace evidence
+
+New histories and saved calls use authenticated SQLCipher storage with ML-KEM-1024 key establishment. Existing plaintext workspaces require explicit migration. Keep private keys separate from database backups. Treat the running loopback service, local plugins and downloaded evidence as sensitive. See [key recovery, migration and limitations](docs/src/content/docs/guides/encryption.md).
+
 ## Maintainers
 
 - Review changes to workflows, dependencies, installation hooks, generated assets and plugin loading before running code from contributors. Use isolated, disposable runners without user secrets.

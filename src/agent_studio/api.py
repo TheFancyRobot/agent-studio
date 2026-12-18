@@ -1,10 +1,13 @@
 import asyncio
 import json
+import re
+from collections import Counter
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Annotated
 
 import yaml
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import Field, ValidationError
@@ -107,9 +110,53 @@ def create_app(root: Path):
     async def show(id: str):
         return w.snapshot(id)
 
-    @app.get("/api/runs/{id}/recordings/{attempt}")
-    async def recording(id: str, attempt: int):
+    readers = Counter()
+
+    async def playback(id: str, attempt: int):
         path = w.recording(id, attempt)
+        readers[id, attempt] += 1
+        try:
+            yield path
+        finally:
+            readers[id, attempt] -= 1
+            if not readers[id, attempt]:
+                del readers[id, attempt]
+
+    @app.get("/api/runs/{id}/recordings/{attempt}")
+    async def recording(request: Request, path: Annotated[Path, Depends(playback)]):
+        if w.encrypted:
+            rowid, size = w.db.execute(
+                "SELECT rowid,length(audio) FROM recordings WHERE name=?", (path.name,)
+            ).fetchone()
+            headers = {
+                "Cross-Origin-Resource-Policy": "same-origin",
+                "Accept-Ranges": "bytes",
+                "Content-Disposition": f'inline; filename="{path.name}"',
+            }
+            start, end, status = 0, size, 200
+            # Browsers seek with single byte ranges. Serve the whole WAV for other units.
+            match = re.fullmatch(
+                r"bytes=([0-9]{0,19})-([0-9]{0,19})", request.headers.get("range", "")
+            )
+            if match and any(match.groups()):
+                first, last = match.groups()
+                start = int(first) if first else max(0, size - int(last))
+                if first and last:
+                    end = min(size, int(last) + 1)
+                if start >= end:
+                    return Response(status_code=416, headers={"Content-Range": f"bytes */{size}"})
+                headers["Content-Range"] = f"bytes {start}-{end - 1}/{size}"
+                status = 206
+            headers["Content-Length"] = str(end - start)
+
+            async def chunks():
+                for pos in range(start, end, 65536):
+                    with w.db.open_blob("recordings", "audio", rowid, True) as audio:
+                        audio.seek(pos)
+                        chunk = audio.read(min(65536, end - pos))
+                    yield chunk
+
+            return StreamingResponse(chunks(), status, headers, media_type="audio/wav")
         return FileResponse(
             path,
             media_type="audio/wav",
@@ -120,6 +167,8 @@ def create_app(root: Path):
 
     @app.post("/api/runs/{id}/recordings/{attempt}/delete")
     async def delete_recording(id: str, attempt: int):
+        if readers[id, attempt]:
+            raise ValueError("Recording in use. Retry when playback or download finishes.")
         w.recording(id, attempt, delete=True)
         return {"deleted": True}
 

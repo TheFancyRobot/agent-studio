@@ -8,6 +8,8 @@ from functools import wraps
 from pathlib import Path
 
 import httpx
+import sqlcipher3
+from cryptography.exceptions import UnsupportedAlgorithm
 
 CLIENT = "cli"
 
@@ -171,8 +173,23 @@ def mcp_server():
 def main():
     parser = argparse.ArgumentParser()
     subs = parser.add_subparsers(required=True, dest="cmd")
-    for name in ["init", "serve"]:
-        subs.add_parser(name).add_argument("directory", nargs="?", default=".", type=Path)
+    for name in ["init", "serve", "encrypt", "backup-key"]:
+        sub = subs.add_parser(name)
+        sub.add_argument("directory", nargs="?", default=".", type=Path)
+        if name == "init":
+            sub.add_argument("--plaintext", action="store_true", help="Store evidence unencrypted")
+        if name == "encrypt":
+            sub.add_argument(
+                "--backup",
+                required=True,
+                type=Path,
+                help="New directory outside workspace for plaintext originals",
+            )
+        if name == "backup-key":
+            sub.add_argument(
+                "--output", required=True, type=Path, help="New private key file outside workspace"
+            )
+    subs.add_parser("keygen").add_argument("path", type=Path)
     subs.add_parser("mcp")
     for fn in commands:
         p = subs.add_parser(fn.__name__, help=fn.__doc__)
@@ -197,7 +214,18 @@ def main():
         if cmd == "init":
             from .workspace import init
 
-            init(args["directory"])
+            init(args["directory"], plaintext=args["plaintext"])
+            return
+        if cmd in {"encrypt", "keygen", "backup-key"}:
+            from .storage import backup_key, encrypt, keygen
+
+            if cmd == "encrypt":
+                encrypt(args["directory"], args["backup"])
+                print("Encrypted and verified. Protect the plaintext originals in", args["backup"])
+            elif cmd == "keygen":
+                keygen(args["path"])
+            else:
+                backup_key(args["directory"], args["output"])
             return
         if cmd == "serve":
             import uvicorn
@@ -239,6 +267,12 @@ def main():
                 return 2
             return 0
         print(json.dumps(result, indent=2))
-    except (ValueError, httpx.HTTPError, OSError) as e:
+    except (
+        ValueError,
+        httpx.HTTPError,
+        OSError,
+        sqlcipher3.DatabaseError,
+        UnsupportedAlgorithm,
+    ) as e:
         print(str(e), file=sys.stderr)
         return 2

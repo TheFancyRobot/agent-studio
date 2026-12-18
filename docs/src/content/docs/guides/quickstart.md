@@ -9,6 +9,8 @@ Use a Git client with SHA-256 repository support, [uv](https://docs.astral.sh/uv
 
 ## Start a workspace
 
+New workspaces encrypt local history by default. Unlock macOS Keychain or Linux Secret Service before initialization. On a headless machine, [set up a private key file](/agent-studio/guides/encryption/#use-a-private-key-file) after `uv sync` and before `init`.
+
 ```sh
 git clone https://github.com/TheFancyRobot/agent-studio.git
 cd agent-studio
@@ -32,7 +34,7 @@ To try an unscripted conversation, choose **Interactive** and **Start session**.
 
 ## Keep your evidence
 
-Commit `studio.yaml` to your project. Leave `.agent-studio/` private. It holds local SQLite history with plaintext transcripts and tool data, plus any [call recordings](/agent-studio/guides/connect/#review-call-audio) you opt to save. Stop the server before backing up this directory. Run one server per workspace. To reopen, repeat only the serve command. Use **Preferences** for the starting view or theme.
+Commit `studio.yaml` to your project. Leave `.agent-studio/` private. It holds transcripts, tool data and any [call recordings](/agent-studio/guides/connect/#review-call-audio) you opt to save. [Back up your key separately or migrate an existing plaintext workspace](/agent-studio/guides/encryption/). Stop the server before backing up this directory. Run one server per workspace. To reopen, repeat only the serve command. Use **Preferences** for the starting view or theme.
 
 ## Troubleshooting
 

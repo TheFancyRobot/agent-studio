@@ -11,6 +11,7 @@ __pycache__/
 *.db*
 *.sqlite*
 .agent-studio/
+.agent-studio-staging/
 .pytest_cache/
 .ruff_cache/
 .coverage

@@ -17,6 +17,8 @@ From the repository root, use the environment created by uv.
 .venv/bin/agent-studio runs
 ```
 
+Check the `encrypted` field in `project` before running sensitive tests. [Key management and migration](/agent-studio/guides/encryption/) require local operator access. Downloads and CLI output contain decrypted evidence.
+
 Expect two completed runs with passing verdicts. Without `--wait` you get run IDs immediately. With it, the CLI prints every result and exits with the first applicable code below.
 
 | Exit code | Meaning |
@@ -34,9 +36,9 @@ With [two-way Pipecat speech configured](/agent-studio/guides/connect/#review-ca
 .venv/bin/agent-studio recording RUN_ID --attempt 1
 ```
 
-The second command returns a local playback URL. Open it on the Studio machine or download the WAV with a GET request. Attempt numbers start at 1. To permanently remove just this file, run `.venv/bin/agent-studio delete_recording RUN_ID --attempt 1` after the run is idle. This command deletes immediately.
+The second command returns a local playback URL. Open it on the Studio machine or download the WAV with a GET request. Attempt numbers start at 1. To permanently remove just this recording, run `.venv/bin/agent-studio delete_recording RUN_ID --attempt 1` after the run is idle. This command deletes immediately.
 
-For MCP or REST, set `record` to the boolean `true` on `run` or `POST /api/runs`. The setting cannot be enabled in scenario YAML. Check `show` for each attempt. A requested recording starts as `pending`. After completion it reports `available`, `unavailable`, `missing` or `deleted`. The MCP tools `recording` and `delete_recording` take `id` and an optional `attempt` (default 1). Audio bytes stay out of tool responses.
+For MCP or REST, set `record` to the boolean `true` on `run` or `POST /api/runs`. The setting cannot be enabled in scenario YAML. Check `show` for each attempt. A requested recording starts as `pending`. After completion it reports `available`, `unavailable`, `missing` or `deleted`. If encrypted audio exceeds 128 MiB, `recording` becomes `unavailable` and `recording_error` explains the limit. A delete request while the recording is streaming returns 422. Retry after the transfer ends. The MCP tools `recording` and `delete_recording` take `id` and an optional `attempt` (default 1). Audio bytes stay out of tool responses.
 
 ## Connect an MCP client
 

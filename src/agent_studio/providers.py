@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import tempfile
+from io import BytesIO
 from pathlib import Path
 from urllib.parse import quote
 
@@ -84,27 +85,31 @@ def hosted():
     return entries
 
 
-async def synthesize(text, path):
+async def synthesize(text):
     base = os.environ["STUDIO_TTS_URL"]
     if base.startswith("wyoming://"):
         from . import wyoming
 
-        await wyoming.synthesize(base, text, os.getenv("STUDIO_TTS_VOICE"), path)
+        return await wyoming.synthesize(base, text, os.getenv("STUDIO_TTS_VOICE"))
     elif base == "apple":
-        args = ["say", "-o", str(path), "--file-format=WAVE", "--data-format=LEI16@16000"]
-        if voice := os.getenv("STUDIO_TTS_VOICE"):
-            args.extend(["-v", voice])
-        proc = await asyncio.create_subprocess_exec(
-            *args, stdin=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL
-        )
-        try:
-            await proc.communicate(text.encode())
-        finally:
-            if proc.returncode is None:
-                proc.kill()
-                await proc.wait()
-        if proc.returncode:
-            raise ValueError("Speech synthesis failed")
+        # macOS say needs a seekable file. Remove it before handing audio to Pipecat.
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "turn.wav"
+            args = ["say", "-o", str(path), "--file-format=WAVE", "--data-format=LEI16@16000"]
+            if voice := os.getenv("STUDIO_TTS_VOICE"):
+                args.extend(["-v", voice])
+            proc = await asyncio.create_subprocess_exec(
+                *args, stdin=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL
+            )
+            try:
+                await proc.communicate(text.encode())
+            finally:
+                if proc.returncode is None:
+                    proc.kill()
+                    await proc.wait()
+            if proc.returncode:
+                raise ValueError("Speech synthesis failed")
+            return BytesIO(path.read_bytes())
     else:
         key = os.getenv("STUDIO_TTS_KEY")
         async with httpx.AsyncClient(trust_env=False, timeout=45) as client:
@@ -119,15 +124,13 @@ async def synthesize(text, path):
                 },
             )
             res.raise_for_status()
-            path.write_bytes(res.content)
+            return BytesIO(res.content)
 
 
 async def speak(client, text, boundary):
-    with tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp) / "turn.wav"
-        await synthesize(text, path)
-        boundary()
-        await client.play(str(path))
+    audio = await synthesize(text)
+    boundary()
+    await client.play(audio)
 
 
 async def transcribe(audio, transport=None):
