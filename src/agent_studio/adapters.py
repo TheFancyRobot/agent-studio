@@ -187,6 +187,11 @@ def configured_model(role):
 
 def validate_url(url, secure, local):
     parsed = urlsplit(url)
+    try:
+        # urlsplit validates the port only when it is read.
+        _ = parsed.port
+    except ValueError:
+        raise ValueError("Invalid endpoint port") from None
     if parsed.username or parsed.password or parsed.query or parsed.fragment or not parsed.hostname:
         raise ValueError("Use a base URL without credentials, query or fragment")
     if parsed.scheme != secure and not (
