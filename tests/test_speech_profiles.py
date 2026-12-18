@@ -143,4 +143,4 @@ async def test_cli_and_mcp_speech_options(monkeypatch):
     assert sent[0]["tts"] == "local" and sent[0]["stt"] == "offline"
     tools = await cli.mcp_server().list_tools()
     run = next(t for t in tools if t.name == "run")
-    assert {"tts", "stt"} <= run.inputSchema["properties"].keys()
+    assert {"tts", "stt"} <= run.model_dump(by_alias=True)["inputSchema"]["properties"].keys()
