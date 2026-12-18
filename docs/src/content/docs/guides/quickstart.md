@@ -5,7 +5,7 @@ sidebar:
   order: 0
 ---
 
-Use a Git client with SHA-256 repository support, [uv](https://docs.astral.sh/uv/), Node.js 24 with npm and Python 3.12. This development preview runs on a single trusted workstation. There is no hosted account or published package to sign up for.
+Use a Git client with SHA-256 repository support, [uv](https://docs.astral.sh/uv/), Node.js 26 with npm and Python 3.14. This development preview runs on a single trusted workstation. Install from this repository. The package named `agent-studio` on PyPI belongs to a different project.
 
 ## Start a workspace
 
