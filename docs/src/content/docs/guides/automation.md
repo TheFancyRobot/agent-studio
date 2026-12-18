@@ -42,7 +42,7 @@ Try this sequence on the example project.
 2. Call `run` with `{"selection":"reschedule","manual":true,"key":"trial-01"}`. Keep the first ID in `ids`.
 3. Poll `show` with that ID until execution is `waiting`. Call `turn` with the ID and `text` set to “I need to move my appointment.”
 4. Wait for the reply and the next `waiting` state before sending “Friday morning, please.” Inspect the tool event.
-5. Call `end` while waiting, then `show` until `busy` is false. Expect a failure citing Thursday. Use `cancel` to interrupt instead. An idle interactive session times out after ten minutes.
+5. Call `end` while waiting, then `show` until `busy` is false. Expect a failure citing Thursday. Use `cancel` to interrupt instead. Ending without a reply records a cancelled attempt. An idle interactive session times out after ten minutes.
 
 The same commands are CLI subcommands. Use `--help` for argument order. Use `pin` to set a comparison run. To regrade after editing criteria, use `rejudge` with the original ID. The target is never called during rejudging. The current judge may receive old evidence.
 

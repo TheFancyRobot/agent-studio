@@ -200,3 +200,53 @@ async def test_cancel(tmp_path):
     assert studio.get(id)["execution"] == "cancelled"
     assert studio.get(id)["verdict"] == "inconclusive"
     await studio.stop()
+
+
+@pytest.mark.parametrize("args", [{"day": "Friday"}, '{"day":"Friday"}'])
+async def test_hosted_tool_calls(args):
+    def handler(request):
+        call = {"function": {"name": "schedule", "arguments": args}}
+        return httpx.Response(
+            200, json={"id": "one", "output": [{"role": "assistant", "tool_calls": [call]}]}
+        )
+
+    session = Hosted("vapi", "assistantId", "example", "mock", httpx.MockTransport(handler))
+    try:
+        events = [e async for e in session.turn("Friday")]
+        assert events[0].kind == "tool" and events[0].name == "schedule"
+        assert events[0].data == {"day": "Friday"}
+    finally:
+        await session.close()
+
+
+async def test_end_empty_session(tmp_path):
+    init(tmp_path)
+    studio = Workspace(tmp_path)
+    try:
+        id = studio.launch("confirm", "", None, True, None)[0]
+        await asyncio.sleep(0.05)
+        studio.send(id, None)
+        await studio.jobs[id]
+        assert studio.get(id)["execution"] == "cancelled"
+        assert studio.get(id)["attempts"][0]["execution"] == "cancelled"
+    finally:
+        await studio.stop()
+
+
+async def test_cleanup_preserves_primary_failure(tmp_path):
+    from agent_studio.sdk import Adapter
+
+    init(tmp_path)
+    studio = Workspace(tmp_path)
+    session = AsyncMock()
+    session.start.side_effect = ConnectionError("startup")
+    session.close.side_effect = RuntimeError("cleanup")
+    studio.registry["broken"] = Adapter(lambda: session, "1")
+    try:
+        id = studio.launch("confirm", "", "broken", False, None)[0]
+        await studio.jobs[id]
+        row = studio.get(id)
+        assert row["error"].startswith("ConnectionError")
+        assert row["attempts"][0]["cleanup_error"] == "RuntimeError"
+    finally:
+        await studio.stop()

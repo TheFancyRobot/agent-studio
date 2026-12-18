@@ -37,12 +37,22 @@ async def test_pipecat(audio, monkeypatch):
                 assert (item["type"] == "raw-audio") == audio
                 replied = True
                 await send_event("bot-llm-started")
+                await send_event("bot-llm-text", text="Let me check.")
+                await send_event("bot-llm-stopped")
                 await send_event(
                     "llm-function-call-in-progress",
                     function_name="book",
                     arguments={"day": "Friday"},
                     tool_call_id="test",
                 )
+                await asyncio.sleep(1)
+                await send_event(
+                    "llm-function-call-stopped",
+                    function_name="book",
+                    tool_call_id="test",
+                    cancelled=False,
+                )
+                await send_event("bot-llm-started")
                 await send_event(
                     "bot-llm-text", text="Friday" if audio else item["data"]["content"]
                 )
@@ -57,7 +67,8 @@ async def test_pipecat(audio, monkeypatch):
                 await agent.start()
                 events = [event async for event in agent.turn("Friday")]
                 assert events[-1].text == "Friday"
-                assert events[0].data["day"] == "Friday"
+                assert events[0].text == "Let me check."
+                assert events[1].data["day"] == "Friday"
         finally:
             await agent.close()
 
@@ -103,6 +114,7 @@ async def test_spoken_turn_distinguishes_generated_text(monkeypatch):
         {"type": "llm_response", "text": "Thursday"},
         {"type": "response", "text": "previous", "stale": True},
         {"type": "response", "text": "Friday"},
+        TimeoutError(),
     ]
     events = [event.model_dump() async for event in adapter.turn("Can you confirm?")]
     assert [e["kind"] for e in events] == ["recognition", "generated", "agent"]
@@ -115,3 +127,26 @@ async def test_spoken_turn_distinguishes_generated_text(monkeypatch):
     assert result["outcome"] == "pass" and result["evidence"] == [3]
     rule.expect = "Thursday"
     assert (await check(rule, attempt, False, None))["outcome"] == "fail"
+
+
+async def test_greeting_during_synthesis_is_discarded(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    pytest.importorskip("pipecat")
+    from pipecat.evals.events import EvalEventStream
+    from pipecat.evals.results import EvalTrace
+
+    bot = Pipecat("ws://localhost", True)
+    bot.stream = EvalEventStream(bot_audio=False, trace=EvalTrace())
+    bot.client = AsyncMock()
+
+    async def speech(text, path):
+        await bot.stream.append({"type": "llm_response", "text": "Old greeting"})
+
+    async def play(path):
+        assert bot.stream.input_sent_at > 0
+        await bot.stream.append({"type": "llm_response", "text": "Current answer"})
+
+    bot.client.play.side_effect = play
+    monkeypatch.setattr("agent_studio.providers.synthesize", speech)
+    assert [e.text async for e in bot.turn("Hello")] == ["Current answer"]

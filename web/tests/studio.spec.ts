@@ -98,12 +98,21 @@ for (const scheme of ["dark", "light"] as const)
       ].map((s) => {
         const el = document.querySelector(s)!;
         const style = getComputedStyle(el);
-        const bg =
-          !style.backgroundColor.startsWith("rgb") ||
-          style.backgroundColor === "rgba(0, 0, 0, 0)" ||
-          style.backgroundColor.startsWith("color(")
-            ? getComputedStyle(document.body).backgroundColor
-            : style.backgroundColor;
+        let ancestor: Element | null = el;
+        while (
+          ancestor &&
+          getComputedStyle(ancestor).backgroundColor === "rgba(0, 0, 0, 0)"
+        )
+          ancestor = ancestor.parentElement;
+        // Resolve color-mix results in the browser's sRGB canvas.
+        const ctx = document.createElement("canvas").getContext("2d")!;
+        ctx.fillStyle = getComputedStyle(
+          ancestor ?? document.body,
+        ).backgroundColor;
+        ctx.fillRect(0, 0, 1, 1);
+        const bg = Array.from(
+          ctx.getImageData(0, 0, 1, 1).data.slice(0, 3),
+        ).join(",");
         const [a, b] = [lum(style.color), lum(bg)].sort((a, b) => a - b);
         return { s, ratio: (b + 0.05) / (a + 0.05) };
       });
@@ -132,4 +141,67 @@ test("MCP, REST, browser and CLI share the same evidence", async ({
   await expect(
     page.getByText("Expected day = Friday. Received Thursday.").first(),
   ).toBeVisible();
+});
+
+test("removing a suite remotely disables an open launch dialog", async ({
+  page,
+  request,
+}) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: /^booking/ }).click();
+  const p = await (await request.get("/api/project")).json();
+  try {
+    const result = await request.put("/api/project", {
+      data: {
+        revision: p.revision,
+        definition: { ...p.definition, suites: {} },
+      },
+    });
+    expect(result.ok()).toBeTruthy();
+    await expect(page.getByText(/This suite was removed/)).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Run suite", exact: true }),
+    ).toBeDisabled();
+  } finally {
+    const latest = await (await request.get("/api/project")).json();
+    await request.put("/api/project", {
+      data: { revision: latest.revision, source: p.source },
+    });
+  }
+});
+test("late responses cannot replace another session", async ({
+  page,
+  request,
+}) => {
+  const ids = [];
+  for (const selection of ["reschedule", "confirm"]) {
+    const reply = await request.post("/api/runs", { data: { selection } });
+    ids.push((await reply.json()).ids[0]);
+  }
+  await page.goto("/#" + ids[0]);
+  const pin = page.getByRole("button", { name: "Pin this run" });
+  await expect(pin).toBeVisible();
+  let release!: () => void;
+  const wait = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/pin?*", async (route) => {
+    const response = await route.fetch();
+    await wait;
+    await route.fulfill({ response });
+  });
+  const started = page.waitForRequest((req) => req.url().includes("/pin?"));
+  await pin.click();
+  await started;
+  await page
+    .getByRole("navigation")
+    .getByRole("button", { name: /Confirm an existing booking/ })
+    .nth(1)
+    .click();
+  await expect(page).toHaveURL(new RegExp(ids[1]));
+  release();
+  await expect(page.getByRole("button", { name: "Rejudge" })).toBeEnabled();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+    "Confirm an existing booking",
+  );
 });

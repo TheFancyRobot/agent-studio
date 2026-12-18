@@ -35,7 +35,7 @@ The judge needs JSON object mode. Missing models, invalid output and nonexistent
 
 ## Pipecat
 
-Install the voice extra. Start your bot with Pipecat’s FastAPI eval transport on a private endpoint. Set `STUDIO_PIPECAT_URL` to the exact WebSocket URL, for example `ws://127.0.0.1:8766`. Choose **pipecat**. The client negotiates a text session, requests tool arguments and records the first nonempty LLM response per turn. Missing tool reports cannot prove a tool was skipped. A greeting or multiple responses in one turn can affect attribution. Try a bot without an automatic greeting first.
+Install the voice extra. Start your bot with Pipecat’s FastAPI eval transport on a private endpoint. Set `STUDIO_PIPECAT_URL` to the exact WebSocket URL, for example `ws://127.0.0.1:8766`. Choose **pipecat**. The client negotiates a text session, requests tool arguments and collects reply segments. Before sending input it discards queued bot output. It waits for reported tool calls to finish and uses an 800 ms quiet interval following a reply to separate turns. Missing tool reports cannot prove a tool was skipped. A late greeting or an unreported pause longer than this interval can affect attribution. If a reported tool never sends its stop event, inspect the tool handler and the timeout.
 
 For **pipecat-audio**, configure caller synthesis and enable audio input on the bot. The bot receives audio. The reply used for checks is generated text. This mode cannot establish what a caller heard.
 
@@ -48,7 +48,7 @@ If the test times out, check that the bot accepts the eval handshake and sends L
 
 Enable **pipecat-speech** by configuring both synthesis and recognition. Set `STUDIO_STT_URL` to the base URL of your compatible transcription service and `STUDIO_STT_MODEL` to its model name. Optionally supply `STUDIO_STT_KEY`. Studio posts WAV segments to `/audio/transcriptions`. To opt into [Deepgram recognition](https://developers.deepgram.com/docs/pre-recorded-audio), set the URL variable to `deepgram`, choose a model such as `nova-3` and provide the key. This sends recorded speech to Deepgram and can incur charges.
 
-The bot must support bidirectional audio and forward its synthesized output through the eval transport. Studio labels the LLM draft **Generated reply** and the separately recognized speech **Agent · transcribed audio**. Agent text checks use the latter. Recognition errors can change a verdict. Missing audio does not fall back to the generated draft. The first recognized response ends the turn. Long pauses can split an utterance. Studio does not retain a playable recording in this preview.
+The bot must support bidirectional audio and forward its synthesized output through the eval transport. Studio labels the LLM draft **Generated reply** and the separately recognized speech **Agent · transcribed audio**. Agent text checks use the latter. Recognition errors can change a verdict. Missing audio does not fall back to the generated draft. Recognition and tool activity can extend a turn. Long pauses can still split an utterance. Studio does not retain a playable recording in this preview.
 
 ## Hosted chat adapters
 

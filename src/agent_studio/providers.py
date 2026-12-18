@@ -117,10 +117,11 @@ async def synthesize(text, path):
             path.write_bytes(res.content)
 
 
-async def speak(client, text):
+async def speak(client, text, boundary):
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "turn.wav"
         await synthesize(text, path)
+        boundary()
         await client.play(str(path))
 
 

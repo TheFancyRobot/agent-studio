@@ -301,6 +301,8 @@ class Workspace:
                         self.store(run)
                 if not received:
                     raise ValueError("Missing agent response")
+            if not any(event["kind"] == "agent" for event in events):
+                raise asyncio.CancelledError()
             attempt["execution"] = "completed"
         except asyncio.CancelledError:
             attempt["execution"] = "cancelled"
@@ -309,8 +311,13 @@ class Workspace:
             attempt["execution"] = "error"
             raise
         finally:
-            async with asyncio.timeout(10):
-                await session.close()
+            try:
+                async with asyncio.timeout(10):
+                    await session.close()
+            except Exception as exc:
+                attempt["cleanup_error"] = type(exc).__name__
+                if attempt["execution"] == "completed":
+                    raise
 
     async def execute(self, run, s):
         try:

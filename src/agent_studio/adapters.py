@@ -116,27 +116,62 @@ class Pipecat:
         if self.client:
             await self.client.stop()
 
+    def boundary(self):
+        self.stream.begin_turn()
+        self.stream.drop_pending_bot_output("before caller turn")
+        self.stream.input_sent()
+
     async def turn(self, text):
         if self.audio:
-            await speak(self.client, text)
+            await speak(self.client, text, self.boundary)
         else:
+            self.boundary()
             await self.client.send_text(text)
         deadline = time.monotonic() + 60
+        # An LLM stop is only an inference boundary. A short quiet window
+        # collects follow-ups, but never expires while a known tool is running.
+        quiet_at = None
+        pending = 0
         while True:
-            event = await self.stream.next_any(deadline)
-            if event["type"] == "function_call" and event["name"]:
-                yield Event(kind="tool", name=event["name"], data=event["args"])
-            if event["type"] == "user_transcription" and event.get("transcript"):
-                yield Event(kind="recognition", text=event["transcript"])
-            if self.listen:
-                if event["type"] == "llm_response" and event["text"].strip():
-                    yield Event(kind="generated", text=event["text"])
-                if event["type"] == "response" and not event.get("stale") and event["text"].strip():
-                    yield Event(kind="agent", text=event["text"], data={"source": "audio"})
+            try:
+                event = await self.stream.next_any(
+                    min(quiet_at, deadline) if quiet_at else deadline
+                )
+            except TimeoutError:
+                if quiet_at and quiet_at <= deadline:
+                    if self.listen and not self.stream.bot_transcribed:
+                        quiet_at = time.monotonic() + 0.25
+                        continue
                     return
-            elif event["type"] == "llm_response" and event["text"].strip():
-                yield Event(kind="agent", text=event["text"])
-                return
+                raise
+            kind = event["type"]
+            if kind == "function_call":
+                pending += 1
+                quiet_at = None
+                if event.get("name"):
+                    yield Event(kind="tool", name=event["name"], data=event["args"])
+            elif kind == "function_call_stopped":
+                pending = max(0, pending - 1)
+            elif kind == "llm_started":
+                quiet_at = None
+            elif kind == "user_transcription" and event.get("transcript"):
+                yield Event(kind="recognition", text=event["transcript"])
+            elif kind == "llm_response" and event["text"].strip():
+                if self.listen:
+                    yield Event(kind="generated", text=event["text"])
+                else:
+                    yield Event(kind="agent", text=event["text"])
+                    if not pending:
+                        quiet_at = time.monotonic() + 0.8
+            elif (
+                self.listen
+                and kind == "response"
+                and not event.get("stale")
+                and event["text"].strip()
+            ):
+                yield Event(kind="agent", text=event["text"], data={"source": "audio"})
+                if not pending:
+                    quiet_at = time.monotonic() + 0.8
 
 
 def configured_model(role):

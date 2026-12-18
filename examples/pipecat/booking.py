@@ -5,6 +5,7 @@ from pipecat.evals.serializer import EvalSerializer, parse_eval_connect
 from pipecat.evals.transport import EvalTransportParams
 from pipecat.frames.frames import (
     FunctionCallInProgressFrame,
+    FunctionCallResultFrame,
     LLMFullResponseEndFrame,
     LLMFullResponseStartFrame,
     LLMMessagesAppendFrame,
@@ -33,6 +34,14 @@ class TestBooking(FrameProcessor):
                 await self.push_frame(
                     FunctionCallInProgressFrame(
                         function_name="reschedule", tool_call_id="abc", arguments={"day": day}
+                    )
+                )
+                await self.push_frame(
+                    FunctionCallResultFrame(
+                        function_name="reschedule",
+                        tool_call_id="abc",
+                        arguments={"day": day},
+                        result={"day": day},
                     )
                 )
             await self.push_frame(LLMTextFrame(f"{day} at ten." if asked else "Which day works?"))

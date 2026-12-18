@@ -151,6 +151,7 @@ function App() {
   const [follow, setFollow] = useState(false);
   const first = useRef(true);
   const serial = useRef(0);
+  const navigation = useRef(0);
   const narrow = () => window.innerWidth <= 780;
   function reset() {
     inspect(undefined);
@@ -166,9 +167,12 @@ function App() {
         "",
         value ? "#" + value : location.pathname,
       );
-    open(value);
+    if (value !== id) {
+      navigation.current++;
+      open(value);
+      view(undefined);
+    }
     reset();
-    view(undefined);
     drawer(false);
     fail("");
     if (narrow()) window.scrollTo(0, 0);
@@ -201,6 +205,7 @@ function App() {
   useEffect(() => {
     let active = true,
       timer: number;
+    const generation = navigation.current;
     const poll = async () => {
       const ticket = ++serial.current;
       try {
@@ -209,7 +214,12 @@ function App() {
           api<Summary[]>("runs"),
           id ? api<Run>("runs/" + encodeURIComponent(id)) : undefined,
         ]);
-        if (!active || ticket !== serial.current) return;
+        if (
+          !active ||
+          ticket !== serial.current ||
+          generation !== navigation.current
+        )
+          return;
         update(p);
         list(rows);
         view(current);
@@ -221,7 +231,7 @@ function App() {
         if (follow && rows.length && id !== rows[0].id) show(rows[0].id);
         timer = window.setTimeout(poll, current?.busy ? 1200 : 1800);
       } catch (e) {
-        if (active) {
+        if (active && generation === navigation.current) {
           fail((e as Error).message);
           timer = window.setTimeout(poll, 3500);
         }
@@ -235,24 +245,27 @@ function App() {
   }, [id, follow]);
   async function action(fn: () => Promise<void>) {
     if (loading) return;
+    const generation = navigation.current;
     lock(true);
     fail("");
     try {
       await fn();
     } catch (e) {
-      fail((e as Error).message);
+      if (generation === navigation.current) fail((e as Error).message);
     } finally {
       lock(false);
     }
   }
   useEffect(() => {
     if (!id || !run?.busy) return;
+    const generation = navigation.current;
     const source = new EventSource(
       "/api/runs/" + encodeURIComponent(id) + "/events",
     );
     source.onmessage = (event) => {
       const snapshot = JSON.parse(event.data) as Run;
-      if (snapshot.id === id) view(snapshot);
+      if (generation === navigation.current && snapshot.id === id)
+        view(snapshot);
       if (!snapshot.busy) source.close();
     };
     return () => source.close();
@@ -295,6 +308,7 @@ function App() {
   );
   function launch(selection: string, suite = false) {
     void action(async () => {
+      const generation = navigation.current;
       const { ids } = await api<{ ids: string[] }>("runs", {
         selection,
         change,
@@ -302,6 +316,7 @@ function App() {
         manual: !suite && mode === "Interactive",
         key: crypto.randomUUID(),
       });
+      if (generation !== navigation.current) return;
       setFollow(false);
       show(ids[0]);
       choose("");
@@ -309,16 +324,20 @@ function App() {
   }
   function request(path: string, data: unknown = {}) {
     void action(async () => {
+      const generation = navigation.current;
       await api("runs/" + id + "/" + path, data);
+      const updated = await api<Run>("runs/" + id);
+      if (generation !== navigation.current) return;
       if (path === "turn") write("");
       if (path === "rejudge") {
         selectEdition(-1);
         inspect(undefined);
       }
-      view(await api<Run>("runs/" + id));
+      view(updated);
       if (path.startsWith("pin")) update(await api<Project>("project"));
     });
   }
+  const suite = p.definition.suites[dialog.slice(6)];
   const includes = (t: string) =>
     t.toLowerCase().includes(filter.toLowerCase());
   return (
@@ -877,19 +896,20 @@ function App() {
                             <button
                               className="linkbtn"
                               onClick={() =>
-                                action(async () =>
-                                  compare(
-                                    await api<Comparison>(
-                                      "runs/" +
-                                        id +
-                                        "/compare?grade=" +
-                                        version +
-                                        (pin
-                                          ? ""
-                                          : "&baseline=" + suggestion?.id),
-                                    ),
-                                  ),
-                                )
+                                action(async () => {
+                                  const generation = navigation.current;
+                                  const diff = await api<Comparison>(
+                                    "runs/" +
+                                      id +
+                                      "/compare?grade=" +
+                                      version +
+                                      (pin
+                                        ? ""
+                                        : "&baseline=" + suggestion?.id),
+                                  );
+                                  if (generation === navigation.current)
+                                    compare(diff);
+                                })
                               }
                             >
                               Compare with {pin ? "pinned" : "suggested"} run
@@ -985,7 +1005,12 @@ function App() {
       {dialog.startsWith("suite:") && (
         <Modal title={"Run suite · " + dialog.slice(6)} close={() => modal("")}>
           <div className="space-y-4 p-5">
-            {p.definition.suites[dialog.slice(6)].map((k) => {
+            {!suite && (
+              <p role="alert">
+                This suite was removed. Close this dialog to choose another.
+              </p>
+            )}
+            {suite?.map((k) => {
               const a = scenarios.find((s) => s.id === k)!;
               return (
                 <p key={k}>
@@ -1004,6 +1029,7 @@ function App() {
             </label>
             <button
               className="btn btn-primary"
+              disabled={!suite || loading}
               onClick={() => {
                 modal("");
                 launch(dialog.slice(6), true);
