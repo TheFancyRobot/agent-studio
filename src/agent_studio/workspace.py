@@ -1,4 +1,6 @@
 import asyncio
+import base64
+import binascii
 import json
 import os
 import re
@@ -313,6 +315,17 @@ class Workspace:
 
         task.add_done_callback(done)
 
+    def send_audio(self, id, turn, pcm):
+        if self.snapshot(id).get("audio_turn") != turn:
+            raise ValueError("This session is not waiting for that audio turn")
+        try:
+            size = len(base64.b64decode(pcm, validate=True))
+        except (ValueError, binascii.Error):
+            raise ValueError("Invalid base64 PCM") from None
+        if not 0 < size <= 960_000 or size % 2:
+            raise ValueError("Expected up to 30 seconds of 16 kHz mono PCM16")
+        return self.send(id, {"pcm": pcm, "duration_ms": round(size / 32)})
+
     def send(self, id, text):
         run = self.get(id)
         if id not in self.queues or run["execution"] != "waiting" or self.queues[id].full():
@@ -335,8 +348,11 @@ class Workspace:
         return not path.is_symlink() and path.is_file()
 
     def snapshot(self, id):
-        # A moved file can be restored. Keep this observation out of persisted grades.
         run = self.get(id)
+        if run["execution"] == "waiting" and run["target"] in self.speech:
+            events = run["attempts"][-1]["events"]
+            run["audio_turn"] = 1 + sum(e["kind"] == "caller" for e in events)
+        # A moved file can be restored. Keep this observation out of persisted grades.
         for number, part in enumerate(run["attempts"], 1):
             if part.get("recording") == "available" and not self._has_recording(run, number):
                 part["recording"] = "missing"
@@ -412,15 +428,16 @@ class Workspace:
                     )
                     if text == "[END]":
                         break
-                events.append(
-                    {
-                        "id": len(events) + 1,
-                        "turn": i + 1,
-                        "kind": "caller",
-                        "text": text,
-                        "at": now(),
-                    }
-                )
+                caller = {"id": len(events) + 1, "turn": i + 1, "kind": "caller", "at": now()}
+                if isinstance(text, dict):
+                    duration = text["duration_ms"]
+                    caller.update(
+                        text=f"Voice input · {duration / 1000:.1f} s",
+                        data={"source": "audio", "duration_ms": duration},
+                    )
+                else:
+                    caller["text"] = text
+                events.append(caller)
                 self.store(run)
                 start = time.monotonic()
                 received = False

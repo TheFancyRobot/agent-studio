@@ -1,9 +1,11 @@
 """Operator-selected provider sessions. No credentials in event payloads."""
 
 import asyncio
+import base64
 import json
 import os
 import tempfile
+import wave
 from io import BytesIO
 from pathlib import Path
 from urllib.parse import quote
@@ -128,7 +130,14 @@ async def synthesize(text):
 
 
 async def speak(client, text, boundary):
-    audio = await synthesize(text)
+    if isinstance(text, dict):
+        audio = BytesIO()
+        with wave.open(audio, "wb") as wav:
+            wav.setparams((1, 2, 16000, 0, "NONE", "none"))
+            wav.writeframes(base64.b64decode(text["pcm"], validate=True))
+        audio.seek(0)
+    else:
+        audio = await synthesize(text)
     boundary()
     await client.play(audio)
 

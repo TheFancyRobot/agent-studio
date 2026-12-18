@@ -47,6 +47,19 @@ To switch voices or recognition models between tests, [configure named speech pr
 
 If the test times out, check that the bot accepts the eval handshake and sends LLM start, text and stop events. A generic WebSocket server may use a different protocol.
 
+### Use your microphone
+
+Try the same phrase twice to check how the bot handles a different pronunciation. Use a test bot with isolated tools and fictional details. It can act on anything you send.
+
+1. Open Studio on localhost or 127.0.0.1 in a browser with Web Audio and microphone support. Select **pipecat-audio** or **pipecat-speech** with the voice settings above. Both targets require caller synthesis for typed turns. Spoken turns skip synthesis.
+2. Select a scenario with one attempt, choose **Interactive** and **Start session**. When the session is waiting, choose **Record** and allow microphone access. Speak when the timer appears.
+3. Choose **Stop** or wait 30 seconds. **Preview** plays the clip locally. **Discard** clears it. Leaving the run clears an unsent clip. Hiding the tab during capture stops and discards the recording.
+4. Check the target and recording status. **Send audio** sends the clip to the configured bot. Wait for the response before speaking or typing again. Choose **End** to grade the session.
+
+The transcript shows **Voice input** and its duration. If the bot reports what it heard, compare **Caller as recognized by target** with what you said. A missing recognition event leaves the words unverified. Studio saves sent audio only when you enable [Save call audio](#review-call-audio) for a two-way session. The bot and its providers have their own retention settings.
+
+If capture fails, check browser and system microphone permissions, select a working default input, then retry or type a message. If another client has already sent the turn, check the transcript before recording again. For repeatable input, [send a WAV file](/agent-studio/guides/automation/#send-a-wav-file). This preview supports one turn at a time. Continuous conversation and interruptions are planned.
+
 ### Grade the audio response
 
 Enable **pipecat-speech** by configuring both synthesis and recognition. For Wyoming, set `STUDIO_STT_URL` to the recognition server, for example `wyoming://127.0.0.1:10300`. Optionally set `STUDIO_STT_MODEL`.
@@ -61,7 +74,7 @@ Use this when you need to hear a pronunciation, a pause or a discrepancy between
 
 1. Select **pipecat-speech** with [both speech profiles configured](/agent-studio/guides/speech-profiles/). For a suite, every target must support two-way Pipecat speech.
 2. Enable **Save call audio** and start the test. **Run again** keeps the profile choices and resets recording to off.
-3. After the attempt completes, choose an attempt if the test repeats. Use the player above **Transcript** to listen or seek. **Download WAV** saves a separate copy. The file mixes the synthesized caller and the audio the bot sent to Studio. It cannot confirm what reached a remote caller’s speaker.
+3. After the attempt completes, choose an attempt if the test repeats. Use the player above **Transcript** to listen or seek. **Download WAV** saves a separate copy. The file mixes the caller’s sent audio and the audio the bot sent to Studio. It cannot confirm what reached a remote caller’s speaker.
 4. Compare **Generated reply** with **Agent · transcribed audio**. The transcript still determines the result. Rejudging uses existing events and never sends the WAV to a judge.
 
 If the player is missing, check the target and whether you enabled recording for this launch. Cancelled or failed attempts and workers that exit without saving audio have no playable file. Check that the bot returns audio and the workspace has free disk space. If Studio stops unexpectedly, restart it with the same workspace. Startup removes unfinished recordings and preserves earlier saved attempts.

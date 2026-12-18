@@ -27,6 +27,22 @@ Expect two completed runs with passing verdicts. Without `--wait` you get run ID
 | 2 | No failure was verified, but execution or grading was incomplete, or a verdict was inconclusive or unjudged. CLI and connection errors also return 2. |
 | 0 | All runs completed and passed. |
 
+## Send a WAV file
+
+Configure [Pipecat audio](/agent-studio/guides/connect/#pipecat) first. Use a fictional caller clip in mono, 16 kHz, signed 16-bit PCM WAV, up to 30 seconds. The CLI reads the file locally. Keep it outside the repository.
+
+```sh
+.venv/bin/agent-studio run confirm --target pipecat-audio --manual
+.venv/bin/agent-studio show RUN_ID
+.venv/bin/agent-studio audio_turn RUN_ID 1 ../caller.wav
+.venv/bin/agent-studio show RUN_ID
+.venv/bin/agent-studio end RUN_ID
+```
+
+Replace `RUN_ID` with the returned ID. Wait for `execution` to be `waiting` and use the current `audio_turn` number, starting at 1. Expect `{"accepted":true}` when Studio queues the clip. Wait for the reply and the next `waiting` state before ending. If a submission fails or times out, inspect `show` before retrying. Studio rejects a clip for a turn that has already advanced.
+
+For MCP call `audio_turn` with `id`, integer `turn` and `pcm`. For REST send the latter two fields as JSON to the route below. Encode the raw little-endian PCM samples as standard base64 without line breaks or a WAV header. Both interfaces accept audio data directly and cannot open a caller-supplied file path. Treat the clip as sensitive when choosing an MCP client.
+
 ## Record a two-way test
 
 With [two-way Pipecat speech configured](/agent-studio/guides/connect/#review-call-audio), enable recording for one launch. Use the returned run ID in place of `RUN_ID`.
@@ -84,6 +100,7 @@ Use JSON bodies and `Content-Type: application/json`, including `{}` for actions
 | POST /api/runs/{id}/recordings/{attempt}/delete | delete_recording | Empty object. Permanently deletes that WAV |
 | GET /api/runs/{id}/events | show via polling | Server-sent snapshots until idle. Reconnect to resume |
 | POST /api/runs/{id}/turn | turn or end | text string, or null to end |
+| POST /api/runs/{id}/audio-turn | audio_turn | Current turn number and base64 PCM as described [above](#send-a-wav-file) |
 | POST /api/runs/{id}/cancel | cancel | Empty object |
 | POST /api/runs/{id}/rejudge | rejudge | Empty object |
 | POST /api/runs/{id}/pin | pin | Empty object, optional grade query parameter |

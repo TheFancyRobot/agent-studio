@@ -1,9 +1,11 @@
 import argparse
+import base64
 import inspect
 import json
 import os
 import sys
 import time
+import wave
 from functools import wraps
 from pathlib import Path
 
@@ -99,6 +101,26 @@ def delete_recording(id: str, attempt: int = 1):
     return call("POST", path(id) + f"/recordings/{attempt}/delete")
 
 
+def audio_turn(id: str, turn: int, pcm: str):
+    """Send up to 30 s of base64 mono 16 kHz signed 16-bit little-endian PCM. Use audio_turn from show as turn. CLI takes a WAV file."""
+    return call("POST", path(id) + "/audio-turn", turn=turn, pcm=pcm)
+
+
+def _wav(path):
+    try:
+        with wave.open(path, "rb") as wav:
+            if wav.getparams()[:3] != (1, 2, 16000) or not 0 < wav.getnframes() <= 480_000:
+                raise wave.Error
+            frames = wav.readframes(wav.getnframes())
+            if len(frames) != wav.getnframes() * 2:
+                raise wave.Error
+            return base64.b64encode(frames).decode()
+    except (wave.Error, EOFError, OSError) as exc:
+        raise argparse.ArgumentTypeError(
+            "Expected a mono 16 kHz PCM16 WAV up to 30 seconds"
+        ) from exc
+
+
 def turn(id: str, text: str):
     """Send one message when an interactive session is waiting."""
     return call("POST", path(id) + "/turn", text=text)
@@ -139,6 +161,7 @@ commands = [
     recording,
     delete_recording,
     turn,
+    audio_turn,
     end,
     cancel,
     rejudge,
@@ -194,8 +217,10 @@ def main():
     for fn in commands:
         p = subs.add_parser(fn.__name__, help=fn.__doc__)
         for arg, param in inspect.signature(fn).parameters.items():
-            if param.default == param.empty:
-                p.add_argument(arg)
+            if fn == audio_turn and arg == "pcm":
+                p.add_argument(arg, type=_wav, metavar="wav")
+            elif param.default == param.empty:
+                p.add_argument(arg, type=param.annotation)
             elif param.annotation is bool:
                 p.add_argument("--" + arg, action="store_true")
             else:
