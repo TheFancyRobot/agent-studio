@@ -11,3 +11,11 @@ updates:
     groups:
       docs:
         update-types: [minor, patch]
+  - package-ecosystem: npm
+    directory: "/web"
+    schedule:
+      interval: weekly
+  - package-ecosystem: uv
+    directory: "/"
+    schedule:
+      interval: weekly

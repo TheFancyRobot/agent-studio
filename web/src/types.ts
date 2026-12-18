@@ -1,0 +1,112 @@
+export type Check = {
+  name: string;
+  kind: string;
+  expect: string;
+  turn?: number;
+  tool?: string;
+  field?: string;
+  required?: boolean;
+  critical?: boolean;
+};
+export type Scenario = {
+  id: string;
+  name: string;
+  target: string;
+  turns: string[];
+  checks: Check[];
+  persona?: string;
+  repeats?: number;
+  threshold?: number;
+};
+export type Project = {
+  revision: string;
+  source: string;
+  definition: {
+    project: string;
+    scenarios: Scenario[];
+    suites: Record<string, string[]>;
+  };
+  targets: Record<string, { version: string; tools: string; mode: string }>;
+  judge?: { model: string };
+  caller?: { model: string };
+  pins: Record<string, { id: string; grade: number }>;
+};
+export type Summary = {
+  id: string;
+  name: string;
+  scenario: string;
+  started: string;
+  execution: string;
+  verdict: string;
+  change: string;
+  target: string;
+  busy: boolean;
+  grading_error?: string | null;
+};
+export type Item = {
+  kind: string;
+  text: string;
+  name?: string;
+  id: number;
+  turn: number;
+  latency_ms?: number;
+  data?: Record<string, unknown>;
+};
+export type Result = Check & {
+  outcome: string;
+  evidence: number[];
+  reason: string;
+};
+export type Grade = {
+  revision: string;
+  at: string;
+  policy: { judge?: { model: string }; threshold: number };
+  attempts: { checks: Result[]; verdict: string }[];
+  verdict: string;
+};
+export type Run = Omit<Summary, "scenario"> & {
+  scenario: Scenario;
+  revision: string;
+  attempts: { events: Item[] }[];
+  grades: Grade[];
+  error?: string;
+  manual: boolean;
+  actor: string;
+  tool_policy: string;
+  mode: string;
+};
+export async function api<T>(
+  url: string,
+  body?: unknown,
+  method = body ? "POST" : "GET",
+): Promise<T> {
+  const response = await fetch("/api/" + url, {
+    method,
+    body: body ? JSON.stringify(body) : undefined,
+    headers: { "Content-Type": "application/json", "X-Studio-Client": "web" },
+  });
+  const data = await response.json();
+  if (!response.ok)
+    throw Error(
+      typeof data.detail === "string"
+        ? data.detail
+        : (data.detail?.[0]?.msg ?? "Check your configuration"),
+    );
+  return data;
+}
+export type Comparison = {
+  baseline: string;
+  baseline_version: number;
+  version: number;
+  before: string;
+  after: string;
+  target: string;
+  same_policy: boolean;
+  same_definition: boolean;
+  checks: {
+    attempt: number;
+    name: string;
+    before: string | null;
+    after: string | null;
+  }[];
+};

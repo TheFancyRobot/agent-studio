@@ -1,0 +1,13 @@
+# Third-party software
+
+Agent Studio's original work uses [Apache-2.0](LICENSE). Dependencies retain their own licenses. The project does not grant rights to hosted services, models, voice data or provider content. Check each provider's terms for your use case.
+
+## What the application wheel contains
+
+The web build writes the installed versions and license texts to `static/third-party.txt`, served at `/third-party.txt`. Keep that file with the assets. The build includes React, React DOM and Scheduler (MIT), Lucide icons (ISC and accompanying attribution), generated Tailwind CSS and daisyUI styles (MIT) and IBM Plex web fonts (SIL OFL 1.1). Fonts are distributed unmodified. Update `web/notices.mjs` for any changes to the bundle.
+
+## What the installer resolves separately
+
+Python dependencies are installed separately by the package manager. The optional Pipecat 1.19.0 package carries the [BSD 2-Clause license](https://github.com/pipecat-ai/pipecat/blob/main/LICENSE). Preserve its copyright, conditions and disclaimer when redistributing it. FastAPI, PyYAML, HTTPX, Pydantic and MCP use permissive terms. Check the exact wheel license files for the full list, including bundled native libraries.
+
+The development environment also resolves packages with separate obligations, including num2words (LGPL) and certifi (MPL-2.0). They are not included in the application wheel. Before distributing an image, standalone binary, modified library or offline bundle, inventory every included artifact for each platform. Review applicable source availability, replacement, modification, attribution and redistribution obligations. Retain the license files and any required notices. Review third-party plugins separately. This inventory is scoped to this preview and is not legal clearance for future distribution formats.

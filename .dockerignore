@@ -12,3 +12,5 @@
 !web/*.json
 !web/*.html
 !web/*.ts
+!web/public/
+!web/public/**

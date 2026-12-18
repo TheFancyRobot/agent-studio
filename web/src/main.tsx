@@ -1,0 +1,1078 @@
+import type { Comparison } from "./types";
+import { useState, useEffect, useEffectEvent, useRef } from "react";
+import { createRoot } from "react-dom/client";
+import {
+  AudioLines,
+  PanelLeft,
+  Search,
+  BookOpen,
+  Settings2,
+  Play,
+  Plus,
+  FlaskConical,
+  History,
+  UserRound,
+  Bot,
+  Wrench,
+  CornerDownRight,
+  GitBranch,
+  ClipboardCheck,
+  RefreshCw,
+  Pencil,
+  Send,
+  Square,
+  ShieldCheck,
+  Pin,
+  ChevronRight,
+  CheckCircle2,
+  XCircle,
+  CircleDashed,
+  Clock3,
+  Layers,
+  MessageSquareText,
+  AlertTriangle,
+} from "lucide-react";
+import {
+  api,
+  type Project,
+  type Summary,
+  type Run,
+  type Item,
+  type Result,
+} from "./types";
+import { Editor, Modal, Seg } from "./editor";
+import "./style.css";
+
+const date = (s: string) =>
+  new Date(s).toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+function Status({ v }: { v: string }) {
+  const Icon =
+    v === "fail"
+      ? XCircle
+      : v === "pass"
+        ? CheckCircle2
+        : v === "inconclusive"
+          ? AlertTriangle
+          : CircleDashed;
+  return (
+    <span className={"pill " + v}>
+      <Icon />
+      {v}
+    </span>
+  );
+}
+function Entry({ item, active }: { item: Item; active: boolean }) {
+  const { kind, text, id, name, data, latency_ms } = item;
+  const Icon =
+    kind === "caller"
+      ? UserRound
+      : kind === "agent"
+        ? Bot
+        : kind === "tool"
+          ? Wrench
+          : CornerDownRight;
+  return (
+    <article className="entry" id={"event-" + id}>
+      <div className={"iconbox " + kind}>
+        <Icon />
+      </div>
+      <div
+        className={
+          "min-w-0 flex-1 rounded-lg p-2 -m-2 " +
+          (active ? "match bg-primary/5" : "")
+        }
+      >
+        <div className="flex gap-2 items-center min-h-8">
+          <strong>
+            {
+              {
+                caller: "Caller",
+                agent:
+                  data?.source === "audio"
+                    ? "Agent · transcribed audio"
+                    : "Agent",
+                generated: "Generated reply",
+                result: "Tool result",
+                tool: "Tool call",
+                recognition: "Caller as recognized by target",
+              }[kind]
+            }
+          </strong>
+          <small className="font-mono">#{id}</small>
+          {latency_ms != null && (
+            <small className="ml-auto font-mono">{latency_ms} ms</small>
+          )}
+        </div>
+        {name && (
+          <details
+            className="cardline mt-1 p-3"
+            open={active || kind === "tool"}
+          >
+            <summary className="cursor-pointer font-mono text-primary">
+              {name}
+            </summary>
+            <pre className="mt-2 text-[13px]">
+              {JSON.stringify(data, null, 2)}
+            </pre>
+          </details>
+        )}
+        {text && <p>{text}</p>}
+      </div>
+    </article>
+  );
+}
+
+function App() {
+  const [theme, setTheme] = useState(localStorage.theme ?? "System");
+  const [home, setHome] = useState(localStorage.home ?? "Scenarios");
+  const [project, update] = useState<Project>();
+  const [history, list] = useState<Summary[]>([]);
+  const [selected, pick] = useState<string>(
+    () => window.history.state?.scenario ?? "",
+  );
+  const [id, open] = useState(location.hash.slice(1));
+  const [run, view] = useState<Run>();
+  const [target, choose] = useState("");
+  const [change, ref] = useState("");
+  const [filter, search] = useState("");
+  const [mobile, drawer] = useState(false);
+  const [dialog, modal] = useState("");
+  const [error, fail] = useState("");
+  const [text, write] = useState("");
+  const [loading, lock] = useState(false);
+  const [attempt, selectAttempt] = useState(0);
+  const [edition, selectEdition] = useState(-1);
+  const [selectedCheck, inspect] = useState<number>();
+  const [baseline, compare] = useState<Comparison>();
+  const [mode, modeSet] = useState("Scripted");
+  const [follow, setFollow] = useState(false);
+  const first = useRef(true);
+  const serial = useRef(0);
+  const navigation = useRef(0);
+  const narrow = () => window.innerWidth <= 780;
+  function reset() {
+    inspect(undefined);
+    selectAttempt(0);
+    selectEdition(-1);
+    compare(undefined);
+    write("");
+  }
+  function show(value: string, scenarioId = "") {
+    if (
+      location.hash.slice(1) !== value ||
+      (!value && (window.history.state?.scenario ?? "") !== scenarioId)
+    )
+      window.history.pushState(
+        value ? null : { scenario: scenarioId },
+        "",
+        value ? "#" + value : location.pathname,
+      );
+    if (value !== id || (!value && scenarioId !== selected)) {
+      navigation.current++;
+      open(value);
+      view(undefined);
+    }
+    reset();
+    drawer(false);
+    fail("");
+    if (narrow()) window.scrollTo(0, 0);
+  }
+  function scenario(value: string) {
+    show("", value);
+    pick(value);
+    choose("");
+    modeSet("Scripted");
+    setFollow(false);
+  }
+  useEffect(() => {
+    const media = matchMedia("(prefers-color-scheme: dark)");
+    function sync() {
+      document.documentElement.dataset.theme = (
+        theme === "System" ? media.matches : theme === "Dark"
+      )
+        ? "night"
+        : "day";
+    }
+    sync();
+    media.addEventListener("change", sync);
+    return () => media.removeEventListener("change", sync);
+  }, [theme]);
+  const restoreHistory = useEffectEvent(() => {
+    if (location.hash) {
+      setFollow(false);
+      show(location.hash.slice(1));
+    } else {
+      scenario(window.history.state?.scenario ?? "");
+    }
+  });
+  useEffect(() => {
+    const back = () => restoreHistory();
+    window.addEventListener("popstate", back);
+    return () => window.removeEventListener("popstate", back);
+  }, []);
+  useEffect(() => {
+    let active = true,
+      timer: number;
+    const generation = navigation.current;
+    const poll = async () => {
+      const ticket = ++serial.current;
+      try {
+        const [p, rows, current] = await Promise.all([
+          api<Project>("project"),
+          api<Summary[]>("runs"),
+          id ? api<Run>("runs/" + encodeURIComponent(id)) : undefined,
+        ]);
+        if (
+          !active ||
+          ticket !== serial.current ||
+          generation !== navigation.current
+        )
+          return;
+        update(p);
+        list(rows);
+        view(current);
+        if (first.current) {
+          first.current = false;
+          if (!id && rows.length && home === "Latest run") show(rows[0].id);
+          if (home === "Follow runs") setFollow(true);
+        }
+        if (follow && rows.length && id !== rows[0].id) show(rows[0].id);
+        timer = window.setTimeout(poll, current?.busy ? 1200 : 1800);
+      } catch (e) {
+        if (active && generation === navigation.current) {
+          fail((e as Error).message);
+          timer = window.setTimeout(poll, 3500);
+        }
+      }
+    };
+    void poll();
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [id, selected, follow]);
+  async function action(fn: () => Promise<void>) {
+    if (loading) return;
+    const generation = navigation.current;
+    lock(true);
+    fail("");
+    try {
+      await fn();
+    } catch (e) {
+      if (generation === navigation.current) fail((e as Error).message);
+    } finally {
+      lock(false);
+    }
+  }
+  useEffect(() => {
+    if (!id || !run?.busy) return;
+    const generation = navigation.current;
+    const source = new EventSource(
+      "/api/runs/" + encodeURIComponent(id) + "/events",
+    );
+    source.onmessage = (event) => {
+      const snapshot = JSON.parse(event.data) as Run;
+      if (generation === navigation.current && snapshot.id === id)
+        view(snapshot);
+      if (!snapshot.busy) source.close();
+    };
+    return () => source.close();
+  }, [id, run?.busy]);
+  if (!project)
+    return (
+      <div className="p-8">
+        {error || "Opening workspace…"}
+        {error && (
+          <button className="btn ml-3" onClick={() => show("")}>
+            Open project
+          </button>
+        )}
+      </div>
+    );
+  const p = project;
+  const scenarios = p.definition.scenarios;
+  const s =
+    run?.scenario ?? scenarios.find((s) => s.id === selected) ?? scenarios[0];
+  const current = scenarios.find((v) => v.id === s.id);
+  const name = target || current?.target || s.target;
+  const adapter = p.targets[name];
+  const grade = run?.grades.at(edition);
+  const threshold = grade?.policy.threshold ?? s.threshold ?? 1;
+  const gradePart = grade?.attempts[attempt];
+  const checks = gradePart?.checks ?? s.checks;
+  const events = run?.attempts[attempt]?.events ?? [];
+  const focus =
+    selectedCheck !== undefined
+      ? gradePart?.checks[selectedCheck]
+      : gradePart?.checks.find((c) => c.outcome === "fail");
+  const pin = p.pins[s.id];
+  const version = edition === -1 ? (run?.grades.length ?? 0) : edition + 1;
+  const suggestion = history.find(
+    (r) =>
+      r.scenario === s.id &&
+      r.id !== id &&
+      r.verdict === "pass" &&
+      !r.grading_error &&
+      !r.busy &&
+      r.execution === "completed",
+  );
+  function launch(selection: string, suite = false) {
+    void action(async () => {
+      const generation = navigation.current;
+      const { ids } = await api<{ ids: string[] }>("runs", {
+        selection,
+        change,
+        target: suite ? null : name,
+        manual: !suite && mode === "Interactive",
+        key: crypto.randomUUID(),
+      });
+      if (generation !== navigation.current) return;
+      setFollow(false);
+      show(ids[0]);
+      choose("");
+    });
+  }
+  function request(path: string, data: unknown = {}) {
+    void action(async () => {
+      const generation = navigation.current;
+      await api("runs/" + id + "/" + path, data);
+      const updated = await api<Run>("runs/" + id);
+      if (generation !== navigation.current) return;
+      if (path === "turn") write("");
+      if (path === "rejudge") {
+        selectEdition(-1);
+        inspect(undefined);
+      }
+      view(updated);
+      if (path.startsWith("pin")) update(await api<Project>("project"));
+    });
+  }
+  const suite = p.definition.suites[dialog.slice(6)];
+  const includes = (t: string) =>
+    t.toLowerCase().includes(filter.toLowerCase());
+  return (
+    <>
+      <header className="flex gap-3 items-center border-b border-base-300 px-4 h-[60px]">
+        <button
+          className="btn btn-sm btn-ghost min-[781px]:hidden"
+          aria-label="Toggle navigation"
+          onClick={() => drawer(!mobile)}
+        >
+          <PanelLeft />
+        </button>
+        <img src="/favicon.svg" width="32" alt="" />
+        <strong className="text-[17px] tracking-tight whitespace-nowrap">
+          Agent Studio
+        </strong>
+        <span className="max-sm:hidden muted">/</span>
+        <span className="max-sm:hidden truncate">{p.definition.project}</span>
+        <div className="ml-auto flex items-center gap-1">
+          <span className="muted hidden sm:flex items-center gap-2 mr-4">
+            <span className="size-2 bg-success rounded-full" />
+            Local workspace
+          </span>
+          <a
+            className="btn btn-ghost btn-sm"
+            href="https://thefancyrobot.github.io/agent-studio/"
+            target="_blank"
+            rel="noreferrer"
+            aria-label="Documentation"
+          >
+            <BookOpen />
+            <span className="max-sm:hidden">Docs</span>
+          </a>
+          <button
+            aria-label="Preferences"
+            className="btn btn-sm btn-ghost"
+            onClick={() => modal("settings")}
+          >
+            <Settings2 />
+          </button>
+        </div>
+      </header>
+      <div className="layout">
+        <nav
+          aria-label="Workspace"
+          className={"sidebar " + (!mobile ? "max-[780px]:hidden!" : "")}
+        >
+          <label className="input input-sm w-full">
+            <Search />
+            <input
+              value={filter}
+              onChange={(e) => search(e.target.value)}
+              placeholder="Find a test or change…"
+              aria-label="Search workspace"
+            />
+          </label>
+          <div>
+            <div className="flex items-center justify-between mb-2 px-2">
+              <h3 className="kicker">Scenarios</h3>
+              <button
+                className="btn btn-ghost btn-xs"
+                title="New scenario"
+                aria-label="New scenario"
+                onClick={() => modal("new")}
+              >
+                <Plus />
+              </button>
+            </div>
+            {scenarios
+              .filter((s) => includes(s.name + " " + s.id))
+              .map((a) => (
+                <button
+                  key={a.id}
+                  className={"row " + (!id && a.id === s.id ? "selected" : "")}
+                  onClick={() => scenario(a.id)}
+                >
+                  <FlaskConical />
+                  {a.name}
+                </button>
+              ))}
+          </div>
+          {Object.entries(p.definition.suites).length > 0 && (
+            <div>
+              <h3 className="kicker px-2 mb-1">Suites</h3>
+              {Object.entries(p.definition.suites)
+                .filter(([k]) => includes(k))
+                .map(([k, v]) => (
+                  <button
+                    className="row"
+                    key={k}
+                    onClick={() => modal("suite:" + k)}
+                  >
+                    <Layers />
+                    {k}
+                    <small className="ml-auto">{v.length}</small>
+                  </button>
+                ))}
+            </div>
+          )}
+          <div className="border-t border-base-300 pt-4">
+            <div className="flex items-center justify-between px-2 mb-2">
+              <h3 className="kicker">Recent runs</h3>
+              <label className="muted flex items-center gap-1">
+                <input
+                  className="toggle toggle-xs toggle-primary"
+                  type="checkbox"
+                  checked={follow}
+                  onChange={(e) => setFollow(e.target.checked)}
+                />
+                Follow
+              </label>
+            </div>
+            {!history.length && (
+              <p className="muted p-2">Your first run will appear here.</p>
+            )}
+            {history
+              .filter((r) =>
+                includes(
+                  [r.name, r.change, r.target, r.verdict, r.id].join(" "),
+                ),
+              )
+              .map((r) => (
+                <button
+                  key={r.id}
+                  className={"row " + (id === r.id ? "selected" : "")}
+                  onClick={() => {
+                    setFollow(false);
+                    show(r.id);
+                  }}
+                >
+                  <div className="min-w-0 w-full">
+                    <div className="truncate font-medium">{r.name}</div>
+                    <div className="mt-1 flex gap-2 items-center">
+                      <span
+                        className={
+                          "meta font-medium capitalize " +
+                          (r.grading_error ? "inconclusive" : r.verdict)
+                        }
+                      >
+                        {r.busy
+                          ? "Running"
+                          : r.grading_error
+                            ? "Grading interrupted"
+                            : r.verdict}
+                      </span>
+                      <small className="truncate">
+                        {r.change || date(r.started)}
+                      </small>
+                    </div>
+                  </div>
+                </button>
+              ))}
+          </div>
+        </nav>
+        <main className="flex flex-col min-w-0 min-h-0">
+          {error && (
+            <div role="alert" className="p-3 bg-error/10 text-error">
+              {error} <button onClick={() => fail("")}>Dismiss</button>
+            </div>
+          )}
+          {id && !run ? (
+            <p className="p-6">Opening run…</p>
+          ) : (
+            <>
+              <div className="px-5 lg:px-8 py-5 border-b border-base-300 flex flex-wrap items-center justify-between gap-4">
+                <div className="min-w-0 wrap-anywhere">
+                  <div className="muted flex items-center gap-2 mb-2">
+                    {run ? <History /> : <FlaskConical />}
+                    {run ? "Run history" : "Scenarios"}
+                    <ChevronRight />
+                    <span className="font-mono">
+                      {run ? id.slice(0, 8) : s.id}
+                    </span>
+                  </div>
+                  <h1>{s.name}</h1>
+                </div>
+                <div className="flex gap-2 flex-wrap">
+                  {run ? (
+                    <>
+                      {run.busy ? (
+                        <button
+                          className="btn text-error"
+                          onClick={() => request("cancel")}
+                        >
+                          <Square />
+                          Cancel
+                        </button>
+                      ) : (
+                        <>
+                          <button
+                            className="btn"
+                            disabled={!current || loading}
+                            onClick={() => request("rejudge")}
+                          >
+                            <RefreshCw />
+                            Rejudge
+                          </button>
+                          <button
+                            className="btn btn-primary"
+                            disabled={!current}
+                            onClick={() => {
+                              scenario(s.id);
+                              choose(run.target);
+                              ref(run.change);
+                              modeSet(run.manual ? "Interactive" : "Scripted");
+                            }}
+                          >
+                            <Play />
+                            Run again
+                          </button>
+                        </>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <button className="btn" onClick={() => modal("edit")}>
+                        <Pencil />
+                        Edit
+                      </button>
+                      <button
+                        className="btn btn-primary"
+                        disabled={loading || !adapter}
+                        onClick={() => launch(s.id)}
+                      >
+                        <Play />
+                        {mode === "Interactive" ? "Start session" : "Run test"}
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+              <div className="work">
+                <section className="pane">
+                  {!run ? (
+                    <>
+                      <div className="flex items-center justify-between gap-3 flex-wrap">
+                        <h2>Test setup</h2>
+                        <Seg
+                          values={["Scripted", "Interactive"]}
+                          current={mode}
+                          choose={modeSet}
+                        />
+                      </div>
+                      <div className="flex gap-3 flex-wrap mt-5">
+                        <label className="field min-w-36">
+                          Target
+                          <select
+                            className="select"
+                            value={name}
+                            onChange={(e) => choose(e.target.value)}
+                          >
+                            {!adapter && <option>{name}</option>}
+                            {Object.keys(p.targets).map((v) => (
+                              <option key={v}>{v}</option>
+                            ))}
+                          </select>
+                        </label>
+                        <label className="field min-w-36">
+                          Change reference
+                          <input
+                            className="input"
+                            placeholder="Issue, PR or commit"
+                            value={change}
+                            onChange={(e) => ref(e.target.value)}
+                          />
+                        </label>
+                      </div>
+                      <div className="muted flex items-center gap-2 mt-3">
+                        <ShieldCheck />
+                        {!adapter
+                          ? "Target unavailable. Check server configuration."
+                          : adapter.tools === "mock"
+                            ? "Local demo · Mock tools only"
+                            : adapter.tools === "external"
+                              ? "External target · Tools may perform real actions"
+                              : "Tools disabled"}
+                      </div>
+                      <div className="mt-7 pt-5 border-t border-base-300 flex items-center justify-between">
+                        <h2>
+                          {mode === "Interactive"
+                            ? "Interactive session"
+                            : "Caller script"}
+                        </h2>
+                        <span className="muted flex gap-2 items-center">
+                          <MessageSquareText />
+                          {name === "pipecat-speech"
+                            ? "Two-way audio"
+                            : adapter?.mode === "audio"
+                              ? "Spoken input"
+                              : "Text"}
+                        </span>
+                      </div>
+                      {mode === "Interactive" ? (
+                        <p className="muted mt-4">
+                          Send messages one at a time. End the conversation to
+                          grade the recorded turns.
+                        </p>
+                      ) : (
+                        <>
+                          <div className="thread">
+                            {s.turns.map((v, i) => (
+                              <div className="entry" key={i}>
+                                <span className="iconbox caller font-mono">
+                                  {i + 1}
+                                </span>
+                                <div className="min-w-0">
+                                  <div className="h-8 flex items-center font-semibold">
+                                    Caller
+                                  </div>
+                                  <p>{v}</p>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                          {s.persona && (
+                            <p className="cardline p-3">
+                              Continue as {s.persona} ·{" "}
+                              {p.caller?.model || "Configure a caller model"}
+                            </p>
+                          )}
+                          {name === "demo" && s.id === "reschedule" && (
+                            <div className="cardline p-4 flex gap-3 items-start mt-2">
+                              <span className="iconbox">
+                                <AudioLines />
+                              </span>
+                              <div>
+                                <h3>Try a scheduling regression</h3>
+                                <p className="mt-1 muted">
+                                  Check which day the tool saves. Run the same
+                                  script against <code>demo-fixed</code> to
+                                  verify the correction.
+                                </p>
+                              </div>
+                            </div>
+                          )}
+                        </>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <div className="flex flex-wrap gap-2 items-center">
+                        <Status v={grade?.verdict ?? run.verdict} />
+                        <small className="capitalize">
+                          {run.execution}
+                          {run.busy && run.execution === "completed"
+                            ? " · grading"
+                            : ""}
+                        </small>
+                        <small className="ml-auto">{date(run.started)}</small>
+                      </div>
+                      <div className="muted flex items-center flex-wrap gap-2 mt-3">
+                        <Bot />
+                        {run.target} · {run.actor} · {run.mode} ·{" "}
+                        {run.tool_policy} tools{" "}
+                        {run.change && (
+                          <>
+                            <GitBranch />
+                            {run.change}
+                          </>
+                        )}
+                      </div>
+                      {run.error && (
+                        <p role="alert" className="text-error my-3">
+                          {run.error}
+                        </p>
+                      )}
+                      {run.grading_error && !run.busy && (
+                        <p role="alert" className="text-error my-3">
+                          {run.grading_error}
+                        </p>
+                      )}
+                      {run.attempts.length > 1 && (
+                        <select
+                          className="select select-sm mt-3"
+                          aria-label="Attempt"
+                          value={attempt}
+                          onChange={(e) => {
+                            selectAttempt(+e.target.value);
+                            inspect(undefined);
+                          }}
+                        >
+                          {run.attempts.map((a, i) => (
+                            <option key={i} value={i}>
+                              Attempt {i + 1} · {grade?.attempts[i]?.verdict}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                      {focus && (
+                        <div className={"cardline p-4 mt-5 " + focus.outcome}>
+                          <h3>{focus.name}</h3>
+                          <p className="mt-1 text-base-content">
+                            {focus.reason}
+                          </p>
+                        </div>
+                      )}
+                      <h2 className="mt-6">Transcript</h2>
+                      <div className="thread">
+                        {events.map((e) => (
+                          <Entry
+                            key={e.id}
+                            item={e}
+                            active={!!focus?.evidence.includes(e.id)}
+                          />
+                        ))}
+                      </div>
+                      {run.busy && (
+                        <div aria-live="polite">
+                          {run.execution === "waiting" ? (
+                            <form
+                              className="flex gap-2 flex-wrap"
+                              onSubmit={(e) => {
+                                e.preventDefault();
+                                if (text.trim()) request("turn", { text });
+                              }}
+                            >
+                              <input
+                                className="input flex-1 min-w-40"
+                                placeholder="Message the agent…"
+                                aria-label="Caller message"
+                                value={text}
+                                onChange={(e) => write(e.target.value)}
+                              />
+                              <button
+                                className="btn btn-primary"
+                                disabled={!text.trim() || loading}
+                              >
+                                <Send />
+                                Send
+                              </button>
+                              <button
+                                className="btn"
+                                type="button"
+                                onClick={() => request("turn", { text: null })}
+                              >
+                                End
+                              </button>
+                            </form>
+                          ) : (
+                            <p className="muted">
+                              <span className="loading loading-spinner loading-xs" />{" "}
+                              {run.execution === "completed"
+                                ? "Evaluating…"
+                                : "Working…"}
+                            </p>
+                          )}
+                        </div>
+                      )}
+                    </>
+                  )}
+                </section>
+                <aside className="inspector">
+                  <div className="flex gap-2 items-center mb-4">
+                    <ClipboardCheck />
+                    <h2>Evaluation</h2>
+                    <small className="ml-auto">{checks.length} checks</small>
+                  </div>
+                  {run && run.grades.length > 1 && (
+                    <select
+                      aria-label="Grading version"
+                      className="select select-sm w-full mb-3"
+                      value={edition === -1 ? run.grades.length - 1 : edition}
+                      onChange={(e) => {
+                        selectEdition(+e.target.value);
+                        inspect(undefined);
+                      }}
+                    >
+                      {run.grades.map((g, i) => (
+                        <option key={i} value={i}>
+                          v{i + 1} · {g.verdict} · {g.revision.slice(0, 7)}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  <div className="space-y-3">
+                    {checks.map((c, i) => {
+                      const r = "outcome" in c ? (c as Result) : undefined;
+                      return (
+                        <button
+                          key={i}
+                          disabled={!r}
+                          className={
+                            "cardline text-left p-3.5 w-full disabled:cursor-default enabled:hover:border-primary " +
+                            (r && focus === r ? "border-primary!" : "")
+                          }
+                          onClick={() => {
+                            inspect(i);
+                            document
+                              .getElementById("event-" + r?.evidence[0])
+                              ?.scrollIntoView({ block: "center" });
+                          }}
+                        >
+                          <div className="flex gap-2 items-center mb-2">
+                            {r ? (
+                              <Status v={r.outcome} />
+                            ) : (
+                              <span className="kicker">
+                                {c.kind === "judge" ? "LLM judge" : c.kind}
+                              </span>
+                            )}
+                            <small className="ml-auto">
+                              {c.critical
+                                ? "Critical"
+                                : c.required === false
+                                  ? "Optional"
+                                  : "Required"}
+                            </small>
+                          </div>
+                          <h3>{c.name}</h3>
+                          <div className="muted mt-1">
+                            {r ? (
+                              r.reason
+                            ) : (
+                              <>
+                                {c.turn ? "Turn " + c.turn + " · " : ""}
+                                {c.tool
+                                  ? c.tool +
+                                    (c.field ? "." + c.field + " = " : "")
+                                  : ""}
+                                {c.kind !== "tool" && c.expect}
+                                {c.kind === "latency" ? " ms" : ""}
+                              </>
+                            )}
+                          </div>
+                          {r && r.evidence.length > 0 && (
+                            <span className="linkbtn mt-2 text-xs">
+                              Evidence{" "}
+                              {r.evidence.map((n) => "#" + n).join(", ")}{" "}
+                              <ChevronRight />
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {!checks.length && (
+                    <p className="muted">
+                      No checks configured. Runs will be unjudged.
+                    </p>
+                  )}
+                  <div className="border-t border-base-300 mt-5 pt-4 space-y-2 muted">
+                    <p className="flex items-center gap-2">
+                      <Clock3 />
+                      {s.repeats ?? 1} attempt{(s.repeats ?? 1) > 1 ? "s" : ""}{" "}
+                      ·{" "}
+                      {threshold.toLocaleString("en-US", {
+                        style: "percent",
+                        maximumSignificantDigits: 15,
+                      })}{" "}
+                      required
+                    </p>
+                    {checks.some((c) => c.kind === "judge") && (
+                      <p>
+                        Judge ·{" "}
+                        {(grade ? grade.policy.judge : p.judge)?.model ||
+                          "Unavailable"}
+                      </p>
+                    )}
+                    <p className="flex items-center gap-2">
+                      <GitBranch />
+                      Definition{" "}
+                      <code>{(run?.revision ?? p.revision).slice(0, 8)}</code>
+                    </p>
+                  </div>
+                  {run && !run.busy && grade && (
+                    <div className="mt-5 pt-4 border-t border-base-300 space-y-3">
+                      <h3>Baseline</h3>
+                      {pin?.id === id && pin.grade === version ? (
+                        <p className="muted">This run is pinned.</p>
+                      ) : (
+                        <>
+                          {(pin || suggestion) && (
+                            <button
+                              className="linkbtn"
+                              onClick={() =>
+                                action(async () => {
+                                  const generation = navigation.current;
+                                  const diff = await api<Comparison>(
+                                    "runs/" +
+                                      id +
+                                      "/compare?grade=" +
+                                      version +
+                                      (pin
+                                        ? ""
+                                        : "&baseline=" + suggestion?.id),
+                                  );
+                                  if (generation === navigation.current)
+                                    compare(diff);
+                                })
+                              }
+                            >
+                              Compare with {pin ? "pinned" : "suggested"} run
+                            </button>
+                          )}
+                          {baseline && baseline.version === version && (
+                            <div className="cardline p-3">
+                              <p>
+                                {baseline.target} ·{" "}
+                                {baseline.baseline.slice(0, 8)} · v
+                                {baseline.baseline_version}
+                              </p>
+                              <p>
+                                {baseline.before} → {grade.verdict}
+                              </p>
+                              {!baseline.same_policy && (
+                                <p className="text-warning">
+                                  Grading policies differ
+                                </p>
+                              )}
+                              {!baseline.same_definition && (
+                                <p className="text-warning">
+                                  Definitions differ
+                                </p>
+                              )}
+                              {baseline.checks
+                                .filter((c) => c.attempt === attempt + 1)
+                                .map((c) => (
+                                  <p className="muted mt-2" key={c.name}>
+                                    {c.name} · {c.before ?? "—"} →{" "}
+                                    {c.after ?? "—"}
+                                  </p>
+                                ))}
+                            </div>
+                          )}
+                          <button
+                            className="btn btn-sm w-full"
+                            onClick={() => request("pin?grade=" + version)}
+                          >
+                            <Pin />
+                            Pin this run
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  )}
+                </aside>
+              </div>
+            </>
+          )}
+        </main>
+      </div>
+      {dialog === "settings" && (
+        <Modal title="Preferences" close={() => modal("")}>
+          <section className="space-y-4 p-5">
+            <h3>Appearance</h3>
+            <Seg
+              values={["System", "Light", "Dark"]}
+              current={theme}
+              choose={(v) => {
+                localStorage.theme = v;
+                setTheme(v);
+              }}
+            />
+            <h3>Start on</h3>
+            <Seg
+              values={["Scenarios", "Latest run", "Follow runs"]}
+              current={home}
+              choose={(v) => {
+                localStorage.home = v;
+                setHome(v);
+              }}
+            />
+            <p className="muted">
+              Follow runs opens the newest session, including tests started by
+              CLI or MCP.
+            </p>
+          </section>
+        </Modal>
+      )}
+      {(dialog === "edit" || dialog === "new") && (
+        <Editor
+          project={p}
+          scenario={dialog === "edit" ? s : undefined}
+          close={() => modal("")}
+          saved={(v, key) => {
+            update(v);
+            scenario(key);
+            modal("");
+          }}
+        />
+      )}
+      {dialog.startsWith("suite:") && (
+        <Modal title={"Run suite · " + dialog.slice(6)} close={() => modal("")}>
+          <div className="space-y-4 p-5">
+            {!suite && (
+              <p role="alert">
+                This suite was removed. Close this dialog to choose another.
+              </p>
+            )}
+            {suite?.map((k) => {
+              const a = scenarios.find((s) => s.id === k)!;
+              return (
+                <p key={k}>
+                  {a.name} · {a.target} · {p.targets[a.target]?.tools} tools
+                </p>
+              );
+            })}
+            <p className="muted">External targets may perform real actions.</p>
+            <label className="field">
+              Change reference
+              <input
+                className="input"
+                value={change}
+                onChange={(e) => ref(e.target.value)}
+              />
+            </label>
+            <button
+              className="btn btn-primary"
+              disabled={!suite || loading}
+              onClick={() => {
+                modal("");
+                launch(dialog.slice(6), true);
+              }}
+            >
+              Run suite
+            </button>
+          </div>
+        </Modal>
+      )}
+    </>
+  );
+}
+createRoot(document.getElementById("root")!).render(<App />);

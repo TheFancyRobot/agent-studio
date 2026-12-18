@@ -1,0 +1,151 @@
+import asyncio
+import json
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+import yaml
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import Field, ValidationError
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+
+from .schema import Name, Schema, Text
+from .workspace import Workspace
+
+
+class Write(Schema):
+    revision: str
+    source: str | None = None
+    definition: dict | None = None
+
+
+class Launch(Schema):
+    selection: Name
+    change: str = Field(default="", max_length=200)
+    target: Name | None = None
+    manual: bool = False
+    key: Name | None = None
+
+
+class Turn(Schema):
+    text: Text | None
+
+
+def create_app(root: Path):
+    w = Workspace(root)
+
+    @asynccontextmanager
+    async def lifespan(app):
+        w.recover()
+        yield
+        await w.stop()
+
+    app = FastAPI(title="Agent Studio", lifespan=lifespan, docs_url=None, redoc_url=None)
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
+
+    @app.middleware("http")
+    async def local(request: Request, call_next):
+        origin = request.headers.get("origin")
+        if (origin and origin != "http://" + request.headers["host"]) or request.headers.get(
+            "sec-fetch-site"
+        ) == "cross-site":
+            return JSONResponse({"detail": "Local requests only"}, 403)
+        if (
+            request.method != "GET"
+            and request.headers.get("content-type", "").split(";")[0] != "application/json"
+        ):
+            return JSONResponse({"detail": "Expected JSON"}, 415)
+        res = await call_next(request)
+        res.headers["Content-Security-Policy"] = (
+            "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'"
+        )
+        res.headers["X-Content-Type-Options"] = "nosniff"
+        res.headers["Cache-Control"] = "no-store"
+        return res
+
+    @app.exception_handler(yaml.YAMLError)
+    @app.exception_handler(ValueError)
+    @app.exception_handler(RecursionError)
+    @app.exception_handler(TypeError)
+    async def invalid(request, exc):
+        if isinstance(exc, ValidationError):
+            msg = " | ".join(
+                ".".join(map(str, e["loc"])) + " " + e["msg"] for e in exc.errors()[:4]
+            )
+        elif type(exc) is ValueError:
+            msg = str(exc)
+        else:
+            msg = "Invalid YAML or unsupported value"
+            if mark := getattr(exc, "problem_mark", None):
+                msg += f" at line {mark.line + 1}"
+        return JSONResponse({"detail": msg}, 422)
+
+    @app.get("/api/project")
+    async def project():
+        return w.project()
+
+    @app.put("/api/project")
+    async def save(body: Write):
+        return w.save(**body.model_dump())
+
+    @app.get("/api/runs")
+    async def runs(offset: int = 0):
+        return w.history(offset)
+
+    @app.post("/api/runs", status_code=202)
+    async def launch(body: Launch, request: Request):
+        actor = request.headers.get("x-studio-client", "api")
+        if actor not in {"web", "cli", "mcp"}:
+            actor = "api"
+        return {"ids": w.launch(actor=actor, **body.model_dump())}
+
+    @app.get("/api/runs/{id}")
+    async def show(id: str):
+        return w.get(id)
+
+    @app.get("/api/runs/{id}/events")
+    async def events(id: str, request: Request):
+        """Send full snapshots on change, including the latest state on reconnect."""
+        w.get(id)
+
+        async def stream():
+            previous = None
+            while not await request.is_disconnected():
+                run = w.get(id)
+                if previous != run:
+                    yield "data: " + json.dumps(run) + "\n\n"
+                    previous = run
+                if not run["busy"]:
+                    break
+                await asyncio.sleep(0.15)
+
+        return StreamingResponse(stream(), media_type="text/event-stream")
+
+    @app.post("/api/runs/{id}/turn")
+    async def turn(id: str, body: Turn):
+        return w.send(id, body.text)
+
+    @app.post("/api/runs/{id}/cancel")
+    async def cancel(id: str):
+        if id not in w.jobs:
+            raise ValueError("No active job")
+        w.jobs[id].cancel()
+        return {"id": id}
+
+    @app.post("/api/runs/{id}/rejudge", status_code=202)
+    async def rejudge(id: str):
+        return w.rejudge(id)
+
+    @app.post("/api/runs/{id}/pin")
+    async def pin(id: str, grade: int = 0):
+        return w.pin(id, grade)
+
+    @app.get("/api/runs/{id}/compare")
+    async def compare(id: str, baseline: str | None = None, grade: int = 0):
+        return w.compare(id, baseline, grade)
+
+    static = Path(__file__).with_name("static")
+    if static.exists():
+        app.mount("/", StaticFiles(directory=static, html=True))
+    return app

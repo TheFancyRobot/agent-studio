@@ -1,0 +1,96 @@
+import hashlib
+import json
+from typing import Annotated, Literal
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+
+Name = Annotated[str, StringConstraints(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}$")]
+Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=8000)]
+
+
+class Schema(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
+class Check(Schema):
+    name: Text
+    kind: Literal["contains", "tool", "argument", "result", "judge", "latency"]
+    expect: Text
+    tool: Name | None = None
+    field: Name | None = None
+    turn: int | None = Field(default=None, ge=1, le=50)
+    required: bool = True
+    critical: bool = False
+
+    @model_validator(mode="after")
+    def validate_check(self):
+        if self.kind in {"tool", "argument", "result"} and not self.tool:
+            raise ValueError("Choose a tool")
+        if self.kind in {"argument", "result"} and not self.field:
+            raise ValueError("Choose a field")
+        if self.kind == "latency" and not (
+            self.expect.isascii() and self.expect.isdigit() and len(self.expect) < 10
+        ):
+            raise ValueError("Use milliseconds as a string")
+        if self.critical and not self.required:
+            raise ValueError("Critical checks must be required")
+        return self
+
+
+class Scenario(Schema):
+    id: Name
+    name: Text
+    target: Name
+    turns: list[Text] = Field(min_length=1, max_length=50)
+    checks: list[Check] = Field(max_length=50)
+    persona: Text | None = None
+    max_turns: int = Field(default=6, ge=1, le=50)
+    repeats: int = Field(default=1, ge=1, le=20)
+    threshold: float = Field(default=1.0, gt=0, le=1)
+
+    @model_validator(mode="after")
+    def unique_names(self):
+        if len({c.name for c in self.checks}) != len(self.checks):
+            raise ValueError("Check names must be unique")
+        return self
+
+
+class Project(Schema):
+    version: Literal[1]
+    project: Text
+    scenarios: list[Scenario] = Field(min_length=1, max_length=100)
+    suites: dict[Name, list[Name]] = {}
+
+    @model_validator(mode="after")
+    def references(self):
+        ids = {s.id for s in self.scenarios}
+        if len(ids) != len(self.scenarios) or ids.intersection(self.suites):
+            raise ValueError("Scenario and suite IDs must be unique")
+        for members in self.suites.values():
+            if not members or not set(members) <= ids or len(set(members)) != len(members):
+                raise ValueError("Invalid suite members")
+        return self
+
+
+class Loader(yaml.SafeLoader):
+    def compose_node(self, parent, index):
+        if self.check_event(yaml.AliasEvent):
+            raise ValueError("YAML aliases are unsupported")
+        return super().compose_node(parent, index)
+
+    def construct_mapping(self, node, deep=False):
+        result = super().construct_mapping(node, deep)
+        if len(result) != len(node.value):
+            raise ValueError("Duplicate YAML key")
+        return result
+
+
+def parse(source: str):
+    if len(source) > 256000:
+        raise ValueError("Project exceeds 256,000 characters")
+    return Project.model_validate(yaml.load(source, Loader))
+
+
+def digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, allow_nan=False).encode()).hexdigest()
