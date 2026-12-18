@@ -1,3 +1,4 @@
+import type { Comparison } from "./types";
 import { useState, useEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -141,7 +142,7 @@ function App() {
   const [attempt, selectAttempt] = useState(0);
   const [edition, selectEdition] = useState(-1);
   const [selectedCheck, inspect] = useState<number>();
-  const [baseline, compare] = useState<Run>();
+  const [baseline, compare] = useState<Comparison>();
   const [mode, modeSet] = useState("Scripted");
   const [follow, setFollow] = useState(false);
   const first = useRef(true);
@@ -279,6 +280,7 @@ function App() {
       ? gradePart?.checks[selectedCheck]
       : gradePart?.checks.find((c) => c.outcome === "fail");
   const pin = p.pins[s.id];
+  const version = edition === -1 ? (run?.grades.length ?? 0) : edition + 1;
   const suggestion = history.find(
     (r) =>
       r.scenario === s.id &&
@@ -310,7 +312,7 @@ function App() {
         inspect(undefined);
       }
       view(await api<Run>("runs/" + id));
-      if (path === "pin") update(await api<Project>("project"));
+      if (path.startsWith("pin")) update(await api<Project>("project"));
     });
   }
   const includes = (t: string) =>
@@ -859,7 +861,7 @@ function App() {
                   {run && !run.busy && grade && (
                     <div className="mt-5 pt-4 border-t border-base-300 space-y-3">
                       <h3>Baseline</h3>
-                      {pin === id ? (
+                      {pin?.id === id && pin.grade === version ? (
                         <p className="muted">This run is pinned.</p>
                       ) : (
                         <>
@@ -869,8 +871,14 @@ function App() {
                               onClick={() =>
                                 action(async () =>
                                   compare(
-                                    await api<Run>(
-                                      "runs/" + (pin || suggestion?.id),
+                                    await api<Comparison>(
+                                      "runs/" +
+                                        id +
+                                        "/compare?grade=" +
+                                        version +
+                                        (pin
+                                          ? ""
+                                          : "&baseline=" + suggestion?.id),
                                     ),
                                   ),
                                 )
@@ -879,36 +887,39 @@ function App() {
                               Compare with {pin ? "pinned" : "suggested"} run
                             </button>
                           )}
-                          {baseline && (
+                          {baseline && baseline.version === version && (
                             <div className="cardline p-3">
                               <p>
-                                {baseline.target} · {baseline.id.slice(0, 8)}
+                                {baseline.target} ·{" "}
+                                {baseline.baseline.slice(0, 8)} · v
+                                {baseline.baseline_version}
                               </p>
                               <p>
-                                {baseline.verdict} → {grade.verdict}
+                                {baseline.before} → {grade.verdict}
                               </p>
-                              {baseline.grades.at(-1)?.revision !==
-                                grade.revision && (
+                              {!baseline.same_policy && (
                                 <p className="text-warning">
                                   Grading policies differ
                                 </p>
                               )}
-                              {gradePart?.checks.map((c) => (
-                                <p className="muted mt-2" key={c.name}>
-                                  {c.name} ·{" "}
-                                  {baseline.grades
-                                    .at(-1)
-                                    ?.attempts[attempt]?.checks.find(
-                                      (a) => a.name === c.name,
-                                    )?.outcome ?? "—"}{" "}
-                                  → {c.outcome}
+                              {!baseline.same_definition && (
+                                <p className="text-warning">
+                                  Definitions differ
                                 </p>
-                              ))}
+                              )}
+                              {baseline.checks
+                                .filter((c) => c.attempt === attempt + 1)
+                                .map((c) => (
+                                  <p className="muted mt-2" key={c.name}>
+                                    {c.name} · {c.before ?? "—"} →{" "}
+                                    {c.after ?? "—"}
+                                  </p>
+                                ))}
                             </div>
                           )}
                           <button
                             className="btn btn-sm w-full"
-                            onClick={() => request("pin")}
+                            onClick={() => request("pin?grade=" + version)}
                           >
                             <Pin />
                             Pin this run

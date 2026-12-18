@@ -36,6 +36,12 @@ class Workspace:
         CREATE TABLE IF NOT EXISTS pins(scenario TEXT PRIMARY KEY, id TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS requests(key TEXT PRIMARY KEY, fingerprint TEXT, ids TEXT);
         """)
+        if "grade" not in {row[1] for row in self.db.execute("PRAGMA table_info(pins)")}:
+            with self.db:
+                self.db.execute("ALTER TABLE pins ADD COLUMN grade INTEGER NOT NULL DEFAULT 1")
+                self.db.execute(
+                    "UPDATE pins SET grade=(SELECT json_array_length(body,'$.grades') FROM runs WHERE runs.id=pins.id)"
+                )
         self.registry = adapters()
         self.judge = configured_model("JUDGE")
         self.caller = configured_model("CALLER")
@@ -55,7 +61,10 @@ class Workspace:
             },
             "judge": self.judge.identity() if self.judge else None,
             "caller": self.caller.identity() if self.caller else None,
-            "pins": dict(self.db.execute("SELECT scenario,id FROM pins")),
+            "pins": {
+                key: {"id": id, "grade": grade}
+                for key, id, grade in self.db.execute("SELECT scenario,id,grade FROM pins")
+            },
         }
 
     def save(self, revision, source, definition):
@@ -346,10 +355,59 @@ class Workspace:
         self.schedule(run, self.grade(run, scenario))
         return {"id": id}
 
-    def pin(self, id):
+    def pin(self, id, grade=0):
         run = self.get(id)
-        if run["busy"] or not run["grades"]:
-            raise ValueError("Wait for evaluation")
+        grade = grade or len(run["grades"])
+        if run["busy"] or grade < 1 or grade > len(run["grades"]):
+            raise ValueError("Choose an available grading version")
         with self.db:
-            self.db.execute("INSERT OR REPLACE INTO pins VALUES (?,?)", (run["scenario"]["id"], id))
-        return {"id": id}
+            self.db.execute(
+                "INSERT OR REPLACE INTO pins(scenario,id,grade) VALUES (?,?,?)",
+                (run["scenario"]["id"], id, grade),
+            )
+        return {"id": id, "grade": grade}
+
+    def compare(self, id, baseline=None, grade=0):
+        run = self.get(id)
+        key = run["scenario"]["id"]
+        number = grade or len(run["grades"])
+        if number < 1 or number > len(run["grades"]):
+            raise ValueError("Choose an available grading version")
+        pin = self.db.execute("SELECT id,grade FROM pins WHERE scenario=?", (key,)).fetchone()
+        if not baseline and not pin:
+            raise ValueError("Pin a baseline or provide a run ID")
+        base = self.get(baseline or pin[0])
+        if base["scenario"]["id"] != key or not base["grades"]:
+            raise ValueError("Select a graded baseline for the same scenario")
+        version = pin[1] if not baseline else len(base["grades"])
+        before = base["grades"][version - 1]
+        after = run["grades"][number - 1]
+
+        def index(g):
+            return {
+                (i + 1, c["name"]): c["outcome"]
+                for i, a in enumerate(g["attempts"])
+                for c in a["checks"]
+            }
+
+        old, new = index(before), index(after)
+        return {
+            "baseline": base["id"],
+            "baseline_version": version,
+            "id": id,
+            "version": number,
+            "before": before["verdict"],
+            "after": after["verdict"],
+            "target": base["target"],
+            "same_policy": before["revision"] == after["revision"],
+            "same_definition": base["revision"] == run["revision"],
+            "checks": [
+                {
+                    "attempt": i,
+                    "name": name,
+                    "before": old.get((i, name)),
+                    "after": new.get((i, name)),
+                }
+                for i, name in sorted(old.keys() | new.keys())
+            ],
+        }

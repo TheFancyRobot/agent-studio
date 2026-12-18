@@ -85,12 +85,18 @@ def rejudge(id: str):
     return call("POST", path(id) + "/rejudge")
 
 
-def pin(id: str):
+def pin(id: str, grade: int = 0):
     """Use this run as the comparison baseline for its scenario."""
-    return call("POST", path(id) + "/pin")
+    return call("POST", path(id) + f"/pin?grade={grade}")
 
 
-commands = [project, save, runs, run, show, turn, end, cancel, rejudge, pin]
+def compare(id: str, baseline: str = "", grade: int = 0):
+    """Compare with a pinned grade or the latest grade of an explicit baseline run."""
+    query = httpx.QueryParams({"baseline": baseline, "grade": grade})
+    return call("GET", path(id) + "/compare?" + str(query))
+
+
+commands = [project, save, runs, run, show, turn, end, cancel, rejudge, pin, compare]
 
 
 def mcp_server():

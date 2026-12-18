@@ -138,8 +138,12 @@ def create_app(root: Path):
         return w.rejudge(id)
 
     @app.post("/api/runs/{id}/pin")
-    async def pin(id: str):
-        return w.pin(id)
+    async def pin(id: str, grade: int = 0):
+        return w.pin(id, grade)
+
+    @app.get("/api/runs/{id}/compare")
+    async def compare(id: str, baseline: str | None = None, grade: int = 0):
+        return w.compare(id, baseline, grade)
 
     static = Path(__file__).with_name("static")
     if static.exists():

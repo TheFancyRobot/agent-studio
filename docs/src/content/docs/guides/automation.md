@@ -61,7 +61,10 @@ Use JSON bodies and `Content-Type: application/json`, including `{}` for actions
 | POST /api/runs/{id}/turn | turn or end | text string, or null to end |
 | POST /api/runs/{id}/cancel | cancel | Empty object |
 | POST /api/runs/{id}/rejudge | rejudge | Empty object |
-| POST /api/runs/{id}/pin | pin | Empty object |
+| POST /api/runs/{id}/pin | pin | Empty object, optional grade query parameter |
+| GET /api/runs/{id}/compare | compare | Optional grade and baseline query parameters |
+
+Grades are numbered from 1. The default is the latest. Compare uses the pinned grade unless you supply a baseline run ID, which selects that run’s latest grade. Inspect same_policy and same_definition before interpreting differences.
 
 Use a new key for each intended launch. Reusing a key with the original parameters returns the same IDs, even after restart. Different parameters return a validation error. After losing a turn response, inspect history before resending. Only launches support idempotency keys. The recorded actor identifies the client interface and is self-reported.
 

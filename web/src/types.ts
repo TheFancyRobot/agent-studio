@@ -29,7 +29,7 @@ export type Project = {
   targets: Record<string, { version: string; tools: string; mode: string }>;
   judge?: { model: string };
   caller?: { model: string };
-  pins: Record<string, string>;
+  pins: Record<string, { id: string; grade: number }>;
 };
 export type Summary = {
   id: string;
@@ -93,3 +93,19 @@ export async function api<T>(
     );
   return data;
 }
+export type Comparison = {
+  baseline: string;
+  baseline_version: number;
+  version: number;
+  before: string;
+  after: string;
+  target: string;
+  same_policy: boolean;
+  same_definition: boolean;
+  checks: {
+    attempt: number;
+    name: string;
+    before: string | null;
+    after: string | null;
+  }[];
+};

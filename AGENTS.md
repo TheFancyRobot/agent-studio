@@ -4,3 +4,4 @@
 - Use Tailwind CSS and daisyUI. Prioritize usability, keyboard operation, legibility and clear evidence over decoration. Check light and dark themes and narrow layouts.
 - Keep GitHub Pages guides and examples in sync with behavior. Run the checks in CONTRIBUTING.md. Use a topic branch and leave merging to the maintainer.
 - Keep evaluation independent of voice transports. Never give a scenario authority to install code, select arbitrary network destinations or read credentials.
+- Before merge, inspect automated reviews and check runs for the current revision. Address concrete findings, verify fixes and resolve corresponding threads. Treat completed reviews without actionable feedback, including invalid or quota responses, as non-blocking. Never count a pending review as finished.

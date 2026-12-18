@@ -91,6 +91,8 @@ def test_suite_and_rejudge(client):
     original, control = [wait(client, i) for i in ids]
     assert original["verdict"] == "fail" and control["verdict"] == "pass"
     assert original["execution"] == "completed"
+    path = "/api/runs/" + ids[0]
+    assert client.post(path + "/pin", json={}).json()["grade"] == 1
     project = client.get("/api/project").json()
     definition = project["definition"]
     definition["scenarios"][0]["checks"] = definition["scenarios"][0]["checks"][:1]
@@ -105,6 +107,11 @@ def test_suite_and_rejudge(client):
     assert updated["attempts"] == original["attempts"]
     assert updated["grades"][0] == original["grades"][0]
     assert updated["verdict"] == "pass"
+    comparison = client.get(path + "/compare").json()
+    assert comparison["before"] == "fail" and comparison["after"] == "pass"
+    assert comparison["baseline_version"] == 1 and comparison["version"] == 2
+    assert not comparison["same_policy"]
+    assert client.get(path + "/compare?baseline=" + ids[1]).status_code == 422
     assert len(client.get("/api/runs").json()) == 2
 
 
