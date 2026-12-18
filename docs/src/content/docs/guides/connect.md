@@ -64,7 +64,7 @@ Use this when you need to hear a pronunciation, a pause or a discrepancy between
 3. After the attempt completes, choose an attempt if the test repeats. Use the player above **Transcript** to listen or seek. **Download WAV** saves a separate copy. The file mixes the synthesized caller and the audio the bot sent to Studio. It cannot confirm what reached a remote caller’s speaker.
 4. Compare **Generated reply** with **Agent · transcribed audio**. The transcript still determines the result. Rejudging uses existing events and never sends the WAV to a judge.
 
-If the player is missing, check the target and whether you enabled recording for this launch. Cancelled or failed attempts and workers that exit without saving audio have no playable file. Check that the bot returns audio and the workspace has free disk space. A later failure leaves earlier completed recordings intact.
+If the player is missing, check the target and whether you enabled recording for this launch. Cancelled or failed attempts and workers that exit without saving audio have no playable file. Check that the bot returns audio and the workspace has free disk space. If Studio stops unexpectedly, restart it with the same workspace. Startup removes unfinished recordings and preserves earlier saved attempts.
 
 If Studio says **Recording missing**, restore the original file to `.agent-studio/<run-id>-<attempt>.wav` using the full run ID and an attempt number starting at 1. Studio skips symbolic links. Playback returns on the next refresh without a new call.
 

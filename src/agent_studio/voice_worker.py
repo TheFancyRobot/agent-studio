@@ -20,7 +20,7 @@ class VoiceProcess:
         self.audio = audio
         self.process = None
         self.speech_env = {}
-        self.record_path = None
+        self.record_fd = None
 
     async def read(self):
         line = await self.process.stdout.readline()
@@ -48,13 +48,14 @@ class VoiceProcess:
             stdout=asyncio.subprocess.PIPE,
             limit=1024 * 1024,
             env=env,
+            pass_fds=(self.record_fd,) if self.record_fd is not None else (),
         )
         await self.write(
             {
                 "url": self.url,
                 "audio": self.audio,
                 "listen": self.listen,
-                "record_path": self.record_path,
+                "record_path": f"/dev/fd/{self.record_fd}" if self.record_fd is not None else None,
             }
         )
         if await self.read() != "ready":
@@ -70,7 +71,7 @@ class VoiceProcess:
             return
         self.process.stdin.close()
         try:
-            await asyncio.wait_for(self.process.wait(), 8 if self.record_path else 3)
+            await asyncio.wait_for(self.process.wait(), 8 if self.record_fd is not None else 3)
         finally:
             if self.process.returncode is None:
                 self.process.kill()

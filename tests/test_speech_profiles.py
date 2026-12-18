@@ -250,8 +250,6 @@ def test_recording_is_opt_in_per_attempt_and_deletable(tmp_path, monkeypatch):
 
 
 async def test_cancelled_attempt_discards_partial_recording(tmp_path, monkeypatch):
-    from pathlib import Path
-
     from agent_studio.voice_worker import VoiceProcess
 
     pytest.importorskip("pipecat")
@@ -260,7 +258,7 @@ async def test_cancelled_attempt_discards_partial_recording(tmp_path, monkeypatc
     started = asyncio.Event()
 
     async def start(worker):
-        Path(worker.record_path).write_bytes(b"partial recording")
+        os.write(worker.record_fd, b"partial recording")
         started.set()
         await asyncio.Future()
 
@@ -275,5 +273,46 @@ async def test_cancelled_attempt_discards_partial_recording(tmp_path, monkeypatc
         assert not list((tmp_path / ".agent-studio").rglob("*.wav"))
         with pytest.raises(ValueError, match="unavailable"):
             studio.recording(id, 1)
+    finally:
+        await studio.stop()
+
+
+async def test_restart_discards_only_uncommitted_audio(tmp_path):
+    pytest.importorskip("pipecat")
+    init(tmp_path)
+    studio = Workspace(tmp_path)
+    id = "a" * 32
+    studio.store(
+        {
+            "id": id,
+            "busy": True,
+            "execution": "running",
+            "record": True,
+            "attempts": [
+                {"execution": "completed", "recording": "available"},
+                {"execution": "running", "recording": "pending"},
+            ],
+            "grades": [],
+            "scenario": {"checks": []},
+        }
+    )
+    folder = tmp_path / ".agent-studio"
+    saved = folder / f"{id}-1.wav"
+    pending = folder / f"{id}-2.wav"
+    saved.write_bytes(b"completed audio")
+    await studio.stop()
+    studio = Workspace(tmp_path)
+    try:
+        # The worker can outlive the parent and still be writing during recovery.
+        with pending.open("wb") as worker:
+            worker.write(b"partial audio")
+            worker.flush()
+            studio.recover()
+            worker.write(b"late audio")
+        assert not pending.exists()
+        assert studio.recording(id, 1).read_bytes() == b"completed audio"
+        run = studio.get(id)
+        assert not run["busy"]
+        assert run["attempts"][1]["recording"] == "unavailable"
     finally:
         await studio.stop()

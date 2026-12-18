@@ -919,11 +919,14 @@ function App() {
                           workspace’s .agent-studio folder to play it again.
                         </p>
                       )}
+                      {part?.recording === "pending" && (
+                        <p className="muted mt-4">
+                          Recording both voices locally…
+                        </p>
+                      )}
                       {part?.recording === "unavailable" && (
                         <p className="muted mt-4">
-                          {part.execution === "running"
-                            ? "Recording both voices locally…"
-                            : "No recording saved for this attempt."}
+                          No recording saved for this attempt.
                         </p>
                       )}
                       <h2 className="mt-6">Transcript</h2>
