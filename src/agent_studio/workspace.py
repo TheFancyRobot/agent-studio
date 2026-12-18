@@ -14,27 +14,53 @@ from .adapters import adapters, configured_model
 from .evaluation import evaluate, now
 from .schema import Project, digest, parse
 from .sdk import Event
-from .storage import storage
+from .storage import locked, staged_history, storage
+
+MAX_AUDIO_BYTES = 128 * 1024 * 1024
 
 
 def init(root, *, plaintext=False):
     root.mkdir(parents=True, exist_ok=True)
-    if (root / "studio.yaml").exists() or (root / ".agent-studio").exists():
-        raise ValueError("Workspace already exists")
-    with storage(root, plaintext=plaintext), (root / "studio.yaml").open("x") as f:
-        f.write(Path(__file__).with_name("studio.yaml").read_text())
+    definition = root / "studio.yaml"
     ignore = root / ".gitignore"
-    if not ignore.exists() or ".agent-studio/" not in ignore.read_text().splitlines():
-        with ignore.open("a") as f:
-            f.write("\n.agent-studio/\n.agent-studio-staging/\n.env*\n")
+    with locked(root) as folder:
+        if os.path.lexists(definition) or folder.exists():
+            raise ValueError("Workspace already exists")
+        if ignore.is_symlink():
+            raise ValueError("Refusing linked .gitignore")
+        existing = ignore.read_text().splitlines() if ignore.exists() else []
+        rules = [".agent-studio/", ".agent-studio-staging/", ".env*"]
+        missing = [rule for rule in rules if rule not in existing]
+        with (
+            staged_history(root, plaintext=plaintext) as stage,
+            tempfile.NamedTemporaryFile(dir=root) as draft,
+        ):
+            draft.write(Path(__file__).with_name("studio.yaml").read_bytes())
+            draft.flush()
+            os.link(draft.name, definition)
+            try:
+                stage.rename(folder)
+                if missing:
+                    with ignore.open("a") as f:
+                        f.write("\n" + "\n".join(missing) + "\n")
+            except BaseException:
+                if not stage.exists():
+                    folder.rename(stage)
+                if definition.exists() and definition.samefile(draft.name):
+                    definition.unlink()
+                raise
 
 
 def _read_audio(fd):
     with os.fdopen(fd, "rb") as pipe:
         # Bound the extra copy while Pipecat mixes the call in its own worker.
-        audio = pipe.read(128 * 1024 * 1024 + 1)
-        if len(audio) > 128 * 1024 * 1024:
-            raise ValueError("Recording exceeds 128 MiB")
+        audio = pipe.read(MAX_AUDIO_BYTES + 1)
+        if len(audio) > MAX_AUDIO_BYTES:
+            del audio
+            # Let Pipecat finish writing before it closes the session.
+            while pipe.read(65536):
+                pass
+            return None
         return audio
 
 
@@ -432,7 +458,9 @@ class Workspace:
                         os.close(fd)
                         fd = None
                         data = await audio
-                        if len(data) > 44:
+                        if data is None:
+                            attempt["recording_error"] = "Recording exceeded the 128 MiB limit."
+                        elif len(data) > 44:
                             self.db.execute(
                                 "INSERT INTO recordings VALUES (?,?)", (path.name, data)
                             )

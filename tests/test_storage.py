@@ -193,3 +193,88 @@ def test_corrupt_audio_page_blocks_open_and_preserves_files(root):
     with pytest.raises(ValueError, match="authentication failed"):
         Workspace(root)
     assert database.read_bytes() == damaged
+
+
+def test_failed_key_sync_can_retry(tmp_path, monkeypatch):
+    key = tmp_path / "export.key"
+
+    def fail(fd):
+        raise OSError("disk full")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "fsync", fail)
+        with pytest.raises(OSError, match="disk full"):
+            storage.keygen(key)
+    assert not list(tmp_path.iterdir())
+    storage.keygen(key)
+    assert key.stat().st_size == 64
+
+
+def test_init_rollback_and_partial_ignore(root, monkeypatch):
+    root.mkdir()
+    yaml = root / "studio.yaml"
+    yaml.symlink_to(root / "missing")
+    with pytest.raises(ValueError, match="already exists"):
+        init(root)
+    assert list(root.iterdir()) == [yaml] and yaml.is_symlink()
+    yaml.unlink()
+    ignore = root / ".gitignore"
+    ignore.write_text("existing\n.agent-studio/")
+
+    def fail(*args):
+        raise OSError("publish failed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "rename", fail)
+        with pytest.raises(OSError, match="publish failed"):
+            init(root)
+    assert list(root.iterdir()) == [ignore]
+    init(root)
+    assert ignore.read_text().splitlines() == [
+        "existing",
+        ".agent-studio/",
+        ".agent-studio-staging/",
+        ".env*",
+    ]
+
+
+async def test_download_protects_audio_until_response_finishes(root, monkeypatch):
+    import httpx
+    from fastapi.responses import StreamingResponse
+
+    init(root)
+    w = Workspace(root)
+    (run_id,) = w.launch("confirm", "", None, False, None)
+    await w.jobs[run_id]
+    run = w.get(run_id)
+    run["attempts"][0]["recording"] = "available"
+    audio = os.urandom(160004)
+    w.db.execute("INSERT INTO recordings VALUES (?,?)", (f"{run_id}-1.wav", audio))
+    w.store(run)
+    await w.stop()
+
+    app = create_app(root)
+    url = f"/api/runs/{run_id}/recordings/1"
+    stream = StreamingResponse.stream_response
+    attempts = []
+
+    async def intercept(self, send):
+        async def chunk(message):
+            if message.get("body") and not attempts:
+                attempts.append(await client.post(url + "/delete", json={}))
+            await send(message)
+
+        await stream(self, chunk)
+
+    monkeypatch.setattr(StreamingResponse, "stream_response", intercept)
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1"
+        ) as client,
+    ):
+        download = await client.get(url)
+        assert download.content == audio
+        assert attempts[0].status_code == 422
+        assert (await client.post(url + "/delete", json={})).is_success
+        assert (await client.get(url)).status_code == 422

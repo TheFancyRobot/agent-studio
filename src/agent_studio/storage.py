@@ -7,6 +7,7 @@ import re
 import shutil
 import stat
 import sys
+import tempfile
 from contextlib import closing, contextmanager, suppress
 from itertools import zip_longest
 from pathlib import Path
@@ -36,10 +37,12 @@ def _outside(path, root):
 
 
 def _write_key(path, key):
-    with os.fdopen(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "wb") as f:
+    # Link only the fully synced file. An existing destination is never replaced.
+    with tempfile.NamedTemporaryFile(dir=path.parent) as f:
         f.write(key.private_bytes_raw())
         f.flush()
         os.fsync(f.fileno())
+        os.link(f.name, path)
 
 
 def keygen(path):
@@ -149,21 +152,27 @@ def _authenticate(db):
 
 
 @contextmanager
-def storage(root, *, plaintext=False):
+def staged_history(root, *, plaintext=False):
+    stage = root / STAGING
+    stage.mkdir(mode=0o700)
+    try:
+        raw = None if plaintext else _new_secret(root, stage)
+        with closing(_connect(stage / DATABASE, raw)) as db:
+            db.execute("CREATE TABLE runs(id TEXT PRIMARY KEY, body TEXT NOT NULL)")
+            if raw:
+                db.execute(AUDIO.format(""))
+        yield stage
+    finally:
+        if stage.exists():
+            shutil.rmtree(stage)
+
+
+@contextmanager
+def storage(root):
     with locked(root) as folder:
         if not folder.exists():
-            stage = root / STAGING
-            stage.mkdir(mode=0o700)
-            try:
-                raw = None if plaintext else _new_secret(root, stage)
-                with closing(_connect(stage / DATABASE, raw)) as db:
-                    db.execute("CREATE TABLE runs(id TEXT PRIMARY KEY, body TEXT NOT NULL)")
-                    if raw:
-                        db.execute(AUDIO.format(""))
-                stage.replace(folder)
-            finally:
-                if stage.exists():
-                    shutil.rmtree(stage)
+            with staged_history(root) as stage:
+                stage.rename(folder)
         db, key = _open(root, folder)
         encrypted = key is not None
         del key

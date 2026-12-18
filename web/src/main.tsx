@@ -926,7 +926,8 @@ function App() {
                       )}
                       {part?.recording === "unavailable" && (
                         <p className="muted mt-4">
-                          No recording saved for this attempt.
+                          {part.recording_error ??
+                            "No recording saved for this attempt."}
                         </p>
                       )}
                       <h2 className="mt-6">Transcript</h2>

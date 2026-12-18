@@ -1,11 +1,13 @@
 import asyncio
 import json
 import re
+from collections import Counter
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Annotated
 
 import yaml
-from fastapi import FastAPI, Request, Response
+from fastapi import Depends, FastAPI, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import Field, ValidationError
@@ -108,12 +110,23 @@ def create_app(root: Path):
     async def show(id: str):
         return w.snapshot(id)
 
-    @app.get("/api/runs/{id}/recordings/{attempt}")
-    async def recording(id: str, attempt: int, request: Request):
+    readers = Counter()
+
+    async def playback(id: str, attempt: int):
         path = w.recording(id, attempt)
+        readers[id, attempt] += 1
+        try:
+            yield path
+        finally:
+            readers[id, attempt] -= 1
+            if not readers[id, attempt]:
+                del readers[id, attempt]
+
+    @app.get("/api/runs/{id}/recordings/{attempt}")
+    async def recording(request: Request, path: Annotated[Path, Depends(playback)]):
         if w.encrypted:
-            (size,) = w.db.execute(
-                "SELECT length(audio) FROM recordings WHERE name=?", (path.name,)
+            rowid, size = w.db.execute(
+                "SELECT rowid,length(audio) FROM recordings WHERE name=?", (path.name,)
             ).fetchone()
             headers = {
                 "Cross-Origin-Resource-Policy": "same-origin",
@@ -138,12 +151,7 @@ def create_app(root: Path):
 
             async def chunks():
                 for pos in range(start, end, 65536):
-                    row = w.db.execute(
-                        "SELECT rowid FROM recordings WHERE name=?", (path.name,)
-                    ).fetchone()
-                    if not row:
-                        return
-                    with w.db.open_blob("recordings", "audio", row[0], True) as audio:
+                    with w.db.open_blob("recordings", "audio", rowid, True) as audio:
                         audio.seek(pos)
                         chunk = audio.read(min(65536, end - pos))
                     yield chunk
@@ -159,6 +167,8 @@ def create_app(root: Path):
 
     @app.post("/api/runs/{id}/recordings/{attempt}/delete")
     async def delete_recording(id: str, attempt: int):
+        if readers[id, attempt]:
+            raise ValueError("Recording in use. Retry when playback or download finishes.")
         w.recording(id, attempt, delete=True)
         return {"deleted": True}
 

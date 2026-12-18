@@ -324,3 +324,45 @@ async def test_restart_discards_only_uncommitted_audio(tmp_path):
         assert run["attempts"][1]["recording"] == "unavailable"
     finally:
         await studio.stop()
+
+
+async def test_oversized_recording_drains_and_keeps_result(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from agent_studio import workspace
+    from agent_studio.sdk import Event
+    from agent_studio.voice_worker import VoiceProcess
+
+    pytest.importorskip("pipecat")
+    init(tmp_path)
+    monkeypatch.setattr(workspace, "MAX_AUDIO_BYTES", 64)
+    finished = []
+
+    async def start(worker):
+        worker.process = SimpleNamespace(returncode=0)
+
+    async def turn(worker, text):
+        yield Event(kind="agent", text="Thursday at 10")
+
+    async def close(worker):
+        def write():
+            with os.fdopen(os.dup(worker.record_fd), "wb") as output:
+                output.write(bytes(1024 * 1024))
+            finished.append(True)
+
+        await asyncio.to_thread(write)
+
+    monkeypatch.setattr(VoiceProcess, "start", start)
+    monkeypatch.setattr(VoiceProcess, "turn", turn)
+    monkeypatch.setattr(VoiceProcess, "close", close)
+    studio = Workspace(tmp_path)
+    try:
+        (run_id,) = studio.launch("confirm", "", "pipecat-speech", False, None, record=True)
+        await studio.jobs[run_id]
+        run = studio.get(run_id)
+        assert finished and run["execution"] == "completed" and run["verdict"] == "pass"
+        part = run["attempts"][0]
+        assert part["recording"] == "unavailable" and "128 MiB" in part["recording_error"]
+        assert not studio.db.execute("SELECT 1 FROM recordings").fetchall()
+    finally:
+        await studio.stop()

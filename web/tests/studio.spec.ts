@@ -371,6 +371,12 @@ test("voice options follow target capabilities and Run again restores the profil
   const attempts = [
     { events: [], execution: "completed", recording: "available" },
     { events: [], execution: "completed", recording: "available" },
+    {
+      events: [],
+      execution: "completed",
+      recording: "unavailable",
+      recording_error: "Recording exceeded the 128 MiB limit.",
+    },
   ];
   await page.route("**" + recordings + "2/delete", (route) => {
     attempts[1].recording = "deleted";
@@ -458,6 +464,10 @@ test("voice options follow target capabilities and Run again restores the profil
   await remove.click();
   await expect(page.getByText("Call audio deleted.")).toBeVisible();
   await expect(player).toHaveCount(0);
+  await page.getByLabel("Attempt", { exact: true }).selectOption("2");
+  await expect(
+    page.getByText("Recording exceeded the 128 MiB limit."),
+  ).toBeVisible();
   await page.getByRole("button", { name: "Run again" }).click();
   await expect(record).not.toBeChecked();
   await expect(voice).toHaveValue("local");
