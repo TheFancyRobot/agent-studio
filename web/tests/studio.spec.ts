@@ -45,6 +45,7 @@ test("mobile interactive caller and editor", async ({ page }) => {
   await btn("Interactive").click();
   await btn("Start session").click();
   await page.getByLabel("Caller message").fill("Please move my appointment");
+  await expect(btn("Record")).toHaveCount(0);
   await btn("Send").click();
   await expect(page.getByText(/Of course/)).toBeVisible();
   await btn("End").click();

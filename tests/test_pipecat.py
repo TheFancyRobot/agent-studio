@@ -11,8 +11,11 @@ from agent_studio.adapters import Pipecat
 from agent_studio.voice_worker import VoiceProcess
 
 
-@pytest.mark.parametrize("audio", [True, False])
-async def test_pipecat(audio, monkeypatch):
+@pytest.mark.parametrize("source", ["tts", "text", "microphone"])
+async def test_pipecat(source, monkeypatch):
+    audio = source != "text"
+    pcm = bytes([5, 9]) * 3200
+
     async def speech(text):
         audio = BytesIO()
         with wave.open(audio, "wb") as f:
@@ -39,6 +42,8 @@ async def test_pipecat(audio, monkeypatch):
                 and not replied
             ):
                 assert (item["type"] == "raw-audio") == audio
+                if source == "microphone":
+                    assert pcm[:80] in base64.b64decode(item["data"]["base64Audio"])
                 replied = True
                 await send_event("bot-llm-started")
                 await send_event("bot-llm-text", text="Let me check.")
@@ -63,13 +68,16 @@ async def test_pipecat(audio, monkeypatch):
                 await send_event("bot-llm-stopped")
 
     async with serve(target, "127.0.0.1", 0) as server:
-        agent = (Pipecat if audio else VoiceProcess)(
+        agent = (Pipecat if source == "tts" else VoiceProcess)(
             f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}", audio
         )
         try:
             async with asyncio.timeout(15):
                 await agent.start()
-                events = [event async for event in agent.turn("Friday")]
+                turn = (
+                    {"pcm": base64.b64encode(pcm).decode()} if source == "microphone" else "Friday"
+                )
+                events = [event async for event in agent.turn(turn)]
                 assert events[-1].text == "Friday"
                 assert events[0].text == "Let me check."
                 assert events[1].data["day"] == "Friday"

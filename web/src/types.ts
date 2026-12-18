@@ -91,6 +91,8 @@ export type Run = Omit<Summary, "scenario"> & {
   error?: string;
   speech?: Partial<Record<SpeechRole, SpeechProfile>>;
   manual: boolean;
+  record: boolean;
+  audio_turn?: number;
   actor: string;
   tool_policy: string;
   mode: string;

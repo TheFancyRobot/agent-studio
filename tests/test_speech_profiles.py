@@ -1,6 +1,9 @@
 import asyncio
+import base64
 import json
 import os
+import time
+import wave
 from unittest.mock import AsyncMock
 
 import pytest
@@ -9,6 +12,8 @@ from fastapi.testclient import TestClient
 from agent_studio import cli
 from agent_studio.adapters import speech_profiles
 from agent_studio.api import create_app
+from agent_studio.sdk import Event
+from agent_studio.voice_worker import VoiceProcess
 from agent_studio.workspace import Workspace, init
 
 
@@ -144,7 +149,7 @@ async def test_cli_and_mcp_speech_options(monkeypatch):
     assert sent[0]["record"] is True
     tools = await cli.mcp_server().list_tools()
     run = next(t for t in tools if t.name == "run")
-    assert {"recording", "delete_recording"} <= {t.name for t in tools}
+    assert {"recording", "delete_recording", "audio_turn"} <= {t.name for t in tools}
     assert {"tts", "stt", "record"} <= run.model_dump(by_alias=True)["inputSchema"][
         "properties"
     ].keys()
@@ -366,3 +371,80 @@ async def test_oversized_recording_drains_and_keeps_result(tmp_path, monkeypatch
         assert not studio.db.execute("SELECT 1 FROM recordings").fetchall()
     finally:
         await studio.stop()
+
+
+def test_cli_rejects_broken_wav_chunk(tmp_path, monkeypatch, capsys):
+    file = tmp_path / "invalid.wav"
+    # The advertised JUNK chunk extends past the RIFF container.
+    file.write_bytes(b"RIFF\x0c\0\0\0WAVEJUNK\x80\0\0\0")
+    monkeypatch.setattr("sys.argv", ["agent-studio", "audio_turn", "a" * 32, "1", str(file)])
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+    assert exc.value.code == 2
+    assert "Expected a mono" in capsys.readouterr().err
+
+
+def test_cli_audio_turn(tmp_path, monkeypatch):
+    sent = []
+    monkeypatch.setattr(cli, "call", lambda method, path, **data: sent.append((path, data)))
+    file = str(tmp_path / "caller.wav")
+    monkeypatch.setattr("sys.argv", ["agent-studio", "audio_turn", "a" * 32, "2", file])
+    for rate in (8000, 16000):
+        with wave.open(file, "wb") as wav:
+            wav.setparams((1, 2, rate, 0, "NONE", "none"))
+            wav.writeframes(b"ab")
+        if rate == 8000:
+            with pytest.raises(SystemExit):
+                cli.main()
+        else:
+            cli.main()
+    assert sent == [("runs/" + "a" * 32 + "/audio-turn", {"turn": 2, "pcm": "YWI="})]
+
+
+@pytest.mark.parametrize("target", ["pipecat-audio", "pipecat-speech", "demo"])
+def test_manual_audio_turn(tmp_path, monkeypatch, target):
+    pytest.importorskip("pipecat")
+    init(tmp_path)
+    pcm = base64.b64encode(b"ab" * 16000).decode()
+
+    async def respond(self, value):
+        assert value == {"pcm": pcm, "duration_ms": 1000}
+        yield Event(kind="recognition", text="Friday")
+        yield Event(kind="agent", text="Thursday at 10")
+
+    monkeypatch.setattr(VoiceProcess, "start", AsyncMock())
+    monkeypatch.setattr(VoiceProcess, "turn", respond)
+    with TestClient(create_app(tmp_path), base_url="http://127.0.0.1") as client:
+        body = {"selection": "confirm", "target": target, "manual": True}
+        path = "/api/runs/" + client.post("/api/runs", json=body).json()["ids"][0]
+
+        def waiting(number):
+            for _ in range(100):
+                run = client.get(path).json()
+                if run["execution"] == "waiting" and run.get("audio_turn") == number:
+                    return run
+                time.sleep(0.01)
+            pytest.fail(run["execution"])
+
+        def post(value, turn=1):
+            return client.post(path + "/audio-turn", json={"turn": turn, "pcm": value})
+
+        if target == "demo":
+            waiting(None)
+            assert post(pcm).status_code == 422
+            return
+        waiting(1)
+        for invalid in ("", "%%%!", "YQ==", "a" * 1_290_000):
+            response = post(invalid)
+            assert response.status_code in (413, 422)
+            assert not invalid or invalid not in response.text
+        assert post(pcm, True).status_code == 422
+        assert post(pcm, 2).status_code == 422
+        assert post(pcm).is_success
+        run = waiting(2)
+        assert post(pcm).status_code == 422
+        assert pcm not in json.dumps(run)
+        caller, heard, reply = run["attempts"][0]["events"]
+        assert caller["data"] == {"source": "audio", "duration_ms": 1000}
+        assert heard["text"] == "Friday" and reply["kind"] == "agent"
+        assert client.post(path + "/turn", json={"text": None}).is_success

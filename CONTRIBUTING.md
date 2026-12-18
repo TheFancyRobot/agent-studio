@@ -14,7 +14,7 @@ Maintainers review external workflows before authorizing them. Only trusted chan
 
 Always consult Mobbin when making frontend design decisions. Inspect the relevant interaction, section and component states. Record the references and what they informed. Check the layout with a keyboard, both themes, a narrow screen and realistic evidence. Build the application with Tailwind CSS and daisyUI.
 
-Use the setup commands in README.md. Run these from the repository root before submitting changes.
+Use the setup commands in README.md. Run `uv sync --locked --extra voice` for the full test suite. A local base install skips the Pipecat microphone test. CI requires it. The browser uses simulated audio and a loopback bot, so no microphone or API keys are needed. Run these from the repository root before submitting changes.
 
 ```sh
 .venv/bin/ruff check src tests examples

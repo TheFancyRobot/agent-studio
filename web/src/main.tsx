@@ -1,3 +1,4 @@
+import { VoiceTurn } from "./VoiceTurn";
 import type { Comparison } from "./types";
 import { useState, useEffect, useEffectEvent, useRef } from "react";
 import { createRoot } from "react-dom/client";
@@ -790,8 +791,10 @@ function App() {
                       </div>
                       {mode === "Interactive" ? (
                         <p className="muted mt-4">
-                          Send messages one at a time. End the conversation to
-                          grade the recorded turns.
+                          {adapter?.speech?.tts
+                            ? "Type a message or record up to 30 seconds per turn."
+                            : "Send messages one at a time."}{" "}
+                          End the conversation to grade the turns.
                         </p>
                       ) : (
                         <>
@@ -950,27 +953,41 @@ function App() {
                                 if (text.trim()) request("turn", { text });
                               }}
                             >
-                              <input
-                                className="input flex-1 min-w-40"
-                                placeholder="Message the agent…"
-                                aria-label="Caller message"
-                                value={text}
-                                onChange={(e) => write(e.target.value)}
-                              />
-                              <button
-                                className="btn btn-primary"
-                                disabled={!text.trim() || loading}
+                              <VoiceTurn
+                                key={run.id + ":" + run.audio_turn}
+                                run={run}
+                                loading={loading}
+                                send={(pcm) =>
+                                  request("audio-turn", {
+                                    turn: run.audio_turn,
+                                    pcm,
+                                  })
+                                }
                               >
-                                <Send />
-                                Send
-                              </button>
-                              <button
-                                className="btn"
-                                type="button"
-                                onClick={() => request("turn", { text: null })}
-                              >
-                                End
-                              </button>
+                                <input
+                                  className="input flex-1 min-w-40"
+                                  placeholder="Message the agent…"
+                                  aria-label="Caller message"
+                                  value={text}
+                                  onChange={(e) => write(e.target.value)}
+                                />
+                                <button
+                                  className="btn btn-primary"
+                                  disabled={!text.trim() || loading}
+                                >
+                                  <Send />
+                                  Send
+                                </button>
+                                <button
+                                  className="btn"
+                                  type="button"
+                                  onClick={() =>
+                                    request("turn", { text: null })
+                                  }
+                                >
+                                  End
+                                </button>
+                              </VoiceTurn>
                             </form>
                           ) : (
                             <p className="muted">

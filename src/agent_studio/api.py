@@ -34,6 +34,11 @@ class Launch(Schema):
     key: Name | None = None
 
 
+class AudioTurn(Schema):
+    turn: int = Field(ge=1, le=50)
+    pcm: str = Field(min_length=4, max_length=1_280_000)
+
+
 class Turn(Schema):
     text: Text | None
 
@@ -189,6 +194,28 @@ def create_app(root: Path):
                 await asyncio.sleep(0.15)
 
         return StreamingResponse(stream(), media_type="text/event-stream")
+
+    @app.post(
+        "/api/runs/{id}/audio-turn",
+        openapi_extra={
+            "requestBody": {
+                "required": True,
+                "content": {"application/json": {"schema": AudioTurn.model_json_schema()}},
+            }
+        },
+    )
+    async def audio_turn(id: str, request: Request):
+        # Bound the upload before decoding and keep samples out of validation responses.
+        data = bytearray()
+        async for chunk in request.stream():
+            if len(data) + len(chunk) > 1_281_024:
+                return JSONResponse({"detail": "Audio exceeds 30 seconds"}, 413)
+            data.extend(chunk)
+        try:
+            body = AudioTurn.model_validate_json(data)
+        except ValidationError:
+            raise ValueError("Expected a turn number and up to 30 seconds of base64 PCM") from None
+        return w.send_audio(id, body.turn, body.pcm)
 
     @app.post("/api/runs/{id}/turn")
     async def turn(id: str, body: Turn):

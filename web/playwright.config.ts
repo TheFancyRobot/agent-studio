@@ -4,7 +4,7 @@ export default defineConfig({
   workers: 1,
   use: { baseURL: "http://127.0.0.1:18765" },
   webServer: {
-    command: "python3 tests/server.py",
+    command: "../.venv/bin/python tests/server.py",
     url: "http://127.0.0.1:18765/api/project",
     reuseExistingServer: false,
   },
