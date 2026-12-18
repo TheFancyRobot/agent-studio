@@ -5,5 +5,5 @@ reviews:
   fail_commit_status: false
   auto_review:
     enabled: true
-    auto_incremental_review: true
+    auto_incremental_review: false
     drafts: false

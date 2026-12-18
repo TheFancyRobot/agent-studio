@@ -13,6 +13,8 @@ Revoke any exposed credentials at the provider immediately. Removing a file from
 
 ## Automated review before merge
 
-The main ruleset requires application checks, documentation checks and the CodeRabbit check from its installed GitHub App. All review threads must be resolved. Review the latest commit and any earlier unresolved findings before merging. Assess bot reports in review summaries and top-level comments too. GitHub cannot enforce resolution of findings posted only in those summaries. Verify fixes and close resolved threads. Document why a finding does not apply if you disagree.
+CodeRabbit automatically reviews a PR when it opens for review. Drafts wait until marked ready. Later pushes skip automatic review. To request another pass, the maintainer can comment `@coderabbitai review` on the PR for changes since the last review or `@coderabbitai full review` for the entire PR.
+
+The main ruleset requires application checks, documentation checks and the CodeRabbit check from its installed GitHub App. All review threads must be resolved. Inspect changes since the last review and any earlier unresolved findings before merging. Assess bot reports in review summaries and top-level comments too. GitHub cannot enforce resolution of findings posted only in those summaries. Verify fixes and close resolved threads. Document why a finding does not apply if you disagree.
 
 Wait for the required review to finish. A completed review with no actionable comments, a skipped review or an invalid response such as a quota error needs no human approval. These last two outcomes provide no assurance about the code. A pending or missing required check still blocks merging. If the check disappears, verify the app installation and request a rerun before merging. See [CodeRabbit check behavior](https://docs.coderabbit.ai/pr-reviews/status-check). Review default branch permissions when adding maintainers or changing review providers.
