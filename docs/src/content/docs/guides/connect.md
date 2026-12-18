@@ -53,7 +53,20 @@ Enable **pipecat-speech** by configuring both synthesis and recognition. For Wyo
 
 For HTTP, set `STUDIO_STT_URL` to the base URL of your compatible transcription service and `STUDIO_STT_MODEL` to its model name. Optionally supply `STUDIO_STT_KEY`. Studio posts WAV segments to `/audio/transcriptions`. To opt into [Deepgram recognition](https://developers.deepgram.com/docs/pre-recorded-audio), set the URL variable to `deepgram`, choose a model such as `nova-3` and provide the key. This sends recorded speech to Deepgram and can incur charges.
 
-The bot must support bidirectional audio and forward its synthesized output through the eval transport. Studio labels the LLM draft **Generated reply** and the separately recognized speech **Agent · transcribed audio**. Agent text checks use the latter. Recognition errors can change a verdict. Missing audio does not fall back to the generated draft. Recognition and tool activity can extend a turn. Long pauses can still split an utterance. Studio does not retain a playable recording in this preview.
+The bot must support bidirectional audio and forward its synthesized output through the eval transport. Studio labels the LLM draft **Generated reply** and the separately recognized speech **Agent · transcribed audio**. Agent text checks use the latter. Recognition errors can change a verdict. Missing audio does not fall back to the generated draft. Recognition and tool activity can extend a turn. Long pauses can still split an utterance.
+
+### Review call audio
+
+Use this when you need to hear a pronunciation, a pause or a discrepancy between the draft and what the bot said. Recording is off by default. Only record test conversations you have permission to retain.
+
+1. Select **pipecat-speech** with [both speech profiles configured](/agent-studio/guides/speech-profiles/). For a suite, every target must support two-way Pipecat speech.
+2. Enable **Save call audio** and start the test. **Run again** keeps the profile choices and resets recording to off.
+3. After the attempt completes, choose an attempt if the test repeats. Use the player above **Transcript** to listen or seek. **Download WAV** saves a separate copy. The file mixes the synthesized caller and the audio the bot sent to Studio. It cannot confirm what reached a remote caller’s speaker.
+4. Compare **Generated reply** with **Agent · transcribed audio**. The transcript still determines the result. Rejudging uses existing events and never sends the WAV to a judge.
+
+If the player is missing, check the target and whether you enabled recording for this launch. Cancelled or failed attempts and workers that exit without saving audio have no playable file. Check that the bot returns audio and the workspace has free disk space. A later failure leaves earlier completed recordings intact.
+
+Studio keeps unencrypted WAV files in the workspace’s private `.agent-studio/` directory until you remove them. Local clients with access to Studio can retrieve and delete them. After the run finishes, **Delete audio** removes only the selected attempt’s WAV after confirmation. The transcript, tool data and grades remain. Remove downloaded copies and backups separately. See [automation commands](/agent-studio/guides/automation/#record-a-two-way-test) for CLI and MCP access.
 
 ## Hosted chat adapters
 

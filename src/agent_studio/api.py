@@ -5,7 +5,7 @@ from pathlib import Path
 
 import yaml
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import Field, ValidationError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -27,6 +27,7 @@ class Launch(Schema):
     tts: Name | None = None
     stt: Name | None = None
     manual: bool = False
+    record: bool = Field(default=False, strict=True)
     key: Name | None = None
 
 
@@ -105,6 +106,22 @@ def create_app(root: Path):
     @app.get("/api/runs/{id}")
     async def show(id: str):
         return w.get(id)
+
+    @app.get("/api/runs/{id}/recordings/{attempt}")
+    async def recording(id: str, attempt: int):
+        path = w.recording(id, attempt)
+        return FileResponse(
+            path,
+            media_type="audio/wav",
+            filename=path.name,
+            content_disposition_type="inline",
+            headers={"Cross-Origin-Resource-Policy": "same-origin"},
+        )
+
+    @app.post("/api/runs/{id}/recordings/{attempt}/delete")
+    async def delete_recording(id: str, attempt: int):
+        w.recording(id, attempt, delete=True)
+        return {"deleted": True}
 
     @app.get("/api/runs/{id}/events")
     async def events(id: str, request: Request):

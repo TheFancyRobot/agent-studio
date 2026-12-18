@@ -25,6 +25,19 @@ Expect two completed runs with passing verdicts. Without `--wait` you get run ID
 | 2 | No failure was verified, but execution or grading was incomplete, or a verdict was inconclusive or unjudged. CLI and connection errors also return 2. |
 | 0 | All runs completed and passed. |
 
+## Record a two-way test
+
+With [two-way Pipecat speech configured](/agent-studio/guides/connect/#review-call-audio), enable recording for one launch. Use the returned run ID in place of `RUN_ID`.
+
+```sh
+.venv/bin/agent-studio run confirm --target pipecat-speech --record --wait
+.venv/bin/agent-studio recording RUN_ID --attempt 1
+```
+
+The second command returns a local playback URL. Open it on the Studio machine or download the WAV with a GET request. Attempt numbers start at 1. To permanently remove just this file, run `.venv/bin/agent-studio delete_recording RUN_ID --attempt 1` after the run is idle. This command deletes immediately.
+
+For MCP or REST, set `record` to the boolean `true` on `run` or `POST /api/runs`. The setting cannot be enabled in scenario YAML. Check `show` after completion. For requested recordings each attempt reports `available`, `unavailable` or `deleted`. The MCP tools `recording` and `delete_recording` take `id` and an optional `attempt` (default 1). Audio bytes stay out of tool responses.
+
 ## Connect an MCP client
 
 Studio uses the MCP Python SDK 2.x. If you are upgrading from an earlier checkout, run `uv sync --locked --extra voice` in the repository and restart the server and your MCP client. The command, tool names and stdio transport are unchanged.
@@ -63,8 +76,10 @@ Use JSON bodies and `Content-Type: application/json`, including `{}` for actions
 | GET /api/project | project | Definitions, revision, targets and pins |
 | PUT /api/project | save | Current revision plus source YAML, or definition object via REST |
 | GET /api/runs | runs | Optional offset, up to 100 newest first |
-| POST /api/runs | run | selection, optional change, target override, manual, key, tts and stt |
+| POST /api/runs | run | selection, optional change, target override, manual, key, tts, stt and record |
 | GET /api/runs/{id} | show | Snapshot, attempts and all grades |
+| GET /api/runs/{id}/recordings/{attempt} | recording | REST returns WAV audio. CLI and MCP return its URL |
+| POST /api/runs/{id}/recordings/{attempt}/delete | delete_recording | Empty object. Permanently deletes that WAV |
 | GET /api/runs/{id}/events | show via polling | Server-sent snapshots until idle. Reconnect to resume |
 | POST /api/runs/{id}/turn | turn or end | text string, or null to end |
 | POST /api/runs/{id}/cancel | cancel | Empty object |

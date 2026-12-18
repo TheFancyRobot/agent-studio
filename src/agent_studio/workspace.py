@@ -30,6 +30,7 @@ class Workspace:
         self.path = root / "studio.yaml"
         directory = root / ".agent-studio"
         directory.mkdir(mode=0o700, exist_ok=True)
+        self.directory = directory
         self.db = sqlite3.connect(directory / "history.sqlite", check_same_thread=False)
         self.db.executescript("""
         CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY, body TEXT NOT NULL);
@@ -167,11 +168,15 @@ class Workspace:
         await asyncio.gather(*list(self.jobs.values()), return_exceptions=True)
         self.db.close()
 
-    def launch(self, selection, change, target, manual, key, actor="api", tts=None, stt=None):
+    def launch(
+        self, selection, change, target, manual, key, actor="api", tts=None, stt=None, record=False
+    ):
         overrides = {k: v for k, v in {"tts": tts, "stt": stt}.items() if v is not None}
         params = [selection, change, target, manual]
         if overrides:
             params.append(overrides)
+        if record:
+            params.append(True)
         fingerprint = digest(params)
         if key:
             row = self.db.execute(
@@ -199,6 +204,8 @@ class Workspace:
                 raise ValueError("Configure a caller model for this persona")
             adapter = self.registry[name]
             profiles = self.speech.get(name, {})
+            if record and "stt" not in profiles:
+                raise ValueError("Recording requires two-way Pipecat speech for every scenario")
             for role, value in overrides.items():
                 if value not in profiles.get(role, {}):
                     raise ValueError(f"Unknown {role.upper()} profile for {name}: {value}")
@@ -212,6 +219,7 @@ class Workspace:
                     "started": now(),
                     "target": name,
                     "speech": speech,
+                    "record": record,
                     "change": change,
                     "actor": actor,
                     "mode": adapter.mode,
@@ -265,12 +273,35 @@ class Workspace:
         self.queues[id].put_nowait(text)
         return {"accepted": True}
 
-    async def attempt(self, run, s):
+    def _recording_path(self, run, attempt):
+        return self.directory / f"{run['id']}-{attempt}.wav"
+
+    def recording(self, id, attempt, *, delete=False):
+        run = self.get(id)
+        if not 1 <= attempt <= len(run["attempts"]):
+            raise ValueError("Unknown attempt")
+        part = run["attempts"][attempt - 1]
+        path = self._recording_path(run, attempt)
+        if part.get("recording") != "available" or path.is_symlink() or not path.is_file():
+            raise ValueError("Recording unavailable")
+        if delete:
+            if run["busy"]:
+                raise ValueError("Run is busy")
+            path.unlink()
+            part["recording"] = "deleted"
+            self.store(run)
+        return path
+
+    async def attempt(self, run, s, record_path=None):
         session = self.registry[run["target"]].factory()
+        if record_path:
+            session.record_path = str(record_path)
         for role, identity in run["speech"].items():
             profile = self.speech[run["target"]][role][identity["name"]]
             session.speech_env.update(profile.environment(role))
         attempt = {"execution": "running", "events": []}
+        if record_path:
+            attempt["recording"] = "unavailable"
         run["attempts"].append(attempt)
         events = attempt["events"]
         try:
@@ -339,6 +370,15 @@ class Workspace:
             try:
                 async with asyncio.timeout(10):
                     await session.close()
+                if (
+                    record_path
+                    and attempt["execution"] == "completed"
+                    and session.process.returncode == 0
+                    and record_path.is_file()
+                ):
+                    record_path.chmod(0o600)
+                    record_path.replace(self._recording_path(run, len(run["attempts"])))
+                    attempt["recording"] = "available"
             except Exception as exc:
                 attempt["cleanup_error"] = type(exc).__name__
                 if attempt["execution"] == "completed":
@@ -350,7 +390,12 @@ class Workspace:
                 run["execution"] = "running"
                 self.store(run)
                 for _ in range(s.repeats):
-                    await self.attempt(run, s)
+                    if run["record"]:
+                        with tempfile.TemporaryDirectory(dir=self.directory) as tmp:
+                            await self.attempt(run, s, Path(tmp) / "conversation.wav")
+                            self.store(run)
+                    else:
+                        await self.attempt(run, s)
                 run["execution"] = "completed"
         except asyncio.CancelledError:
             run["execution"] = "cancelled"

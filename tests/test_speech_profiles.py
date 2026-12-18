@@ -137,10 +137,133 @@ async def test_cli_and_mcp_speech_options(monkeypatch):
     monkeypatch.setattr(cli, "call", lambda method, path, **data: sent.append(data))
     monkeypatch.setattr(
         "sys.argv",
-        ["agent-studio", "run", "confirm", "--tts", "local", "--stt", "offline"],
+        ["agent-studio", "run", "confirm", "--tts", "local", "--stt", "offline", "--record"],
     )
     cli.main()
     assert sent[0]["tts"] == "local" and sent[0]["stt"] == "offline"
+    assert sent[0]["record"] is True
     tools = await cli.mcp_server().list_tools()
     run = next(t for t in tools if t.name == "run")
-    assert {"tts", "stt"} <= run.model_dump(by_alias=True)["inputSchema"]["properties"].keys()
+    assert {"recording", "delete_recording"} <= {t.name for t in tools}
+    assert {"tts", "stt", "record"} <= run.model_dump(by_alias=True)["inputSchema"][
+        "properties"
+    ].keys()
+
+
+def test_recording_is_opt_in_per_attempt_and_deletable(tmp_path, monkeypatch):
+    import time
+    import wave
+    from types import SimpleNamespace
+
+    pytest.importorskip("pipecat")
+    init(tmp_path)
+    configs = []
+
+    async def spawn(*args, **kwargs):
+        proc = AsyncMock()
+        proc.returncode = 0
+        proc.stdout.readline.side_effect = [
+            b'"ready"\n',
+            b'{"kind":"agent","text":"Thursday at 10"}\n',
+            b"null\n",
+        ]
+
+        def receive(data):
+            config = json.loads(data)
+            if not isinstance(config, dict):
+                return
+            configs.append(config)
+            if path := config.get("record_path"):
+                with wave.open(path, "wb") as wav:
+                    wav.setparams((1, 2, 16000, 0, "NONE", "none"))
+                    wav.writeframes(bytes([len(configs), 0]) * 320)
+
+        proc.stdin = SimpleNamespace(write=receive, drain=AsyncMock())
+        return proc
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
+    with TestClient(create_app(tmp_path), base_url="http://127.0.0.1") as client:
+
+        def wait(id):
+            for _ in range(100):
+                run = client.get("/api/runs/" + id).json()
+                if not run["busy"]:
+                    return run
+                time.sleep(0.02)
+            pytest.fail("Recording run did not finish")
+
+        project = client.get("/api/project").json()
+        cases = project["definition"]["scenarios"]
+        cases[1].update(target="pipecat-speech", repeats=2)
+        assert client.put(
+            "/api/project",
+            json={"definition": project["definition"], "revision": project["revision"]},
+        ).is_success
+        for data in (
+            {"selection": "booking", "record": True},
+            {"selection": "confirm", "target": "pipecat-audio", "record": True},
+            {"selection": "confirm", "record": "true"},
+        ):
+            assert client.post("/api/runs", json=data).status_code == 422
+        assert not client.get("/api/runs").json()
+        params = {"selection": "confirm", "key": "first"}
+        plain = client.post("/api/runs", json=params).json()["ids"][0]
+        assert wait(plain)["verdict"] == "pass"
+        assert all(c["record_path"] is None for c in configs)
+        assert not list((tmp_path / ".agent-studio").glob("*.wav"))
+        assert client.post("/api/runs", json={**params, "record": True}).status_code == 422
+        params.update(record=True, key="second")
+        id = client.post("/api/runs", json=params).json()["ids"][0]
+        run = wait(id)
+        assert run["verdict"] == "pass"
+        assert [a["recording"] for a in run["attempts"]] == ["available", "available"]
+        assert str(tmp_path) not in json.dumps(run)
+        url = f"/api/runs/{id}/recordings/"
+        first = client.get(url + "1")
+        assert first.content.startswith(b"RIFF") and first.headers["content-type"] == "audio/wav"
+        assert first.headers["cache-control"] == "no-store"
+        assert client.get(url + "1", headers={"Origin": "https://example.org"}).status_code == 403
+        assert client.get(url + "1", headers={"Range": "bytes=0-3"}).content == b"RIFF"
+        assert client.get(url + "0").status_code == 422
+        assert client.get(url + "3").status_code == 422
+        second = client.get(url + "2").content
+        assert second != first.content
+        assert client.post(url + "1/delete", json={}).is_success
+        assert client.get(url + "1").status_code == 422
+        assert client.post("/api/runs/" + id + "/rejudge", json={}).is_success
+        after = wait(id)
+        assert len(configs) == 4 and len(after["grades"]) == 2
+        assert after["attempts"][0]["recording"] == "deleted"
+        assert after["attempts"][0]["events"] == run["attempts"][0]["events"]
+        assert client.get(url + "2").content == second
+        assert len(list((tmp_path / ".agent-studio").glob("*.wav"))) == 1
+
+
+async def test_cancelled_attempt_discards_partial_recording(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    from agent_studio.voice_worker import VoiceProcess
+
+    pytest.importorskip("pipecat")
+    init(tmp_path)
+    studio = Workspace(tmp_path)
+    started = asyncio.Event()
+
+    async def start(worker):
+        Path(worker.record_path).write_bytes(b"partial recording")
+        started.set()
+        await asyncio.Future()
+
+    monkeypatch.setattr(VoiceProcess, "start", start)
+    try:
+        (id,) = studio.launch("confirm", "", "pipecat-speech", False, None, record=True)
+        job = studio.jobs[id]
+        await asyncio.wait_for(started.wait(), 2)
+        job.cancel()
+        await job
+        assert studio.get(id)["attempts"][0]["recording"] == "unavailable"
+        assert not list((tmp_path / ".agent-studio").rglob("*.wav"))
+        with pytest.raises(ValueError, match="unavailable"):
+            studio.recording(id, 1)
+    finally:
+        await studio.stop()
