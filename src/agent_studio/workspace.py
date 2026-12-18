@@ -276,14 +276,26 @@ class Workspace:
     def _recording_path(self, run, attempt):
         return self.directory / f"{run['id']}-{attempt}.wav"
 
+    def _has_recording(self, run, attempt):
+        path = self._recording_path(run, attempt)
+        return not path.is_symlink() and path.is_file()
+
+    def snapshot(self, id):
+        # A moved file can be restored. Keep this observation out of persisted grades.
+        run = self.get(id)
+        for number, part in enumerate(run["attempts"], 1):
+            if part.get("recording") == "available" and not self._has_recording(run, number):
+                part["recording"] = "missing"
+        return run
+
     def recording(self, id, attempt, *, delete=False):
         run = self.get(id)
         if not 1 <= attempt <= len(run["attempts"]):
             raise ValueError("Unknown attempt")
         part = run["attempts"][attempt - 1]
-        path = self._recording_path(run, attempt)
-        if part.get("recording") != "available" or path.is_symlink() or not path.is_file():
+        if part.get("recording") != "available" or not self._has_recording(run, attempt):
             raise ValueError("Recording unavailable")
+        path = self._recording_path(run, attempt)
         if delete:
             if run["busy"]:
                 raise ValueError("Run is busy")

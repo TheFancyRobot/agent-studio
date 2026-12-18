@@ -66,6 +66,8 @@ Use this when you need to hear a pronunciation, a pause or a discrepancy between
 
 If the player is missing, check the target and whether you enabled recording for this launch. Cancelled or failed attempts and workers that exit without saving audio have no playable file. Check that the bot returns audio and the workspace has free disk space. A later failure leaves earlier completed recordings intact.
 
+If Studio says **Recording missing**, restore the original file to `.agent-studio/<run-id>-<attempt>.wav` using the full run ID and an attempt number starting at 1. Studio skips symbolic links. Playback returns on the next refresh without a new call.
+
 Studio keeps unencrypted WAV files in the workspace’s private `.agent-studio/` directory until you remove them. Local clients with access to Studio can retrieve and delete them. After the run finishes, **Delete audio** removes only the selected attempt’s WAV after confirmation. The transcript, tool data and grades remain. Remove downloaded copies and backups separately. See [automation commands](/agent-studio/guides/automation/#record-a-two-way-test) for CLI and MCP access.
 
 ## Hosted chat adapters

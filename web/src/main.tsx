@@ -913,6 +913,12 @@ function App() {
                       {part?.recording === "deleted" && (
                         <p className="muted mt-4">Call audio deleted.</p>
                       )}
+                      {part?.recording === "missing" && (
+                        <p className="muted mt-4">
+                          Recording missing. Restore the original WAV in the
+                          workspace’s .agent-studio folder to play it again.
+                        </p>
+                      )}
                       {part?.recording === "unavailable" && (
                         <p className="muted mt-4">
                           {part.execution === "running"

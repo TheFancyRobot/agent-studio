@@ -228,10 +228,20 @@ def test_recording_is_opt_in_per_attempt_and_deletable(tmp_path, monkeypatch):
         assert client.get(url + "3").status_code == 422
         second = client.get(url + "2").content
         assert second != first.content
+        file = tmp_path / ".agent-studio" / f"{id}-2.wav"
+        assert file.stat().st_mode & 0o077 == 0
+        moved = file.rename(tmp_path / "moved.wav")
+        assert wait(id)["attempts"][1]["recording"] == "missing"
+        file.symlink_to(moved)
+        assert client.get(url + "2").status_code == 422
+        assert wait(id)["attempts"][1]["recording"] == "missing"
+        file.unlink()
         assert client.post(url + "1/delete", json={}).is_success
         assert client.get(url + "1").status_code == 422
         assert client.post("/api/runs/" + id + "/rejudge", json={}).is_success
         after = wait(id)
+        moved.rename(file)
+        assert wait(id)["attempts"][1]["recording"] == "available"
         assert len(configs) == 4 and len(after["grades"]) == 2
         assert after["attempts"][0]["recording"] == "deleted"
         assert after["attempts"][0]["events"] == run["attempts"][0]["events"]

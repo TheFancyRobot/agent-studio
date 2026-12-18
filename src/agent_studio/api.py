@@ -105,7 +105,7 @@ def create_app(root: Path):
 
     @app.get("/api/runs/{id}")
     async def show(id: str):
-        return w.get(id)
+        return w.snapshot(id)
 
     @app.get("/api/runs/{id}/recordings/{attempt}")
     async def recording(id: str, attempt: int):
@@ -131,7 +131,7 @@ def create_app(root: Path):
         async def stream():
             previous = None
             while not await request.is_disconnected():
-                run = w.get(id)
+                run = w.snapshot(id)
                 if previous != run:
                     yield "data: " + json.dumps(run) + "\n\n"
                     previous = run
