@@ -1,0 +1,90 @@
+"""One local Wyoming TCP exchange per caller utterance or bot speech segment."""
+
+import asyncio
+import wave
+from contextlib import asynccontextmanager
+from io import BytesIO
+from urllib.parse import urlsplit
+
+from wyoming.asr import Transcribe, Transcript
+from wyoming.audio import AudioChunk, AudioStart, AudioStop, wav_to_chunks
+from wyoming.event import async_read_event, async_write_event
+from wyoming.tts import Synthesize, SynthesizeVoice
+
+
+class _Response:
+    """Bound the SDK's length-prefixed reads before it buffers the payload."""
+
+    def __init__(self, reader):
+        self.reader = reader
+        self.remaining = 16 * 1024 * 1024
+
+    async def readline(self):
+        line = await self.reader.readline()
+        self.remaining -= len(line)
+        if self.remaining < 0:
+            raise ValueError("Wyoming response too large")
+        return line
+
+    async def readexactly(self, size):
+        if size > self.remaining:
+            raise ValueError("Wyoming response too large")
+        self.remaining -= size
+        return await self.reader.readexactly(size)
+
+    async def event(self):
+        event = await async_read_event(self)
+        if event is None or event.type == "error":
+            raise ValueError("Wyoming speech request failed")
+        return event
+
+
+@asynccontextmanager
+async def exchange(url):
+    endpoint = urlsplit(url)
+    async with asyncio.timeout(45):
+        reader, writer = await asyncio.open_connection(endpoint.hostname, endpoint.port)
+        try:
+            yield _Response(reader), writer
+        finally:
+            writer.close()
+            await writer.wait_closed()
+
+
+async def synthesize(url, text, voice, path):
+    request = Synthesize(text, voice=SynthesizeVoice(name=voice) if voice else None)
+    async with exchange(url) as (response, writer):
+        await async_write_event(request.event(), writer)
+        start = await response.event()
+        if not AudioStart.is_type(start.type):
+            raise ValueError("Expected Wyoming audio-start")
+        fmt = AudioStart.from_event(start)
+        if fmt.width != 2 or fmt.channels != 1 or not 8000 <= fmt.rate <= 96000:
+            raise ValueError("Expected 16-bit mono Wyoming audio at 8–96 kHz")
+        with wave.open(str(path), "wb") as wav:
+            wav.setparams((1, 2, fmt.rate, 0, "NONE", "none"))
+            while True:
+                event = await response.event()
+                if AudioStop.is_type(event.type) and wav.getnframes():
+                    return
+                if not AudioChunk.is_type(event.type):
+                    raise ValueError("Expected Wyoming audio-chunk")
+                chunk = AudioChunk.from_event(event)
+                format_matches = (chunk.rate, chunk.width, chunk.channels) == (fmt.rate, 2, 1)
+                if not format_matches or len(chunk.audio) % 2:
+                    raise ValueError("Invalid Wyoming audio chunk")
+                wav.writeframesraw(chunk.audio)
+
+
+async def transcribe(url, audio, model):
+    async with exchange(url) as (response, writer):
+        await async_write_event(Transcribe(name=model or None).event(), writer)
+        with wave.open(BytesIO(audio)) as wav:
+            for part in wav_to_chunks(wav, 4096, start_event=True, stop_event=True):
+                await async_write_event(part.event(), writer)
+        event = await response.event()
+        while event.type in {"transcript-start", "transcript-chunk", "transcript-stop"}:
+            event = await response.event()
+        if not Transcript.is_type(event.type) or not isinstance(event.data.get("text"), str):
+            raise ValueError("Expected final Wyoming transcript")
+        return event.data["text"]

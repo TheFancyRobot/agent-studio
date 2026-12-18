@@ -85,7 +85,12 @@ def hosted():
 
 
 async def synthesize(text, path):
-    if os.environ.get("STUDIO_TTS_URL") == "apple":
+    base = os.environ["STUDIO_TTS_URL"]
+    if base.startswith("wyoming://"):
+        from . import wyoming
+
+        await wyoming.synthesize(base, text, os.getenv("STUDIO_TTS_VOICE"), path)
+    elif base == "apple":
         args = ["say", "-o", str(path), "--file-format=WAVE", "--data-format=LEI16@16000"]
         if voice := os.getenv("STUDIO_TTS_VOICE"):
             args.extend(["-v", voice])
@@ -104,7 +109,7 @@ async def synthesize(text, path):
         key = os.getenv("STUDIO_TTS_KEY")
         async with httpx.AsyncClient(trust_env=False, timeout=45) as client:
             res = await client.post(
-                os.environ["STUDIO_TTS_URL"].rstrip("/") + "/audio/speech",
+                base.rstrip("/") + "/audio/speech",
                 headers={"Authorization": f"Bearer {key}"} if key else {},
                 json={
                     "model": os.environ["STUDIO_TTS_MODEL"],
@@ -128,6 +133,10 @@ async def speak(client, text, boundary):
 async def transcribe(audio, transport=None):
     """Send one WAV segment to the operator's chosen recognition endpoint."""
     base = os.environ["STUDIO_STT_URL"]
+    if base.startswith("wyoming://"):
+        from . import wyoming
+
+        return await wyoming.transcribe(base, audio, os.getenv("STUDIO_STT_MODEL"))
     key = os.getenv("STUDIO_STT_KEY")
     model = os.environ["STUDIO_STT_MODEL"]
     async with httpx.AsyncClient(timeout=45, trust_env=False, transport=transport) as client:
