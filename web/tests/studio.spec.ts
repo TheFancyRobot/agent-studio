@@ -341,3 +341,87 @@ test("a delayed launch cannot undo Back between scenarios", async ({
   await expect(title).toHaveText(confirm);
   await expect(runTest).toBeEnabled();
 });
+
+test("voice options follow target capabilities and Run again restores the profiles", async ({
+  page,
+  request,
+}) => {
+  const catalog = await (await request.get("/api/project")).json();
+  const tts = [
+    { name: "mac", provider: "apple", voice: "Samantha", model: "" },
+    { name: "local", provider: "localhost", voice: "Alex", model: "synth" },
+  ];
+  const stt = [
+    { name: "local", provider: "localhost", voice: "", model: "whisper" },
+    { name: "cloud", provider: "deepgram", voice: "", model: "nova-3" },
+  ];
+  const audio = {
+    version: "1",
+    mode: "audio",
+    tools: "external",
+    speech: { tts },
+  };
+  catalog.targets["pipecat-audio"] = audio;
+  catalog.targets["pipecat-speech"] = { ...audio, speech: { tts, stt } };
+  await page.route("**/api/project", (route) =>
+    route.fulfill({ json: catalog }),
+  );
+  const id = "a".repeat(32);
+  await page.route("**/api/runs/" + id, (route) =>
+    route.fulfill({
+      json: {
+        id,
+        target: "pipecat-speech",
+        scenario: catalog.definition.scenarios[0],
+        revision: catalog.revision,
+        speech: { tts: tts[1], stt: stt[1] },
+        execution: "error",
+        verdict: "inconclusive",
+        attempts: [],
+        grades: [],
+        started: new Date().toISOString(),
+        actor: "web",
+        mode: "audio",
+        tool_policy: "external",
+        busy: false,
+      },
+    }),
+  );
+  await page.route("**/api/runs", (route) =>
+    route.fulfill({
+      json: route.request().method() === "POST" ? { ids: [id] } : [],
+    }),
+  );
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  const target = page.getByRole("combobox", { name: "Target", exact: true });
+  const voice = page.getByLabel("Caller voice");
+  const recognition = page.getByLabel("Reply transcription");
+  await expect(target).toBeVisible();
+  await expect(voice).toHaveCount(0);
+  await target.selectOption("pipecat-audio");
+  await expect(voice).toHaveValue("mac");
+  await expect(recognition).toHaveCount(0);
+  await voice.selectOption("local");
+  await target.selectOption("pipecat-speech");
+  await expect(recognition).toHaveValue("local");
+  await recognition.selectOption("cloud");
+  expect(
+    await page.evaluate(() => document.body.scrollWidth),
+  ).toBeLessThanOrEqual(390);
+  const post = page.waitForRequest(
+    (r) => r.method() === "POST" && r.url().endsWith("/api/runs"),
+  );
+  await page.getByRole("button", { name: "Run test", exact: true }).click();
+  expect((await post).postDataJSON()).toMatchObject({
+    target: "pipecat-speech",
+    tts: "local",
+    stt: "cloud",
+  });
+  await expect(
+    page.getByText(/Reply transcription · cloud · nova-3/),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Run again" }).click();
+  await expect(voice).toHaveValue("local");
+  await expect(recognition).toHaveValue("cloud");
+});

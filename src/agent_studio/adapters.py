@@ -1,12 +1,13 @@
 import asyncio
 import json
 import os
+import re
 import time
 from importlib.metadata import entry_points, version
 from urllib.parse import urlsplit
 
 import httpx
-from pydantic import BaseModel
+from pydantic import BaseModel, SecretStr
 
 from .providers import hosted, recognition_service, speak
 from .sdk import Adapter, Event
@@ -194,6 +195,65 @@ def validate_url(url, secure, local):
         raise ValueError("Only loopback may use an unencrypted connection")
 
 
+class SpeechProfile(BaseModel):
+    name: str
+    url: str
+    model: str = ""
+    voice: str = ""
+    key: SecretStr | None = None
+
+    def identity(self):
+        endpoint = urlsplit(self.url)
+        provider = endpoint.hostname or self.url
+        if endpoint.port is not None:
+            provider = (
+                f"[{provider}]:{endpoint.port}"
+                if ":" in provider
+                else f"{provider}:{endpoint.port}"
+            )
+        return {
+            "name": self.name,
+            "provider": provider,
+            "model": self.model,
+            "voice": self.voice,
+        }
+
+    def environment(self, role):
+        values = {"URL": self.url, "MODEL": self.model, "VOICE": self.voice}
+        if self.key:
+            values["KEY"] = self.key.get_secret_value()
+        return {f"STUDIO_{role.upper()}_{k}": v for k, v in values.items() if v}
+
+
+def speech_profiles(role):
+    prefix = f"STUDIO_{role}_"
+    profiles = {}
+    names = ["default"] if os.getenv(prefix + "URL") else []
+    for entry in os.getenv(prefix + "PROFILES", "").split(","):
+        name = entry.strip()
+        if not name:
+            continue
+        if not re.fullmatch(r"[a-z][a-z0-9_]{0,31}", name) or name == "default" or name in names:
+            raise ValueError(f"Invalid or duplicate name in {prefix}PROFILES")
+        names.append(name)
+    for name in names:
+        base = prefix if name == "default" else prefix + name.upper() + "_"
+        url = os.getenv(base + "URL")
+        if not url:
+            raise ValueError(f"Set {base}URL")
+        if url != ("apple" if role == "TTS" else "deepgram"):
+            validate_url(url, "https", "http")
+        model = os.getenv(base + "MODEL", "")
+        voice = os.getenv(base + "VOICE", "") if role == "TTS" else ""
+        key = os.getenv(base + "KEY")
+        if url == "apple":
+            model, key = "", None
+        elif not model or (role == "TTS" and not voice) or (url == "deepgram" and not key):
+            raise ValueError(f"Check {base}MODEL and any required voice or key")
+        profiles[name] = SpeechProfile(name=name, url=url, model=model, voice=voice, key=key)
+    return profiles
+
+
 def adapters():
     registry = {
         "demo": Adapter(Demo, "1", tools_visible=True, tool_policy="mock"),
@@ -201,24 +261,19 @@ def adapters():
     }
     if model := configured_model("TARGET"):
         registry["chat"] = Adapter(lambda: Chat(model), json.dumps(model.identity()))
+    speech = {}
     if url := os.getenv("STUDIO_PIPECAT_URL"):
         from .voice_worker import VoiceProcess
 
         validate_url(url, "wss", "ws")
         registry["pipecat"] = Adapter(lambda: VoiceProcess(url), version("pipecat-ai"))
-        if tts := os.getenv("STUDIO_TTS_URL"):
-            if tts != "apple":
-                validate_url(tts, "https", "http")
+        if tts := speech_profiles("TTS"):
+            speech["pipecat-audio"] = {"tts": tts}
             registry["pipecat-audio"] = Adapter(
                 lambda: VoiceProcess(url, True), version("pipecat-ai"), mode="audio"
             )
-            if stt := os.getenv("STUDIO_STT_URL"):
-                if stt != "deepgram":
-                    validate_url(stt, "https", "http")
-                if not os.getenv("STUDIO_STT_MODEL") or (
-                    stt == "deepgram" and not os.getenv("STUDIO_STT_KEY")
-                ):
-                    raise ValueError("Set STUDIO_STT_MODEL and any required recognition key")
+            if stt := speech_profiles("STT"):
+                speech["pipecat-speech"] = {"tts": tts, "stt": stt}
                 registry["pipecat-speech"] = Adapter(
                     lambda: VoiceProcess(url, True, True), version("pipecat-ai"), mode="audio"
                 )
@@ -231,4 +286,4 @@ def adapters():
         if not isinstance(adapter, Adapter) or adapter.api != 1:
             raise ValueError(f"Incompatible plugin {name}")
         registry[name] = adapter
-    return registry
+    return registry, speech

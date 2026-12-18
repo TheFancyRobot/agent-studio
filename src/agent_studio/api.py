@@ -24,6 +24,8 @@ class Launch(Schema):
     selection: Name
     change: str = Field(default="", max_length=200)
     target: Name | None = None
+    tts: Name | None = None
+    stt: Name | None = None
     manual: bool = False
     key: Name | None = None
 

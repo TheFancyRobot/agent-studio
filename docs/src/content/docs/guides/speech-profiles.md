@@ -1,0 +1,68 @@
+---
+title: Compare speech profiles
+description: Try different caller voices and reply transcription models on the same Pipecat agent.
+sidebar:
+  order: 5
+---
+
+A **caller voice** turns your script into audio (TTS). **Reply transcription** turns the bot’s audio back into text (STT) for evaluation. These choices affect Studio’s side of the conversation. Your bot keeps its own models and tool handlers.
+
+## Set up two voices
+
+Use a [Pipecat agent with audio input](/agent-studio/guides/connect/#pipecat) and install the voice extra. The bundled text-only booking bot cannot take audio. The following macOS example assumes your test bot listens on port 8766. Check `say -v '?'` and replace Albert with an installed voice if necessary.
+
+```sh
+export STUDIO_PIPECAT_URL=ws://127.0.0.1:8766
+export STUDIO_TTS_URL=apple
+export STUDIO_TTS_PROFILES=alternate
+export STUDIO_TTS_ALTERNATE_URL=apple
+export STUDIO_TTS_ALTERNATE_VOICE=Albert
+.venv/bin/agent-studio serve ../booking-lab
+```
+
+1. Choose a scenario the bot can answer and select **pipecat-audio**. Check the target’s tools before launching. Use a test account with isolated handlers.
+2. Choose **default** under **Caller voice**. Run the test, inspect the reply and pin the run.
+3. Select **Run again**, change **Caller voice** to **alternate** and run. Check the voice listed with the transcript. Comparing with the pin should show **Speech profiles differ**.
+4. Inspect the results for each turn. This mode evaluates generated reply text. To evaluate what the bot said aloud, use **pipecat-speech** with a transcription profile.
+
+## Use local HTTP services
+
+Configure only services you already run. Replace the example addresses, models and voice with values accepted by those services. Start Studio from the same shell after setting the variables. On any supported platform, these settings can replace the Apple example entirely.
+
+```sh
+export STUDIO_PIPECAT_URL=ws://127.0.0.1:8766
+export STUDIO_TTS_PROFILES=local
+export STUDIO_TTS_LOCAL_URL=http://127.0.0.1:8090/v1
+export STUDIO_TTS_LOCAL_MODEL=kokoro
+export STUDIO_TTS_LOCAL_VOICE=af_heart
+export STUDIO_STT_PROFILES=fast,accurate
+export STUDIO_STT_FAST_URL=http://127.0.0.1:8091/v1
+export STUDIO_STT_FAST_MODEL=whisper-small
+export STUDIO_STT_ACCURATE_URL=http://127.0.0.1:8091/v1
+export STUDIO_STT_ACCURATE_MODEL=whisper-large-v3
+.venv/bin/agent-studio serve ../booking-lab
+```
+
+Synthesis requires a compatible `/audio/speech` endpoint returning WAV. Transcription requires `/audio/transcriptions` and a bot that returns audio. Use the corresponding `_KEY` variable, such as `STUDIO_STT_FAST_KEY`, if authentication is required. Inject secrets through the server environment. Never put keys in profile names, URLs, model names, voice labels or scenarios.
+
+:::caution[Where speech goes]
+The synthesis service receives caller text. The transcription service receives recorded bot speech. To use Deepgram, set a transcription profile’s URL to `deepgram`, set its model and supply its own key. This sends speech to Deepgram and may incur charges. There is no automatic fallback if a service fails.
+:::
+
+## Choose profiles from automation
+
+In another terminal, list the profiles and launch a two-way speech test.
+
+```sh
+.venv/bin/agent-studio project
+.venv/bin/agent-studio run confirm --target pipecat-speech --tts local --stt accurate --wait
+```
+
+The MCP `run` tool and `POST /api/runs` take the same names. For example, send `{"selection":"confirm","target":"pipecat-speech","tts":"local","stt":"accurate"}`. Inspect `targets.<target>.speech` in the project response for the available choices. The first entry for each role is the default. The run’s `speech` field records the selected names, providers, models and voices. A comparison’s `same_speech` checks those labels, not the private endpoint path or underlying model weights. Use distinct names when changing deployments.
+
+## Defaults and recovery
+
+- Existing `STUDIO_TTS_URL` and `STUDIO_STT_URL` configurations keep the name **default** for their respective roles. Otherwise the first name in each comma-separated list is used. Names start with a lowercase letter and contain up to 32 lowercase letters, digits or underscores. Use uppercase in environment variable names. The name `default` is reserved.
+- Restart Studio when adding or removing profiles. You can switch between configured profiles on each launch without restarting. **Run again** restores the recorded names. If one is unavailable, choose a replacement. **Rejudge** uses recorded evidence and sends no new speech.
+- A suite override must work for every target in the suite. Mixed suites show shared controls and list individual defaults for the other roles. An invalid selection rejects the whole launch before any calls start.
+- If the target is missing, check that the bot URL and synthesis are configured. Two-way audio also needs recognition. If the run fails, check the service URLs, installed voices, model IDs and keys. The list shows configured profiles and does not probe provider availability.

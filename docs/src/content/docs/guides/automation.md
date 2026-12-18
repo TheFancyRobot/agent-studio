@@ -61,7 +61,7 @@ Use JSON bodies and `Content-Type: application/json`, including `{}` for actions
 | GET /api/project | project | Definitions, revision, targets and pins |
 | PUT /api/project | save | Current revision plus source YAML, or definition object via REST |
 | GET /api/runs | runs | Optional offset, up to 100 newest first |
-| POST /api/runs | run | selection, optional change, target override, manual and key |
+| POST /api/runs | run | selection, optional change, target override, manual, key, tts and stt |
 | GET /api/runs/{id} | show | Snapshot, attempts and all grades |
 | GET /api/runs/{id}/events | show via polling | Server-sent snapshots until idle. Reconnect to resume |
 | POST /api/runs/{id}/turn | turn or end | text string, or null to end |
@@ -73,6 +73,8 @@ Use JSON bodies and `Content-Type: application/json`, including `{}` for actions
 Grades are numbered from 1. The default is the latest. Compare uses the pinned grade unless you supply a baseline run ID, which selects that run’s latest grade. Inspect same_policy and same_definition before interpreting differences.
 
 If grading is cancelled, `grading_error` explains the interruption in both `runs` and `show`. A previous verdict still belongs to its last completed grade. Check `busy` and `grading_error` before treating it as a fresh result. A successful rejudge clears the warning.
+
+For Pipecat audio, pass [speech profile names](/agent-studio/guides/speech-profiles/) as `tts` and, for two-way speech, `stt`.
 
 Use a new key for each intended launch. Reusing a key with the original parameters returns the same IDs, even after restart. Different parameters return a validation error. After losing a turn response, inspect history before resending. Only launches support idempotency keys. The recorded actor identifies the client interface and is self-reported.
 

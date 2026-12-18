@@ -18,6 +18,13 @@ export type Scenario = {
   repeats?: number;
   threshold?: number;
 };
+export type SpeechProfile = {
+  name: string;
+  provider: string;
+  model: string;
+  voice: string;
+};
+export type SpeechRole = "tts" | "stt";
 export type Project = {
   revision: string;
   source: string;
@@ -26,7 +33,15 @@ export type Project = {
     scenarios: Scenario[];
     suites: Record<string, string[]>;
   };
-  targets: Record<string, { version: string; tools: string; mode: string }>;
+  targets: Record<
+    string,
+    {
+      version: string;
+      tools: string;
+      mode: string;
+      speech: Partial<Record<SpeechRole, SpeechProfile[]>>;
+    }
+  >;
   judge?: { model: string };
   caller?: { model: string };
   pins: Record<string, { id: string; grade: number }>;
@@ -70,6 +85,7 @@ export type Run = Omit<Summary, "scenario"> & {
   attempts: { events: Item[] }[];
   grades: Grade[];
   error?: string;
+  speech?: Partial<Record<SpeechRole, SpeechProfile>>;
   manual: boolean;
   actor: string;
   tool_policy: string;
@@ -102,6 +118,7 @@ export type Comparison = {
   after: string;
   target: string;
   same_policy: boolean;
+  same_speech: boolean;
   same_definition: boolean;
   checks: {
     attempt: number;

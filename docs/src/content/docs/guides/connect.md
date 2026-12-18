@@ -42,6 +42,8 @@ For **pipecat-audio**, configure caller synthesis and enable audio input on the 
 - On macOS set `STUDIO_TTS_URL=apple`. Optionally set `STUDIO_TTS_VOICE` to an installed voice listed by `say -v '?'`. Studio creates a temporary 16 kHz WAV.
 - For compatible speech services set `STUDIO_TTS_URL` to the API base, plus `STUDIO_TTS_MODEL` and `STUDIO_TTS_VOICE`. Use `STUDIO_TTS_KEY` if needed. The endpoint must return WAV from `/audio/speech`.
 
+To switch voices or recognition models between tests, [configure named speech profiles](/agent-studio/guides/speech-profiles/).
+
 If the test times out, check that the bot accepts the eval handshake and sends LLM start, text and stop events. A generic WebSocket server may use a different protocol.
 
 ### Grade the audio response

@@ -42,7 +42,7 @@ class Workspace:
                 self.db.execute(
                     "UPDATE pins SET grade=(SELECT json_array_length(body,'$.grades') FROM runs WHERE runs.id=pins.id)"
                 )
-        self.registry = adapters()
+        self.registry, self.speech = adapters()
         self.judge = configured_model("JUDGE")
         self.caller = configured_model("CALLER")
         self.jobs = {}
@@ -56,7 +56,15 @@ class Workspace:
             "revision": digest(source),
             "definition": parse(source).model_dump(exclude_none=True),
             "targets": {
-                name: {"version": a.version, "tools": a.tool_policy, "mode": a.mode}
+                name: {
+                    "version": a.version,
+                    "tools": a.tool_policy,
+                    "mode": a.mode,
+                    "speech": {
+                        role: [profile.identity() for profile in options.values()]
+                        for role, options in self.speech.get(name, {}).items()
+                    },
+                }
                 for name, a in self.registry.items()
             },
             "judge": self.judge.identity() if self.judge else None,
@@ -159,8 +167,12 @@ class Workspace:
         await asyncio.gather(*list(self.jobs.values()), return_exceptions=True)
         self.db.close()
 
-    def launch(self, selection, change, target, manual, key, actor="api"):
-        fingerprint = digest([selection, change, target, manual])
+    def launch(self, selection, change, target, manual, key, actor="api", tts=None, stt=None):
+        overrides = {k: v for k, v in {"tts": tts, "stt": stt}.items() if v is not None}
+        params = [selection, change, target, manual]
+        if overrides:
+            params.append(overrides)
+        fingerprint = digest(params)
         if key:
             row = self.db.execute(
                 "SELECT fingerprint,ids FROM requests WHERE key=?", (key,)
@@ -186,11 +198,20 @@ class Workspace:
             if s.persona and not manual and not self.caller:
                 raise ValueError("Configure a caller model for this persona")
             adapter = self.registry[name]
+            profiles = self.speech.get(name, {})
+            for role, value in overrides.items():
+                if value not in profiles.get(role, {}):
+                    raise ValueError(f"Unknown {role.upper()} profile for {name}: {value}")
+            speech = {
+                role: options[overrides.get(role, next(iter(options)))].identity()
+                for role, options in profiles.items()
+            }
             runs.append(
                 {
                     "id": uuid4().hex,
                     "started": now(),
                     "target": name,
+                    "speech": speech,
                     "change": change,
                     "actor": actor,
                     "mode": adapter.mode,
@@ -246,6 +267,9 @@ class Workspace:
 
     async def attempt(self, run, s):
         session = self.registry[run["target"]].factory()
+        for role, identity in run["speech"].items():
+            profile = self.speech[run["target"]][role][identity["name"]]
+            session.speech_env.update(profile.environment(role))
         attempt = {"execution": "running", "events": []}
         run["attempts"].append(attempt)
         events = attempt["events"]
@@ -405,6 +429,7 @@ class Workspace:
             "before": before["verdict"],
             "after": after["verdict"],
             "target": base["target"],
+            "same_speech": base.get("speech", {}) == run.get("speech", {}),
             "same_policy": before["revision"] == after["revision"],
             "same_definition": base["revision"] == run["revision"],
             "checks": [
