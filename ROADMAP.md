@@ -9,7 +9,7 @@ The current preview is for a single trusted workstation. The [quickstart](docs/s
 | Voice | Pipecat text and synthesized caller input, macOS and compatible HTTP synthesis, two-way Pipecat speech with compatible HTTP or Deepgram recognition | Microphone, interruptions, muting, played audio evidence, partial recognition, native macOS recognition, Wyoming and a later mobile companion |
 | Hosted targets | Vapi and Retell chat adapters with HTTP fixtures | Provider account scoping, live assistants and squads, direct audio, LiveKit, ElevenLabs, generic WebSocket, Twilio, Telnyx, OpenAI Realtime and Deepgram |
 | Evals | Form and YAML, suites, bounded caller simulation, citations, repetitions, thresholds, critical checks, versioned rejudging | Tool substitution hooks, datasets, broader metrics, calibration, triage and regression reports |
-| Inference | Bring your own OpenAI-compatible chat, caller, judge and speech synthesis endpoints | Independent STT/TTS profiles, Pipecat provider coverage, Synthetic and major cloud provider validation |
+| Inference | Bring your own OpenAI-compatible chat, caller, judge and speech endpoints, [per-run STT/TTS profiles](docs/src/content/docs/guides/speech-profiles.md) | Pipecat provider coverage, Synthetic and major cloud provider validation |
 | Verification | Change tags, suggested comparison runs, version-specific pins and criterion differences | Full change workspace, GitHub issues and PR links, check reporting, automation, configurable incomplete-run and merge policies |
 | Self-hosting | Local service only | Organization, project and environment isolation, scoped service accounts, granular roles, shared workers and evidence, audit and policy-controlled sharing |
 

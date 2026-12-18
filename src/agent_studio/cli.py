@@ -53,10 +53,20 @@ def run(
     change: str = "",
     manual: bool = False,
     key: str | None = None,
+    tts: str | None = None,
+    stt: str | None = None,
 ):
-    """Start a scenario or suite. Use a unique key for safe retries. External tools can cause side effects."""
+    """Start a scenario or suite. Pick tts/stt names from project. Use a unique key for safe retries. External tools can cause side effects."""
     return call(
-        "POST", "runs", selection=selection, target=target, change=change, manual=manual, key=key
+        "POST",
+        "runs",
+        selection=selection,
+        target=target,
+        change=change,
+        manual=manual,
+        key=key,
+        tts=tts,
+        stt=stt,
     )
 
 

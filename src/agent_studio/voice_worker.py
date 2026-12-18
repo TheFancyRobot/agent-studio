@@ -19,6 +19,7 @@ class VoiceProcess:
         self.url = url
         self.audio = audio
         self.process = None
+        self.speech_env = {}
 
     async def read(self):
         line = await self.process.stdout.readline()
@@ -35,9 +36,8 @@ class VoiceProcess:
             k: v
             for k, v in os.environ.items()
             if k in {"PATH", "HOME", "LANG", "TMPDIR", "SYSTEMROOT"}
-            or (self.audio and k.startswith("STUDIO_TTS_"))
-            or (self.listen and k.startswith("STUDIO_STT_"))
         }
+        env.update(self.speech_env)
         self.process = await asyncio.create_subprocess_exec(
             sys.executable,
             "-I",

@@ -35,6 +35,8 @@ import {
 import {
   api,
   type Project,
+  type SpeechRole,
+  type SpeechProfile,
   type Summary,
   type Run,
   type Item,
@@ -127,6 +129,53 @@ function Entry({ item, active }: { item: Item; active: boolean }) {
   );
 }
 
+const speechRoles = ["tts", "stt"] as const;
+const speechLabels = { tts: "Caller voice", stt: "Reply transcription" };
+type SpeechChoices = Partial<Record<SpeechRole, string>>;
+
+function describeProfile(p: SpeechProfile) {
+  return [p.name, p.voice, p.model, p.provider].filter(Boolean).join(" · ");
+}
+
+function speechSetup(
+  targets: Project["targets"][string][],
+  choices: SpeechChoices,
+  set: (next: SpeechChoices) => void,
+) {
+  const values: SpeechChoices = {};
+  let missing = false;
+  const fields = speechRoles.map((role) => {
+    const profiles = targets[0]?.speech?.[role];
+    if (!profiles || !targets.every((t) => t?.speech?.[role])) return null;
+    const value = choices[role] ?? profiles[0].name;
+    values[role] = value;
+    const unavailable = !profiles.some((p) => p.name === value);
+    if (unavailable) missing = true;
+    return (
+      <label key={role} className="field min-w-0 w-full">
+        {speechLabels[role]}
+        <select
+          className="select min-w-0"
+          value={value}
+          onChange={(e) => set({ ...choices, [role]: e.target.value })}
+        >
+          {unavailable && (
+            <option value={value} disabled>
+              {value} · Unavailable
+            </option>
+          )}
+          {profiles.map((p) => (
+            <option value={p.name} key={p.name}>
+              {describeProfile(p)}
+            </option>
+          ))}
+        </select>
+      </label>
+    );
+  });
+  return { values, missing, fields };
+}
+
 function App() {
   const [theme, setTheme] = useState(localStorage.theme ?? "System");
   const [home, setHome] = useState(localStorage.home ?? "Scenarios");
@@ -138,6 +187,8 @@ function App() {
   const [id, open] = useState(location.hash.slice(1));
   const [run, view] = useState<Run>();
   const [target, choose] = useState("");
+  const [speech, setSpeech] = useState<SpeechChoices>({});
+  const [suiteSpeech, setSuiteSpeech] = useState<SpeechChoices>({});
   const [change, ref] = useState("");
   const [filter, search] = useState("");
   const [mobile, drawer] = useState(false);
@@ -186,6 +237,7 @@ function App() {
     show("", value);
     pick(value);
     choose("");
+    setSpeech({});
     modeSet("Scripted");
     setFollow(false);
   }
@@ -321,6 +373,14 @@ function App() {
       !r.busy &&
       r.execution === "completed",
   );
+  const suite = p.definition.suites[dialog.slice(6)];
+  const setup = speechSetup([adapter], speech, setSpeech);
+  const members = suite?.map((k) => scenarios.find((s) => s.id === k)!) ?? [];
+  const batch = speechSetup(
+    members.map((s) => p.targets[s.target]),
+    suiteSpeech,
+    setSuiteSpeech,
+  );
   function launch(selection: string, suite = false) {
     void action(async () => {
       const generation = navigation.current;
@@ -328,6 +388,7 @@ function App() {
         selection,
         change,
         target: suite ? null : name,
+        ...(suite ? batch : setup).values,
         manual: !suite && mode === "Interactive",
         key: crypto.randomUUID(),
       });
@@ -352,7 +413,6 @@ function App() {
       if (path.startsWith("pin")) update(await api<Project>("project"));
     });
   }
-  const suite = p.definition.suites[dialog.slice(6)];
   const includes = (t: string) =>
     t.toLowerCase().includes(filter.toLowerCase());
   return (
@@ -443,7 +503,10 @@ function App() {
                   <button
                     className="row"
                     key={k}
-                    onClick={() => modal("suite:" + k)}
+                    onClick={() => {
+                      setSuiteSpeech({});
+                      modal("suite:" + k);
+                    }}
                   >
                     <Layers />
                     {k}
@@ -556,6 +619,10 @@ function App() {
                             onClick={() => {
                               scenario(s.id);
                               choose(run.target);
+                              setSpeech({
+                                tts: run.speech?.tts?.name,
+                                stt: run.speech?.stt?.name,
+                              });
                               ref(run.change);
                               modeSet(run.manual ? "Interactive" : "Scripted");
                             }}
@@ -574,7 +641,7 @@ function App() {
                       </button>
                       <button
                         className="btn btn-primary"
-                        disabled={loading || !adapter}
+                        disabled={loading || !adapter || setup.missing}
                         onClick={() => launch(s.id)}
                       >
                         <Play />
@@ -620,6 +687,9 @@ function App() {
                           />
                         </label>
                       </div>
+                      {adapter?.speech?.tts && (
+                        <div className="grid gap-3 mt-3">{setup.fields}</div>
+                      )}
                       <div className="muted flex items-center gap-2 mt-3">
                         <ShieldCheck />
                         {!adapter
@@ -714,6 +784,16 @@ function App() {
                           </>
                         )}
                       </div>
+                      {speechRoles.map((role) => {
+                        const profile = run.speech?.[role];
+                        return (
+                          profile && (
+                            <p className="muted mt-2" key={role}>
+                              {speechLabels[role]} · {describeProfile(profile)}
+                            </p>
+                          )
+                        );
+                      })}
                       {run.error && (
                         <p role="alert" className="text-error my-3">
                           {run.error}
@@ -957,6 +1037,11 @@ function App() {
                               <p>
                                 {baseline.before} → {grade.verdict}
                               </p>
+                              {baseline.same_speech === false && (
+                                <p className="text-warning">
+                                  Speech profiles differ
+                                </p>
+                              )}
                               {!baseline.same_policy && (
                                 <p className="text-warning">
                                   Grading policies differ
@@ -1042,14 +1127,25 @@ function App() {
                 This suite was removed. Close this dialog to choose another.
               </p>
             )}
-            {suite?.map((k) => {
-              const a = scenarios.find((s) => s.id === k)!;
+            {members.map((a) => {
               return (
-                <p key={k}>
+                <p key={a.id}>
                   {a.name} · {a.target} · {p.targets[a.target]?.tools} tools
+                  {speechRoles.map((role) => {
+                    const fallback = p.targets[a.target]?.speech?.[role]?.[0];
+                    return (
+                      fallback &&
+                      !batch.values[role] && (
+                        <span className="block muted" key={role}>
+                          {speechLabels[role]} · {describeProfile(fallback)}
+                        </span>
+                      )
+                    );
+                  })}
                 </p>
               );
             })}
+            {batch.fields}
             <p className="muted">External targets may perform real actions.</p>
             <label className="field">
               Change reference
@@ -1061,7 +1157,7 @@ function App() {
             </label>
             <button
               className="btn btn-primary"
-              disabled={!suite || loading}
+              disabled={!suite || loading || batch.missing}
               onClick={() => {
                 modal("");
                 launch(dialog.slice(6), true);
