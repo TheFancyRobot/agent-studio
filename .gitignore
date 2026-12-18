@@ -21,3 +21,4 @@ build/
 src/agent_studio/static/
 test-results/
 playwright-report/
+.smoke/

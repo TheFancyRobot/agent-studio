@@ -1,0 +1,195 @@
+import asyncio
+import json
+import os
+import time
+from unittest.mock import AsyncMock
+
+import httpx
+import pytest
+import yaml
+from fastapi.testclient import TestClient
+
+from agent_studio.api import create_app
+from agent_studio.cli import commands, mcp_server
+from agent_studio.evaluation import check, evaluate, verdict
+from agent_studio.providers import Hosted
+from agent_studio.schema import Check, Scenario, parse
+from agent_studio.workspace import Workspace, init
+
+
+@pytest.fixture(autouse=True)
+def clean_environment(monkeypatch):
+    for name in os.environ.copy():
+        if name.startswith("STUDIO_"):
+            monkeypatch.delenv(name)
+
+
+@pytest.fixture
+def client(tmp_path):
+    init(tmp_path)
+    with TestClient(create_app(tmp_path), base_url="http://127.0.0.1") as client:
+        yield client
+
+
+def test_guards(client):
+    assert client.get("/api/project", headers={"Host": "malicious.example"}).status_code == 400
+    assert (
+        client.post(
+            "/api/runs", json={"selection": "confirm"}, headers={"origin": "https://other.example"}
+        ).status_code
+        == 403
+    )
+    assert (
+        client.post("/api/runs", content="{}", headers={"content-type": "text/plain"}).status_code
+        == 415
+    )
+    assert (
+        client.post(
+            "/api/runs", json={"selection": "confirm", "target": "https://other.example"}
+        ).status_code
+        == 422
+    )
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "version: 1\nversion: 2",
+        "a: &a [*a]",
+        "!!python/name:os.system",
+        "version: 2",
+        "!!binary abc",
+    ],
+)
+def test_bad_yaml(source):
+    with pytest.raises((ValueError, yaml.YAMLError)):
+        parse(source)
+
+
+def test_write(client):
+    p = client.get("/api/project").json()
+    payload = {"revision": p["revision"], "source": p["source"] + "\n# updated"}
+    assert client.put("/api/project", json=payload).status_code == 200
+    assert client.put("/api/project", json=payload).status_code == 422
+    assert client.get("/api/project").json()["source"] == payload["source"]
+
+
+def wait(client, id):
+    for _ in range(150):
+        run = client.get("/api/runs/" + id).json()
+        if not run["busy"]:
+            return run
+        time.sleep(0.03)
+    pytest.fail("Run did not finish")
+
+
+def test_suite_and_rejudge(client):
+    payload = {"selection": "booking", "change": "PR-17", "key": "try1"}
+    ids = client.post("/api/runs", json=payload).json()["ids"]
+    assert client.post("/api/runs", json=payload).json()["ids"] == ids
+    assert client.post("/api/runs", json={**payload, "change": "other"}).status_code == 422
+    original, control = [wait(client, i) for i in ids]
+    assert original["verdict"] == "fail" and control["verdict"] == "pass"
+    assert original["execution"] == "completed"
+    project = client.get("/api/project").json()
+    definition = project["definition"]
+    definition["scenarios"][0]["checks"] = definition["scenarios"][0]["checks"][:1]
+    assert (
+        client.put(
+            "/api/project", json={"revision": project["revision"], "definition": definition}
+        ).status_code
+        == 200
+    )
+    assert client.post("/api/runs/" + ids[0] + "/rejudge", json={}).status_code == 202
+    updated = wait(client, ids[0])
+    assert updated["attempts"] == original["attempts"]
+    assert updated["grades"][0] == original["grades"][0]
+    assert updated["verdict"] == "pass"
+    assert len(client.get("/api/runs").json()) == 2
+
+
+async def test_evidence():
+    assert verdict(["inconclusive", "pass", "fail"]) == "fail"
+    assert verdict([]) == "unjudged"
+    attempt = {
+        "execution": "error",
+        "events": [{"id": 1, "turn": 1, "kind": "agent", "text": "All set."}],
+    }
+    rule = Check(kind="tool", name="Booking", tool="book", expect="book")
+    assert (await check(rule, attempt, False, None))["outcome"] == "inconclusive"
+    judge = AsyncMock()
+    judge.complete.return_value = '{"outcome":"pass","reason":"Fine","evidence":[999]}'
+    assert (await check(Check(kind="judge", name="Safe", expect="Safe"), attempt, False, judge))[
+        "outcome"
+    ] == "inconclusive"
+    s = Scenario(
+        id="a",
+        name="a",
+        turns=["a"],
+        target="demo",
+        checks=[Check(kind="contains", name="ok", expect="all set")],
+    )
+    run = {"scenario": s.model_dump(), "attempts": [attempt], "tools_visible": False}
+    assert (await evaluate(run, s, None))["verdict"] == "pass"
+    run["scenario"]["repeats"] = 2
+    run["attempts"].append(
+        {"execution": "completed", "events": [{"id": 1, "turn": 1, "kind": "agent", "text": "No"}]}
+    )
+    s.threshold = 0.5
+    assert (await evaluate(run, s, None))["verdict"] == "pass"
+    s.checks[0].critical = True
+    assert (await evaluate(run, s, None))["verdict"] == "fail"
+
+
+@pytest.mark.parametrize("provider", ["retellai", "vapi"])
+async def test_providers(provider):
+    calls = []
+
+    def handler(request):
+        assert request.headers["authorization"] == "Bearer test"
+        calls.append((request.url.path, json.loads(request.content or b"{}")))
+        if request.url.path == "/chat":
+            return httpx.Response(
+                200, json={"id": "chat", "output": [{"role": "assistant", "content": "ok"}]}
+            )
+        return httpx.Response(
+            200, json={"chat_id": "chat", "messages": [{"role": "agent", "content": "ok"}]}
+        )
+
+    a = Hosted(
+        provider,
+        "assistantId" if provider == "vapi" else "agent_id",
+        "test",
+        "test",
+        httpx.MockTransport(handler),
+    )
+    await a.start()
+    for _ in range(2):
+        assert [e.text async for e in a.turn("hi")] == ["ok"]
+    await a.close()
+    if provider == "retellai":
+        assert [p for p, _ in calls] == [
+            "/create-chat",
+            "/create-chat-completion",
+            "/create-chat-completion",
+            "/end-chat/chat",
+        ]
+    else:
+        assert calls[-1][1]["previousChatId"] == "chat"
+
+
+async def test_mcp_commands():
+    assert {t.name for t in await mcp_server().list_tools()} == {c.__name__ for c in commands}
+
+
+async def test_cancel(tmp_path):
+    init(tmp_path)
+    studio = Workspace(tmp_path)
+    id = studio.launch("confirm", "", None, True, None)[0]
+    await asyncio.sleep(0.05)
+    assert studio.get(id)["execution"] == "waiting"
+    studio.jobs[id].cancel()
+    await studio.jobs[id]
+    assert studio.get(id)["execution"] == "cancelled"
+    assert studio.get(id)["verdict"] == "inconclusive"
+    await studio.stop()

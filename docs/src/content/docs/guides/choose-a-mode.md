@@ -5,6 +5,8 @@ sidebar:
   order: 2
 ---
 
+The preview supports text and synthesized caller audio to Pipecat. The comparison below also covers planned capabilities. See [available connections](/agent-studio/guides/connect/).
+
 Start with the failure you want to reproduce. The target controls which connection types and evidence are available.
 
 | Question | Useful input | What to inspect |

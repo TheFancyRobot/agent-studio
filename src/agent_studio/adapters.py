@@ -1,0 +1,172 @@
+import asyncio
+import json
+import os
+import time
+from importlib.metadata import entry_points, version
+from urllib.parse import urlsplit
+
+import httpx
+from pydantic import BaseModel
+
+from .providers import hosted, speak
+from .sdk import Adapter, Event
+
+
+class Demo:
+    def __init__(self, fixed=False):
+        self.fixed = fixed
+
+    async def start(self):
+        pass
+
+    async def close(self):
+        pass
+
+    async def turn(self, text):
+        await asyncio.sleep(0.25)
+        if "move" in text.lower():
+            yield Event(kind="agent", text="Of course. Which day would work best for you?")
+        elif "when" in text.lower():
+            yield Event(kind="agent", text="Your appointment is Thursday at 10 AM.")
+        else:
+            day = "Friday" if self.fixed and "friday" in text.lower() else "Thursday"
+            yield Event(kind="tool", name="reschedule", data={"day": day, "time": "10:00"})
+            await asyncio.sleep(0.15)
+            yield Event(kind="result", name="reschedule", data={"saved": True, "day": day})
+            yield Event(kind="agent", text=f"You're all set for {day} at 10 AM.")
+
+
+class Model(BaseModel):
+    url: str
+    model: str
+    key: str = ""
+
+    def identity(self):
+        return {
+            "model": self.model,
+            "host": urlsplit(self.url).hostname,
+            "temperature": 0,
+            "max_tokens": 512,
+        }
+
+    async def complete(self, messages, structured=False):
+        payload = {"model": self.model, "messages": messages, "temperature": 0, "max_tokens": 512}
+        if structured:
+            payload["response_format"] = {"type": "json_object"}
+        headers = {"Authorization": f"Bearer {self.key}"} if self.key else {}
+        async with httpx.AsyncClient(timeout=90, trust_env=False) as client:
+            response = await client.post(
+                self.url.rstrip("/") + "/chat/completions", json=payload, headers=headers
+            )
+            response.raise_for_status()
+            reply = response.json()["choices"][0]["message"]["content"]
+            if not isinstance(reply, str) or not reply.strip():
+                raise ValueError("Empty completion")
+            return reply.strip()
+
+
+class Chat:
+    def __init__(self, model):
+        self.model = model
+        self.messages = []
+
+    async def start(self):
+        pass
+
+    async def close(self):
+        pass
+
+    async def turn(self, text):
+        self.messages.append({"role": "user", "content": text})
+        reply = await self.model.complete(self.messages)
+        self.messages.append({"role": "assistant", "content": reply})
+        yield Event(kind="agent", text=reply)
+
+
+class Pipecat:
+    def __init__(self, url, audio=False):
+        self.audio = audio
+        self.url = url
+        self.client = None
+
+    async def start(self):
+        from pipecat.evals.client import EvalClient, EvalClientParams
+        from pipecat.evals.events import EvalEventStream
+        from pipecat.evals.results import EvalTrace
+
+        trace = EvalTrace()
+        self.stream = EvalEventStream(bot_audio=False, trace=trace)
+        self.client = EvalClient(
+            self.url,
+            params=EvalClientParams(report_level="arguments", user_audio=self.audio),
+            stream=self.stream,
+            trace=trace,
+        )
+        await self.client.start()
+        await self.client.handshake()
+
+    async def close(self):
+        if self.client:
+            await self.client.stop()
+
+    async def turn(self, text):
+        if self.audio:
+            await speak(self.client, text)
+        else:
+            await self.client.send_text(text)
+        deadline = time.monotonic() + 60
+        while True:
+            event = await self.stream.next_any(deadline)
+            if event["type"] == "function_call" and event["name"]:
+                yield Event(kind="tool", name=event["name"], data=event["args"])
+            if event["type"] == "llm_response" and event["text"].strip():
+                yield Event(kind="agent", text=event["text"])
+                return
+
+
+def configured_model(role):
+    url = os.getenv(f"STUDIO_{role}_URL")
+    if not url:
+        return None
+    validate_url(url, "https", "http")
+    return Model(
+        url=url, model=os.environ[f"STUDIO_{role}_MODEL"], key=os.getenv(f"STUDIO_{role}_KEY", "")
+    )
+
+
+def validate_url(url, secure, local):
+    parsed = urlsplit(url)
+    if parsed.username or parsed.password or parsed.query or parsed.fragment or not parsed.hostname:
+        raise ValueError("Use a base URL without credentials, query or fragment")
+    if parsed.scheme != secure and not (
+        parsed.scheme == local and parsed.hostname in {"localhost", "127.0.0.1", "::1"}
+    ):
+        raise ValueError("Only loopback may use an unencrypted connection")
+
+
+def adapters():
+    registry = {
+        "demo": Adapter(Demo, "1", tools_visible=True, tool_policy="mock"),
+        "demo-fixed": Adapter(lambda: Demo(True), "2", tools_visible=True, tool_policy="mock"),
+    }
+    if model := configured_model("TARGET"):
+        registry["chat"] = Adapter(lambda: Chat(model), json.dumps(model.identity()))
+    if url := os.getenv("STUDIO_PIPECAT_URL"):
+        validate_url(url, "wss", "ws")
+        registry["pipecat"] = Adapter(lambda: Pipecat(url), version("pipecat-ai"))
+        if tts := os.getenv("STUDIO_TTS_URL"):
+            if tts != "apple":
+                validate_url(tts, "https", "http")
+            registry["pipecat-audio"] = Adapter(
+                lambda: Pipecat(url, True), version("pipecat-ai"), mode="audio"
+            )
+    registry.update(hosted())
+    for name in filter(None, os.getenv("STUDIO_PLUGINS", "").split(",")):
+        matches = list(entry_points(group="agent_studio.targets", name=name))
+        if len(matches) != 1 or name in registry:
+            raise ValueError(f"Duplicate or unavailable plugin {name}")
+        adapter = matches[0].load()()
+        if not isinstance(adapter, Adapter) or adapter.api != 1:
+            raise ValueError(f"Incompatible plugin {name}")
+        registry[name] = adapter
+    return registry

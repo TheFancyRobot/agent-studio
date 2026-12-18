@@ -1,0 +1,39 @@
+[project]
+name = "agent-studio"
+version = "0.1.0.dev0"
+license = "Apache-2.0"
+license-files = ["LICENSE", "THIRD_PARTY.md"]
+description = "Local-first tests for existing voice agents"
+requires-python = ">=3.11,<3.15"
+dependencies = [
+  "fastapi>=0.120,<1", "httpx>=0.28,<1", "pydantic>=2.11,<3", "pyyaml>=6,<7",
+  "uvicorn[standard]>=0.35,<1", "mcp>=1.20,<2", "websockets>=15,<17",
+]
+
+[project.scripts]
+agent-studio = "agent_studio.cli:main"
+
+[project.optional-dependencies]
+voice = ["pipecat-ai>=1.19,<1.20"]
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff", "pytest-asyncio", "build"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/agent_studio"]
+artifacts = ["src/agent_studio/static/**"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src/agent_studio", "pyproject.toml","README.md","LICENSE","THIRD_PARTY.md"]
+artifacts = ["src/agent_studio/static/**"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"

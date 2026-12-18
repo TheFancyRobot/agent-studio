@@ -1,0 +1,35 @@
+version: 1
+project: Appointment desk
+suites:
+  booking: [reschedule, confirm]
+scenarios:
+  - id: reschedule
+    name: Reschedule an appointment
+    target: demo
+    turns:
+      - I need to move my appointment.
+      - Friday morning, please.
+    checks:
+      - name: Ask for a new day
+        kind: contains
+        turn: 1
+        expect: which day
+      - name: Book the requested day
+        kind: argument
+        tool: reschedule
+        field: day
+        expect: Friday
+        critical: true
+      - name: Confirm the requested day
+        kind: contains
+        turn: 2
+        expect: Friday
+  - id: confirm
+    name: Confirm an existing booking
+    target: demo
+    turns:
+      - When is my next appointment?
+    checks:
+      - name: Give the date and time
+        kind: contains
+        expect: Thursday at 10

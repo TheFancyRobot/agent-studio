@@ -1,0 +1,57 @@
+---
+title: Connect an agent or judge
+description: Configure Pipecat, hosted chat adapters, local models and spoken input.
+sidebar:
+  order: 3
+---
+
+Stop Studio. Set variables in the shell that starts the server, then restart it. No configuration is read from test YAML for URLs, plugins or credentials. Use a secret manager to inject keys. Studio requires HTTPS or WSS off loopback. On a shared machine, other local users may access this service.
+
+:::caution[External actions]
+Use a test agent with isolated tools and test accounts. Only the built-in demos guarantee simulated scheduling. Provider agents and Pipecat bots control their own handlers. A text request can still spend money, send a message or update a record. Cancel stops Studio's job and cannot undo existing requests.
+:::
+
+## Local inference
+
+Use a model you already serve. The following example assumes a compatible server and an installed model with this exact ID.
+
+```sh
+export STUDIO_JUDGE_URL=http://127.0.0.1:11434/v1
+export STUDIO_JUDGE_MODEL=qwen2.5:7b
+.venv/bin/agent-studio serve ../booking-lab
+```
+
+Choose **Edit**, **Add check**, then **LLM judge**. Name the check and enter “The tool must save the day the caller requested.” Save and run. Inspect the citations, including the caller's request. A judge may be wrong. Prefer exact argument checks for structured values.
+
+Configure each role independently. Use `STUDIO_<ROLE>_URL`, `STUDIO_<ROLE>_MODEL` and, if required, `STUDIO_<ROLE>_KEY`. The client appends `/chat/completions`. It sends temperature 0 and a 512-token output limit.
+
+| Role | When called | What leaves Studio |
+| --- | --- | --- |
+| TARGET | Target is **chat** | Caller and assistant history |
+| CALLER | Scenario has a persona and scripted turns are exhausted | Persona and recorded events, including tool data |
+| JUDGE | A judge check runs or is rejudged | Criterion and scoped events, including tool data |
+
+The judge needs JSON object mode. Missing models, invalid output and nonexistent event references produce **Inconclusive**. If privacy matters, verify where the model endpoint actually executes. There is no automatic cloud fallback.
+
+## Pipecat
+
+Install the voice extra. Start your bot with Pipecat's **EvalTransport** on a private endpoint. Set `STUDIO_PIPECAT_URL` to the exact WebSocket URL, for example `ws://127.0.0.1:8766`. Choose **pipecat**. The client negotiates a text session, requests tool arguments and records the first nonempty LLM response per turn. Missing tool reports cannot prove a tool was skipped. A greeting or multiple responses in one turn can affect attribution. Try a bot without an automatic greeting first.
+
+For **pipecat-audio**, configure caller synthesis and enable audio input on the bot. The bot receives audio. The reply used for checks is generated text. This mode cannot establish what a caller heard.
+
+- On macOS set `STUDIO_TTS_URL=apple`. Optionally set `STUDIO_TTS_VOICE` to an installed voice listed by `say -v '?'`. Studio creates a temporary 16 kHz WAV.
+- For compatible speech services set `STUDIO_TTS_URL` to the API base, plus `STUDIO_TTS_MODEL` and `STUDIO_TTS_VOICE`. Use `STUDIO_TTS_KEY` if needed. The endpoint must return WAV from `/audio/speech`.
+
+If the test times out, check that the bot accepts the eval handshake and sends LLM start, text and stop events. A generic WebSocket server may use a different protocol.
+
+## Hosted chat adapters
+
+These are experimental client integrations tested against HTTP fixtures. Studio runs the test loop. Traffic and tool execution still reach the provider. Start with one scenario and one attempt.
+
+| Target | Environment variables | Behavior |
+| --- | --- | --- |
+| vapi | STUDIO_VAPI_KEY, STUDIO_VAPI_ASSISTANT_ID | [Vapi chat](https://docs.vapi.ai/chat/quickstart) chained with previousChatId |
+| vapi-squad | STUDIO_VAPI_KEY, STUDIO_VAPI_SQUAD_ID | Same API using a squad identifier, subject to provider support |
+| retell | STUDIO_RETELL_KEY, STUDIO_RETELL_AGENT_ID | [Retell chat](https://docs.retellai.com/api-references/create-chat) with one chat per attempt and an end request on cleanup |
+
+Use chat-capable agents. A phone-only configuration may reject a chat. Studio does not provision a phone number or make a phone call. If a request fails after submission, inspect provider logs before retrying. Repeated attempts create new sessions.

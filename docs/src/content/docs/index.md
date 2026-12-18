@@ -6,7 +6,7 @@ description: Design a repeatable conversation and verify the evidence behind eac
 Agent Studio is a local-first tool for AI integration engineers. Its purpose is to run a caller against an existing agent, capture what happened and judge the conversation against explicit criteria.
 
 :::note[Development preview]
-This first edition covers test design. Installation and integration guides will appear with the corresponding implementation. No installable release is available yet.
+[Run your first local test](/agent-studio/guides/quickstart/) from source. No credentials are needed. This preview supports text and synthesized Pipecat input. Full duplex audio, telephony and team deployment are still in development.
 :::
 
 ## Start with a scheduling regression

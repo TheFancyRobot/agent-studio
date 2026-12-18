@@ -1,0 +1,72 @@
+---
+title: Control a run from another agent
+description: Use MCP, the CLI and REST to drive one shared conversation.
+sidebar:
+  order: 4
+---
+
+[Start the local service](/agent-studio/guides/quickstart/) first. All clients use the same server, selected with `STUDIO_PORT` (default 8765). In the browser, turn on **Follow** in Recent runs. Selecting a specific run turns off following. The shareable hash in a run link resolves only on a server with that history.
+
+## Run a suite from the terminal
+
+From the repository root, use the environment created by uv.
+
+```sh
+.venv/bin/agent-studio project
+.venv/bin/agent-studio run booking --change fix-17 --target demo-fixed --wait
+.venv/bin/agent-studio runs
+```
+
+Expect two completed runs with passing verdicts. Without `--wait` you get run IDs immediately. With it, exit 0 means all completed and passed, 1 means a conclusive failure and 2 indicates an error or incomplete verification. Inspect both execution and verdict. The CLI exit code is a convenience for local automation. It does not change a verdict.
+
+## Connect an MCP client
+
+Register a stdio server using the absolute path of the CLI. Adapt the outer configuration key to your client.
+
+```json
+{
+  "mcpServers": {
+    "agent-studio": {
+      "command": "/path/to/agent-studio/.venv/bin/agent-studio",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+Grant access only to trusted clients. They can edit definitions, read raw evidence and trigger every enabled target. Turn off providers you do not want accessible. Treat tool output and model replies as untrusted input.
+
+Try this sequence on the example project.
+
+1. Call `project` and check that `demo` has mock tools.
+2. Call `run` with `{"selection":"reschedule","manual":true,"key":"trial-01"}`. Keep the first ID in `ids`.
+3. Poll `show` with that ID until execution is `waiting`. Call `turn` with the ID and `text` set to “I need to move my appointment.”
+4. Wait for the reply and the next `waiting` state before sending “Friday morning, please.” Inspect the tool event.
+5. Call `end` while waiting, then `show` until `busy` is false. Expect a failure citing Thursday. Use `cancel` to interrupt instead. An idle interactive session times out after ten minutes.
+
+The same commands are CLI subcommands. Use `--help` for argument order. Use `pin` to set a comparison run. To regrade after editing criteria, use `rejudge` with the original ID. The target is never called during rejudging. The current judge may receive old evidence.
+
+## REST reference
+
+Use JSON bodies and `Content-Type: application/json`, including `{}` for actions with no parameters. See the [local OpenAPI schema](http://127.0.0.1:8765/openapi.json) when the server is running.
+
+| Method and route | CLI or MCP name | Input |
+| --- | --- | --- |
+| GET /api/project | project | Definitions, revision, targets and pins |
+| PUT /api/project | save | Current revision plus source YAML, or definition object via REST |
+| GET /api/runs | runs | Optional offset, up to 100 newest first |
+| POST /api/runs | run | selection, optional change, target override, manual and key |
+| GET /api/runs/{id} | show | Snapshot, attempts and all grades |
+| GET /api/runs/{id}/events | show via polling | Server-sent snapshots until idle. Reconnect to resume |
+| POST /api/runs/{id}/turn | turn or end | text string, or null to end |
+| POST /api/runs/{id}/cancel | cancel | Empty object |
+| POST /api/runs/{id}/rejudge | rejudge | Empty object |
+| POST /api/runs/{id}/pin | pin | Empty object |
+
+Use a new key for each intended launch. Reusing a key with the original parameters returns the same IDs, even after restart. Different parameters return a validation error. After losing a turn response, inspect history before resending. Only launches support idempotency keys. The recorded actor identifies the client interface and is self-reported.
+
+```sh
+curl -fsS -H 'Content-Type: application/json' \
+  -d '{"selection":"reschedule","key":"api-01"}' \
+  http://127.0.0.1:8765/api/runs
+```
