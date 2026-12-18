@@ -122,3 +122,44 @@ async def speak(client, text):
         path = Path(tmp) / "turn.wav"
         await synthesize(text, path)
         await client.play(str(path))
+
+
+async def transcribe(audio, transport=None):
+    """Send one WAV segment to the operator's chosen recognition endpoint."""
+    base = os.environ["STUDIO_STT_URL"]
+    key = os.getenv("STUDIO_STT_KEY")
+    model = os.environ["STUDIO_STT_MODEL"]
+    async with httpx.AsyncClient(timeout=45, trust_env=False, transport=transport) as client:
+        if base == "deepgram":
+            if not key:
+                raise ValueError("Missing Deepgram key")
+            result = await client.post(
+                "https://api.deepgram.com/v1/listen",
+                params={"model": model},
+                content=audio,
+                headers={"Authorization": f"Token {key}", "Content-Type": "audio/wav"},
+            )
+            result.raise_for_status()
+            return result.json()["results"]["channels"][0]["alternatives"][0]["transcript"]
+        result = await client.post(
+            base.rstrip("/") + "/audio/transcriptions",
+            headers={"Authorization": f"Bearer {key}"} if key else {},
+            data={"model": model},
+            files={"file": ("turn.wav", audio, "audio/wav")},
+        )
+        result.raise_for_status()
+        return result.json()["text"]
+
+
+def recognition_service():
+    from pipecat.frames.frames import TranscriptionFrame
+    from pipecat.services.stt_service import SegmentedSTTService
+    from pipecat.utils.time import time_now_iso8601
+
+    class Recognition(SegmentedSTTService):
+        async def run_stt(self, audio):
+            text = await transcribe(audio)
+            if text.strip():
+                yield TranscriptionFrame(text, "agent", time_now_iso8601())
+
+    return Recognition()

@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
 class Event(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
-    kind: Literal["agent", "tool", "result", "recognition"]
+    kind: Literal["agent", "tool", "result", "recognition", "generated"]
     text: str = Field(default="", max_length=64000)
     name: str = ""
     data: dict[str, JsonValue] = {}

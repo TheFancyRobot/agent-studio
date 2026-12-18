@@ -23,7 +23,7 @@ Start from the [standalone example](https://github.com/TheFancyRobot/agent-studi
 The entry point returns an `agent_studio.sdk.Adapter` with a version and a session factory. The factory returns a new session per attempt.
 
 1. **start** opens a connection. Keep credentials in the operator environment. Never emit them in an event.
-2. **turn(text)** is an async generator. Yield **Event** objects with kind `agent`, `tool`, `result` or `recognition`. Include the tool name and structured data separately. A turn must yield an agent response. Finish the generator when the entire response has arrived.
+2. **turn(text)** is an async generator. Yield **Event** objects with kind `agent`, `tool`, `result` or `recognition`. Use `generated` for a draft when scoring a separate audio transcript. Include the tool name and structured data separately. A turn must yield an agent response. Finish the generator when the entire response has arrived.
 3. **close** releases resources after success, cancellation or a partial startup. Keep it safe to call after failed initialization.
 
 Use `tool_policy="external"` whenever real side effects are possible. Use `tools_visible=True` only if every call is observable. Otherwise absent evidence may be scored incorrectly. Verify timeouts, incomplete events, repeated turns and cancellation against a controlled endpoint before enabling the plugin for live tests.

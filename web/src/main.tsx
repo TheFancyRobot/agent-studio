@@ -92,10 +92,14 @@ function Entry({ item, active }: { item: Item; active: boolean }) {
             {
               {
                 caller: "Caller",
-                agent: "Agent",
+                agent:
+                  data?.source === "audio"
+                    ? "Agent · transcribed audio"
+                    : "Agent",
+                generated: "Generated reply",
                 result: "Tool result",
                 tool: "Tool call",
-                recognition: "Recognition",
+                recognition: "Caller as recognized by target",
               }[kind]
             }
           </strong>
@@ -593,7 +597,11 @@ function App() {
                         </h2>
                         <span className="muted flex gap-2 items-center">
                           <MessageSquareText />
-                          {adapter?.mode === "audio" ? "Spoken input" : "Text"}
+                          {name === "pipecat-speech"
+                            ? "Two-way audio"
+                            : adapter?.mode === "audio"
+                              ? "Spoken input"
+                              : "Text"}
                         </span>
                       </div>
                       {mode === "Interactive" ? (

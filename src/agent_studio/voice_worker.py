@@ -14,7 +14,8 @@ from .sdk import Event
 
 
 class VoiceProcess:
-    def __init__(self, url, audio=False):
+    def __init__(self, url, audio=False, listen=False):
+        self.listen = listen
         self.url = url
         self.audio = audio
         self.process = None
@@ -33,7 +34,9 @@ class VoiceProcess:
         env = {
             k: v
             for k, v in os.environ.items()
-            if k in {"PATH", "HOME", "LANG", "TMPDIR", "SYSTEMROOT"} or k.startswith("STUDIO_TTS_")
+            if k in {"PATH", "HOME", "LANG", "TMPDIR", "SYSTEMROOT"}
+            or (self.audio and k.startswith("STUDIO_TTS_"))
+            or (self.listen and k.startswith("STUDIO_STT_"))
         }
         self.process = await asyncio.create_subprocess_exec(
             sys.executable,
@@ -45,7 +48,7 @@ class VoiceProcess:
             limit=1024 * 1024,
             env=env,
         )
-        await self.write({"url": self.url, "audio": self.audio})
+        await self.write({"url": self.url, "audio": self.audio, "listen": self.listen})
         if await self.read() != "ready":
             raise ConnectionError("Voice process startup failed")
 

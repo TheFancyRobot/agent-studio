@@ -44,6 +44,12 @@ For **pipecat-audio**, configure caller synthesis and enable audio input on the 
 
 If the test times out, check that the bot accepts the eval handshake and sends LLM start, text and stop events. A generic WebSocket server may use a different protocol.
 
+### Grade the audio response
+
+Enable **pipecat-speech** by configuring both synthesis and recognition. Set `STUDIO_STT_URL` to the base URL of your compatible transcription service and `STUDIO_STT_MODEL` to its model name. Optionally supply `STUDIO_STT_KEY`. Studio posts WAV segments to `/audio/transcriptions`. To opt into [Deepgram recognition](https://developers.deepgram.com/docs/pre-recorded-audio), set the URL variable to `deepgram`, choose a model such as `nova-3` and provide the key. This sends recorded speech to Deepgram and can incur charges.
+
+The bot must support bidirectional audio and forward its synthesized output through the eval transport. Studio labels the LLM draft **Generated reply** and the separately recognized speech **Agent · transcribed audio**. Agent text checks use the latter. Recognition errors can change a verdict. Missing audio does not fall back to the generated draft. The first recognized response ends the turn. Long pauses can split an utterance. Studio does not retain a playable recording in this preview.
+
 ## Hosted chat adapters
 
 These are experimental client integrations tested against HTTP fixtures. Studio runs the test loop. Traffic and tool execution still reach the provider. Start with one scenario and one attempt.

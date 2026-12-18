@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 import httpx
 from pydantic import BaseModel
 
-from .providers import hosted, speak
+from .providers import hosted, recognition_service, speak
 from .sdk import Adapter, Event
 
 
@@ -84,7 +84,8 @@ class Chat:
 
 
 class Pipecat:
-    def __init__(self, url, audio=False):
+    def __init__(self, url, audio=False, listen=False):
+        self.listen = listen
         self.audio = audio
         self.url = url
         self.client = None
@@ -95,10 +96,16 @@ class Pipecat:
         from pipecat.evals.results import EvalTrace
 
         trace = EvalTrace()
-        self.stream = EvalEventStream(bot_audio=False, trace=trace)
+        self.stream = EvalEventStream(bot_audio=self.listen, trace=trace)
         self.client = EvalClient(
             self.url,
-            params=EvalClientParams(report_level="arguments", user_audio=self.audio),
+            params=EvalClientParams(
+                report_level="arguments",
+                user_audio=self.audio,
+                bot_audio=self.listen,
+                capture_bot_audio=self.listen,
+            ),
+            bot_stt=recognition_service() if self.listen else None,
             stream=self.stream,
             trace=trace,
         )
@@ -119,7 +126,15 @@ class Pipecat:
             event = await self.stream.next_any(deadline)
             if event["type"] == "function_call" and event["name"]:
                 yield Event(kind="tool", name=event["name"], data=event["args"])
-            if event["type"] == "llm_response" and event["text"].strip():
+            if event["type"] == "user_transcription" and event.get("transcript"):
+                yield Event(kind="recognition", text=event["transcript"])
+            if self.listen:
+                if event["type"] == "llm_response" and event["text"].strip():
+                    yield Event(kind="generated", text=event["text"])
+                if event["type"] == "response" and not event.get("stale") and event["text"].strip():
+                    yield Event(kind="agent", text=event["text"], data={"source": "audio"})
+                    return
+            elif event["type"] == "llm_response" and event["text"].strip():
                 yield Event(kind="agent", text=event["text"])
                 return
 
@@ -162,6 +177,16 @@ def adapters():
             registry["pipecat-audio"] = Adapter(
                 lambda: VoiceProcess(url, True), version("pipecat-ai"), mode="audio"
             )
+            if stt := os.getenv("STUDIO_STT_URL"):
+                if stt != "deepgram":
+                    validate_url(stt, "https", "http")
+                if not os.getenv("STUDIO_STT_MODEL") or (
+                    stt == "deepgram" and not os.getenv("STUDIO_STT_KEY")
+                ):
+                    raise ValueError("Set STUDIO_STT_MODEL and any required recognition key")
+                registry["pipecat-speech"] = Adapter(
+                    lambda: VoiceProcess(url, True, True), version("pipecat-ai"), mode="audio"
+                )
     registry.update(hosted())
     for name in filter(None, os.getenv("STUDIO_PLUGINS", "").split(",")):
         matches = list(entry_points(group="agent_studio.targets", name=name))
