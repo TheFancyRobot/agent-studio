@@ -2,6 +2,7 @@ import asyncio
 import base64
 import json
 import wave
+from io import BytesIO
 
 import pytest
 from websockets.asyncio.server import serve
@@ -12,10 +13,13 @@ from agent_studio.voice_worker import VoiceProcess
 
 @pytest.mark.parametrize("audio", [True, False])
 async def test_pipecat(audio, monkeypatch):
-    async def speech(text, path):
-        with wave.open(str(path), "wb") as f:
+    async def speech(text):
+        audio = BytesIO()
+        with wave.open(audio, "wb") as f:
             f.setparams((1, 2, 16000, 0, "NONE", "none"))
             f.writeframes(bytes([8, 9]) * 3200)
+        audio.seek(0)
+        return audio
 
     monkeypatch.setattr("agent_studio.providers.synthesize", speech)
     pytest.importorskip("pipecat")
@@ -140,7 +144,7 @@ async def test_greeting_during_synthesis_is_discarded(monkeypatch):
     bot.stream = EvalEventStream(bot_audio=False, trace=EvalTrace())
     bot.client = AsyncMock()
 
-    async def speech(text, path):
+    async def speech(text):
         await bot.stream.append({"type": "llm_response", "text": "Old greeting"})
 
     async def play(path):

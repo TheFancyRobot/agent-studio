@@ -1,0 +1,74 @@
+---
+title: Protect workspace evidence
+description: Check encryption, migrate old history, back up a key and recover a workspace.
+sidebar:
+  order: 5
+---
+
+**New workspaces encrypt evidence by default.** Existing SQLite history stays in its original format until you [opt in](#encrypt-an-existing-workspace). Recording itself remains off unless you select **Save call audio** on a two-way speech run.
+
+## Check your workspace
+
+While Studio is running, use `.venv/bin/agent-studio project`. Look for `"encrypted": true` in the top-level result. The same field is available in the MCP `project` tool and `GET /api/project`. A value of `false` means anyone with the files can read the evidence. Only the local operator can change storage or export a key.
+
+| Protected in encrypted history | Outside this protection |
+| --- | --- |
+| Transcripts, tool arguments and results, run settings, change references, grades, judge evidence, baseline pins, retry keys and saved call audio | `studio.yaml`, Git history, downloaded WAVs, terminal output, provider logs, OS swap and other backups |
+
+Studio decrypts evidence while running. Local clients, processes with key access and trusted plugins can read it. Use a trusted workstation and full-disk encryption. Protect data sent to providers separately. HTTP and Wyoming caller synthesis use memory. macOS `say` needs a temporary caller WAV in a private system temporary directory. Studio removes it before playback on normal completion. A hard crash can leave temporary data behind.
+
+## Choose where to keep the key
+
+By default Studio saves each new private key in the current user's **macOS Keychain** or **Linux Secret Service**. Unlock that store before `init`, `encrypt` or `serve`. A checkout with just a definition gets a new encrypted history on first serve. If the store is unavailable, Studio stops. It never automatically switches to plaintext.
+
+For headless machines or a dedicated external key, run these commands from the source checkout after installation. Choose a new file in a private directory outside your workspaces and repositories.
+
+```sh
+mkdir -p -m 700 "$HOME/.studio-keys"
+export STUDIO_KEY_FILE="$HOME/.studio-keys/booking.key"
+.venv/bin/agent-studio keygen "$STUDIO_KEY_FILE"
+.venv/bin/agent-studio init ../booking-lab
+.venv/bin/agent-studio serve ../booking-lab
+```
+
+`keygen` creates a private binary file with mode 600 and refuses to overwrite it. Keep a separate protected copy. Set the same **path** every time you start Studio. Use a different key per workspace and unset `STUDIO_KEY_FILE` to return to the OS store. The file must belong to you and must be a regular file without group or other access. A key stored beside a database in the same backup defeats their separation.
+
+For a disposable lab with fictional data only, `agent-studio init ../scratch --plaintext` explicitly opts out. This leaves all saved calls and history readable on disk.
+
+## Encrypt an existing workspace
+
+1. Finish runs and stop all servers and older clients that can write the workspace. Keep your usual independent backup. Allow free space for a full encrypted copy.
+2. Unlock your key store or set up a key file as above. Skip `init` for an existing workspace.
+3. Choose a **new** backup directory outside the workspace and outside Git, on the same filesystem. It will contain plaintext. Use a location on a protected volume.
+4. From the source checkout, run
+
+```sh
+.venv/bin/agent-studio encrypt ../booking-lab --backup ../booking-original
+.venv/bin/agent-studio serve ../booking-lab
+```
+
+Expect **Encrypted and verified** before restarting. Studio copies history and every Studio WAV, reopens the encrypted copy, checks integrity and compares the original rows and recording bytes. It then moves the original directory to `../booking-original/.agent-studio/` and installs the verified copy. Your YAML stays in place.
+
+In another terminal, check `project`, open an earlier run, check the pinned comparison and play a saved call. **Back up your key** before retiring the originals. The rollback copy still contains plaintext, including any recordings you subsequently delete in Studio. Retain or dispose of it according to your data policy. Migration cannot erase earlier filesystem snapshots or backups.
+
+## Back up and recover
+
+Stop Studio. Save the complete `.agent-studio/` directory, including both `history.sqlite` and `mlkem1024`, together with the matching project definition. Back up the key **separately**. For an OS-managed key, export it once to a new file in a private directory, then move that file to secure storage.
+
+```sh
+mkdir -p -m 700 "$HOME/.studio-keys"
+.venv/bin/agent-studio backup-key ../booking-lab --output "$HOME/.studio-keys/booking-recovery.key"
+```
+
+To test recovery, restore the directory and definition into a separate workspace. Set `STUDIO_KEY_FILE` to the recovered private file, then run `.venv/bin/agent-studio serve ../restored-lab`. Check a known run before replacing anything. **Without the original private key and matching header, Studio cannot recover encrypted history.** Generating another key cannot unlock it.
+
+## If something goes wrong
+
+- **Workspace in use** or **interrupted runs** — stop Studio. For unfinished runs, start it once to recover them, then shut it down and retry the migration.
+- **Missing recording** or **unexpected file** — restore the original WAVs first. Inspect unknown files, links and SQLite sidecars. Never discard a journal to force migration.
+- **Cannot open history** — check the selected account and key file. Restore the matching header and database together. Preserve the damaged directory for recovery.
+- **Interrupted migration** — stop all writers and preserve both directories. If the original `.agent-studio/` is still present, move `.agent-studio-staging/` to a safe location outside the project. If the original has moved, first restore the backup's entire `.agent-studio/` directory to its original name while Studio is stopped. Move staging aside, verify the original history and retry with a new backup name. Never initialize over a partial restore.
+
+## How encryption works
+
+Studio uses [ML-KEM-1024](https://csrc.nist.gov/pubs/fips/203/final) to establish a fresh 256-bit database secret. The `mlkem1024` file holds the public encapsulation ciphertext. [SQLCipher](https://www.zetetic.net/sqlcipher/design/) encrypts database pages with AES-256 and authenticates them with HMAC-SHA512. Post-quantum protection applies to key establishment. It does not change provider connections or imply FIPS certification.

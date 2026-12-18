@@ -150,13 +150,14 @@ async def test_cli_and_mcp_speech_options(monkeypatch):
     ].keys()
 
 
-def test_recording_is_opt_in_per_attempt_and_deletable(tmp_path, monkeypatch):
+@pytest.mark.parametrize("plaintext", [False, True])
+def test_recording_is_opt_in_per_attempt_and_deletable(tmp_path, monkeypatch, plaintext):
     import time
     import wave
     from types import SimpleNamespace
 
     pytest.importorskip("pipecat")
-    init(tmp_path)
+    init(tmp_path, plaintext=plaintext)
     configs = []
 
     async def spawn(*args, **kwargs):
@@ -229,24 +230,31 @@ def test_recording_is_opt_in_per_attempt_and_deletable(tmp_path, monkeypatch):
         second = client.get(url + "2").content
         assert second != first.content
         file = tmp_path / ".agent-studio" / f"{id}-2.wav"
-        assert file.stat().st_mode & 0o077 == 0
-        moved = file.rename(tmp_path / "moved.wav")
-        assert wait(id)["attempts"][1]["recording"] == "missing"
-        file.symlink_to(moved)
-        assert client.get(url + "2").status_code == 422
-        assert wait(id)["attempts"][1]["recording"] == "missing"
-        file.unlink()
+        if plaintext:
+            assert file.stat().st_mode & 0o077 == 0
+            moved = file.rename(tmp_path / "moved.wav")
+            assert wait(id)["attempts"][1]["recording"] == "missing"
+            file.symlink_to(moved)
+            assert client.get(url + "2").status_code == 422
+            assert wait(id)["attempts"][1]["recording"] == "missing"
+            file.unlink()
+        else:
+            assert not file.exists()
+            assert second not in (file.parent / "history.sqlite").read_bytes()
+            assert client.get(url + "2", headers={"Range": "bytes=-16"}).content == second[-16:]
+            assert client.get(url + "2", headers={"Range": "bytes=99999-"}).status_code == 416
         assert client.post(url + "1/delete", json={}).is_success
         assert client.get(url + "1").status_code == 422
         assert client.post("/api/runs/" + id + "/rejudge", json={}).is_success
         after = wait(id)
-        moved.rename(file)
+        if plaintext:
+            moved.rename(file)
         assert wait(id)["attempts"][1]["recording"] == "available"
         assert len(configs) == 4 and len(after["grades"]) == 2
         assert after["attempts"][0]["recording"] == "deleted"
         assert after["attempts"][0]["events"] == run["attempts"][0]["events"]
         assert client.get(url + "2").content == second
-        assert len(list((tmp_path / ".agent-studio").glob("*.wav"))) == 1
+        assert len(list((tmp_path / ".agent-studio").glob("*.wav"))) == int(plaintext)
 
 
 async def test_cancelled_attempt_discards_partial_recording(tmp_path, monkeypatch):
@@ -279,7 +287,7 @@ async def test_cancelled_attempt_discards_partial_recording(tmp_path, monkeypatc
 
 async def test_restart_discards_only_uncommitted_audio(tmp_path):
     pytest.importorskip("pipecat")
-    init(tmp_path)
+    init(tmp_path, plaintext=True)
     studio = Workspace(tmp_path)
     id = "a" * 32
     studio.store(

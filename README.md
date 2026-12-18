@@ -6,7 +6,7 @@ A local-first workspace for testing voice agents. Run repeatable conversations, 
 
 ## Run from source
 
-Use Python 3.14, uv, Node 26 with npm and a Git client that supports SHA-256 repositories. From this checkout on macOS or Linux, run
+Use Python 3.14, uv, Node 26 with npm and a Git client that supports SHA-256 repositories. New workspaces encrypt local evidence by default. Unlock macOS Keychain or Linux Secret Service first. For headless use, [configure a key file](docs/src/content/docs/guides/encryption.md#choose-where-to-keep-the-key). Existing workspaces can [opt in with a verified backup](docs/src/content/docs/guides/encryption.md#encrypt-an-existing-workspace). From this checkout on macOS or Linux, run
 
 ```sh
 npm ci --prefix web

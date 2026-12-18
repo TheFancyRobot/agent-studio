@@ -2,9 +2,9 @@ import asyncio
 import json
 import os
 import re
-import sqlite3
 import tempfile
 import time
+from contextlib import ExitStack
 from pathlib import Path
 from uuid import uuid4
 
@@ -14,25 +14,46 @@ from .adapters import adapters, configured_model
 from .evaluation import evaluate, now
 from .schema import Project, digest, parse
 from .sdk import Event
+from .storage import storage
 
 
-def init(root):
+def init(root, *, plaintext=False):
     root.mkdir(parents=True, exist_ok=True)
-    with (root / "studio.yaml").open("x") as f:
+    if (root / "studio.yaml").exists() or (root / ".agent-studio").exists():
+        raise ValueError("Workspace already exists")
+    with storage(root, plaintext=plaintext), (root / "studio.yaml").open("x") as f:
         f.write(Path(__file__).with_name("studio.yaml").read_text())
     ignore = root / ".gitignore"
     if not ignore.exists() or ".agent-studio/" not in ignore.read_text().splitlines():
         with ignore.open("a") as f:
-            f.write("\n.agent-studio/\n.env*\n")
+            f.write("\n.agent-studio/\n.agent-studio-staging/\n.env*\n")
+
+
+def _read_audio(fd):
+    with os.fdopen(fd, "rb") as pipe:
+        # Bound the extra copy while Pipecat mixes the call in its own worker.
+        audio = pipe.read(128 * 1024 * 1024 + 1)
+        if len(audio) > 128 * 1024 * 1024:
+            raise ValueError("Recording exceeds 128 MiB")
+        return audio
 
 
 class Workspace:
     def __init__(self, root):
         self.path = root / "studio.yaml"
-        directory = root / ".agent-studio"
-        directory.mkdir(mode=0o700, exist_ok=True)
-        self.directory = directory
-        self.db = sqlite3.connect(directory / "history.sqlite", check_same_thread=False)
+        self.directory = root / ".agent-studio"
+        self.registry, self.speech = adapters()
+        self.judge = configured_model("JUDGE")
+        self.caller = configured_model("CALLER")
+        with ExitStack() as stack:
+            self.db, self.encrypted = stack.enter_context(storage(root))
+            self._schema()
+            self.resources = stack.pop_all()
+        self.jobs = {}
+        self.queues = {}
+        self.slots = asyncio.Semaphore(4)
+
+    def _schema(self):
         self.db.executescript("""
         CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY, body TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS pins(scenario TEXT PRIMARY KEY, id TEXT NOT NULL);
@@ -44,16 +65,11 @@ class Workspace:
                 self.db.execute(
                     "UPDATE pins SET grade=(SELECT json_array_length(body,'$.grades') FROM runs WHERE runs.id=pins.id)"
                 )
-        self.registry, self.speech = adapters()
-        self.judge = configured_model("JUDGE")
-        self.caller = configured_model("CALLER")
-        self.jobs = {}
-        self.queues = {}
-        self.slots = asyncio.Semaphore(4)
 
     def project(self):
         source = self.path.read_text()
         return {
+            "encrypted": self.encrypted,
             "source": source,
             "revision": digest(source),
             "definition": parse(source).model_dump(exclude_none=True),
@@ -152,7 +168,8 @@ class Workspace:
             run["execution"] = "cancelled" if reason == "cancelled" else "error"
             for index, attempt in enumerate(run["attempts"], 1):
                 if attempt.get("recording") == "pending":
-                    self._recording_path(run, index).unlink(missing_ok=True)
+                    if not self.encrypted:
+                        self._recording_path(run, index).unlink(missing_ok=True)
                     attempt["recording"] = "unavailable"
                 if attempt["execution"] == "running":
                     attempt["execution"] = run["execution"]
@@ -170,7 +187,7 @@ class Workspace:
         for job in self.jobs.values():
             job.cancel()
         await asyncio.gather(*list(self.jobs.values()), return_exceptions=True)
-        self.db.close()
+        self.resources.close()
 
     def launch(
         self, selection, change, target, manual, key, actor="api", tts=None, stt=None, record=False
@@ -284,6 +301,11 @@ class Workspace:
 
     def _has_recording(self, run, attempt):
         path = self._recording_path(run, attempt)
+        if self.encrypted:
+            return (
+                self.db.execute("SELECT 1 FROM recordings WHERE name=?", (path.name,)).fetchone()
+                is not None
+            )
         return not path.is_symlink() and path.is_file()
 
     def snapshot(self, id):
@@ -305,9 +327,13 @@ class Workspace:
         if delete:
             if run["busy"]:
                 raise ValueError("Run is busy")
-            path.unlink()
-            part["recording"] = "deleted"
-            self.store(run)
+            with self.db:
+                if self.encrypted:
+                    self.db.execute("DELETE FROM recordings WHERE name=?", (path.name,))
+                else:
+                    path.unlink()
+                part["recording"] = "deleted"
+                self.store(run)
         return path
 
     async def attempt(self, run, s):
@@ -318,7 +344,7 @@ class Workspace:
         attempt = {"execution": "running", "events": []}
         run["attempts"].append(attempt)
         events = attempt["events"]
-        fd = None
+        fd = audio = None
         try:
             if run["record"]:
                 # Persist ownership before creating audio. An orphaned worker only holds
@@ -326,7 +352,11 @@ class Workspace:
                 path = self._recording_path(run, len(run["attempts"]))
                 attempt["recording"] = "pending"
                 self.store(run)
-                fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                if self.encrypted:
+                    reader, fd = os.pipe()
+                    audio = asyncio.create_task(asyncio.to_thread(_read_audio, reader))
+                else:
+                    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
                 session.record_fd = fd
             async with asyncio.timeout(60):
                 await session.start()
@@ -397,9 +427,18 @@ class Workspace:
                     fd is not None
                     and attempt["execution"] == "completed"
                     and session.process.returncode == 0
-                    and os.fstat(fd).st_size > 44  # Require samples beyond the PCM WAV header.
                 ):
-                    attempt["recording"] = "available"
+                    if audio is not None:
+                        os.close(fd)
+                        fd = None
+                        data = await audio
+                        if len(data) > 44:
+                            self.db.execute(
+                                "INSERT INTO recordings VALUES (?,?)", (path.name, data)
+                            )
+                            attempt["recording"] = "available"
+                    elif os.fstat(fd).st_size > 44:
+                        attempt["recording"] = "available"
             except Exception as exc:
                 attempt["cleanup_error"] = type(exc).__name__
                 if attempt["execution"] == "completed":
@@ -409,7 +448,9 @@ class Workspace:
                     os.close(fd)
                 if attempt.get("recording") == "pending":
                     attempt["recording"] = "unavailable"
-                    if fd is not None:
+                    if audio is not None:
+                        await asyncio.gather(audio, return_exceptions=True)
+                    elif fd is not None:
                         path.unlink(missing_ok=True)
 
     async def execute(self, run, s):

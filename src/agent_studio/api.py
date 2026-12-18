@@ -1,10 +1,11 @@
 import asyncio
 import json
+import re
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 import yaml
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import Field, ValidationError
@@ -108,8 +109,46 @@ def create_app(root: Path):
         return w.snapshot(id)
 
     @app.get("/api/runs/{id}/recordings/{attempt}")
-    async def recording(id: str, attempt: int):
+    async def recording(id: str, attempt: int, request: Request):
         path = w.recording(id, attempt)
+        if w.encrypted:
+            (size,) = w.db.execute(
+                "SELECT length(audio) FROM recordings WHERE name=?", (path.name,)
+            ).fetchone()
+            headers = {
+                "Cross-Origin-Resource-Policy": "same-origin",
+                "Accept-Ranges": "bytes",
+                "Content-Disposition": f'inline; filename="{path.name}"',
+            }
+            start, end, status = 0, size, 200
+            # Browsers seek with single byte ranges. Serve the whole WAV for other units.
+            match = re.fullmatch(
+                r"bytes=([0-9]{0,19})-([0-9]{0,19})", request.headers.get("range", "")
+            )
+            if match and any(match.groups()):
+                first, last = match.groups()
+                start = int(first) if first else max(0, size - int(last))
+                if first and last:
+                    end = min(size, int(last) + 1)
+                if start >= end:
+                    return Response(status_code=416, headers={"Content-Range": f"bytes */{size}"})
+                headers["Content-Range"] = f"bytes {start}-{end - 1}/{size}"
+                status = 206
+            headers["Content-Length"] = str(end - start)
+
+            async def chunks():
+                for pos in range(start, end, 65536):
+                    row = w.db.execute(
+                        "SELECT rowid FROM recordings WHERE name=?", (path.name,)
+                    ).fetchone()
+                    if not row:
+                        return
+                    with w.db.open_blob("recordings", "audio", row[0], True) as audio:
+                        audio.seek(pos)
+                        chunk = audio.read(min(65536, end - pos))
+                    yield chunk
+
+            return StreamingResponse(chunks(), status, headers, media_type="audio/wav")
         return FileResponse(
             path,
             media_type="audio/wav",

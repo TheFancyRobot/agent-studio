@@ -54,7 +54,7 @@ async def exchange(url):
             raise
 
 
-async def synthesize(url, text, voice, path):
+async def synthesize(url, text, voice):
     request = Synthesize(text, voice=SynthesizeVoice(name=voice) if voice else None)
     async with exchange(url) as (response, writer):
         await async_write_event(request.event(), writer)
@@ -64,12 +64,13 @@ async def synthesize(url, text, voice, path):
         fmt = AudioStart.from_event(start)
         if fmt.width != 2 or fmt.channels != 1 or not 8000 <= fmt.rate <= 96000:
             raise ValueError("Expected 16-bit mono Wyoming audio at 8–96 kHz")
-        with wave.open(str(path), "wb") as wav:
+        audio = BytesIO()
+        with wave.open(audio, "wb") as wav:
             wav.setparams((1, 2, fmt.rate, 0, "NONE", "none"))
             while True:
                 event = await response.event()
                 if AudioStop.is_type(event.type) and wav.getnframes():
-                    return
+                    break
                 if not AudioChunk.is_type(event.type):
                     raise ValueError("Expected Wyoming audio-chunk")
                 chunk = AudioChunk.from_event(event)
@@ -77,6 +78,8 @@ async def synthesize(url, text, voice, path):
                 if not format_matches or len(chunk.audio) % 2:
                     raise ValueError("Invalid Wyoming audio chunk")
                 wav.writeframesraw(chunk.audio)
+        audio.seek(0)
+        return audio
 
 
 async def transcribe(url, audio, model):

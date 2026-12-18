@@ -67,7 +67,7 @@ async def service(monkeypatch, handler):
             yield
 
 
-async def test_speech_round_trip(monkeypatch, tmp_path):
+async def test_speech_round_trip(monkeypatch):
     requests = []
     frames = []
     pcm = b"\x01\x02" * 5000
@@ -93,13 +93,12 @@ async def test_speech_round_trip(monkeypatch, tmp_path):
 
     monkeypatch.setenv("STUDIO_TTS_VOICE", "speaker")
     monkeypatch.setenv("STUDIO_STT_MODEL", "base")
-    path = tmp_path / "caller.wav"
     async with service(monkeypatch, respond):
-        await synthesize("Friday", path)
-        with wave.open(str(path)) as wav:
+        audio = await synthesize("Friday")
+        with wave.open(audio) as wav:
             assert wav.getframerate() == 22050
             assert wav.readframes(wav.getnframes()) == pcm
-        assert await transcribe(path.read_bytes()) == "Friday"
+        assert await transcribe(audio.getvalue()) == "Friday"
     assert requests == [
         ("synthesize", {"text": "Friday", "voice": {"name": "speaker"}}),
         ("transcribe", {"name": "base"}),
@@ -119,7 +118,7 @@ async def test_speech_round_trip(monkeypatch, tmp_path):
         b'{"type":"audio-chunk","payload_length":999999999}\n',
     ],
 )
-async def test_invalid_synthesis_never_plays_partial_audio(monkeypatch, tmp_path, reply):
+async def test_invalid_synthesis_never_plays_partial_audio(monkeypatch, reply):
     async def respond(reader, writer):
         await async_read_event(reader)
         await async_write_event(AudioStart(16000, 2, 1).event(), writer)
@@ -132,7 +131,7 @@ async def test_invalid_synthesis_never_plays_partial_audio(monkeypatch, tmp_path
 
     async with service(monkeypatch, respond):
         with pytest.raises(ValueError, match="Wyoming"):
-            await synthesize("Friday", tmp_path / "turn.wav")
+            await synthesize("Friday")
 
 
 async def test_partial_transcript_is_never_final(monkeypatch, tmp_path):

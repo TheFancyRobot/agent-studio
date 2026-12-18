@@ -1,6 +1,8 @@
 """Execute the installed wheel outside the source tree, with an external target."""
 
 import asyncio
+import os
+from agent_studio.storage import keygen
 from pathlib import Path
 import tempfile
 from agent_studio import workspace
@@ -9,7 +11,10 @@ from agent_studio import workspace
 async def main():
     assert Path(workspace.__file__).with_name("static").joinpath("index.html").is_file()
     with tempfile.TemporaryDirectory() as directory:
-        root = Path(directory)
+        key = Path(directory) / "key"
+        keygen(key)
+        os.environ["STUDIO_KEY_FILE"] = str(key)
+        root = Path(directory) / "lab"
         workspace.init(root)
         w = workspace.Workspace(root)
         try:
