@@ -5,7 +5,7 @@ The current preview is for a single trusted workstation. The [quickstart](docs/s
 | Area | Implemented in the preview | Remaining verification or implementation |
 | --- | --- | --- |
 | Foundation | SHA-256 Git, searchable Pages guides, versioned YAML, target SDK, independent install test | Broader extension points for inference, judges, storage and reporters, compatibility tooling, UI extensions later |
-| Local runs | Web, CLI, REST, stdio MCP, live snapshots, SQLite, scripted and manual sessions, model judge | End-to-end verification with a deployed Pipecat bot, richer diagnostics and exports |
+| Local runs | Web, CLI, REST, stdio MCP, live snapshots, SQLite, scripted and manual sessions, model judge | Live verification with production-like speech services, richer diagnostics and exports |
 | Voice | Pipecat text and synthesized caller input, macOS and compatible HTTP synthesis | Two-way audio, microphone, interruptions, muting, played audio evidence, partial recognition, native macOS recognition, Wyoming and a later mobile companion |
 | Hosted targets | Vapi and Retell chat adapters with HTTP fixtures | Provider account scoping, live assistants and squads, direct audio, LiveKit, ElevenLabs, generic WebSocket, Twilio, Telnyx, OpenAI Realtime and Deepgram |
 | Evals | Form and YAML, suites, bounded caller simulation, citations, repetitions, thresholds, critical checks, versioned rejudging | Tool substitution hooks, datasets, broader metrics, calibration, triage and regression reports |

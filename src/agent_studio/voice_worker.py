@@ -1,0 +1,84 @@
+"""One Pipecat session per subprocess.
+
+Pipecat's WorkerRunner installs SIGINT handlers on its event loop. Isolate
+these handlers so Ctrl+C always remains under the web server's control.
+"""
+
+import asyncio
+import json
+import os
+import sys
+
+from .adapters import Pipecat
+from .sdk import Event
+
+
+class VoiceProcess:
+    def __init__(self, url, audio=False):
+        self.url = url
+        self.audio = audio
+        self.process = None
+
+    async def read(self):
+        line = await self.process.stdout.readline()
+        if not line:
+            raise ConnectionError("Voice process stopped")
+        return json.loads(line)
+
+    async def write(self, item):
+        self.process.stdin.write(json.dumps(item).encode() + b"\n")
+        await self.process.stdin.drain()
+
+    async def start(self):
+        env = {
+            k: v
+            for k, v in os.environ.items()
+            if k in {"PATH", "HOME", "LANG", "TMPDIR", "SYSTEMROOT"} or k.startswith("STUDIO_TTS_")
+        }
+        self.process = await asyncio.create_subprocess_exec(
+            sys.executable,
+            "-I",
+            "-m",
+            "agent_studio.voice_worker",
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            limit=1024 * 1024,
+            env=env,
+        )
+        await self.write({"url": self.url, "audio": self.audio})
+        if await self.read() != "ready":
+            raise ConnectionError("Voice process startup failed")
+
+    async def turn(self, text):
+        await self.write(text)
+        while (item := await self.read()) is not None:
+            yield Event.model_validate(item)
+
+    async def close(self):
+        if not self.process or self.process.returncode is not None:
+            return
+        self.process.stdin.close()
+        try:
+            await asyncio.wait_for(self.process.wait(), 3)
+        finally:
+            if self.process.returncode is None:
+                self.process.kill()
+                await self.process.wait()
+
+
+async def main():
+    config = json.loads(await asyncio.to_thread(sys.stdin.readline))
+    session = Pipecat(**config)
+    try:
+        await session.start()
+        print('"ready"', flush=True)
+        while line := await asyncio.to_thread(sys.stdin.readline):
+            async for event in session.turn(json.loads(line)):
+                print(event.model_dump_json(), flush=True)
+            print("null", flush=True)
+    finally:
+        await session.close()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

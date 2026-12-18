@@ -7,6 +7,7 @@ import pytest
 from websockets.asyncio.server import serve
 
 from agent_studio.adapters import Pipecat
+from agent_studio.voice_worker import VoiceProcess
 
 
 @pytest.mark.parametrize("audio", [True, False])
@@ -48,7 +49,9 @@ async def test_pipecat(audio, monkeypatch):
                 await send_event("bot-llm-stopped")
 
     async with serve(target, "127.0.0.1", 0) as server:
-        agent = Pipecat(f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}", audio)
+        agent = (Pipecat if audio else VoiceProcess)(
+            f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}", audio
+        )
         try:
             async with asyncio.timeout(15):
                 await agent.start()

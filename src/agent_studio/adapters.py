@@ -152,13 +152,15 @@ def adapters():
     if model := configured_model("TARGET"):
         registry["chat"] = Adapter(lambda: Chat(model), json.dumps(model.identity()))
     if url := os.getenv("STUDIO_PIPECAT_URL"):
+        from .voice_worker import VoiceProcess
+
         validate_url(url, "wss", "ws")
-        registry["pipecat"] = Adapter(lambda: Pipecat(url), version("pipecat-ai"))
+        registry["pipecat"] = Adapter(lambda: VoiceProcess(url), version("pipecat-ai"))
         if tts := os.getenv("STUDIO_TTS_URL"):
             if tts != "apple":
                 validate_url(tts, "https", "http")
             registry["pipecat-audio"] = Adapter(
-                lambda: Pipecat(url, True), version("pipecat-ai"), mode="audio"
+                lambda: VoiceProcess(url, True), version("pipecat-ai"), mode="audio"
             )
     registry.update(hosted())
     for name in filter(None, os.getenv("STUDIO_PLUGINS", "").split(",")):

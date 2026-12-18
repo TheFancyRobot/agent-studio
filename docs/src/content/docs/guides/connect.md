@@ -35,7 +35,7 @@ The judge needs JSON object mode. Missing models, invalid output and nonexistent
 
 ## Pipecat
 
-Install the voice extra. Start your bot with Pipecat's **EvalTransport** on a private endpoint. Set `STUDIO_PIPECAT_URL` to the exact WebSocket URL, for example `ws://127.0.0.1:8766`. Choose **pipecat**. The client negotiates a text session, requests tool arguments and records the first nonempty LLM response per turn. Missing tool reports cannot prove a tool was skipped. A greeting or multiple responses in one turn can affect attribution. Try a bot without an automatic greeting first.
+Install the voice extra. Start your bot with Pipecat’s FastAPI eval transport on a private endpoint. Set `STUDIO_PIPECAT_URL` to the exact WebSocket URL, for example `ws://127.0.0.1:8766`. Choose **pipecat**. The client negotiates a text session, requests tool arguments and records the first nonempty LLM response per turn. Missing tool reports cannot prove a tool was skipped. A greeting or multiple responses in one turn can affect attribution. Try a bot without an automatic greeting first.
 
 For **pipecat-audio**, configure caller synthesis and enable audio input on the bot. The bot receives audio. The reply used for checks is generated text. This mode cannot establish what a caller heard.
 
@@ -55,3 +55,15 @@ These are experimental client integrations tested against HTTP fixtures. Studio 
 | retell | STUDIO_RETELL_KEY, STUDIO_RETELL_AGENT_ID | [Retell chat](https://docs.retellai.com/api-references/create-chat) with one chat per attempt and an end request on cleanup |
 
 Use chat-capable agents. A phone-only configuration may reject a chat. Studio does not provision a phone number or make a phone call. If a request fails after submission, inspect provider logs before retrying. Repeated attempts create new sessions.
+
+## Reproduce a Pipecat regression locally
+
+This repository includes a small Pipecat bot that emits deterministic LLM and function-call frames. It uses the FastAPI eval transport. The test bot has no scheduling backend and accepts text input only. Run it from a separate terminal at the repository root after the voice extra is installed.
+
+```sh
+.venv/bin/python examples/pipecat/booking.py
+```
+
+Set `STUDIO_PIPECAT_URL=ws://127.0.0.1:19834/eval` when starting Studio. In **Reschedule an appointment** choose **pipecat**, run the test, check the Thursday argument and pin the result. Stop Studio. Start it again with the same directory and the URL ending in `/fixed`. Run the scenario again against **pipecat**. Expect a passing grade and a comparison showing the changed argument outcome.
+
+Each Studio Pipecat session uses a separate Python process. This isolates the transport's signal handling from the server. Stop the bot and server with Ctrl+C in their respective terminals when done.
