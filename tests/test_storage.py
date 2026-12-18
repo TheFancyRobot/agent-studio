@@ -178,3 +178,18 @@ def test_interrupted_swap_rolls_back(root, monkeypatch):
     with pytest.raises(ValueError, match="Interrupted"):
         Workspace(root)
     assert not (root / ".agent-studio").exists()
+
+
+def test_corrupt_audio_page_blocks_open_and_preserves_files(root):
+    init(root)
+    with storage.storage(root) as (db, encrypted):
+        assert encrypted
+        with db:
+            db.execute("INSERT INTO recordings VALUES (?,?)", ("sample.wav", os.urandom(40960)))
+    database = root / ".agent-studio/history.sqlite"
+    damaged = bytearray(database.read_bytes())
+    damaged[-512] ^= 1
+    database.write_bytes(damaged)
+    with pytest.raises(ValueError, match="authentication failed"):
+        Workspace(root)
+    assert database.read_bytes() == damaged

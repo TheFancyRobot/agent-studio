@@ -142,6 +142,12 @@ def _open(root, folder):
         ) from None
 
 
+def _authenticate(db):
+    # SQLCipher can return zero-filled bytes when a BLOB page fails authentication.
+    if db.execute("PRAGMA cipher_integrity_check").fetchone():
+        raise ValueError("Evidence authentication failed. Restore a verified backup.")
+
+
 @contextmanager
 def storage(root, *, plaintext=False):
     with locked(root) as folder:
@@ -162,6 +168,8 @@ def storage(root, *, plaintext=False):
         encrypted = key is not None
         del key
         with closing(db):
+            if encrypted:
+                _authenticate(db)
             yield db, encrypted
 
 
@@ -176,9 +184,8 @@ def backup_key(root, output):
 
 
 def _verify(source, dest, files):
-    if dest.execute("PRAGMA cipher_integrity_check").fetchall() or dest.execute(
-        "PRAGMA integrity_check"
-    ).fetchall() != [("ok",)]:
+    _authenticate(dest)
+    if dest.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
         raise ValueError("Encrypted integrity check failed")
     for (name,) in source.execute("SELECT name FROM sqlite_master WHERE type='table'"):
         if name not in {"runs", "pins", "requests"}:

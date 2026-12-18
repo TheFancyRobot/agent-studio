@@ -9,7 +9,7 @@ sidebar:
 
 ## Check your workspace
 
-While Studio is running, use `.venv/bin/agent-studio project`. Look for `"encrypted": true` in the top-level result. The same field is available in the MCP `project` tool and `GET /api/project`. A value of `false` means anyone with the files can read the evidence. Only the local operator can change storage or export a key.
+Studio checks encrypted database pages before serving evidence. Large recording libraries can take longer to open. While Studio is running, use `.venv/bin/agent-studio project`. Look for `"encrypted": true` in the top-level result. The same field is available in the MCP `project` tool and `GET /api/project`. A value of `false` means anyone with the files can read the evidence. Only the local operator can change storage or export a key.
 
 | Protected in encrypted history | Outside this protection |
 | --- | --- |
@@ -66,6 +66,7 @@ To test recovery, restore the directory and definition into a separate workspace
 
 - **Workspace in use** or **interrupted runs** — stop Studio. For unfinished runs, start it once to recover them, then shut it down and retry the migration.
 - **Missing recording** or **unexpected file** — restore the original WAVs first. Inspect unknown files, links and SQLite sidecars. Never discard a journal to force migration.
+- **Evidence authentication failed** — Studio stopped before serving damaged evidence. Preserve the files and recover from a known good backup.
 - **Cannot open history** — check the selected account and key file. Restore the matching header and database together. Preserve the damaged directory for recovery.
 - **Interrupted migration** — stop all writers and preserve both directories. If the original `.agent-studio/` is still present, move `.agent-studio-staging/` to a safe location outside the project. If the original has moved, first restore the backup's entire `.agent-studio/` directory to its original name while Studio is stopped. Move staging aside, verify the original history and retry with a new backup name. Never initialize over a partial restore.
 
