@@ -1,0 +1,22 @@
+---
+title: Test a voice agent
+description: Design a repeatable conversation and verify the evidence behind each decision.
+---
+
+Agent Studio is a local-first tool for AI integration engineers. Its purpose is to run a caller against an existing agent, capture what happened and judge the conversation against explicit criteria.
+
+:::note[Development preview]
+This first edition covers test design. Installation and integration guides will appear with the corresponding implementation. No installable release is available yet.
+:::
+
+## Start with a scheduling regression
+
+1. [Write a test](/agent-studio/guides/write-a-test/) that catches an incorrect appointment day.
+2. [Choose the evidence](/agent-studio/guides/choose-a-mode/) a connection can actually provide.
+3. [Interpret a result](/agent-studio/reference/verdicts/) when the caller hears a confirmation but the scheduling tool disagrees.
+
+## How the pieces fit
+
+You supply the agent and the inference services. Studio controls the test. A local model can play the caller while a different model evaluates the transcript. Connecting to a hosted agent still uses that agent's provider.
+
+[Learn how to contribute](https://github.com/TheFancyRobot/agent-studio/blob/main/CONTRIBUTING.md) or [report a security issue privately](https://github.com/TheFancyRobot/agent-studio/security/advisories/new).

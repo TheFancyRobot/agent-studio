@@ -1,0 +1,9 @@
+## User impact
+
+## Verification
+
+Include test results and distinguish simulated and live paths. Use fictional data.
+
+## Documentation
+
+Link the updated guides or explain why this change has no documentation impact.

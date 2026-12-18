@@ -1,0 +1,25 @@
+---
+title: Choose a connection
+description: Understand which parts of an interaction text, direct audio and phone tests can observe.
+sidebar:
+  order: 2
+---
+
+Start with the failure you want to reproduce. The target controls which connection types and evidence are available.
+
+| Question | Useful input | What to inspect |
+| --- | --- | --- |
+| Did the agent choose the right tool? | Text, if supported | Tool name and arguments |
+| Did it hear Friday correctly? | Spoken audio | Submitted audio and recognition output |
+| Did it talk over the caller? | Two-way audio | Playback timing and interruptions |
+| Did the transfer reach the destination? | Phone call | Carrier events and destination confirmation |
+
+## Before making a live call
+
+Use a designated test number and verify any destination, cost limit and tool configuration. An automated caller can cause the deployed agent to perform real actions. A locally hosted caller cannot turn off the target's integrations.
+
+## Common surprises
+
+- A typed message inside a live call can still generate spoken audio and charges.
+- A successful tool response may confirm that a request was accepted before the downstream action finishes.
+- A remote call can expose a transcript without tool history. Mark missing evidence explicitly. See [verdicts](/agent-studio/reference/verdicts/).

@@ -1,0 +1,14 @@
+**
+!pyproject.toml
+!uv.lock
+!README.md
+!src/
+!src/agent_studio/
+!src/agent_studio/*.py
+!src/agent_studio/*.yaml
+!web/
+!web/src/
+!web/src/**
+!web/*.json
+!web/*.html
+!web/*.ts
