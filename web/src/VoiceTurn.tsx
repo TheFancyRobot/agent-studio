@@ -94,6 +94,7 @@ export function VoiceTurn({
     }
     function hide() {
       if (document.hidden && (!stream || stream.active)) {
+        disposed = true;
         release();
         setActive(false);
       }

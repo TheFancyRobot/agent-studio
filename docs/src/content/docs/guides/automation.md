@@ -29,7 +29,7 @@ Expect two completed runs with passing verdicts. Without `--wait` you get run ID
 
 ## Send a WAV file
 
-Configure [Pipecat audio](/agent-studio/guides/connect/#pipecat) first. Use a fictional caller clip in mono, 16 kHz, signed 16-bit PCM WAV, up to 30 seconds. The CLI reads the file locally. Keep it outside the repository.
+Configure [Pipecat audio](/agent-studio/guides/connect/#pipecat) first. Use a fictional caller clip in mono, 16 kHz, signed 16-bit PCM WAV, up to 30 seconds. The CLI reads the file locally. If the CLI rejects the header or sample format, export a fresh PCM WAV from the original recording. Keep it outside the repository.
 
 ```sh
 .venv/bin/agent-studio run confirm --target pipecat-audio --manual

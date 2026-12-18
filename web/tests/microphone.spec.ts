@@ -11,7 +11,14 @@ test.use({
 
 test("preview, discard and send a microphone turn through Pipecat", async ({
   page,
+  request,
 }) => {
+  const { targets } = await (await request.get("/api/project")).json();
+  test.skip(
+    !process.env.CI && !targets["pipecat-audio"],
+    "Install Pipecat with uv sync --locked --extra voice",
+  );
+  expect(targets["pipecat-audio"]).toBeDefined();
   test.setTimeout(60000);
   const button = (name: string) =>
     page.getByRole("button", { name, exact: true });
@@ -76,6 +83,17 @@ test("preview, discard and send a microphone turn through Pipecat", async ({
   expect(sends).toBe(1);
   await button("Record").click();
   await expect(button("Stop")).toBeVisible();
+  await page.evaluate(() => {
+    Object.defineProperty(document, "hidden", {
+      configurable: true,
+      value: true,
+    });
+    document.dispatchEvent(new Event("visibilitychange"));
+    Reflect.deleteProperty(document, "hidden");
+  });
+  await expect.poll(active).toBe(false);
+  await button("Record").click();
+  await expect(button("Stop")).toBeVisible();
   await page.goBack();
   await expect.poll(active).toBe(false);
   await page.goForward();
@@ -109,4 +127,26 @@ test("preview, discard and send a microphone turn through Pipecat", async ({
   await button("End").click();
   await expect(button("Run again")).toBeVisible({ timeout: 10000 });
   expect(sends).toBe(1);
+});
+
+test("the audio processor stops at 30 seconds even without a Stop click", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const frames = await page.evaluate(async () => {
+    const audio = new OfflineAudioContext(1, 31 * 16000, 16000);
+    await audio.audioWorklet.addModule("/microphone.js");
+    const source = audio.createConstantSource();
+    const recorder = new AudioWorkletNode(audio, "microphone");
+    const size = new Promise<number>((resolve) => {
+      recorder.port.onmessage = ({ data }) => {
+        if (data instanceof Float32Array) resolve(data.length);
+      };
+    });
+    source.connect(recorder).connect(audio.destination);
+    source.start();
+    await audio.startRendering();
+    return size;
+  });
+  expect(frames).toBe(480000);
 });

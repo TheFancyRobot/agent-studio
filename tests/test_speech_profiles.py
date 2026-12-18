@@ -373,6 +373,17 @@ async def test_oversized_recording_drains_and_keeps_result(tmp_path, monkeypatch
         await studio.stop()
 
 
+def test_cli_rejects_broken_wav_chunk(tmp_path, monkeypatch, capsys):
+    file = tmp_path / "invalid.wav"
+    # The advertised JUNK chunk extends past the RIFF container.
+    file.write_bytes(b"RIFF\x0c\0\0\0WAVEJUNK\x80\0\0\0")
+    monkeypatch.setattr("sys.argv", ["agent-studio", "audio_turn", "a" * 32, "1", str(file)])
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+    assert exc.value.code == 2
+    assert "Expected a mono" in capsys.readouterr().err
+
+
 def test_cli_audio_turn(tmp_path, monkeypatch):
     sent = []
     monkeypatch.setattr(cli, "call", lambda method, path, **data: sent.append((path, data)))

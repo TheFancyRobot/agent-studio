@@ -111,11 +111,11 @@ def _wav(path):
         with wave.open(path, "rb") as wav:
             if wav.getparams()[:3] != (1, 2, 16000) or not 0 < wav.getnframes() <= 480_000:
                 raise wave.Error
-            frames = wav.readframes(wav.getnframes())
+            frames = wav.readframes(wav.getnframes() + 1)
             if len(frames) != wav.getnframes() * 2:
                 raise wave.Error
             return base64.b64encode(frames).decode()
-    except (wave.Error, EOFError, OSError) as exc:
+    except (wave.Error, EOFError, OSError, RuntimeError) as exc:
         raise argparse.ArgumentTypeError(
             "Expected a mono 16 kHz PCM16 WAV up to 30 seconds"
         ) from exc
