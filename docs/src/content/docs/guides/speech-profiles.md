@@ -49,9 +49,31 @@ Synthesis requires a compatible `/audio/speech` endpoint returning WAV. Transcri
 The synthesis service receives caller text. The transcription service receives recorded bot speech. To use Deepgram, set a transcription profile’s URL to `deepgram`, set its model and supply its own key. This sends speech to Deepgram and may incur charges. There is no automatic fallback if a service fails.
 :::
 
+## Use local Wyoming services
+
+Use [Wyoming](https://github.com/OHF-Voice/wyoming) for either or both speech roles. Install the voice extra with `uv sync --locked --extra voice`. Start your own speech servers and check their listening ports. Studio doesn’t install voices, download models or start the servers. On macOS you can use a separately configured [Apple speech bridge](https://github.com/FI-153/wyoming-apple-speech).
+
+In a fresh shell, replace the ports below with your own. If one service handles both roles, use its port for both. The bot still needs a Pipecat eval endpoint with two-way audio.
+
+```sh
+export STUDIO_PIPECAT_URL=ws://127.0.0.1:8766
+export STUDIO_TTS_PROFILES=local
+export STUDIO_TTS_LOCAL_URL=wyoming://127.0.0.1:10200
+export STUDIO_STT_PROFILES=local
+export STUDIO_STT_LOCAL_URL=wyoming://127.0.0.1:10300
+.venv/bin/agent-studio serve ../booking-lab
+```
+
+Choose **pipecat-speech** and **local** for both roles. From another terminal you can run `.venv/bin/agent-studio run confirm --target pipecat-speech --tts local --stt local --wait`. Check **Agent · transcribed audio** for the final transcript. Partial text never counts toward the grade.
+
+- Leave both services on their defaults or set `STUDIO_TTS_LOCAL_VOICE` and `STUDIO_STT_LOCAL_MODEL` to names your servers accept. Studio records the requested names. A blank value means the server decides. Give a changed deployment a new profile name to distinguish it in comparisons.
+- Wyoming uses unencrypted TCP. Use only a trusted service on `127.0.0.1`, `localhost` or `[::1]` with an explicit port. Omit keys, paths, credentials, query strings and the TTS model field. Check whether the service itself sends data elsewhere.
+- If a run fails, verify which port serves each role. Synthesis must stream 16-bit mono PCM at 8–96 kHz from audio-start through audio-stop. Recognition must return a final transcript. Each exchange has a 45-second timeout and a 16 MiB response limit.
+- If a speech server stalls, cancel the run. Studio drops the connection and discards pending audio. The service may still process data it already received.
+
 ## Choose profiles from automation
 
-In another terminal, list the profiles and launch a two-way speech test.
+With the HTTP example above, open another terminal to list the profiles and launch a two-way speech test.
 
 ```sh
 .venv/bin/agent-studio project

@@ -216,6 +216,8 @@ class SpeechProfile(BaseModel):
                 if ":" in provider
                 else f"{provider}:{endpoint.port}"
             )
+        if endpoint.scheme == "wyoming":
+            provider = f"wyoming://{provider}"
         return {
             "name": self.name,
             "provider": provider,
@@ -246,15 +248,26 @@ def speech_profiles(role):
         url = os.getenv(base + "URL")
         if not url:
             raise ValueError(f"Set {base}URL")
-        if url != ("apple" if role == "TTS" else "deepgram"):
-            validate_url(url, "https", "http")
         model = os.getenv(base + "MODEL", "")
         voice = os.getenv(base + "VOICE", "") if role == "TTS" else ""
         key = os.getenv(base + "KEY")
-        if url == "apple":
+        if url == "apple" and role == "TTS":
             model, key = "", None
-        elif not model or (role == "TTS" and not voice) or (url == "deepgram" and not key):
-            raise ValueError(f"Check {base}MODEL and any required voice or key")
+        elif url.startswith("wyoming://"):
+            if (
+                not re.fullmatch(r"wyoming://(?:127\.0\.0\.1|localhost|\[::1\]):[0-9]{1,5}/?", url)
+                or not urlsplit(url).port
+            ):
+                raise ValueError(f"Set {base}URL to a loopback Wyoming address with a port")
+            if key or (role == "TTS" and model):
+                raise ValueError(
+                    f"Wyoming accepts only {base}URL and {base}{'VOICE' if role == 'TTS' else 'MODEL'}"
+                )
+        else:
+            if url != "deepgram" or role != "STT":
+                validate_url(url, "https", "http")
+            if not model or (role == "TTS" and not voice) or (url == "deepgram" and not key):
+                raise ValueError(f"Check {base}MODEL and any required voice or key")
         profiles[name] = SpeechProfile(name=name, url=url, model=model, voice=voice, key=key)
     return profiles
 
