@@ -334,3 +334,20 @@ async def test_cancel_grading(tmp_path, phase):
             assert studio.compare(id)["before"] == "pass"
     finally:
         await studio.stop()
+
+
+@pytest.mark.parametrize("status", [422, 500])
+async def test_mcp_error_visibility(status, monkeypatch):
+    from mcp import Client
+
+    response = httpx.Response(
+        status,
+        request=httpx.Request("PUT", "http://127.0.0.1/api/project"),
+        json={"detail": "stale revision" if status == 422 else "private failure"},
+    )
+    monkeypatch.setattr(httpx, "request", lambda *args, **kwargs: response)
+    async with Client(mcp_server()) as session:
+        result = await session.call_tool("save", {"revision": "old", "source": "test"})
+    assert result.is_error
+    assert ("stale revision" in result.content[0].text) == (status == 422)
+    assert "private failure" not in result.content[0].text

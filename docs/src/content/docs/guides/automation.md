@@ -27,6 +27,8 @@ Expect two completed runs with passing verdicts. Without `--wait` you get run ID
 
 ## Connect an MCP client
 
+Studio uses the MCP Python SDK 2.x. If you are upgrading from an earlier checkout, run `uv sync --locked --extra voice` in the repository and restart the server and your MCP client. The command, tool names and stdio transport are unchanged.
+
 Register a stdio server using the absolute path of the CLI. Adapt the outer configuration key to your client.
 
 ```json
