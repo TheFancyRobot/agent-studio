@@ -5,7 +5,7 @@ sidebar:
   order: 4
 ---
 
-[Start the local service](/agent-studio/guides/quickstart/) first. All clients use the same server, selected with `STUDIO_PORT` (default 8765). In the browser, turn on **Follow** in Recent runs. Selecting a specific run turns off following. The shareable hash in a run link resolves only on a server with that history.
+[Start the local service](/agent-studio/guides/quickstart/) first. All clients use the same server, selected with `STUDIO_PORT` (default 8765). In the browser, turn on **Follow** in Recent runs. Selecting a specific run or using Back or Forward turns off following. The shareable hash in a run link resolves only on a server with that history.
 
 ## Run a suite from the terminal
 
@@ -17,7 +17,13 @@ From the repository root, use the environment created by uv.
 .venv/bin/agent-studio runs
 ```
 
-Expect two completed runs with passing verdicts. Without `--wait` you get run IDs immediately. With it, exit 0 means all completed and passed, 1 means a conclusive failure and 2 indicates an error or incomplete verification. Inspect both execution and verdict. The CLI exit code is a convenience for local automation. It does not change a verdict.
+Expect two completed runs with passing verdicts. Without `--wait` you get run IDs immediately. With it, the CLI prints every result and exits with the first applicable code below.
+
+| Exit code | Meaning |
+| --- | --- |
+| 1 | At least one verdict is **fail**, even if another run is inconclusive or execution stopped early. |
+| 2 | No failure was verified, but execution or grading was incomplete, or a verdict was inconclusive or unjudged. CLI and connection errors also return 2. |
+| 0 | All runs completed and passed. |
 
 ## Connect an MCP client
 
@@ -65,6 +71,8 @@ Use JSON bodies and `Content-Type: application/json`, including `{}` for actions
 | GET /api/runs/{id}/compare | compare | Optional grade and baseline query parameters |
 
 Grades are numbered from 1. The default is the latest. Compare uses the pinned grade unless you supply a baseline run ID, which selects that run’s latest grade. Inspect same_policy and same_definition before interpreting differences.
+
+If grading is cancelled, `grading_error` explains the interruption in both `runs` and `show`. A previous verdict still belongs to its last completed grade. Check `busy` and `grading_error` before treating it as a fresh result. A successful rejudge clears the warning.
 
 Use a new key for each intended launch. Reusing a key with the original parameters returns the same IDs, even after restart. Different parameters return a validation error. After losing a turn response, inspect history before resending. Only launches support idempotency keys. The recorded actor identifies the client interface and is self-reported.
 

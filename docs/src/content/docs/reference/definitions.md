@@ -66,4 +66,6 @@ A missing tool call can fail a complete run only if the adapter declares complet
 
 ## Compare historical results
 
+Each grading version shows the threshold used for that version. Cancelling a rejudge leaves the earlier grades and pins intact. **Grading interrupted** in Recent runs means no new grade was saved. Open the run for details and select **Rejudge** to retry.
+
 A run preserves its scenario snapshot and source revision. **Rejudge** applies the latest checks and threshold with the current judge to the same recorded attempts. Keep scenario IDs stable. Select a grading version to inspect its original citations. A pin preserves the selected grading version even after rejudging. Choose a different version and pin it to change the baseline. The suggested baseline is a recent completed passing run with the same scenario ID. Check the target and grading policy before drawing conclusions. A changed definition, endpoint or model alias can alter comparability.

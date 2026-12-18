@@ -41,6 +41,7 @@ export type Summary = {
   change: string;
   target: string;
   busy: boolean;
+  grading_error?: string | null;
 };
 export type Item = {
   kind: string;
@@ -59,7 +60,7 @@ export type Result = Check & {
 export type Grade = {
   revision: string;
   at: string;
-  policy: { judge?: { model: string } };
+  policy: { judge?: { model: string }; threshold: number };
   attempts: { checks: Result[]; verdict: string }[];
   verdict: string;
 };

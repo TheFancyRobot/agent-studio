@@ -173,13 +173,13 @@ def main():
                     break
                 time.sleep(0.35)
             print(json.dumps(results, indent=2))
+            if any(r["verdict"] == "fail" for r in results):
+                return 1
             if any(
-                r["execution"] != "completed" or r["verdict"] in ("unjudged", "inconclusive")
+                r["execution"] != "completed" or r["verdict"] != "pass" or r.get("grading_error")
                 for r in results
             ):
                 return 2
-            if any(r["verdict"] == "fail" for r in results):
-                return 1
             return 0
         print(json.dumps(result, indent=2))
     except (ValueError, httpx.HTTPError, OSError) as e:

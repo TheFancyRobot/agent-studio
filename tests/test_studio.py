@@ -250,3 +250,87 @@ async def test_cleanup_preserves_primary_failure(tmp_path):
         assert row["attempts"][0]["cleanup_error"] == "RuntimeError"
     finally:
         await studio.stop()
+
+
+@pytest.mark.parametrize(
+    ("outcomes", "expected"),
+    [
+        ([("completed", "inconclusive"), ("completed", "fail")], 1),
+        ([("completed", "fail"), ("error", "unjudged")], 1),
+        ([("error", "fail")], 1),
+        ([("error", "pass")], 2),
+        ([("completed", "inconclusive")], 2),
+        ([("completed", "pass")], 0),
+    ],
+)
+def test_wait_exit_precedence(monkeypatch, capsys, outcomes, expected):
+    from agent_studio import cli
+
+    rows = [
+        {"execution": execution, "verdict": verdict, "busy": False}
+        for execution, verdict in outcomes
+    ]
+
+    def call(method, path, **body):
+        if method == "POST":
+            return {"ids": [f"{i:032d}" for i in range(len(rows))]}
+        return rows[int(path.split("/")[-1])]
+
+    monkeypatch.setattr(cli, "call", call)
+    monkeypatch.setattr("sys.argv", ["agent-studio", "run", "booking", "--wait"])
+    assert cli.main() == expected
+    assert json.loads(capsys.readouterr().out) == rows
+
+
+@pytest.mark.parametrize("phase", ["initial", "rejudge", "before_start"])
+async def test_cancel_grading(tmp_path, phase):
+    init(tmp_path)
+    studio = Workspace(tmp_path)
+    started = asyncio.Event()
+
+    async def blocked_judge(*args, **kwargs):
+        started.set()
+        await asyncio.Event().wait()
+
+    try:
+        if phase != "initial":
+            (id,) = studio.launch("confirm", "", None, False, None)
+            await studio.jobs[id]
+            original = studio.get(id)
+            assert original["verdict"] == "pass"
+            studio.pin(id)
+        definition = studio.project()["definition"]
+        definition["scenarios"][1]["checks"][0]["kind"] = "judge"
+        studio.save(studio.project()["revision"], None, definition)
+        studio.judge = AsyncMock()
+        studio.judge.complete.side_effect = blocked_judge
+        if phase == "initial":
+            (id,) = studio.launch("confirm", "", None, False, None)
+        else:
+            studio.rejudge(id)
+        task = studio.jobs[id]
+        if phase != "before_start":
+            await asyncio.wait_for(started.wait(), timeout=3)
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        run = studio.get(id)
+        assert run["execution"] == "completed" and not run["busy"]
+        assert "cancelled" in run["grading_error"]
+        assert studio.history()[0]["grading_error"] == run["grading_error"]
+        assert "error" not in run
+        if phase == "initial":
+            assert run["verdict"] == "inconclusive" and not run["grades"]
+        else:
+            assert run["grades"] == original["grades"] and run["verdict"] == "pass"
+            assert run["attempts"] == original["attempts"]
+        studio.judge = None
+        studio.rejudge(id)
+        await studio.jobs[id]
+        updated = studio.get(id)
+        assert not updated.get("grading_error") and not studio.history()[0]["grading_error"]
+        assert len(updated["grades"]) == len(run["grades"]) + 1
+        assert updated["verdict"] == "inconclusive"
+        if phase != "initial":
+            assert studio.compare(id)["before"] == "pass"
+    finally:
+        await studio.stop()

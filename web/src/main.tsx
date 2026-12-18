@@ -1,5 +1,5 @@
 import type { Comparison } from "./types";
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useEffectEvent, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import {
   AudioLines,
@@ -132,7 +132,9 @@ function App() {
   const [home, setHome] = useState(localStorage.home ?? "Scenarios");
   const [project, update] = useState<Project>();
   const [history, list] = useState<Summary[]>([]);
-  const [selected, pick] = useState("");
+  const [selected, pick] = useState<string>(
+    () => window.history.state?.scenario ?? "",
+  );
   const [id, open] = useState(location.hash.slice(1));
   const [run, view] = useState<Run>();
   const [target, choose] = useState("");
@@ -160,14 +162,17 @@ function App() {
     compare(undefined);
     write("");
   }
-  function show(value: string) {
-    if (location.hash.slice(1) !== value)
+  function show(value: string, scenarioId = "") {
+    if (
+      location.hash.slice(1) !== value ||
+      (!value && (window.history.state?.scenario ?? "") !== scenarioId)
+    )
       window.history.pushState(
-        null,
+        value ? null : { scenario: scenarioId },
         "",
         value ? "#" + value : location.pathname,
       );
-    if (value !== id) {
+    if (value !== id || (!value && scenarioId !== selected)) {
       navigation.current++;
       open(value);
       view(undefined);
@@ -178,7 +183,7 @@ function App() {
     if (narrow()) window.scrollTo(0, 0);
   }
   function scenario(value: string) {
-    show("");
+    show("", value);
     pick(value);
     choose("");
     modeSet("Scripted");
@@ -197,8 +202,16 @@ function App() {
     media.addEventListener("change", sync);
     return () => media.removeEventListener("change", sync);
   }, [theme]);
+  const restoreHistory = useEffectEvent(() => {
+    if (location.hash) {
+      setFollow(false);
+      show(location.hash.slice(1));
+    } else {
+      scenario(window.history.state?.scenario ?? "");
+    }
+  });
   useEffect(() => {
-    const back = () => show(location.hash.slice(1));
+    const back = () => restoreHistory();
     window.addEventListener("popstate", back);
     return () => window.removeEventListener("popstate", back);
   }, []);
@@ -242,7 +255,7 @@ function App() {
       active = false;
       clearTimeout(timer);
     };
-  }, [id, follow]);
+  }, [id, selected, follow]);
   async function action(fn: () => Promise<void>) {
     if (loading) return;
     const generation = navigation.current;
@@ -289,6 +302,7 @@ function App() {
   const name = target || current?.target || s.target;
   const adapter = p.targets[name];
   const grade = run?.grades.at(edition);
+  const threshold = grade?.policy.threshold ?? s.threshold ?? 1;
   const gradePart = grade?.attempts[attempt];
   const checks = gradePart?.checks ?? s.checks;
   const events = run?.attempts[attempt]?.events ?? [];
@@ -303,6 +317,7 @@ function App() {
       r.scenario === s.id &&
       r.id !== id &&
       r.verdict === "pass" &&
+      !r.grading_error &&
       !r.busy &&
       r.execution === "completed",
   );
@@ -472,9 +487,16 @@ function App() {
                     <div className="truncate font-medium">{r.name}</div>
                     <div className="mt-1 flex gap-2 items-center">
                       <span
-                        className={"meta font-medium capitalize " + r.verdict}
+                        className={
+                          "meta font-medium capitalize " +
+                          (r.grading_error ? "inconclusive" : r.verdict)
+                        }
                       >
-                        {r.busy ? "Running" : r.verdict}
+                        {r.busy
+                          ? "Running"
+                          : r.grading_error
+                            ? "Grading interrupted"
+                            : r.verdict}
                       </span>
                       <small className="truncate">
                         {r.change || date(r.started)}
@@ -697,6 +719,11 @@ function App() {
                           {run.error}
                         </p>
                       )}
+                      {run.grading_error && !run.busy && (
+                        <p role="alert" className="text-error my-3">
+                          {run.grading_error}
+                        </p>
+                      )}
                       {run.attempts.length > 1 && (
                         <select
                           className="select select-sm mt-3"
@@ -870,7 +897,12 @@ function App() {
                     <p className="flex items-center gap-2">
                       <Clock3 />
                       {s.repeats ?? 1} attempt{(s.repeats ?? 1) > 1 ? "s" : ""}{" "}
-                      · {Math.round((s.threshold ?? 1) * 100)}% required
+                      ·{" "}
+                      {threshold.toLocaleString("en-US", {
+                        style: "percent",
+                        maximumSignificantDigits: 15,
+                      })}{" "}
+                      required
                     </p>
                     {checks.some((c) => c.kind === "judge") && (
                       <p>

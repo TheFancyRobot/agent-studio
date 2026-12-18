@@ -103,7 +103,8 @@ class Workspace:
         rows = self.db.execute(
             """SELECT id,json_extract(body,'$.scenario.id'),json_extract(body,'$.scenario.name'),
         json_extract(body,'$.started'),json_extract(body,'$.execution'),json_extract(body,'$.verdict'),
-        json_extract(body,'$.change'),json_extract(body,'$.target'),json_extract(body,'$.busy')
+        json_extract(body,'$.change'),json_extract(body,'$.target'),json_extract(body,'$.busy'),
+        json_extract(body,'$.grading_error')
         FROM runs ORDER BY rowid DESC LIMIT 100 OFFSET ?""",
             (offset,),
         )
@@ -120,6 +121,7 @@ class Workspace:
                         "change",
                         "target",
                         "busy",
+                        "grading_error",
                     ),
                     row,
                 )
@@ -130,19 +132,26 @@ class Workspace:
     def recover(self):
         rows = self.db.execute("SELECT id FROM runs WHERE json_extract(body,'$.busy')=1").fetchall()
         for (id,) in rows:
-            run = self.get(id)
-            if run["execution"] in ("running", "waiting", "queued"):
-                run["execution"] = "error"
-                for attempt in run["attempts"]:
-                    if attempt["execution"] == "running":
-                        attempt["execution"] = "error"
-                run["verdict"] = (
-                    "inconclusive"
-                    if any(c["required"] for c in run["scenario"]["checks"])
-                    else "unjudged"
-                )
-            run.update(busy=False, error="Server stopped during execution or grading.")
-            self.store(run)
+            self.interrupt(id, "interrupted by server restart")
+
+    def interrupt(self, id, reason):
+        run = self.get(id)
+        if not run["busy"]:
+            return
+        if run["execution"] in ("running", "waiting", "queued"):
+            run["execution"] = "cancelled" if reason == "cancelled" else "error"
+            for attempt in run["attempts"]:
+                if attempt["execution"] == "running":
+                    attempt["execution"] = run["execution"]
+            run["error"] = f"Execution {reason}."
+        elif run["grades"]:
+            run["grading_error"] = f"Rejudging {reason}. No new grade was saved."
+        else:
+            run["grading_error"] = f"Grading {reason}. No grade was saved."
+        if not run["grades"] and any(c["required"] for c in run["scenario"]["checks"]):
+            run["verdict"] = "inconclusive"
+        run["busy"] = False
+        self.store(run)
 
     async def stop(self):
         for job in self.jobs.values():
@@ -224,15 +233,7 @@ class Workspace:
             self.jobs.pop(id, None)
             self.queues.pop(id, None)
             if task.cancelled() or task.exception():
-                latest = self.get(id)
-                if latest["busy"]:
-                    if latest["execution"] in ("running", "waiting", "queued"):
-                        latest.update(
-                            execution="cancelled" if task.cancelled() else "error",
-                            verdict="inconclusive",
-                        )
-                    latest.update(busy=False, error="Work interrupted.")
-                    self.store(latest)
+                self.interrupt(id, "cancelled" if task.cancelled() else "failed")
 
         task.add_done_callback(done)
 
@@ -339,13 +340,11 @@ class Workspace:
         await self.grade(run, s)
 
     async def grade(self, run, s):
-        try:
-            result = await evaluate(run, s, self.judge)
-            run["grades"].append(result)
-            run["verdict"] = result["verdict"]
-        finally:
-            run["busy"] = False
-            self.store(run)
+        result = await evaluate(run, s, self.judge)
+        run["grades"].append(result)
+        run.update(verdict=result["verdict"], busy=False)
+        run.pop("grading_error", None)
+        self.store(run)
 
     def rejudge(self, id):
         run = self.get(id)

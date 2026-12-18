@@ -205,3 +205,139 @@ test("late responses cannot replace another session", async ({
     "Confirm an existing booking",
   );
 });
+
+test("Back and Forward restore the scenario and run from browser history", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const runTest = page.getByRole("button", { name: "Run test", exact: true });
+  await runTest.click();
+  const rejudge = page.getByRole("button", { name: "Rejudge" });
+  await expect(rejudge).toBeVisible();
+  const url = page.url();
+  const follow = page.getByLabel("Follow", { exact: true });
+  await follow.check();
+  await page.goBack();
+  await expect(page).toHaveURL("/");
+  await expect(runTest).toBeVisible();
+  await expect(follow).not.toBeChecked();
+  await page.goForward();
+  await expect(page).toHaveURL(url);
+  await expect(rejudge).toBeVisible();
+  await expect(page.locator("#event-4")).toContainText("Thursday");
+
+  const title = page.getByRole("heading", { level: 1 });
+  const confirm = "Confirm an existing booking";
+  await page.getByRole("button", { name: confirm, exact: true }).click();
+  await expect(title).toHaveText(confirm);
+  await page.goBack();
+  await expect(rejudge).toBeVisible();
+  await page.goBack();
+  await expect(runTest).toBeVisible();
+  await expect(title).toHaveText("Reschedule an appointment");
+  await page.goForward();
+  await expect(rejudge).toBeVisible();
+  await page.goForward();
+  await expect(title).toHaveText(confirm);
+});
+
+test("each grading version shows its own threshold", async ({
+  page,
+  request,
+}) => {
+  const project = await (await request.get("/api/project")).json();
+  await page.goto("/");
+  await page.getByRole("button", { name: "Run test", exact: true }).click();
+  const rejudge = page.getByRole("button", { name: "Rejudge" });
+  await expect(rejudge).toBeVisible();
+  const threshold = page.getByText(/% required/);
+  await expect(threshold).toContainText("100% required");
+  try {
+    project.definition.scenarios[0].threshold = 0.5;
+    const response = await request.put("/api/project", {
+      data: { revision: project.revision, definition: project.definition },
+    });
+    expect(response.ok()).toBeTruthy();
+    await rejudge.click();
+    const version = page.getByLabel("Grading version");
+    await expect(version).toHaveValue("1");
+    await expect(threshold).toContainText("50% required");
+    await version.selectOption("0");
+    await expect(threshold).toContainText("100% required");
+    await version.selectOption("1");
+    await expect(threshold).toContainText("50% required");
+  } finally {
+    const latest = await (await request.get("/api/project")).json();
+    const result = await request.put("/api/project", {
+      data: { revision: latest.revision, source: project.source },
+    });
+    expect(result.ok()).toBeTruthy();
+  }
+});
+
+test("an interrupted rejudge identifies the previous grade in history and detail", async ({
+  page,
+  request,
+}) => {
+  const launched = await request.post("/api/runs", {
+    data: { selection: "confirm" },
+  });
+  const [id] = (await launched.json()).ids;
+  const path = "/api/runs/" + id;
+  await expect
+    .poll(async () => (await (await request.get(path)).json()).busy)
+    .toBeFalsy();
+  const grading_error = "Rejudging cancelled. No new grade was saved.";
+  await page.route("**/api/runs", async (route) => {
+    const response = await route.fetch();
+    const rows = await response.json();
+    rows.find((row: { id: string }) => row.id === id).grading_error =
+      grading_error;
+    await route.fulfill({ response, json: rows });
+  });
+  await page.route("**" + path, async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      json: { ...(await response.json()), grading_error },
+    });
+  });
+  await page.goto("/#" + id);
+  await expect(page.getByRole("alert")).toHaveText(grading_error);
+  await expect(
+    page.getByRole("navigation").getByText("Grading interrupted"),
+  ).toBeVisible();
+});
+
+test("a delayed launch cannot undo Back between scenarios", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const confirm = "Confirm an existing booking";
+  await page.getByRole("button", { name: confirm, exact: true }).click();
+  let release!: () => void;
+  const wait = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/api/runs", async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    const response = await route.fetch();
+    await wait;
+    await route.fulfill({ response });
+  });
+  const runTest = page.getByRole("button", { name: "Run test", exact: true });
+  const started = page.waitForRequest(
+    (r) => r.method() === "POST" && r.url().endsWith("/api/runs"),
+  );
+  await runTest.click();
+  await started;
+  await page.goBack();
+  const title = page.getByRole("heading", { level: 1 });
+  await expect(title).toHaveText("Reschedule an appointment");
+  release();
+  await expect(runTest).toBeEnabled();
+  await expect(page).toHaveURL("/");
+  await page.goForward();
+  await expect(title).toHaveText(confirm);
+  await expect(runTest).toBeEnabled();
+});
