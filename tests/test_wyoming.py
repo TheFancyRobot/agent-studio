@@ -149,3 +149,17 @@ async def test_partial_transcript_is_never_final(monkeypatch, tmp_path):
     async with service(monkeypatch, respond):
         with pytest.raises(ValueError, match="Wyoming"):
             await transcribe(path.read_bytes())
+
+
+async def test_cancellation_does_not_flush_a_stalled_upload(monkeypatch):
+    from unittest.mock import AsyncMock, Mock
+
+    from agent_studio.wyoming import exchange
+
+    writer = Mock()
+    writer.wait_closed = AsyncMock(side_effect=AssertionError("Flushing would block"))
+    monkeypatch.setattr(asyncio, "open_connection", AsyncMock(return_value=(None, writer)))
+    with pytest.raises(asyncio.CancelledError):
+        async with exchange("wyoming://localhost:10300"):
+            raise asyncio.CancelledError
+    writer.transport.abort.assert_called_once()

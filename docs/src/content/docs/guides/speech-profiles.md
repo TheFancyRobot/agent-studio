@@ -69,6 +69,7 @@ Choose **pipecat-speech** and **local** for both roles. From another terminal yo
 - Leave both services on their defaults or set `STUDIO_TTS_LOCAL_VOICE` and `STUDIO_STT_LOCAL_MODEL` to names your servers accept. Studio records the requested names. A blank value means the server decides. Give a changed deployment a new profile name to distinguish it in comparisons.
 - Wyoming uses unencrypted TCP. Use only a trusted service on `127.0.0.1`, `localhost` or `[::1]` with an explicit port. Omit keys, paths, credentials, query strings and the TTS model field. Check whether the service itself sends data elsewhere.
 - If a run fails, verify which port serves each role. Synthesis must stream 16-bit mono PCM at 8–96 kHz from audio-start through audio-stop. Recognition must return a final transcript. Each exchange has a 45-second timeout and a 16 MiB response limit.
+- If a speech server stalls, cancel the run. Studio drops the connection and discards pending audio. The service may still process data it already received.
 
 ## Choose profiles from automation
 

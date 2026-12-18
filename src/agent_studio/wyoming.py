@@ -46,9 +46,12 @@ async def exchange(url):
         reader, writer = await asyncio.open_connection(endpoint.hostname, endpoint.port)
         try:
             yield _Response(reader), writer
-        finally:
             writer.close()
             await writer.wait_closed()
+        except BaseException:
+            # Flushing a stalled upload can outlive the timeout or mask cancellation.
+            writer.transport.abort()
+            raise
 
 
 async def synthesize(url, text, voice, path):

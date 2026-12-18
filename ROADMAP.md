@@ -14,3 +14,5 @@ The current preview is for a single trusted workstation. The [quickstart](docs/s
 | Self-hosting | Local service only | Organization, project and environment isolation, scoped service accounts, granular roles, shared workers and evidence, audit and policy-controlled sharing |
 
 Keep voice tests independent of a provider's testing infrastructure. Integrate chat and functional agents through the same evaluation semantics. For each increment, verify the same workflow across interfaces, document supported evidence and failure states, and update the guides in the same PR. Do not enable team exposure of the local server.
+
+For Wyoming, each speech segment owns its TCP connection. Abort a failed or cancelled exchange so a server that stops reading cannot delay worker shutdown while pending audio drains.
