@@ -367,6 +367,21 @@ test("voice options follow target capabilities and Run again restores the profil
     route.fulfill({ json: catalog }),
   );
   const id = "a".repeat(32);
+  const recordings = "/api/runs/" + id + "/recordings/";
+  const attempts = [
+    { events: [], execution: "completed", recording: "available" },
+    { events: [], execution: "completed", recording: "available" },
+  ];
+  await page.route("**" + recordings + "2/delete", (route) => {
+    attempts[1].recording = "deleted";
+    return route.fulfill({ json: { deleted: true } });
+  });
+  await page.route("**" + recordings + "1", (route) =>
+    route.fulfill({ status: 404 }),
+  );
+  await page.route("**" + recordings + "2", (route) =>
+    route.fulfill({ status: 404 }),
+  );
   await page.route("**/api/runs/" + id, (route) =>
     route.fulfill({
       json: {
@@ -377,7 +392,7 @@ test("voice options follow target capabilities and Run again restores the profil
         speech: { tts: tts[1], stt: stt[1] },
         execution: "error",
         verdict: "inconclusive",
-        attempts: [],
+        attempts,
         grades: [],
         started: new Date().toISOString(),
         actor: "web",
@@ -403,7 +418,12 @@ test("voice options follow target capabilities and Run again restores the profil
   await expect(voice).toHaveValue("mac");
   await expect(recognition).toHaveCount(0);
   await voice.selectOption("local");
+  const record = page.getByRole("checkbox", { name: /Save call audio/ });
+  await expect(record).toHaveCount(0);
   await target.selectOption("pipecat-speech");
+  await expect(record).not.toBeChecked();
+  await record.press("Space");
+  await expect(record).toBeChecked();
   await expect(recognition).toHaveValue("local");
   await recognition.selectOption("cloud");
   expect(
@@ -417,11 +437,29 @@ test("voice options follow target capabilities and Run again restores the profil
     target: "pipecat-speech",
     tts: "local",
     stt: "cloud",
+    record: true,
   });
   await expect(
     page.getByText(/Reply transcription · cloud · nova-3/),
   ).toBeVisible();
+  const player = page.locator("audio");
+  await expect(player).toHaveAttribute("src", recordings + "1");
+  await expect(page.getByText(/Couldn’t load the recording/)).toBeVisible();
+  await page.getByLabel("Attempt", { exact: true }).selectOption("1");
+  await expect(player).toHaveAttribute("src", recordings + "2");
+  await expect(
+    page.getByRole("link", { name: "Download WAV" }),
+  ).toHaveAttribute("href", recordings + "2");
+  page.once("dialog", (dialog) => dialog.dismiss());
+  const remove = page.getByRole("button", { name: "Delete audio" });
+  await remove.click();
+  await expect(player).toBeVisible();
+  page.once("dialog", (dialog) => dialog.accept());
+  await remove.click();
+  await expect(page.getByText("Call audio deleted.")).toBeVisible();
+  await expect(player).toHaveCount(0);
   await page.getByRole("button", { name: "Run again" }).click();
+  await expect(record).not.toBeChecked();
   await expect(voice).toHaveValue("local");
   await expect(recognition).toHaveValue("cloud");
 });

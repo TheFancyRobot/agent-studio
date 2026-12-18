@@ -32,7 +32,7 @@ To try an unscripted conversation, choose **Interactive** and **Start session**.
 
 ## Keep your evidence
 
-Commit `studio.yaml` to your project. Leave `.agent-studio/` private. It holds local SQLite history with plaintext transcripts and tool data. Stop the server before backing up this directory. Run one server per workspace. To reopen, repeat only the serve command. Use **Preferences** for the starting view or theme.
+Commit `studio.yaml` to your project. Leave `.agent-studio/` private. It holds local SQLite history with plaintext transcripts and tool data, plus any [call recordings](/agent-studio/guides/connect/#review-call-audio) you opt to save. Stop the server before backing up this directory. Run one server per workspace. To reopen, repeat only the serve command. Use **Preferences** for the starting view or theme.
 
 ## Troubleshooting
 

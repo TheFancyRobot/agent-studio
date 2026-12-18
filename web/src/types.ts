@@ -82,7 +82,10 @@ export type Grade = {
 export type Run = Omit<Summary, "scenario"> & {
   scenario: Scenario;
   revision: string;
-  attempts: { events: Item[] }[];
+  attempts: {
+    events: Item[];
+    recording?: "pending" | "available" | "unavailable" | "deleted" | "missing";
+  }[];
   grades: Grade[];
   error?: string;
   speech?: Partial<Record<SpeechRole, SpeechProfile>>;

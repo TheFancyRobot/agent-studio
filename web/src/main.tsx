@@ -131,7 +131,7 @@ function Entry({ item, active }: { item: Item; active: boolean }) {
 
 const speechRoles = ["tts", "stt"] as const;
 const speechLabels = { tts: "Caller voice", stt: "Reply transcription" };
-type SpeechChoices = Partial<Record<SpeechRole, string>>;
+type SpeechChoices = Partial<Record<SpeechRole, string>> & { record?: boolean };
 
 function describeProfile(p: SpeechProfile) {
   return [p.name, p.voice, p.model, p.provider].filter(Boolean).join(" · ");
@@ -173,7 +173,75 @@ function speechSetup(
       </label>
     );
   });
+  if (values.stt) {
+    values.record = choices.record ?? false;
+    fields.push(
+      <label key="record" className="flex gap-3 items-center cursor-pointer">
+        <input
+          className="toggle toggle-sm toggle-primary"
+          type="checkbox"
+          checked={values.record}
+          onChange={(e) => set({ ...choices, record: e.target.checked })}
+        />
+        <span>
+          Save call audio
+          <small className="block muted">
+            Keep both voices on this device for each completed attempt.
+          </small>
+        </span>
+      </label>,
+    );
+  }
   return { values, missing, fields };
+}
+
+function Recording({
+  url,
+  disabled,
+  remove,
+}: {
+  url: string;
+  disabled: boolean;
+  remove: () => void;
+}) {
+  const [failed, setFailed] = useState(false);
+  return (
+    <section aria-label="Call recording" className="mt-4">
+      <div className="flex items-center flex-wrap gap-2 mb-2">
+        <h2 className="mr-auto">Call audio</h2>
+        <a className="btn btn-sm btn-ghost" href={url} download>
+          Download WAV
+        </a>
+        <button
+          className="btn btn-sm btn-ghost"
+          disabled={disabled}
+          onClick={() => {
+            if (
+              window.confirm(
+                "Permanently delete this attempt’s audio? The transcript and grades will stay.",
+              )
+            )
+              remove();
+          }}
+        >
+          Delete audio
+        </button>
+      </div>
+      <audio
+        controls
+        preload="metadata"
+        className="w-full h-10"
+        src={url}
+        aria-label="Caller and agent audio"
+        onError={() => setFailed(true)}
+      />
+      {failed && (
+        <p role="alert">
+          Couldn’t load the recording. Check the local file and reload.
+        </p>
+      )}
+    </section>
+  );
 }
 
 function App() {
@@ -358,6 +426,8 @@ function App() {
   const gradePart = grade?.attempts[attempt];
   const checks = gradePart?.checks ?? s.checks;
   const events = run?.attempts[attempt]?.events ?? [];
+  const part = run?.attempts[attempt];
+  const recordingPath = "recordings/" + (attempt + 1);
   const focus =
     selectedCheck !== undefined
       ? gradePart?.checks[selectedCheck]
@@ -664,12 +734,15 @@ function App() {
                         />
                       </div>
                       <div className="flex gap-3 flex-wrap mt-5">
-                        <label className="field min-w-36">
+                        <label className="field min-w-52">
                           Target
                           <select
                             className="select"
                             value={name}
-                            onChange={(e) => choose(e.target.value)}
+                            onChange={(e) => {
+                              choose(e.target.value);
+                              setSpeech({ ...speech, record: false });
+                            }}
                           >
                             {!adapter && <option>{name}</option>}
                             {Object.keys(p.targets).map((v) => (
@@ -829,6 +902,33 @@ function App() {
                           </p>
                         </div>
                       )}
+                      {part?.recording === "available" && (
+                        <Recording
+                          key={run.id + recordingPath}
+                          url={"/api/runs/" + run.id + "/" + recordingPath}
+                          disabled={loading || run.busy}
+                          remove={() => request(recordingPath + "/delete")}
+                        />
+                      )}
+                      {part?.recording === "deleted" && (
+                        <p className="muted mt-4">Call audio deleted.</p>
+                      )}
+                      {part?.recording === "missing" && (
+                        <p className="muted mt-4">
+                          Recording missing. Restore the original WAV in the
+                          workspace’s .agent-studio folder to play it again.
+                        </p>
+                      )}
+                      {part?.recording === "pending" && (
+                        <p className="muted mt-4">
+                          Recording both voices locally…
+                        </p>
+                      )}
+                      {part?.recording === "unavailable" && (
+                        <p className="muted mt-4">
+                          No recording saved for this attempt.
+                        </p>
+                      )}
                       <h2 className="mt-6">Transcript</h2>
                       <div className="thread">
                         {events.map((e) => (
@@ -888,7 +988,9 @@ function App() {
                   <div className="flex gap-2 items-center mb-4">
                     <ClipboardCheck />
                     <h2>Evaluation</h2>
-                    <small className="ml-auto">{checks.length} checks</small>
+                    <small className="ml-auto">
+                      {checks.length} check{checks.length === 1 ? "" : "s"}
+                    </small>
                   </div>
                   {run && run.grades.length > 1 && (
                     <select

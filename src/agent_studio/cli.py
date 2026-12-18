@@ -55,8 +55,9 @@ def run(
     key: str | None = None,
     tts: str | None = None,
     stt: str | None = None,
+    record: bool = False,
 ):
-    """Start a scenario or suite. Pick tts/stt names from project. Use a unique key for safe retries. External tools can cause side effects."""
+    """Start a scenario or suite. Pick tts/stt profiles from project. Only enable record to retain two-way speech locally. Use a unique key for safe retries. External tools can cause side effects."""
     return call(
         "POST",
         "runs",
@@ -67,6 +68,7 @@ def run(
         key=key,
         tts=tts,
         stt=stt,
+        record=record,
     )
 
 
@@ -79,6 +81,20 @@ def path(id):
 def show(id: str):
     """Inspect execution, transcript, linked evidence and all grading versions for a run."""
     return call("GET", path(id))
+
+
+def recording(id: str, attempt: int = 1):
+    """Get the local WAV playback URL for a recorded attempt, numbered from 1."""
+    parts = show(id)["attempts"]
+    if not 1 <= attempt <= len(parts) or parts[attempt - 1].get("recording") != "available":
+        raise StudioInputError("Recording unavailable")
+    port = int(os.getenv("STUDIO_PORT", "8765"))
+    return {"url": f"http://127.0.0.1:{port}/api/{path(id)}/recordings/{attempt}"}
+
+
+def delete_recording(id: str, attempt: int = 1):
+    """Permanently remove one attempt's local WAV. Keep its transcript and grades."""
+    return call("POST", path(id) + f"/recordings/{attempt}/delete")
 
 
 def turn(id: str, text: str):
@@ -112,7 +128,21 @@ def compare(id: str, baseline: str = "", grade: int = 0):
     return call("GET", path(id) + "/compare?" + str(query))
 
 
-commands = [project, save, runs, run, show, turn, end, cancel, rejudge, pin, compare]
+commands = [
+    project,
+    save,
+    runs,
+    run,
+    show,
+    recording,
+    delete_recording,
+    turn,
+    end,
+    cancel,
+    rejudge,
+    pin,
+    compare,
+]
 
 
 def mcp_server():

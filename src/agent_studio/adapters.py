@@ -85,7 +85,8 @@ class Chat:
 
 
 class Pipecat:
-    def __init__(self, url, audio=False, listen=False):
+    def __init__(self, url, audio=False, listen=False, record_path=None):
+        self.record_path = record_path
         self.listen = listen
         self.audio = audio
         self.url = url
@@ -95,11 +96,13 @@ class Pipecat:
         from pipecat.evals.client import EvalClient, EvalClientParams
         from pipecat.evals.events import EvalEventStream
         from pipecat.evals.results import EvalTrace
+        from pipecat.evals.session import EvalSessionParams
 
         trace = EvalTrace()
         self.stream = EvalEventStream(bot_audio=self.listen, trace=trace)
         self.client = EvalClient(
             self.url,
+            session_params=EvalSessionParams(record_path=self.record_path),
             params=EvalClientParams(
                 report_level="arguments",
                 user_audio=self.audio,
