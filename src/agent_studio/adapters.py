@@ -222,7 +222,9 @@ class Pipecat:
             elif kind == "llm_started":
                 responding = True
                 awaiting_report = False
-                quiet_at = None
+                # A new inference alone must not cancel an already queued regular turn.
+                if dispatch is None:
+                    quiet_at = None
             elif kind == "user_transcription" and event.get("transcript"):
                 yield Event(kind="recognition", text=event["transcript"])
             elif kind == "llm_response" and event["text"].strip():

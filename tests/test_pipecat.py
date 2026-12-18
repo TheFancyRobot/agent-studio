@@ -164,7 +164,7 @@ async def test_greeting_during_synthesis_is_discarded(monkeypatch):
     assert [e.text async for e in bot.turn("Hello")] == ["Current answer"]
 
 
-@pytest.mark.parametrize("mode", ["reported", "unconfirmed", "missed", "late"])
+@pytest.mark.parametrize("mode", ["reported", "unconfirmed", "missed", "restart", "late"])
 async def test_interruption_evidence(mode, monkeypatch):
     from unittest.mock import AsyncMock
 
@@ -179,6 +179,17 @@ async def test_interruption_evidence(mode, monkeypatch):
     bot.stream = EvalEventStream(bot_audio=False, trace=EvalTrace())
     bot.client = AsyncMock()
     played = []
+    missed = mode in ("missed", "restart")
+
+    if mode == "restart":
+        append = bot.stream.append
+
+        async def restart_before_dispatch(event):
+            if event["type"] == "studio_dispatch":
+                await append({"type": "llm_started"})
+            await append(event)
+
+        monkeypatch.setattr(bot.stream, "append", restart_before_dispatch)
 
     async def emit(kind, **data):
         item = bot.stream.rtvi_message_to_event({"type": kind, "data": data})
@@ -193,7 +204,7 @@ async def test_interruption_evidence(mode, monkeypatch):
             await emit("bot-started-speaking")
             await emit("bot-llm-text", text="First reply")
             await emit("bot-llm-stopped")
-            if mode == "missed":
+            if missed:
                 await emit("bot-stopped-speaking")
         else:
             if mode == "reported":
@@ -208,10 +219,11 @@ async def test_interruption_evidence(mode, monkeypatch):
     monkeypatch.setattr("agent_studio.providers.synthesize", AsyncMock(return_value="first"))
     monkeypatch.setattr("agent_studio.adapters.synthesize", AsyncMock(return_value="second"))
     pair = {"text": "first", "interrupt": "second", "after_ms": 0 if mode == "unconfirmed" else 10}
-    events = [e.model_dump() async for e in bot.turn(pair)]
+    async with asyncio.timeout(5):
+        events = [e.model_dump() async for e in bot.turn(pair)]
     assert played == ["first", "second"]
     signals = [e for e in events if e["kind"] == "interruption"]
-    assert signals[0]["data"]["status"] == ("missed" if mode == "missed" else "sent")
+    assert signals[0]["data"]["status"] == ("missed" if missed else "sent")
     assert [e["text"] for e in events[events.index(signals[0]) :] if e["kind"] == "agent"] == [
         "Second reply"
     ]

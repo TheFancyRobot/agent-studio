@@ -183,6 +183,11 @@ export function Editor({
                     set({
                       ...s,
                       turns: s.turns.filter((_, j) => i !== j),
+                      checks: s.checks.map((check) =>
+                        check.turn && check.turn > i + 1
+                          ? { ...check, turn: check.turn - 1 }
+                          : check,
+                      ),
                       interrupt:
                         cut && turn && turn > 1 && cut.turn !== i + 1
                           ? { ...cut, turn }

@@ -69,6 +69,8 @@ Can a caller correct a date while the bot is still talking? Choose a bot that sp
 3. Choose **Add check**, enter a name and select **Target reports interruption**. Set **Turn** to **2**. Add a separate **Agent says** check for “Friday” on turn 2 to verify the correction.
 4. Save changes and launch a **Scripted** run. Select the interruption check to highlight the send and the target report in the transcript.
 
+If you remove a caller line in the form, later lines and their checks move up together. Checks set to **Any** stay unscoped. Checks on the removed line keep their turn number, so review them before saving.
+
 Studio prepares both lines with the selected caller voice before the first send. The measured delay runs from the target’s speech signal to local playback dispatch. Network and audio buffering can change when the bot hears the caller. The first turn’s latency includes preparation of both lines.
 
 If the bot finishes first or supplies a reply without a speech signal, Studio sends the line as a regular turn and marks the window missed. Try a shorter delay or a longer first reply. If the report is missing, check that the bot sends `bot-started-speaking` after `bot-llm-started` and reports `bot-interrupted` before starting the next inference. A normal speech stop alone leaves the check **Inconclusive**. If the first reply itself never arrives, inspect the execution error.

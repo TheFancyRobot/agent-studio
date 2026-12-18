@@ -178,9 +178,12 @@ test("schedule an interruption and inspect the target report", async ({
     await button("Edit").click();
     await page.getByLabel("Default target").selectOption("pipecat-audio");
     await page.getByLabel("Turn 1", { exact: true }).fill("First question");
-    await page.getByLabel("Turn 2", { exact: true }).fill("Correction");
+    await button("Add turn").click();
+    await page.getByLabel("Turn 3", { exact: true }).fill("Correction");
     await page.getByLabel("Interrupt the agent").press("Space");
-    await expect(page.getByLabel("Interrupting turn")).toHaveValue("2");
+    const interrupt = page.getByLabel("Interrupting turn");
+    await expect(interrupt).toHaveValue("2");
+    await interrupt.selectOption("3");
     await page.getByLabel("Delay (ms)").fill("-1");
     await button("Save changes").click();
     await expect(page.getByText(/whole number from 0/)).toBeVisible();
@@ -192,6 +195,14 @@ test("schedule an interruption and inspect the target report", async ({
       .getByRole("combobox", { name: "Rule", exact: true })
       .last()
       .selectOption("interruption");
+    const scopes = page.getByRole("spinbutton", { name: "Turn", exact: true });
+    await scopes.last().fill("3");
+    await button("Remove turn 2").click();
+    await expect(interrupt).toHaveValue("2");
+    await expect(scopes.last()).toHaveValue("2");
+    await expect(scopes.nth(0)).toHaveValue("1");
+    await expect(scopes.nth(1)).toHaveValue("");
+    await expect(scopes.nth(2)).toHaveValue("2");
     await button("Save changes").click();
     await expect(page.getByText(/Interrupt 180 ms/)).toBeVisible();
     await button("Run test").click();
