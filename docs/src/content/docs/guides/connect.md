@@ -141,6 +141,34 @@ These are experimental client integrations tested against HTTP fixtures. Studio 
 
 Use chat-capable agents. A phone-only configuration may reject a chat. Studio does not provision a phone number or make a phone call. If a request fails after submission, inspect provider logs before retrying. Repeated attempts create new sessions.
 
+### Use separate hosted accounts
+
+Give each test account a short name such as `qa`. Anyone who can run a scenario on this server can use **every configured target**. For separate access permissions, start separate instances with only the credentials each one needs. Choose names safe to show in YAML and run history. Use a new name if you change which account a target represents.
+
+For example, inject `STUDIO_VAPI_QA_KEY` and `STUDIO_RETELL_QA_KEY` into the server environment with your secret manager. Replace the example IDs below with IDs from those test accounts. Omit either provider if you only need one.
+
+```sh
+export STUDIO_VAPI_PROFILES=qa
+export STUDIO_VAPI_QA_ORG_ID=example-org
+export STUDIO_VAPI_QA_ASSISTANT_ID=example-assistant
+export STUDIO_VAPI_QA_SQUAD_ID=example-squad
+export STUDIO_RETELL_PROFILES=qa
+export STUDIO_RETELL_QA_AGENT_ID=example-chat-agent
+.venv/bin/agent-studio serve ../booking-lab
+```
+
+1. Open **Confirm an existing booking**. Check that **Target** offers `vapi.qa`, `vapi-squad.qa` and `retell.qa` for the IDs you set. Listing targets makes no provider requests.
+2. Choose one target and run once. From the CLI use `.venv/bin/agent-studio run confirm --target vapi.qa --wait`. The same name works in YAML and in the `target` field of REST and MCP runs.
+3. Check the target name on the run. The example check passes when the agent replies with “Thursday at 10”. Check the transcript before retrying a failed assertion.
+
+Before sending a conversation on **each attempt**, Studio reads the [Vapi assistant](https://docs.vapi.ai/api-reference/assistants/get) or [squad](https://docs.vapi.ai/api-reference/squads/get) and requires both the configured ID and organization to match. For [Retell chat agents](https://docs.retellai.com/api-references/get-chat-agent), Studio checks that the profile key can read the exact agent ID. This does not independently establish Retell organization membership.
+
+If verification fails, execution ends with an error before Studio starts a chat. Check read access, the test account, its IDs and connectivity, then restart after correcting settings. A successful lookup cannot prevent changes to the deployed agent or its tools.
+
+For a second account, use a comma-separated list such as `STUDIO_VAPI_PROFILES=qa,lab` and set the corresponding `STUDIO_VAPI_LAB_*` variables. Each name must be unique per provider, start with a lowercase letter and use up to 32 lowercase letters, digits or underscores. The name `default` is reserved. Each profile needs its own key and at least one ID. Vapi also requires the organization ID. Missing settings prevent startup. Studio never borrows default credentials for a named profile.
+
+The original unqualified targets keep their existing behavior. Set `STUDIO_VAPI_ORG_ID` to enable the same checks on `vapi` and `vapi-squad`. For Retell, use a named profile to enable the lookup.
+
 ## Reproduce a Pipecat regression locally
 
 This repository includes a small Pipecat bot that emits deterministic LLM and function-call frames. It uses the FastAPI eval transport. The test bot has no scheduling backend and accepts text input only. Run it from a separate terminal at the repository root after the voice extra is installed.

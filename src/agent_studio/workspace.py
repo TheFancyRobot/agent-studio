@@ -15,6 +15,7 @@ import yaml
 from . import apple
 from .adapters import adapters, configured_model
 from .evaluation import evaluate, now
+from .providers import HostedTargetError
 from .schema import Project, digest, parse
 from .sdk import Event
 from .storage import locked, staged_history, storage
@@ -575,7 +576,7 @@ class Workspace:
                 run["execution"] = "completed"
         except asyncio.CancelledError:
             run["execution"] = "cancelled"
-        except apple.AppleSpeechError as exc:
+        except (apple.AppleSpeechError, HostedTargetError) as exc:
             run.update(execution="error", error=str(exc))
         except Exception as exc:  # noqa: BLE001 - isolate provider failures
             run.update(

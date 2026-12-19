@@ -10,7 +10,7 @@ from uuid import uuid4
 import httpx
 from pydantic import BaseModel, SecretStr
 
-from .providers import hosted, recognition_service, speak, synthesize
+from .providers import hosted, profile_names, recognition_service, speak, synthesize
 from .sdk import Adapter, Event
 
 
@@ -365,13 +365,7 @@ def speech_profiles(role):
     prefix = f"STUDIO_{role}_"
     profiles = {}
     names = ["default"] if os.getenv(prefix + "URL") else []
-    for entry in os.getenv(prefix + "PROFILES", "").split(","):
-        name = entry.strip()
-        if not name:
-            continue
-        if not re.fullmatch(r"[a-z][a-z0-9_]{0,31}", name) or name == "default" or name in names:
-            raise ValueError(f"Invalid or duplicate name in {prefix}PROFILES")
-        names.append(name)
+    names.extend(profile_names(prefix))
     for name in names:
         base = prefix if name == "default" else prefix + name.upper() + "_"
         url = os.getenv(base + "URL")
