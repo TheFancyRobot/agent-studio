@@ -406,6 +406,19 @@ def test_cli_audio_turn(tmp_path, monkeypatch):
     assert sent[-1][1] == {"turn": 2, "pcm": "YWI=", "window": "b" * 32}
 
 
+async def test_mcp_null_window_cannot_become_a_regular_turn(monkeypatch):
+    from mcp import Client
+
+    calls = []
+    monkeypatch.setattr(cli, "call", lambda *args, **data: calls.append(data) or {"accepted": True})
+    args = {"id": "a" * 32, "turn": 2, "pcm": "YWI="}
+    async with Client(cli.mcp_server()) as client:
+        assert (await client.call_tool("audio_turn", dict(args, window=None))).is_error
+        assert not calls
+        assert not (await client.call_tool("audio_turn", args)).is_error
+        assert calls == [{"turn": 2, "pcm": "YWI="}]
+
+
 @pytest.mark.parametrize("target", ["pipecat-audio", "pipecat-speech", "demo"])
 def test_manual_audio_turn(tmp_path, monkeypatch, target):
     pytest.importorskip("pipecat")

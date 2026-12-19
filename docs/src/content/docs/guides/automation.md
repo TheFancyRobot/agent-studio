@@ -55,7 +55,7 @@ During an interactive Pipecat audio run, send a first turn and watch `show` or t
 {"live":{"turn":2,"window":"f18a7d60d61841f38a99bb2d7a3bd8d9"}}
 ```
 
-Use both values from the same current snapshot. A null or absent window means you cannot interrupt right now. With [a prepared WAV](#send-a-wav-file), replace `RUN_ID`, `2` and `WINDOW` below.
+Use both values from the same current snapshot. A null or absent window means you cannot interrupt right now. Studio rejects an explicit `null` in a send request. Omitting `window` selects the default `waiting` mode for ordinary turns. With [a prepared WAV](#send-a-wav-file), replace `RUN_ID`, `2` and `WINDOW` below.
 
 ```sh
 .venv/bin/agent-studio audio_turn RUN_ID 2 ../correction.wav --window WINDOW

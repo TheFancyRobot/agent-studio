@@ -331,7 +331,7 @@ class Workspace:
 
         task.add_done_callback(done)
 
-    async def send_audio(self, id, turn, pcm, window=None):
+    async def send_audio(self, id, turn, pcm, window):
         run = self.snapshot(id)
         try:
             size = len(base64.b64decode(pcm, validate=True))
@@ -340,7 +340,7 @@ class Workspace:
         if not 0 < size <= 960_000 or size % 2:
             raise ValueError("Expected up to 30 seconds of 16 kHz mono PCM16")
         clip = {"pcm": pcm, "duration_ms": round(size / 32)}
-        if window is None:
+        if window == "waiting":
             if run.get("audio_turn") != turn:
                 raise ValueError("This session is not waiting for that audio turn")
             return self.send(id, clip)
