@@ -59,6 +59,7 @@ class VoiceProcess:
             {
                 "url": self.url,
                 "vapi": isinstance(self, VapiCall),
+                "expect_greeting": getattr(self, "expect_greeting", False),
                 "audio": self.audio,
                 "listen": self.listen,
                 "live": self.live,
@@ -107,7 +108,8 @@ class VoiceProcess:
             return False
         self.receipt = receipt = asyncio.get_running_loop().create_future()
         try:
-            async with asyncio.timeout(10):
+            delivery = clip["duration_ms"] / 1000 if isinstance(self, VapiCall) else 0
+            async with asyncio.timeout(10 + delivery):
                 await self.write({"window": window, **clip})
                 return await receipt
         except (TimeoutError, ConnectionError):
@@ -142,6 +144,8 @@ class VapiCall(VoiceProcess):
         try:
             await asyncio.wait((caller, disconnected), return_when=asyncio.FIRST_COMPLETED)
             if disconnected.done():
+                if disconnected.result() == {"ended": True}:
+                    return None
                 raise HostedTargetError("Vapi disconnected. Check the call in the Vapi dashboard.")
             return caller.result()
         finally:
@@ -149,10 +153,37 @@ class VapiCall(VoiceProcess):
             disconnected.cancel()
             await asyncio.gather(caller, disconnected, return_exceptions=True)
 
+    async def expects_greeting(self, account):
+        target = await account.verify(*account.lookup)
+        if "squadId" in account.agent:
+            members = target.get("members")
+            if not isinstance(members, list) or not members or not isinstance(members[0], dict):
+                raise HostedTargetError("Cannot identify the opening Vapi squad member.")
+            first = members[0]
+            assistant = first.get("assistant")
+            if assistant is None:
+                member = first.get("assistantId")
+                if not isinstance(member, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", member):
+                    raise HostedTargetError("Invalid opening Vapi squad member.")
+                assistant = await account.verify(
+                    f"/assistant/{member}", {"id": member, "orgId": target["orgId"]}
+                )
+            target = {
+                **assistant,
+                **(first.get("assistantOverrides") or {}),
+                **(target.get("membersOverrides") or {}),
+            }
+        mode = target.get("firstMessageMode", "assistant-speaks-first")
+        if mode == "assistant-speaks-first-with-model-generated-message":
+            return True
+        return mode != "assistant-waits-for-user" and bool(
+            (target.get("firstMessage") or "").strip()
+        )
+
     async def create(self):
         account = self.factory()
         try:
-            await account.start()
+            self.expect_greeting = await self.expects_greeting(account)
             transport = {
                 "provider": "vapi.websocket",
                 "audioFormat": {"format": "pcm_s16le", "container": "raw", "sampleRate": VAPI_RATE},
@@ -160,6 +191,8 @@ class VapiCall(VoiceProcess):
             call = await account.post("/call", {**account.agent, "transport": transport})
         finally:
             await account.close()
+        if not isinstance(call, dict):
+            raise HostedTargetError("Unexpected Vapi call response. Check the Vapi dashboard.")
         call_id = call.get("id")
         if (
             not isinstance(call_id, str)
@@ -188,10 +221,11 @@ class VapiCall(VoiceProcess):
 async def main():
     config = json.loads(await asyncio.to_thread(sys.stdin.readline))
     vapi = config.pop("vapi", False)
+    expect_greeting = config.pop("expect_greeting", False)
     if vapi:
         from .vapi import VapiSocket
 
-        session = VapiSocket(config["url"], config["live"], config["record_path"])
+        session = VapiSocket(config["url"], config["live"], config["record_path"], expect_greeting)
     else:
         session = Pipecat(**config)
 
@@ -208,13 +242,21 @@ async def main():
             print('{"error":true}', flush=True)
             raise
 
+    def disconnected(reader):
+        # Keep the final reply and turn terminator ahead of the idle notification.
+        if current and not current.done():
+            current.add_done_callback(lambda _: disconnected(reader))
+            return
+        ended = current is not None and not reader.cancelled() and reader.exception() is None
+        print('{"ended":true}' if ended else '{"error":true}', flush=True)
+
+    current = None
     try:
         ready = await session.start()
         if vapi and session.live:
-            session.reader.add_done_callback(lambda _: print('{"error":true}', flush=True))
+            session.reader.add_done_callback(disconnected)
         print(json.dumps(ready or "ready"), flush=True)
         async with asyncio.TaskGroup() as tasks:
-            current = None
             while line := await asyncio.to_thread(sys.stdin.readline):
                 item = json.loads(line)
                 if isinstance(item, dict) and "window" in item:

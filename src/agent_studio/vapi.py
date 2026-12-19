@@ -41,13 +41,15 @@ async def caller_audio(text):
 
 
 class VapiSocket:
-    def __init__(self, url, live, record_path):
+    def __init__(self, url, live, record_path, expect_greeting=True):
         self.url, self.live, self.record_path = url, live, record_path
+        self.expect_greeting = expect_greeting
         self.recorder = EvalClientRecorder(RATE) if record_path else None
         self.socket = self.reader = None
         self.window = self.clip = None
         self.segment = self.started = None
         self.last_voice = 0
+        self.settling = self.ambiguous = False
         self.changed = asyncio.Event()
 
     async def start(self):
@@ -55,8 +57,9 @@ class VapiSocket:
             self.url, proxy=None, compression=None, open_timeout=10, close_timeout=2, max_size=64000
         )
         self.reader = asyncio.create_task(self.receive())
-        async for event in self.listen(greeting=True):
-            return {"greeting": event.text if event else None}
+        if self.expect_greeting:
+            async for event in self.listen(greeting=True):
+                return {"greeting": event.text if event else None}
         return None
 
     async def receive(self):
@@ -64,8 +67,11 @@ class VapiSocket:
         try:
             async for packet in self.socket:
                 if isinstance(packet, str):
-                    if json.loads(packet).get("type") in {"error", "end-call", "hangup"}:
-                        break
+                    kind = json.loads(packet).get("type")
+                    if kind == "error":
+                        raise ConnectionError("Vapi call failed")
+                    if kind in {"end-call", "hangup"}:
+                        return
                     continue
                 if not packet:
                     continue
@@ -75,7 +81,16 @@ class VapiSocket:
                 if self.recorder:
                     self.recorder.add_bot(packet, RATE)
                 if not is_silence(packet):
-                    self.last_voice = time.monotonic()
+                    now = time.monotonic()
+                    if self.settling:
+                        # PCM has no turn IDs. Keep possible overlap until a clear break.
+                        if now - self.last_voice >= 0.2:
+                            self.segment.clear()
+                            self.started = None
+                            self.settling = self.ambiguous = False
+                        else:
+                            self.ambiguous = True
+                    self.last_voice = now
                     if self.segment is not None:
                         self.started = self.started or self.last_voice
                         self.changed.set()
@@ -83,7 +98,6 @@ class VapiSocket:
                     if len(self.segment) + len(packet) > RATE * 2 * 60:
                         raise ValueError("Reply exceeds one minute")
                     self.segment.extend(packet)
-            raise ConnectionError("Vapi call ended")
         finally:
             self.changed.set()
 
@@ -105,9 +119,11 @@ class VapiSocket:
 
     async def send(self, pcm):
         self.segment = self.started = None
+        self.settling = self.ambiguous = False
         for offset in range(0, len(pcm), FRAME):
             if self.reader.done():
                 self.reader.result()
+                raise ConnectionError("Vapi call ended during send")
             chunk = pcm[offset : offset + FRAME]
             await self.socket.send(chunk)
             if self.recorder:
@@ -132,19 +148,19 @@ class VapiSocket:
 
     async def listen(self, *, greeting=False, followup=None):
         self.started, self.segment = None, bytearray()
-        deadline = time.monotonic() + (3 if greeting else 60)
+        deadline = time.monotonic() + (10 if greeting else 60)
         silence_until = 0 if greeting else time.monotonic() + 1.2
         while True:
             self.changed.clear()
-            if self.reader.done():
+            ended = self.reader.done()
+            if ended:
                 self.reader.result()
+                if not self.started:
+                    raise ConnectionError("Vapi call ended before speech")
             now = time.monotonic()
             if greeting and self.started:
                 deadline = self.started + 30
-            if now >= deadline:
-                if greeting and not self.started:
-                    self.segment = None
-                    return
+            if not ended and now >= deadline:
                 raise TimeoutError("No complete spoken reply")
             wake = deadline
             # Send trailing silence so the remote detector can close the caller turn.
@@ -152,8 +168,8 @@ class VapiSocket:
                 await self.socket.send(bytes(FRAME))
                 wake = now + 0.02
             if self.started:
-                gap = now - self.last_voice
-                speaking = gap < 0.15
+                gap = QUIET if ended else now - self.last_voice
+                speaking = gap < 0.15 and not self.ambiguous
                 if self.live and not greeting and speaking and not self.window:
                     self.window = uuid4().hex
                     yield {"window": self.window}
@@ -172,24 +188,18 @@ class VapiSocket:
                     else:
                         pcm = followup[0]
                     self.window = self.clip = followup = None
-                    await self.send(pcm[:FRAME])
+                    await self.send(pcm)
+                    self.segment = bytearray()
+                    self.settling = True
+                    deadline = time.monotonic() + 60
+                    silence_until = time.monotonic() + 1.2
                     yield Event(
                         kind="interruption", text="Caller interrupted during audio.", data=data
                     )
-                    await asyncio.sleep(0.02)
-                    await self.send(pcm[FRAME:])
-                    # The interrupted speaker's tail is not a reply to the new turn.
-                    while (delay := self.last_voice + 0.2 - time.monotonic()) > 0:
-                        if time.monotonic() >= deadline:
-                            raise TimeoutError("No break after interruption")
-                        await self.socket.send(bytes(FRAME))
-                        await asyncio.sleep(min(delay, 0.02))
-                    deadline = time.monotonic() + 60
-                    silence_until = time.monotonic() + 1.2
-                    self.segment = bytearray()
                     continue
                 if gap >= QUIET:
                     audio, self.segment = self.segment, None
+                    self.settling = False
                     # Extended trailing silence can produce an empty macOS final transcript.
                     while len(audio) > FRAME and is_silence(audio[-FRAME:]):
                         del audio[-FRAME:]
@@ -199,10 +209,25 @@ class VapiSocket:
                             raise ValueError("Missing final transcript")
                         reply = Event(kind="agent", text=text, data={"source": "audio"})
                     except Exception:
+                        if self.ambiguous:
+                            yield Event(
+                                kind="interruption",
+                                text="Overlapping speech could not be transcribed.",
+                                data={"status": "ambiguous"},
+                            )
+                            return
                         if not greeting:
                             raise
                         # An ungraded greeting must never consume the caller's turn.
                         yield None
+                        return
+                    if self.ambiguous:
+                        yield Event(
+                            kind="interruption",
+                            name="Unverified transcript",
+                            text="Cannot separate the interrupted speech from the reply.",
+                            data={"status": "ambiguous", "transcript": text},
+                        )
                         return
                     yield reply
                     if not followup:
