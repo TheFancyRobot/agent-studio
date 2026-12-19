@@ -91,6 +91,10 @@ async def transcribe(url, audio, model):
         event = await response.event()
         while event.type in {"transcript-start", "transcript-chunk", "transcript-stop"}:
             event = await response.event()
-        if not Transcript.is_type(event.type) or not isinstance(event.data.get("text"), str):
+        text = event.data.get("text") if isinstance(event.data, dict) else None
+        if not Transcript.is_type(event.type) or not isinstance(text, str):
             raise ValueError("Expected final Wyoming transcript")
-        return event.data["text"]
+        # A bridge can report a failed recognition as an empty final transcript.
+        if not text.strip() or len(text) > 64000:
+            raise ValueError("Missing or oversized Wyoming transcript")
+        return text

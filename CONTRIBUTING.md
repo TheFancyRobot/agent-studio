@@ -36,6 +36,16 @@ STUDIO_TEST_APPLE_SPEECH=1 .venv/bin/python -m pytest -q tests/test_apple.py
 
 Allow **Agent Studio Speech** when prompted. The test uses a local WebSocket fixture with real macOS synthesis and recognition through the Pipecat worker. It expects the fictional bot to generate Thursday, say Friday and fail the Thursday check. No microphone, account or remote endpoint is needed. Without the opt-in, the suite tests the protocol and failure paths without requesting permission.
 
+## Test Wyoming Apple Speech recognition
+
+On a Mac with the voice extra and an English system voice, start a trusted [English recognition bridge](docs/src/content/docs/guides/speech-profiles.md#use-wyoming-apple-speech-on-a-mac) on loopback. Replace the port below if needed.
+
+```sh
+STUDIO_TEST_WYOMING_APPLE_PORT=10300 .venv/bin/python -m pytest -q tests/test_apple.py::test_wyoming_reply_through_pipecat
+```
+
+The test sends synthetic bot audio to the bridge on `127.0.0.1`. It checks the recorded provider and expects the spoken Friday to fail the generated Thursday check. The caller uses macOS synthesis. This test does not exercise the bridge’s Siri voices or require Full Disk Access. A skipped test means the platform or opt-in is missing.
+
 ## Test Linux Secret Service
 
 Use Docker with Linux containers from the repository root. Build with network access and run offline. Each target installs one provider. No host keyring, desktop, SSH access or privileged container is needed.

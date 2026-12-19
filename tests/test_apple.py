@@ -15,6 +15,8 @@ from agent_studio.providers import synthesize, transcribe
 from agent_studio.voice_worker import VoiceProcess
 from agent_studio.workspace import Workspace, init
 
+BRIDGE_PORT = os.getenv("STUDIO_TEST_WYOMING_APPLE_PORT")
+
 
 @pytest.fixture(autouse=True)
 def apple_settings(monkeypatch):
@@ -50,6 +52,20 @@ def test_locales_and_no_keys(monkeypatch):
     reason="Opt in on a Mac with en-US Dictation enabled",
 )
 async def test_native_reply_through_pipecat(tmp_path, monkeypatch):
+    await check_spoken_reply(tmp_path, monkeypatch, "apple")
+
+
+@pytest.mark.skipif(
+    sys.platform != "darwin" or not BRIDGE_PORT,
+    reason="Opt in with a local Wyoming Apple Speech recognition port",
+)
+async def test_wyoming_reply_through_pipecat(tmp_path, monkeypatch):
+    url = f"wyoming://127.0.0.1:{int(BRIDGE_PORT)}"
+    monkeypatch.setenv("STUDIO_STT_URL", url)
+    await check_spoken_reply(tmp_path, monkeypatch, url)
+
+
+async def check_spoken_reply(tmp_path, monkeypatch, provider):
     import base64
     import json
 
@@ -90,6 +106,7 @@ async def test_native_reply_through_pipecat(tmp_path, monkeypatch):
             await asyncio.wait_for(studio.jobs[id], 85)
             run = studio.get(id)
             assert run["execution"] == "completed", run.get("error")
+            assert run["speech"]["stt"]["provider"] == provider
             events = run["attempts"][0]["events"]
             assert events[-2]["kind"] == "generated" and "Thursday" in events[-2]["text"]
             assert events[-1]["kind"] == "agent" and "friday" in events[-1]["text"].lower()
