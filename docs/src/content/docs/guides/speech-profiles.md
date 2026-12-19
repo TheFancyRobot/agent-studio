@@ -126,6 +126,8 @@ If you see a generated reply followed by an execution error, check the bridge lo
 
 #### Use a Siri caller voice
 
+**Try synthesis without granting Full Disk Access.** On macOS 26.5, the Wyoming Apple Speech v2.0.5 worker produced identical audio with `aaron-en-US-premium` in a terminal and in a one-time per-user `launchd` job. Full Disk Access was off in both tests. A persistent Homebrew service, another voice or a different macOS version may behave differently.
+
 To test with a Siri voice on the same bridge, restart the bridge without `--no-tts`. Look for **TTS enabled** and a voice ID in the bridge log. Replace `aaron-en-US-premium` below with an English voice ID the bridge can load.
 
 Stop Studio and run these commands in the same shell as the bridge recognition example. Keep the Pipecat and recognition settings.
@@ -145,7 +147,7 @@ If the bridge reports no loadable voices, check the following before changing pe
 
 - **No voices discovered.** Confirm the selected Siri voice has finished downloading in System Settings.
 - **A voice failed to load.** Check the worker’s error and try another installed voice. The bridge maintainers have found [engine failures that looked like permission problems](https://github.com/FI-153/wyoming-apple-speech/pull/19).
-- **Works interactively but fails as a service.** Test from the same account and launch method you plan to use. The [bridge setup guide](https://github.com/FI-153/wyoming-apple-speech/tree/v2.0.5#enable-siri-voices-tts) describes Full Disk Access for the background bridge’s Python interpreter. That is a broad permission. Agent Studio does not need it to connect to the bridge. You can keep the built-in Mac caller voice and use the bridge only for recognition.
+- **Works interactively but fails as a service.** Check which user and Python interpreter run the service. Try the same phrase and voice in both contexts and compare the worker logs. If the logs show a file access denial, review the [bridge’s permission guidance](https://github.com/FI-153/wyoming-apple-speech/tree/v2.0.5#enable-siri-voices-tts) and [what Full Disk Access allows](https://support.apple.com/en-us/149699) before changing anything. Agent Studio can connect to the bridge without that permission. You can also keep the built-in Mac caller voice and use the bridge only for recognition.
 
 ## Choose profiles from automation
 
