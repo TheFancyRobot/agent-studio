@@ -12,6 +12,7 @@ from uuid import uuid4
 
 import yaml
 
+from . import apple
 from .adapters import adapters, configured_model
 from .evaluation import evaluate, now
 from .schema import Project, digest, parse
@@ -87,6 +88,9 @@ class Workspace:
         self.judge = configured_model("JUDGE")
         self.caller = configured_model("CALLER")
         with ExitStack() as stack:
+            recognition = self.speech.get("pipecat-speech", {}).get("stt", {})
+            if any(profile.url == "apple" for profile in recognition.values()):
+                self.apple_helper = apple.build(stack.enter_context(tempfile.TemporaryDirectory()))
             self.db, self.encrypted = stack.enter_context(storage(root))
             self._schema()
             self.resources = stack.pop_all()
@@ -428,6 +432,9 @@ class Workspace:
         events = attempt["events"]
         fd = audio = None
         try:
+            if run["target"] in self.speech and session.speech_env.get("STUDIO_STT_URL") == "apple":
+                await apple.recognize(self.apple_helper, session.speech_env["STUDIO_STT_MODEL"])
+                session.speech_env["STUDIO_APPLE_HELPER"] = self.apple_helper
             if run["record"]:
                 # Persist ownership before creating audio. An orphaned worker only holds
                 # the descriptor, so it cannot recreate the file after restart cleanup.
@@ -568,6 +575,8 @@ class Workspace:
                 run["execution"] = "completed"
         except asyncio.CancelledError:
             run["execution"] = "cancelled"
+        except apple.AppleSpeechError as exc:
+            run.update(execution="error", error=str(exc))
         except Exception as exc:  # noqa: BLE001 - isolate provider failures
             run.update(
                 execution="error",

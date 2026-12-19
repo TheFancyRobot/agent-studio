@@ -25,6 +25,33 @@ export STUDIO_TTS_ALTERNATE_VOICE=Albert
 3. Select **Run again**, change **Caller voice** to **alternate** and run. Check the voice listed with the transcript. Comparing with the pin should show **Speech profiles differ**.
 4. Inspect the results for each turn. This mode evaluates generated reply text. To evaluate what the bot said aloud, use **pipecat-speech** with a transcription profile.
 
+## Transcribe replies on a Mac
+
+Use Apple’s on-device recognition to check what the bot says aloud, even if it differs from the generated reply. This works independently of the [caller words reported by the target](/agent-studio/guides/connect/#watch-partial-recognition). You can pair it with any caller voice.
+
+In a signed-in macOS desktop session, install the voice extra and check `xcrun swiftc --version`. If the compiler is missing, install the Xcode Command Line Tools with `xcode-select --install`. Check **System Settings → Keyboard → Dictation** and [enable Dictation](https://support.apple.com/guide/mac-help/mh40584/mac) for the language the bot speaks. The Mac must support recognition on device for that locale.
+
+Start with a [two-way Pipecat agent](/agent-studio/guides/connect/#grade-the-audio-response) and a test workspace. Replace the WebSocket address and workspace path. In a fresh shell, run
+
+```sh
+export STUDIO_PIPECAT_URL=ws://127.0.0.1:8766
+export STUDIO_TTS_URL=apple
+export STUDIO_STT_PROFILES=mac
+export STUDIO_STT_MAC_URL=apple
+export STUDIO_STT_MAC_MODEL=en-US
+.venv/bin/agent-studio serve ../booking-lab
+```
+
+1. Select **pipecat-speech** and choose **mac** under **Reply transcription**. From the CLI, run `.venv/bin/agent-studio run confirm --target pipecat-speech --stt mac --wait`. Use `"stt": "mac"` with REST or MCP.
+2. On the Mac running Studio, allow **Agent Studio Speech** to use Speech Recognition. The helper uses the bot’s audio and needs no microphone access. Studio tests a short silence before each connection. A failed check stops the attempt before the bot can act.
+3. Compare **Generated reply** with **Agent · transcribed audio**. If the bot drafts “Thursday” and says “Friday,” a check for “Thursday” fails. The final transcript and selected locale stay with the run. Saving call audio is a [separate choice](/agent-studio/guides/connect/#review-call-audio).
+
+For an unnamed default, set `STUDIO_STT_URL=apple`. The optional `STUDIO_STT_MODEL` field selects an exact locale such as `en-US` (default) or `fr-CA`. Omit API keys. Restart the server after changing settings.
+
+- **No prompt or access denied.** Check **System Settings → Privacy & Security → Speech Recognition** on the server Mac. A rebuilt helper may need permission again. Allow access before the 45-second timeout and retry.
+- **Recognition unavailable.** Check the locale spelling, Dictation and installed language assets. Try a shorter reply. Each segment including silence must fit in 60 seconds. A recognition error during the call stops execution. Check the transcript for tool actions before retrying.
+- **Privacy.** Studio builds the helper in a temporary directory at startup. Audio passes to it in memory. The helper checks [on-device support](https://developer.apple.com/documentation/speech/sfspeechrecognizer/supportsondevicerecognition) and [requires local recognition](https://developer.apple.com/documentation/speech/sfspeechrecognitionrequest/requiresondevicerecognition). Studio never falls back to another recognizer. Your target, voice provider and judge still follow their own data policies.
+
 ## Use local HTTP services
 
 Configure only services you already run. Replace the example addresses, models and voice with values accepted by those services. Start Studio from the same shell after setting the variables. On any supported platform, these settings can replace the Apple example entirely.
