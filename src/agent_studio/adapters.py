@@ -144,6 +144,8 @@ class Pipecat:
             await self.client.stop()
 
     def boundary(self):
+        if self.stream.harness_error is not None:
+            raise ConnectionError("Pipecat reported a session error")
         self.stream.begin_turn()
         self.stream.drop_pending_bot_output("before caller turn")
         self.stream.input_sent()
@@ -198,6 +200,8 @@ class Pipecat:
                 await self.stream.append(dispatch)
                 continue
             kind = event["type"]
+            if kind == "harness_error":
+                raise ConnectionError("Pipecat reported a session error")
             if kind == "studio_partial":
                 if event is self.stream.partial_event:
                     text, self.stream.partial_text = self.stream.partial_text, ""
@@ -378,6 +382,12 @@ def speech_profiles(role):
         key = os.getenv(base + "KEY")
         if url == "apple" and role == "TTS":
             model, key = "", None
+        elif url == "apple":
+            model = model or "en-US"
+            if key or not re.fullmatch(r"[a-z]{2,3}(?:-[A-Za-z0-9]{2,8}){1,3}", model):
+                raise ValueError(
+                    f"Use an Apple locale such as en-US for {base}MODEL and omit {base}KEY"
+                )
         elif url.startswith("wyoming://"):
             if (
                 not re.fullmatch(r"wyoming://(?:127\.0\.0\.1|localhost|\[::1\]):[0-9]{1,5}/?", url)

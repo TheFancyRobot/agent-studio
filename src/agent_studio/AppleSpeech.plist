@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key>
+    <string>com.thefancyrobot.agent-studio.speech</string>
+    <key>CFBundleName</key>
+    <string>Agent Studio Speech</string>
+    <key>CFBundleExecutable</key>
+    <string>AppleSpeech</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>LSUIElement</key>
+    <true/>
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>Transcribe test agent replies on this Mac for evaluation.</string>
+</dict>
+</plist>

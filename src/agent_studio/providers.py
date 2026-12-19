@@ -145,6 +145,12 @@ async def speak(client, text, boundary):
 async def transcribe(audio, transport=None):
     """Send one WAV segment to the operator's chosen recognition endpoint."""
     base = os.environ["STUDIO_STT_URL"]
+    if base == "apple":
+        from . import apple
+
+        return await apple.recognize(
+            os.environ["STUDIO_APPLE_HELPER"], os.environ["STUDIO_STT_MODEL"], audio
+        )
     if base.startswith("wyoming://"):
         from . import wyoming
 
@@ -175,6 +181,7 @@ async def transcribe(audio, transport=None):
 
 def recognition_service():
     from pipecat.frames.frames import TranscriptionFrame
+    from pipecat.services.settings import STTSettings
     from pipecat.services.stt_service import SegmentedSTTService
     from pipecat.utils.time import time_now_iso8601
 
@@ -184,4 +191,10 @@ def recognition_service():
             if text.strip():
                 yield TranscriptionFrame(text, "agent", time_now_iso8601())
 
-    return Recognition()
+    model = os.getenv("STUDIO_STT_MODEL")
+    settings = (
+        STTSettings(model=None, language=model)
+        if os.getenv("STUDIO_STT_URL") == "apple"
+        else STTSettings(model=model, language=None)
+    )
+    return Recognition(settings=settings)

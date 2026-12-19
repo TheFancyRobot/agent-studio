@@ -9,7 +9,9 @@ from agent_studio import workspace
 
 
 async def main():
-    assert Path(workspace.__file__).with_name("static").joinpath("index.html").is_file()
+    package = Path(workspace.__file__).parent
+    for asset in ("static/index.html", "AppleSpeech.swift", "AppleSpeech.plist"):
+        assert (package / asset).is_file()
     with tempfile.TemporaryDirectory() as directory:
         key = Path(directory) / "key"
         keygen(key)

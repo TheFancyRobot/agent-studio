@@ -25,6 +25,40 @@ export STUDIO_TTS_ALTERNATE_VOICE=Albert
 3. Select **Run again**, change **Caller voice** to **alternate** and run. Check the voice listed with the transcript. Comparing with the pin should show **Speech profiles differ**.
 4. Inspect the results for each turn. This mode evaluates generated reply text. To evaluate what the bot said aloud, use **pipecat-speech** with a transcription profile.
 
+## Transcribe replies on a Mac
+
+Use Apple’s on-device recognition to check what the bot says aloud, even if it differs from the generated reply. This works independently of the [caller words reported by the target](/agent-studio/guides/connect/#watch-partial-recognition). You can pair it with any caller voice.
+
+In a signed-in macOS desktop session, install the voice extra and check `xcrun swiftc --version`. If the compiler is missing, install the Xcode Command Line Tools with `xcode-select --install`. Check **System Settings → Keyboard → Dictation** and [enable Dictation](https://support.apple.com/guide/mac-help/mh40584/mac) for the language the bot speaks. The Mac must support recognition on device for that locale.
+
+Start with a [two-way Pipecat agent](/agent-studio/guides/connect/#grade-the-audio-response) and a test workspace. Replace the WebSocket address and workspace path. In a fresh shell, run
+
+```sh
+export STUDIO_PIPECAT_URL=ws://127.0.0.1:8766
+export STUDIO_TTS_URL=apple
+export STUDIO_STT_PROFILES=mac
+export STUDIO_STT_MAC_URL=apple
+export STUDIO_STT_MAC_MODEL=en-US
+.venv/bin/agent-studio serve ../booking-lab
+```
+
+1. Select **pipecat-speech** and choose **mac** under **Reply transcription**. From the CLI, run `.venv/bin/agent-studio run confirm --target pipecat-speech --stt mac --wait`. Use `"stt": "mac"` with REST or MCP.
+2. On first use, allow **Agent Studio Speech** to use Speech Recognition on the Mac running Studio. macOS normally remembers your choice across tests and restarts. The helper uses the bot’s audio and needs no microphone access. Studio tests a short silence before each connection. A failed check stops the attempt before the bot can act.
+3. Compare **Generated reply** with **Agent · transcribed audio**. If the bot drafts “Thursday” and says “Friday,” a check for “Thursday” fails. The final transcript and selected locale stay with the run. Saving call audio is a [separate choice](/agent-studio/guides/connect/#review-call-audio).
+
+For an unnamed default, set `STUDIO_STT_URL=apple`. The optional `STUDIO_STT_MODEL` field selects an exact locale such as `en-US` (default) or `fr-CA`. Omit API keys. Restart the server after changing settings.
+
+### Helper cache and troubleshooting
+
+Studio builds the helper once in `~/Library/Caches/com.thefancyrobot.agent-studio.speech/` for your macOS account. Workspaces reuse the same app. At startup, Studio verifies the app’s local signature and rebuilds a missing or damaged helper. Changes to the helper code, app metadata or CPU architecture also trigger a new build. A new build may prompt for permission again.
+
+To force a rebuild, stop all Studio services on this Mac, move the helper cache folder above to the Trash and restart Studio. The cache contains only app files. Clearing it leaves your workspaces, recordings and test results intact.
+
+- **Cannot start the Apple speech helper.** Studio waits up to 10 seconds for the helper to connect. Start Studio from a logged-in desktop session on the Mac and check whether macOS blocked the app from opening.
+- **No prompt or access denied.** Check **System Settings → Privacy & Security → Speech Recognition** on the server Mac. Once the helper connects, you have up to 45 seconds to allow access and complete the silent check. Retry if the check times out.
+- **Recognition unavailable.** Check the locale spelling, Dictation and installed language assets. Try a shorter reply. Each segment including silence must fit in 60 seconds. Studio allows 45 seconds to transcribe each segment after the helper connects. A recognition error during the call stops execution. Check the transcript for tool actions before retrying.
+- **Privacy.** Audio passes to the helper in memory. The helper checks [on-device support](https://developer.apple.com/documentation/speech/sfspeechrecognizer/supportsondevicerecognition) and [requires local recognition](https://developer.apple.com/documentation/speech/sfspeechrecognitionrequest/requiresondevicerecognition). Studio never falls back to another recognizer. Your target, voice provider and judge still follow their own data policies.
+
 ## Use local HTTP services
 
 Configure only services you already run. Replace the example addresses, models and voice with values accepted by those services. Start Studio from the same shell after setting the variables. On any supported platform, these settings can replace the Apple example entirely.

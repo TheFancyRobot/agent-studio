@@ -157,6 +157,33 @@ async def test_spoken_turn_distinguishes_generated_text(monkeypatch):
     assert (await check(rule, attempt, False, None))["outcome"] == "fail"
 
 
+@pytest.mark.parametrize("audio", [False, True])
+async def test_pending_harness_error_stops_caller_send(monkeypatch, audio):
+    from unittest.mock import AsyncMock
+
+    pytest.importorskip("pipecat")
+    from pipecat.evals.events import EvalEventStream
+    from pipecat.evals.results import EvalTrace
+
+    bot = Pipecat("ws://localhost", audio)
+    bot.stream = EvalEventStream(bot_audio=False, trace=EvalTrace())
+    bot.client = AsyncMock()
+
+    async def fail(text):
+        bot.stream.harness_failed("Private diagnostic")
+        await bot.stream.append({"type": "harness_error", "text": "Private diagnostic"})
+
+    if audio:
+        monkeypatch.setattr("agent_studio.providers.synthesize", fail)
+    else:
+        await fail("Hello")
+    async with asyncio.timeout(1):
+        with pytest.raises(ConnectionError, match="^Pipecat reported a session error$"):
+            await anext(bot.turn("Hello"))
+    bot.client.send_text.assert_not_called()
+    bot.client.play.assert_not_called()
+
+
 async def test_greeting_during_synthesis_is_discarded(monkeypatch):
     from unittest.mock import AsyncMock
 

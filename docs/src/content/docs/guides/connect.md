@@ -106,7 +106,9 @@ Use [the YAML example](/agent-studio/reference/definitions/#scripted-interruptio
 
 ### Grade the audio response
 
-Enable **pipecat-speech** by configuring both synthesis and recognition. For Wyoming, set `STUDIO_STT_URL` to the recognition server, for example `wyoming://127.0.0.1:10300`. Optionally set `STUDIO_STT_MODEL`.
+Enable **pipecat-speech** by configuring both synthesis and recognition. On a Mac, [transcribe replies on device](/agent-studio/guides/speech-profiles/#transcribe-replies-on-a-mac) with `STUDIO_STT_URL=apple`. Studio checks permission and Dictation before connecting.
+
+For Wyoming, set `STUDIO_STT_URL` to the recognition server, for example `wyoming://127.0.0.1:10300`. Optionally set `STUDIO_STT_MODEL`.
 
 For HTTP, set `STUDIO_STT_URL` to the base URL of your compatible transcription service and `STUDIO_STT_MODEL` to its model name. Optionally supply `STUDIO_STT_KEY`. Studio posts WAV segments to `/audio/transcriptions`. To opt into [Deepgram recognition](https://developers.deepgram.com/docs/pre-recorded-audio), set the URL variable to `deepgram`, choose a model such as `nova-3` and provide the key. This sends recorded speech to Deepgram and can incur charges.
 
