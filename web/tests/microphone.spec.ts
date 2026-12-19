@@ -366,3 +366,33 @@ test("a missed live interruption requires a separate send", async ({
   await button("End").click();
   await expect(button("Run again")).toBeVisible({ timeout: 10000 });
 });
+
+test("another client interrupting keeps the browser's unsent reply", async ({
+  page,
+  request,
+}) => {
+  const { button, path, live } = await speakingAgent(
+    page,
+    request,
+    "First question",
+  );
+  await button("Record reply").click();
+  await expect(page.getByRole("timer")).toContainText("1 / 30 s");
+  await button("Stop").click();
+  const preview = page.getByRole("button", { name: /^Preview ·/ });
+  await expect(preview).toBeVisible();
+  const duration = await preview.innerText();
+  const other = await request.post(path + "/audio-turn", {
+    data: { ...live, pcm: btoa("cd".repeat(3200)) },
+  });
+  expect(other.ok()).toBe(true);
+  await expect(page.getByText("Heard the correction.")).toBeVisible();
+  await expect(preview).toHaveText(duration);
+  await expect(button("Interrupt now")).toBeDisabled();
+  await expect(button("Send as next turn")).toBeEnabled({ timeout: 10000 });
+  await expect(preview).toHaveText(duration);
+  await button("Discard").click();
+  await expect(button("Record")).toBeVisible();
+  await button("End").click();
+  await expect(button("Run again")).toBeVisible({ timeout: 10000 });
+});

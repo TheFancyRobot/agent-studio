@@ -71,6 +71,8 @@ Use this when you want to choose the moment to correct the bot. For repeatable t
 
 If the bot finishes first, Studio disables **Interrupt now**. Stop recording and choose **Send as next turn** or **Discard**. A late request never becomes a regular turn automatically. If delivery is uncertain, check the transcript before retrying. An interruption cannot undo a tool action.
 
+If another client sends first, **Turn changed** appears. Your unsent clip stays in this tab while the session continues. You can preview it and decide whether to send it as the next regular turn when the bot finishes. Leaving the session clears the clip.
+
 The target must report speech start after inference begins and speech stop or interruption when it finishes. If the indicator never appears, check the bot’s events or try a longer reply. For a short speaking window, [prepare a WAV in advance](/agent-studio/guides/automation/#interrupt-with-a-wav-file).
 
 ### Test an interruption

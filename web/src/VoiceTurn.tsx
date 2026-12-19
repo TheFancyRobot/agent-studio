@@ -21,15 +21,22 @@ function encode(samples: Float32Array) {
 export function VoiceTurn({
   run,
   loading,
-  send,
+  send: submit,
   children,
 }: {
   run: Run;
   loading: boolean;
-  send: (pcm: string) => void;
+  send: (pcm: string, accepted: () => void) => void;
   children: React.ReactNode;
 }) {
-  const [active, setActive] = useState<"turn" | "reply" | null>(null);
+  const [active, setActive] = useState<{ turn: number; reply: boolean } | null>(
+    null,
+  );
+  const turn = run.audio_turn ?? run.live?.turn;
+  const advanced = active && active.turn !== turn;
+  function send(pcm: string) {
+    submit(pcm, () => setActive(null));
+  }
   const [error, setError] = useState("");
   const [seconds, setSeconds] = useState<number>();
   const [clip, setClip] = useState<AudioBuffer>();
@@ -125,13 +132,15 @@ export function VoiceTurn({
     };
   }, [active]);
 
-  const status = (run.live || active === "reply") && (
+  const status = (run.live || active?.reply || advanced) && (
     <p className="w-full text-sm" role="status">
-      {run.live?.window
-        ? "Agent speaking · You can interrupt now."
-        : run.live
-          ? "Waiting for speech · You can record a reply."
-          : "Agent finished · Send separately or discard."}
+      {advanced
+        ? "Turn changed · Review your unsent audio."
+        : run.live?.window
+          ? "Agent speaking · You can interrupt now."
+          : run.live
+            ? "Waiting for speech · You can record a reply."
+            : "Agent finished · Send separately or discard."}
     </p>
   );
   if (!active)
@@ -139,7 +148,7 @@ export function VoiceTurn({
       <>
         {status}
         {!run.live && children}
-        {(run.audio_turn || run.live) && (
+        {turn && (
           <button
             ref={mic}
             type="button"
@@ -147,7 +156,7 @@ export function VoiceTurn({
             disabled={loading}
             onClick={() => {
               setError("");
-              setActive(run.live ? "reply" : "turn");
+              setActive({ turn, reply: !!run.live });
             }}
           >
             <Mic />
@@ -213,7 +222,7 @@ export function VoiceTurn({
           <button
             autoFocus
             type="button"
-            className={active === "reply" ? "btn" : "btn btn-primary"}
+            className={active.reply ? "btn" : "btn btn-primary"}
             onClick={() => node.current?.port.postMessage("stop")}
           >
             <Square />
@@ -221,13 +230,13 @@ export function VoiceTurn({
           </button>
         </>
       )}
-      {active === "reply" && seconds !== undefined && (
+      {active.reply && seconds !== undefined && (
         <button
           type="button"
           className="btn btn-primary"
-          disabled={loading || !run.live?.window}
+          disabled={loading || advanced || !run.live?.window}
           onClick={() => {
-            if (!run.live?.window) return;
+            if (advanced || !run.live?.window) return;
             if (clip) return send(encode(clip.getChannelData(0)));
             // Bind this click to the current speech window even if Stop arrives late.
             interrupt.current = send;
@@ -238,7 +247,7 @@ export function VoiceTurn({
           Interrupt now
         </button>
       )}
-      {clip && active === "turn" && run.audio_turn && (
+      {clip && !active.reply && !advanced && run.audio_turn && (
         <button
           className="btn btn-primary"
           type="button"
@@ -257,7 +266,7 @@ export function VoiceTurn({
       >
         Discard
       </button>
-      {clip && active === "reply" && run.audio_turn && (
+      {clip && (active.reply || advanced) && run.audio_turn && (
         <button
           className="btn btn-primary"
           type="button"
