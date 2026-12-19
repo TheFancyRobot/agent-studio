@@ -49,7 +49,7 @@ Save the [interruption scenario](/agent-studio/reference/definitions/#scripted-i
 
 ## Send a WAV file
 
-Configure [Pipecat audio](/agent-studio/guides/connect/#pipecat) first. Use a fictional caller clip in mono, 16 kHz, signed 16-bit PCM WAV, up to 30 seconds. The CLI reads the file locally. If the CLI rejects the header or sample format, export a fresh PCM WAV from the original recording. Keep it outside the repository.
+Configure [Pipecat audio](/agent-studio/guides/connect/#pipecat) or [Vapi voice](/agent-studio/guides/vapi/) first. Use a fictional caller clip in mono, 16 kHz, signed 16-bit PCM WAV, up to 30 seconds. The CLI reads the file locally. If the CLI rejects the header or sample format, export a fresh PCM WAV from the original recording. Keep it outside the repository.
 
 ```sh
 .venv/bin/agent-studio run confirm --target pipecat-audio --manual
@@ -65,7 +65,7 @@ For MCP call `audio_turn` with `id`, integer `turn` and `pcm`. For REST send the
 
 ### Interrupt with a WAV file
 
-During an interactive Pipecat audio run, send a first turn and watch `show` or the event stream at `GET /api/runs/{id}/events` while the target responds. A snapshot may include the following temporary fields.
+During an interactive Pipecat audio or Vapi voice run, send a first turn and watch `show` or the event stream at `GET /api/runs/{id}/events` while the target responds. A snapshot may include the following temporary fields.
 
 ```json
 {"live":{"turn":2,"window":"f18a7d60d61841f38a99bb2d7a3bd8d9"}}
@@ -83,7 +83,7 @@ If the window closes, the turn changes or a second client sends first, expect a 
 
 ## Record a two-way test
 
-With [two-way Pipecat speech configured](/agent-studio/guides/connect/#review-call-audio), enable recording for one launch. Use the returned run ID in place of `RUN_ID`.
+With [two-way Pipecat speech](/agent-studio/guides/connect/#review-call-audio) or [Vapi voice](/agent-studio/guides/vapi/) configured, enable recording for one launch. Use the returned run ID in place of `RUN_ID`.
 
 ```sh
 .venv/bin/agent-studio run confirm --target pipecat-speech --record --wait
@@ -148,7 +148,7 @@ Grades are numbered from 1. The default is the latest. Compare uses the pinned g
 
 If grading is cancelled, `grading_error` explains the interruption in both `runs` and `show`. A previous verdict still belongs to its last completed grade. Check `busy` and `grading_error` before treating it as a fresh result. A successful rejudge clears the warning.
 
-For Pipecat audio, pass [speech profile names](/agent-studio/guides/speech-profiles/) as `tts` and, for two-way speech, `stt`.
+For Pipecat audio or Vapi voice, pass [speech profile names](/agent-studio/guides/speech-profiles/) as `tts` and, for two-way speech, `stt`.
 
 Use a new key for each intended launch. Reusing a key with the original parameters returns the same IDs, even after restart. Different parameters return a validation error. After losing a turn response, inspect history before resending. Only launches support idempotency keys. The recorded actor identifies the client interface and is self-reported.
 

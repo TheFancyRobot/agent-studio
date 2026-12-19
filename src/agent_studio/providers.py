@@ -15,6 +15,9 @@ import httpx
 
 from .sdk import Adapter, Event
 
+# GPT-Live requires an explicit 24 kHz PCM transport.
+VAPI_RATE = 24000
+
 
 class HostedTargetError(ValueError):
     """A target verification failure safe to show in run history."""

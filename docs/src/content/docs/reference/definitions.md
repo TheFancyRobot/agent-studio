@@ -70,7 +70,7 @@ Add this scenario to `scenarios` after [connecting a speaking bot](/agent-studio
       expect: reported
 ```
 
-One optional `interrupt` applies to each attempt. Choose a scripted caller turn from 2 through the last line, within the persona turn budget if used. The integer delay ranges from 0 to 10,000 ms. Only `pipecat-audio` and `pipecat-speech` accept this schedule on scripted runs. Interactive runs ignore the script and its timing. You can [interrupt manually](/agent-studio/guides/connect/#interrupt-a-speaking-agent) and grade the same check. Set the check to the turn that sends the correction or omit `turn` to accept any confirmed interruption.
+One optional `interrupt` applies to each attempt. Choose a scripted caller turn from 2 through the last line, within the persona turn budget if used. The integer delay ranges from 0 to 10,000 ms. `pipecat-audio`, `pipecat-speech` and [Vapi voice targets](/agent-studio/guides/vapi/) accept this schedule on scripted runs. Vapi uses audio activity to time the send and cannot confirm a target interruption report. Interactive runs ignore the script and its timing. You can [interrupt manually](/agent-studio/guides/connect/#interrupt-a-speaking-agent) and grade the same check. Set the check to the turn that sends the correction or omit `turn` to accept any confirmed interruption.
 
 The interrupting line keeps its own turn number. The transcript records `sent` with `elapsed_ms` for an attempted overlap or `missed` for a regular send. Only an explicit target signal after the attempted overlap and before the next inference produces `reported`. The check measures acknowledgment. Verify the content of the new reply separately.
 

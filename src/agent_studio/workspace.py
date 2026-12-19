@@ -19,6 +19,7 @@ from .providers import HostedTargetError
 from .schema import Project, digest, parse
 from .sdk import Event
 from .storage import locked, staged_history, storage
+from .voice_worker import VapiCall
 
 MAX_AUDIO_BYTES = 128 * 1024 * 1024
 
@@ -89,8 +90,11 @@ class Workspace:
         self.judge = configured_model("JUDGE")
         self.caller = configured_model("CALLER")
         with ExitStack() as stack:
-            recognition = self.speech.get("pipecat-speech", {}).get("stt", {})
-            if any(profile.url == "apple" for profile in recognition.values()):
+            if any(
+                profile.url == "apple"
+                for roles in self.speech.values()
+                for profile in roles.get("stt", {}).values()
+            ):
                 self.apple_helper = apple.build()
             self.db, self.encrypted = stack.enter_context(storage(root))
             self._schema()
@@ -273,9 +277,11 @@ class Workspace:
             adapter = self.registry[name]
             profiles = self.speech.get(name, {})
             if s.interrupt and not manual and "tts" not in profiles:
-                raise ValueError("Scripted interruptions require a Pipecat audio target")
+                raise ValueError(
+                    "Scripted interruptions require a Pipecat audio or Vapi voice target"
+                )
             if record and "stt" not in profiles:
-                raise ValueError("Recording requires two-way Pipecat speech for every scenario")
+                raise ValueError("Recording requires two-way audio for every scenario")
             for role, value in overrides.items():
                 if value not in profiles.get(role, {}):
                     raise ValueError(f"Unknown {role.upper()} profile for {name}: {value}")
@@ -452,7 +458,16 @@ class Workspace:
             if live:
                 session.live = True
             async with asyncio.timeout(60):
+                if isinstance(session, VapiCall):
+                    attempt["call_id"] = await session.create()
+                    self.store(run)
                 await session.start()
+                if isinstance(session, VapiCall):
+                    if session.greeting_unavailable:
+                        attempt["greeting_unavailable"] = True
+                    elif session.greeting:
+                        attempt["greeting"] = session.greeting
+                    self.store(run)
             if run["target"] in self.speech:
                 self.live[run["id"]] = session
             limit = 50 if run["manual"] else (s.max_turns if s.persona else len(s.turns))
@@ -461,7 +476,13 @@ class Workspace:
                 if run["manual"]:
                     run["execution"] = "waiting"
                     self.store(run)
-                    text = await asyncio.wait_for(self.queues[run["id"]].get(), 600)
+                    queue = self.queues[run["id"]]
+                    async with asyncio.timeout(600):
+                        text = (
+                            await session.wait_input(queue)
+                            if isinstance(session, VapiCall)
+                            else await queue.get()
+                        )
                     run["execution"] = "running"
                     if text is None:
                         break

@@ -5,7 +5,7 @@ sidebar:
   order: 2
 ---
 
-The preview supports text, [microphone turns](/agent-studio/guides/connect/#use-your-microphone), synthesized caller audio and optional recognition of bot audio over Pipecat. The comparison below also covers planned capabilities. See [available connections](/agent-studio/guides/connect/).
+The preview supports text, [microphone turns](/agent-studio/guides/connect/#use-your-microphone), synthesized caller audio and optional recognition of bot audio over Pipecat. [Vapi voice calls](/agent-studio/guides/vapi/) support direct audio to a hosted assistant or squad. The comparison below also covers planned capabilities. See [available connections](/agent-studio/guides/connect/).
 
 Start with the failure you want to reproduce. The target controls which connection types and evidence are available.
 

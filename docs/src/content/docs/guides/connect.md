@@ -118,16 +118,20 @@ The bot must support bidirectional audio and forward its synthesized output thro
 
 Use this when you need to hear a pronunciation, a pause or a discrepancy between the draft and what the bot said. Recording is off by default. Only record test conversations you have permission to retain.
 
-1. Select **pipecat-speech** with [both speech profiles configured](/agent-studio/guides/speech-profiles/). For a suite, every target must support two-way Pipecat speech.
+1. Select **pipecat-speech** or a [Vapi voice target](/agent-studio/guides/vapi/) with [both speech profiles configured](/agent-studio/guides/speech-profiles/). For a suite, every target must support two-way audio.
 2. Enable **Save call audio** and start the test. **Run again** keeps the profile choices and resets recording to off.
 3. After the attempt completes, choose an attempt if the test repeats. Use the player above **Transcript** to listen or seek. **Download WAV** saves a separate copy. The file mixes the caller’s sent audio and the audio the bot sent to Studio. It cannot confirm what reached a remote caller’s speaker.
-4. Compare **Generated reply** with **Agent · transcribed audio**. The transcript still determines the result. Rejudging uses existing events and never sends the WAV to a judge.
+4. For Pipecat, compare **Generated reply** with **Agent · transcribed audio**. The transcript still determines the result. Rejudging uses existing events and never sends the WAV to a judge.
 
 If the player is missing, check the target and whether you enabled recording for this launch. Cancelled or failed attempts and workers that exit without saving audio have no playable file. Check that the bot returns audio and the workspace has free disk space. If Studio stops unexpectedly, restart it with the same workspace. Startup removes unfinished recordings and preserves earlier saved attempts.
 
 In a plaintext workspace, if Studio says **Recording missing**, restore the original file to `.agent-studio/<run-id>-<attempt>.wav` using the full run ID and an attempt number starting at 1. Studio skips symbolic links. Playback returns on the next refresh without a new call.
 
 By default, new workspaces keep saved calls in [encrypted history](/agent-studio/guides/encryption/). Playback decrypts audio on demand. New encrypted recordings are limited to 128 MiB per attempt. If a recording exceeds that limit, Studio reports the reason and keeps the transcript and evaluation. Plaintext workspaces, including those created with `init --plaintext`, retain separate WAV files until migration. Local clients with access to Studio can retrieve and delete recordings. Wait for playback or downloads to finish before deleting audio. After the run finishes, **Delete audio** removes only the selected attempt’s audio after confirmation. The transcript, tool data and grades remain. Remove downloaded copies and backups separately. See [automation commands](/agent-studio/guides/automation/#record-a-two-way-test) for CLI and MCP access.
+
+## Hosted voice calls
+
+For [direct Vapi audio](/agent-studio/guides/vapi/), enable voice for a named account and configure both speech roles. Select the voice target explicitly. Every attempt can incur charges.
 
 ## Hosted chat adapters
 
