@@ -1,8 +1,10 @@
 import asyncio
 import os
+import subprocess
 import sys
 import wave
 from io import BytesIO
+from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
@@ -96,10 +98,74 @@ async def test_native_reply_through_pipecat(tmp_path, monkeypatch):
             await studio.stop()
 
 
-def test_apple_requires_macos(tmp_path, monkeypatch):
+def test_apple_requires_macos(monkeypatch):
     monkeypatch.setattr(sys, "platform", "linux")
     with pytest.raises(ValueError, match="macOS"):
-        apple.build(tmp_path)
+        apple.build()
+
+
+@pytest.fixture
+def helper_cache(tmp_path, monkeypatch):
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(apple, "__file__", str(tmp_path / "apple.py"))
+    (tmp_path / "AppleSpeech.swift").write_text("source")
+    (tmp_path / "AppleSpeech.plist").write_text("metadata")
+    return tmp_path / "Library/Caches/com.thefancyrobot.agent-studio.speech"
+
+
+def test_helper_cache_reuse_and_recovery(helper_cache, monkeypatch):
+    builds = []
+
+    def run(args, **kwargs):
+        if args[0] == "/usr/bin/swiftc":
+            builds.append(args[1])
+            args[-1].write_bytes(b"compiled")
+            args[-1].chmod(0o700)
+        elif "--verify" in args:
+            binary = args[-1] / "Contents/MacOS/AppleSpeech"
+            return subprocess.CompletedProcess(args, int(binary.read_bytes() != b"compiled"))
+
+    monkeypatch.setattr(apple.subprocess, "run", run)
+    app = Path(apple.build())
+    assert app.is_relative_to(helper_cache)
+    assert helper_cache.stat().st_mode & 0o077 == 0
+    assert Path(apple.build()) == app and len(builds) == 1
+    binary = app / "Contents/MacOS/AppleSpeech"
+    binary.write_bytes(b"corrupt")
+    assert Path(apple.build()) == app and len(builds) == 2
+    assert binary.read_bytes() == b"compiled"
+    binary.unlink()
+    binary.symlink_to(sys.executable)
+    assert Path(apple.build()) == app and not binary.is_symlink()
+    for name in ("AppleSpeech.swift", "AppleSpeech.plist"):
+        (Path(apple.__file__).parent / name).write_text("updated")
+        new = Path(apple.build())
+        assert new != app and app.is_dir()
+        app = new
+    assert len(builds) == 5
+
+
+def test_helper_failed_build_is_not_published(helper_cache, monkeypatch):
+    def fail(*args, **kwargs):
+        raise subprocess.CalledProcessError(1, "swiftc")
+
+    monkeypatch.setattr(subprocess, "run", fail)
+    with pytest.raises(ValueError, match="Cannot build"):
+        apple.build()
+    assert not list(helper_cache.iterdir())
+
+
+@pytest.mark.parametrize("linked", [False, True])
+def test_helper_refuses_unsafe_cache(helper_cache, tmp_path, linked):
+    helper_cache.parent.mkdir(parents=True)
+    if linked:
+        helper_cache.symlink_to(tmp_path)
+    else:
+        helper_cache.mkdir()
+        helper_cache.chmod(0o755)
+    with pytest.raises(ValueError, match="cache"):
+        apple.build()
 
 
 @pytest.mark.parametrize(
@@ -108,7 +174,7 @@ def test_apple_requires_macos(tmp_path, monkeypatch):
 async def test_preflight_stops_before_call(tmp_path, monkeypatch, status, reason):
     pytest.importorskip("pipecat")
     init(tmp_path)
-    monkeypatch.setattr(apple, "build", lambda folder: "/private/helper")
+    monkeypatch.setattr(apple, "build", lambda: "/private/helper")
     probe = AsyncMock(return_value=bytes([status]))
     start = AsyncMock()
     monkeypatch.setattr(apple, "_exchange", probe)

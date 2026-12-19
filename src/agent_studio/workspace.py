@@ -90,7 +90,7 @@ class Workspace:
         with ExitStack() as stack:
             recognition = self.speech.get("pipecat-speech", {}).get("stt", {})
             if any(profile.url == "apple" for profile in recognition.values()):
-                self.apple_helper = apple.build(stack.enter_context(tempfile.TemporaryDirectory()))
+                self.apple_helper = apple.build()
             self.db, self.encrypted = stack.enter_context(storage(root))
             self._schema()
             self.resources = stack.pop_all()

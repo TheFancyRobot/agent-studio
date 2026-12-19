@@ -1,6 +1,8 @@
 """On-device macOS reply recognition over a private, single-use Unix socket."""
 
 import asyncio
+import fcntl
+import hashlib
 import os
 import shutil
 import socket
@@ -11,6 +13,8 @@ import wave
 from io import BytesIO
 from pathlib import Path
 
+IDENTIFIER = "com.thefancyrobot.agent-studio.speech"
+
 
 class AppleSpeechError(ValueError):
     """Fixed diagnostics safe to include in run history."""
@@ -20,14 +24,68 @@ def _environment():
     return {k: os.environ[k] for k in ("HOME", "LANG", "TMPDIR", "PATH") if k in os.environ}
 
 
-def build(directory):
+def build():
     if sys.platform != "darwin":
         raise ValueError("Apple speech recognition requires macOS")
+    cache = Path.home() / "Library/Caches" / IDENTIFIER
+    try:
+        cache.mkdir(mode=0o700, parents=True, exist_ok=True)
+        fd = os.open(cache, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            info = os.fstat(fd)
+            if info.st_uid != os.getuid() or info.st_mode & 0o077:
+                raise ValueError("Apple speech cache must be private to the current user.")
+            # Two workspace services can start at the same time.
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            return _cached_helper(cache)
+        finally:
+            os.close(fd)
+    except OSError:
+        raise ValueError("Check the Apple speech cache location and permissions.") from None
+
+
+def _cached_helper(cache):
     source = Path(__file__).with_name("AppleSpeech.swift")
-    app = Path(directory) / "Agent Studio Speech.app"
+    plist = source.with_suffix(".plist")
+    inputs = (os.uname().machine.encode(), source.read_bytes(), plist.read_bytes())
+    version = cache / hashlib.sha256(b"\0".join(inputs)).hexdigest()
+    app = version / "Agent Studio Speech.app"
+    if not version.is_symlink() and _valid(app):
+        return str(app)
+
+    with tempfile.TemporaryDirectory(dir=cache) as tmp:
+        staged = Path(tmp) / "new" / app.name
+        _compile(source, plist, staged)
+        if not _valid(staged):
+            raise ValueError("Cannot verify the Apple speech helper.")
+        if os.path.lexists(version):
+            version.rename(Path(tmp) / "old")
+        staged.parent.rename(version)
+    return str(app)
+
+
+def _valid(app):
+    if app.is_symlink() or not os.access(app / "Contents/MacOS/AppleSpeech", os.X_OK):
+        return False
+    if any(path.is_symlink() for path in app.rglob("*")):
+        return False
+    try:
+        result = subprocess.run(
+            ["/usr/bin/codesign", "--verify", "--strict", f'-R=identifier "{IDENTIFIER}"', app],
+            env=_environment(),
+            check=False,
+            timeout=10,
+            stderr=subprocess.DEVNULL,
+        )
+    except subprocess.TimeoutExpired:
+        raise ValueError("Apple speech helper verification timed out.") from None
+    return result.returncode == 0
+
+
+def _compile(source, plist, app):
     executable = app / "Contents/MacOS/AppleSpeech"
     executable.parent.mkdir(parents=True)
-    shutil.copyfile(source.with_suffix(".plist"), app / "Contents/Info.plist")
+    shutil.copyfile(plist, app / "Contents/Info.plist")
     env = _environment()
     try:
         subprocess.run(
@@ -44,7 +102,6 @@ def build(directory):
         raise ValueError(
             "Cannot build Apple speech helper. Check the Xcode Command Line Tools."
         ) from None
-    return str(app)
 
 
 async def _connect(server, helper, locale, rate, size):
