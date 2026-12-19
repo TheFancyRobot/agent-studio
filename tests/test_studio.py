@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from agent_studio.api import create_app
 from agent_studio.cli import commands, mcp_server
 from agent_studio.evaluation import check, evaluate, verdict
-from agent_studio.providers import Hosted
+from agent_studio.providers import Hosted, hosted
 from agent_studio.schema import Check, Scenario, parse
 from agent_studio.workspace import Workspace, init
 
@@ -373,3 +373,140 @@ def test_scripted_interruption_limits(client):
         result = client.post("/api/runs", json={"selection": selection})
         assert result.status_code == 422 and "Pipecat audio" in result.text
     assert client.get("/api/runs").json() == []
+
+
+def test_hosted_profiles(monkeypatch, tmp_path):
+    for name, value in {
+        "VAPI_KEY": "legacy-secret",
+        "VAPI_ASSISTANT_ID": "old-id",
+        "VAPI_PROFILES": "qa, lab",
+        "VAPI_QA_KEY": "qa-secret",
+        "VAPI_QA_ORG_ID": "qa-org",
+        "VAPI_QA_ASSISTANT_ID": "qa-id",
+        "VAPI_QA_SQUAD_ID": "team-id",
+        "VAPI_LAB_KEY": "lab-secret",
+        "VAPI_LAB_ORG_ID": "lab-org",
+        "VAPI_LAB_ASSISTANT_ID": "lab-id",
+        "RETELL_PROFILES": "qa",
+        "RETELL_QA_KEY": "retell-secret",
+        "RETELL_QA_AGENT_ID": "retell-id",
+    }.items():
+        monkeypatch.setenv("STUDIO_" + name, value)
+    requests = []
+
+    async def respond(self, request):
+        key = request.headers["authorization"]
+        path = request.url.path
+        requests.append((key, path))
+        data = json.loads(request.content or "{}")
+        if request.url.host == "api.retellai.com":
+            assert key == "Bearer retell-secret"
+            if path == "/get-chat-agent/retell-id":
+                return httpx.Response(200, json={"agent_id": "retell-id"})
+            if path == "/create-chat":
+                assert data == {"agent_id": "retell-id"}
+                return httpx.Response(200, json={"chat_id": "session"})
+            if path == "/end-chat/session":
+                assert request.method == "PATCH"
+                return httpx.Response(204)
+            assert path == "/create-chat-completion" and data["chat_id"] == "session"
+            return httpx.Response(
+                200, json={"messages": [{"role": "agent", "content": "Thursday"}]}
+            )
+        assert request.url.host == "api.vapi.ai"
+        if path != "/chat":
+            org = "lab-org" if key == "Bearer lab-secret" else "qa-org"
+            return httpx.Response(200, json={"id": path.split("/")[-1], "orgId": org})
+        field = "squadId" if "squadId" in data else "assistantId"
+        assert data[field] == expected_id
+        return httpx.Response(
+            200, json={"id": "session", "output": [{"role": "assistant", "content": "Thursday"}]}
+        )
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", respond)
+    init(tmp_path)
+    with TestClient(create_app(tmp_path), base_url="http://127.0.0.1") as client:
+        project = client.get("/api/project").json()
+        assert not requests
+        for target, account, expected_id, paths in [
+            ("vapi", "legacy", "old-id", ["/chat"]),
+            ("vapi.qa", "qa", "qa-id", ["/assistant/qa-id", "/chat"]),
+            ("vapi-squad.qa", "qa", "team-id", ["/squad/team-id", "/chat"]),
+            ("vapi.lab", "lab", "lab-id", ["/assistant/lab-id", "/chat"]),
+            (
+                "retell.qa",
+                "retell",
+                "retell-id",
+                [
+                    "/get-chat-agent/retell-id",
+                    "/create-chat",
+                    "/create-chat-completion",
+                    "/end-chat/session",
+                ],
+            ),
+        ]:
+            assert project["targets"][target]["tools"] == "external"
+            payload = {"target": target, "selection": "confirm"}
+            run = wait(client, client.post("/api/runs", json=payload).json()["ids"][0])
+            assert run["execution"] == "completed" and run["target"] == target
+            assert requests == [(f"Bearer {account}-secret", path) for path in paths]
+            requests.clear()
+            public = json.dumps([project, run])
+            assert all(value not in public for value in ("-secret", "-org", expected_id))
+
+
+@pytest.mark.parametrize(
+    "target, status, body",
+    [
+        ("vapi", 200, {"id": "a", "orgId": "wrong"}),
+        ("vapi", 200, {"id": "wrong", "orgId": "org"}),
+        ("vapi", 200, {"id": "a"}),
+        ("retell.qa", 200, {"agent_id": "wrong"}),
+        ("retell.qa", 403, {"detail": "private"}),
+    ],
+)
+def test_hosted_lookup_blocks_chat(monkeypatch, tmp_path, target, status, body):
+    monkeypatch.setenv("STUDIO_VAPI_KEY", "private")
+    monkeypatch.setenv("STUDIO_VAPI_ASSISTANT_ID", "a")
+    monkeypatch.setenv("STUDIO_VAPI_ORG_ID", "org")
+    monkeypatch.setenv("STUDIO_RETELL_PROFILES", "qa")
+    monkeypatch.setenv("STUDIO_RETELL_QA_KEY", "private")
+    monkeypatch.setenv("STUDIO_RETELL_QA_AGENT_ID", "a")
+    requests = []
+
+    async def respond(self, request):
+        requests.append((request.method, request.content))
+        return httpx.Response(status, json=body)
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", respond)
+    init(tmp_path)
+    with TestClient(create_app(tmp_path), base_url="http://127.0.0.1") as client:
+        payload = {"target": target, "selection": "confirm"}
+        run = wait(client, client.post("/api/runs", json=payload).json()["ids"][0])
+        assert requests == [("GET", b"")]
+        assert run["execution"] == "error" and run["verdict"] == "inconclusive"
+        assert "profile" in run["error"] and "private" not in json.dumps(run)
+        assert not run["attempts"][0]["events"]
+
+
+@pytest.mark.parametrize(
+    "field, value",
+    [
+        ("PROFILES", "qa,qa"),
+        ("PROFILES", "default"),
+        ("PROFILES", "a.b"),
+        ("QA_ASSISTANT_ID", ""),
+        ("QA_ASSISTANT_ID", "../bad"),
+        ("QA_KEY", " "),
+        ("QA_ORG_ID", ""),
+    ],
+)
+def test_hosted_profile_never_inherits_defaults(monkeypatch, field, value):
+    for prefix in ("STUDIO_VAPI_", "STUDIO_VAPI_QA_"):
+        monkeypatch.setenv(prefix + "KEY", "secret")
+        monkeypatch.setenv(prefix + "ASSISTANT_ID", "agent")
+        monkeypatch.setenv(prefix + "ORG_ID", "org")
+    monkeypatch.setenv("STUDIO_VAPI_PROFILES", "qa")
+    monkeypatch.setenv("STUDIO_VAPI_" + field, value)
+    with pytest.raises(ValueError, match="STUDIO_VAPI_"):
+        hosted()

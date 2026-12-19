@@ -4,6 +4,7 @@ import asyncio
 import base64
 import json
 import os
+import re
 import tempfile
 import wave
 from io import BytesIO
@@ -15,10 +16,15 @@ import httpx
 from .sdk import Adapter, Event
 
 
+class HostedTargetError(ValueError):
+    """A target verification failure safe to show in run history."""
+
+
 class Hosted:
-    def __init__(self, provider, field, agent, key, transport=None):
+    def __init__(self, provider, field, agent, key, transport=None, *, lookup=None):
         self.provider = provider
         self.agent = {field: agent}
+        self.lookup = lookup
         self.session = None
         self.client = httpx.AsyncClient(
             base_url=f"https://api.{provider}.com"
@@ -36,6 +42,18 @@ class Hosted:
         return response.json()
 
     async def start(self):
+        if self.lookup:
+            path, expected = self.lookup
+            try:
+                response = await self.client.get(path)
+                response.raise_for_status()
+                target = response.json()
+            except (httpx.HTTPError, ValueError):
+                raise HostedTargetError(
+                    "Cannot verify hosted target. Check the profile key, read access and ID."
+                ) from None
+            if not isinstance(target, dict) or any(target.get(k) != v for k, v in expected.items()):
+                raise HostedTargetError("Hosted target or organization does not match the profile.")
         if self.provider == "retellai":
             self.session = (await self.post("/create-chat", self.agent))["chat_id"]
 
@@ -71,20 +89,59 @@ class Hosted:
             await self.client.aclose()
 
 
+def profile_names(prefix):
+    names = []
+    for entry in os.getenv(prefix + "PROFILES", "").split(","):
+        name = entry.strip()
+        if not name:
+            continue
+        if not re.fullmatch(r"[a-z][a-z0-9_]{0,31}", name) or name == "default" or name in names:
+            raise ValueError(f"Invalid or duplicate name in {prefix}PROFILES")
+        names.append(name)
+    return names
+
+
 def hosted():
     entries = {}
-    specs = [
-        ("vapi", "vapi", "VAPI", "assistantId", "ASSISTANT"),
-        ("vapi-squad", "vapi", "VAPI", "squadId", "SQUAD"),
-        ("retell", "retellai", "RETELL", "agent_id", "AGENT"),
-    ]
-    for name, provider, prefix, field, kind in specs:
-        if agent := os.getenv(f"STUDIO_{prefix}_{kind}_ID"):
-            key = os.environ[f"STUDIO_{prefix}_KEY"]
-            entries[name] = Adapter(
-                lambda p=provider, f=field, a=agent, k=key: Hosted(p, f, a, k), "1"
-            )
+    specs = {
+        "VAPI": [("vapi", "ASSISTANT", "assistantId"), ("vapi-squad", "SQUAD", "squadId")],
+        "RETELL": [("retell", "AGENT", "agent_id")],
+    }
+    for provider, targets in specs.items():
+        prefix = f"STUDIO_{provider}_"
+        for profile in ["", *profile_names(prefix)]:
+            base = prefix + (profile.upper() + "_" if profile else "")
+            suffix = "." + profile if profile else ""
+            configured = False
+            for name, kind, field in targets:
+                agent = os.getenv(base + kind + "_ID", "").strip()
+                if agent:
+                    entries[name + suffix] = hosted_adapter(base, profile, field, agent)
+                    configured = True
+            if profile and not configured:
+                raise ValueError("Set " + " or ".join(base + k + "_ID" for _, k, _ in targets))
     return entries
+
+
+def hosted_adapter(base, profile, field, agent):
+    key = os.getenv(base + "KEY", "").strip()
+    if not key:
+        raise ValueError(f"Set {base}KEY")
+    retell = field == "agent_id"
+    org = os.getenv(base + "ORG_ID") if not retell else None
+    lookup = None
+    if profile or org is not None:
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", agent):
+            raise ValueError(f"Invalid target ID for {base}")
+        if retell:
+            lookup = (f"/get-chat-agent/{agent}", {"agent_id": agent})
+        else:
+            if not org or not org.strip():
+                raise ValueError(f"Set {base}ORG_ID")
+            resource = "assistant" if field == "assistantId" else "squad"
+            lookup = (f"/{resource}/{agent}", {"id": agent, "orgId": org.strip()})
+    provider = "retellai" if retell else "vapi"
+    return Adapter(lambda: Hosted(provider, field, agent, key, lookup=lookup), "1")
 
 
 async def synthesize(text):
