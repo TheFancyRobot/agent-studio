@@ -81,6 +81,15 @@ export function Editor({
     });
   }
   async function save() {
+    if (mode === "Form" && s.interrupt) {
+      const delay = s.interrupt.after_ms;
+      if (!Number.isInteger(delay) || delay < 0 || delay > 10000) {
+        fail(
+          "Enter a whole number from 0 to 10,000 ms for the interruption delay.",
+        );
+        return;
+      }
+    }
     lock(true);
     const d = project.definition;
     const scenarios = scenario
@@ -167,9 +176,24 @@ export function Editor({
                   className="btn btn-ghost btn-sm"
                   disabled={s.turns.length === 1}
                   aria-label={"Remove turn " + (i + 1)}
-                  onClick={() =>
-                    set({ ...s, turns: s.turns.filter((_, j) => i !== j) })
-                  }
+                  onClick={() => {
+                    const cut = s.interrupt;
+                    const turn =
+                      cut && i + 1 < cut.turn ? cut.turn - 1 : cut?.turn;
+                    set({
+                      ...s,
+                      turns: s.turns.filter((_, j) => i !== j),
+                      checks: s.checks.map((check) =>
+                        check.turn && check.turn > i + 1
+                          ? { ...check, turn: check.turn - 1 }
+                          : check,
+                      ),
+                      interrupt:
+                        cut && turn && turn > 1 && cut.turn !== i + 1
+                          ? { ...cut, turn }
+                          : undefined,
+                    });
+                  }}
                 >
                   <Trash2 />
                 </button>
@@ -182,6 +206,83 @@ export function Editor({
               <Plus />
               Add turn
             </button>
+            {s.turns.length > 1 &&
+              (project.targets[s.target]?.speech?.tts || s.interrupt) && (
+                <section className="cardline p-3 space-y-3">
+                  <label className="flex items-center justify-between gap-3 font-medium">
+                    Interrupt the agent
+                    <input
+                      type="checkbox"
+                      className="toggle toggle-sm toggle-primary"
+                      checked={!!s.interrupt}
+                      onChange={(e) =>
+                        set({
+                          ...s,
+                          interrupt: e.target.checked
+                            ? { turn: 2, after_ms: 250 }
+                            : undefined,
+                        })
+                      }
+                    />
+                  </label>
+                  {s.interrupt && (
+                    <>
+                      <div className="flex flex-wrap gap-3">
+                        <label className="field">
+                          Interrupting turn
+                          <select
+                            className="select"
+                            value={s.interrupt.turn}
+                            onChange={(e) =>
+                              set({
+                                ...s,
+                                interrupt: {
+                                  ...s.interrupt!,
+                                  turn: Number(e.target.value),
+                                },
+                              })
+                            }
+                          >
+                            {s.turns.slice(1).map((_, i) => (
+                              <option key={i} value={i + 2}>
+                                Turn {i + 2}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <label className="field">
+                          Delay (ms)
+                          <input
+                            type="number"
+                            min={0}
+                            max={10000}
+                            className="input"
+                            value={
+                              Number.isNaN(s.interrupt.after_ms)
+                                ? ""
+                                : s.interrupt.after_ms
+                            }
+                            onChange={(e) =>
+                              set({
+                                ...s,
+                                interrupt: {
+                                  ...s.interrupt!,
+                                  after_ms: e.target.valueAsNumber,
+                                },
+                              })
+                            }
+                          />
+                        </label>
+                      </div>
+                      <p className="muted">
+                        Timing starts when the agent speaks. If the window
+                        closes, Studio sends the line as a regular turn. Add a
+                        “Target reports interruption” check to verify it.
+                      </p>
+                    </>
+                  )}
+                </section>
+              )}
             <label className="field">
               Simulated caller instructions (optional)
               <textarea
@@ -224,6 +325,12 @@ export function Editor({
                       onChange={(e) =>
                         update(i, {
                           kind: e.target.value,
+                          expect:
+                            e.target.value === "interruption"
+                              ? "reported"
+                              : c.kind === "interruption"
+                                ? ""
+                                : c.expect,
                           tool: undefined,
                           field: undefined,
                         })
@@ -235,6 +342,7 @@ export function Editor({
                         argument: "Tool argument",
                         result: "Tool result",
                         latency: "Reply within (ms)",
+                        interruption: "Target reports interruption",
                         judge: "LLM judge",
                       }).map(([v, t]) => (
                         <option key={v} value={v}>
@@ -286,7 +394,7 @@ export function Editor({
                     )}
                   </div>
                 )}
-                {c.kind !== "tool" && (
+                {c.kind !== "tool" && c.kind !== "interruption" && (
                   <label className="field">
                     {c.kind === "judge"
                       ? "Grading instructions"

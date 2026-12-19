@@ -53,12 +53,29 @@ Try the same phrase twice to check how the bot handles a different pronunciation
 
 1. Open Studio on localhost or 127.0.0.1 in a browser with Web Audio and microphone support. Select **pipecat-audio** or **pipecat-speech** with the voice settings above. Both targets require caller synthesis for typed turns. Spoken turns skip synthesis.
 2. Select a scenario with one attempt, choose **Interactive** and **Start session**. When the session is waiting, choose **Record** and allow microphone access. Speak when the timer appears.
-3. Choose **Stop** or wait 30 seconds. **Preview** plays the clip locally. **Discard** clears it. Leaving the run clears an unsent clip. Hiding the tab during capture stops and discards the recording.
+3. Use **Mute** to record silence while the timer continues. **Unmute** resumes input. Choose **Stop** or wait 30 seconds. **Preview** plays the clip locally. **Discard** clears it. Leaving the run clears an unsent clip. Hiding the tab during capture stops and discards the recording.
 4. Check the target and recording status. **Send audio** sends the clip to the configured bot. Wait for the response before speaking or typing again. Choose **End** to grade the session.
 
 The transcript shows **Voice input** and its duration. If the bot reports what it heard, compare **Caller as recognized by target** with what you said. A missing recognition event leaves the words unverified. Studio saves sent audio only when you enable [Save call audio](#review-call-audio) for a two-way session. The bot and its providers have their own retention settings.
 
-If capture fails, check browser and system microphone permissions, select a working default input, then retry or type a message. If another client has already sent the turn, check the transcript before recording again. For repeatable input, [send a WAV file](/agent-studio/guides/automation/#send-a-wav-file). This preview supports one turn at a time. Continuous conversation and interruptions are planned.
+If capture fails, check browser and system microphone permissions, select a working default input, then retry or type a message. If another client has already sent the turn, check the transcript before recording again. For repeatable input, [send a WAV file](/agent-studio/guides/automation/#send-a-wav-file). Each new clip starts with the microphone on. Interactive sessions take one turn at a time. Use a script to test interruptions.
+
+### Test an interruption
+
+Can a caller correct a date while the bot is still talking? Choose a bot that speaks its replies and reports speaking events. Use an isolated test account. Both caller lines can trigger real tools.
+
+1. Choose **Edit** and set **Default target** to **pipecat-audio** or **pipecat-speech**. Enter at least two caller turns. Try “Please read me the available times on Thursday” followed by “Sorry, I meant Friday.”
+2. Enable **Interrupt the agent**. Choose **Turn 2** and a delay such as **250** ms. This sends the second line a quarter second after the target reports that it started speaking in response to the first.
+3. Choose **Add check**, enter a name and select **Target reports interruption**. Set **Turn** to **2**. Add a separate **Agent says** check for “Friday” on turn 2 to verify the correction.
+4. Save changes and launch a **Scripted** run. Select the interruption check to highlight the send and the target report in the transcript.
+
+If you remove a caller line in the form, later lines and their checks move up together. Checks set to **Any** stay unscoped. Checks on the removed line keep their turn number, so review them before saving.
+
+Studio prepares both lines with the selected caller voice before the first send. The measured delay runs from the target’s speech signal to local playback dispatch. Network and audio buffering can change when the bot hears the caller. The first turn’s latency includes preparation of both lines.
+
+If the bot finishes first or supplies a reply without a speech signal, Studio sends the line as a regular turn and marks the window missed. Try a shorter delay or a longer first reply. If the report is missing, check that the bot sends `bot-started-speaking` after `bot-llm-started` and reports `bot-interrupted` before starting the next inference. A normal speech stop alone leaves the check **Inconclusive**. If the first reply itself never arrives, inspect the execution error.
+
+Use [the YAML example](/agent-studio/reference/definitions/#scripted-interruptions) to run the same test from automation.
 
 ### Grade the audio response
 

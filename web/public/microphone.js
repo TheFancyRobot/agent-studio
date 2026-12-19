@@ -4,7 +4,10 @@ class Microphone extends AudioWorkletProcessor {
     super();
     this.samples = new Float32Array(sampleRate * 30);
     this.size = 0;
-    this.port.onmessage = () => this.finish();
+    this.port.onmessage = ({ data }) => {
+      if (data === "stop") this.finish();
+      else this.muted = data;
+    };
   }
 
   finish() {
@@ -19,7 +22,7 @@ class Microphone extends AudioWorkletProcessor {
     const input = channels[0];
     if (!input) return true;
     const chunk = input.subarray(0, this.samples.length - this.size);
-    this.samples.set(chunk, this.size);
+    if (!this.muted) this.samples.set(chunk, this.size);
     this.size += chunk.length;
     if (this.size === this.samples.length) {
       this.finish();

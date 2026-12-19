@@ -15,7 +15,7 @@ class Schema(BaseModel):
 
 class Check(Schema):
     name: Text
-    kind: Literal["contains", "tool", "argument", "result", "judge", "latency"]
+    kind: Literal["contains", "tool", "argument", "result", "judge", "latency", "interruption"]
     expect: Text
     tool: Name | None = None
     field: Name | None = None
@@ -29,6 +29,8 @@ class Check(Schema):
             raise ValueError("Choose a tool")
         if self.kind in {"argument", "result"} and not self.field:
             raise ValueError("Choose a field")
+        if self.kind == "interruption" and self.expect != "reported":
+            raise ValueError("Interruption checks expect reported")
         if self.kind == "latency" and not (
             self.expect.isascii() and self.expect.isdigit() and len(self.expect) < 10
         ):
@@ -38,12 +40,18 @@ class Check(Schema):
         return self
 
 
+class Interruption(Schema):
+    turn: int = Field(ge=2, le=50)
+    after_ms: int = Field(ge=0, le=10000)
+
+
 class Scenario(Schema):
     id: Name
     name: Text
     target: Name
     turns: list[Text] = Field(min_length=1, max_length=50)
     checks: list[Check] = Field(max_length=50)
+    interrupt: Interruption | None = None
     persona: Text | None = None
     max_turns: int = Field(default=6, ge=1, le=50)
     repeats: int = Field(default=1, ge=1, le=20)
@@ -51,6 +59,13 @@ class Scenario(Schema):
 
     @model_validator(mode="after")
     def unique_names(self):
+        if self.interrupt and (
+            self.interrupt.turn > len(self.turns)
+            or (self.persona and self.interrupt.turn > self.max_turns)
+        ):
+            raise ValueError(
+                "Choose an interrupting turn within the scripted caller turns and budget"
+            )
         if len({c.name for c in self.checks}) != len(self.checks):
             raise ValueError("Check names must be unique")
         return self

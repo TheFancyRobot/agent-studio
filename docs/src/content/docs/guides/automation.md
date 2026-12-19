@@ -27,6 +27,10 @@ Expect two completed runs with passing verdicts. Without `--wait` you get run ID
 | 2 | No failure was verified, but execution or grading was incomplete, or a verdict was inconclusive or unjudged. CLI and connection errors also return 2. |
 | 0 | All runs completed and passed. |
 
+## Automate an interruption
+
+Save the [interruption scenario](/agent-studio/reference/definitions/#scripted-interruptions) in the project and run it in scripted mode. Use `show` to inspect the interrupting turn. Its `interruption` events distinguish the dispatch timing from the target’s confirmation. Rejudge saved evidence to change the checks. Start a new run to try another delay.
+
 ## Send a WAV file
 
 Configure [Pipecat audio](/agent-studio/guides/connect/#pipecat) first. Use a fictional caller clip in mono, 16 kHz, signed 16-bit PCM WAV, up to 30 seconds. The CLI reads the file locally. If the CLI rejects the header or sample format, export a fresh PCM WAV from the original recording. Keep it outside the repository.

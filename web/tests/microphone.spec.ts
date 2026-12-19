@@ -68,6 +68,11 @@ test("preview, discard and send a microphone turn through Pipecat", async ({
   await page.setViewportSize({ width: 390, height: 844 });
   await button("Record").click();
   await expect(page.getByRole("timer")).toContainText("1 / 30 s");
+  await button("Mute").press("Space");
+  await expect(page.getByRole("timer")).toContainText("Muted · 3 / 30 s");
+  await page.screenshot({ path: "test-results/muted.png", fullPage: true });
+  await button("Unmute").press("Enter");
+  await expect(page.getByRole("timer")).toContainText("Recording · 5 / 30 s");
   await button("Stop").click();
   await expect(preview).toBeVisible();
   await expect(page.getByText(/Call recording off/)).toBeVisible();
@@ -75,7 +80,12 @@ test("preview, discard and send a microphone turn through Pipecat", async ({
   expect(
     await page.evaluate(() => document.body.scrollWidth),
   ).toBeLessThanOrEqual(390);
+  const upload = page.waitForRequest((r) => r.url().endsWith("/audio-turn"));
   await button("Send audio").click();
+  const pcm = Buffer.from((await upload).postDataJSON().pcm, "base64");
+  expect(pcm.subarray(0, 32000).some(Boolean)).toBe(true);
+  expect(pcm.subarray(64000, 88000).every((v) => v === 0)).toBe(true);
+  expect(pcm.subarray(128000).some(Boolean)).toBe(true);
   await expect(page.getByText(/Voice input ·/)).toBeVisible();
   await expect(page.getByText("Received microphone audio.")).toBeVisible({
     timeout: 10000,
@@ -149,4 +159,72 @@ test("the audio processor stops at 30 seconds even without a Stop click", async 
     return size;
   });
   expect(frames).toBe(480000);
+});
+
+test("schedule an interruption and inspect the target report", async ({
+  page,
+  request,
+}) => {
+  const project = await (await request.get("/api/project")).json();
+  test.skip(
+    !process.env.CI && !project.targets["pipecat-audio"],
+    "Install the voice extra",
+  );
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  try {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/");
+    await button("Edit").click();
+    await page.getByLabel("Default target").selectOption("pipecat-audio");
+    await page.getByLabel("Turn 1", { exact: true }).fill("First question");
+    await button("Add turn").click();
+    await page.getByLabel("Turn 3", { exact: true }).fill("Correction");
+    await page.getByLabel("Interrupt the agent").press("Space");
+    const interrupt = page.getByLabel("Interrupting turn");
+    await expect(interrupt).toHaveValue("2");
+    await interrupt.selectOption("3");
+    await page.getByLabel("Delay (ms)").fill("-1");
+    await button("Save changes").click();
+    await expect(page.getByText(/whole number from 0/)).toBeVisible();
+    await page.getByLabel("Delay (ms)").fill("180");
+    await page.screenshot({ path: "test-results/timing.png" });
+    await button("Add check").click();
+    await page.getByLabel("Check name").last().fill("Verify interruption");
+    await page
+      .getByRole("combobox", { name: "Rule", exact: true })
+      .last()
+      .selectOption("interruption");
+    const scopes = page.getByRole("spinbutton", { name: "Turn", exact: true });
+    await scopes.last().fill("3");
+    await button("Remove turn 2").click();
+    await expect(interrupt).toHaveValue("2");
+    await expect(scopes.last()).toHaveValue("2");
+    await expect(scopes.nth(0)).toHaveValue("1");
+    await expect(scopes.nth(1)).toHaveValue("");
+    await expect(scopes.nth(2)).toHaveValue("2");
+    await button("Save changes").click();
+    await expect(page.getByText(/Interrupt 180 ms/)).toBeVisible();
+    await button("Run test").click();
+    await expect(button("Run again")).toBeVisible({ timeout: 20000 });
+    await expect(page.getByText("Heard the correction.")).toBeVisible();
+    await expect(page.getByText("Stale reply")).toHaveCount(0);
+    const rule = page.getByRole("button", { name: /Verify interruption/ });
+    await expect(rule).toContainText(/pass/i);
+    await rule.click();
+    await expect(page.locator("article .match")).toHaveCount(2);
+    await page.screenshot({
+      path: "test-results/interrupt.png",
+      fullPage: true,
+    });
+  } finally {
+    const { revision } = await (await request.get("/api/project")).json();
+    expect(
+      (
+        await request.put("/api/project", {
+          data: { revision, source: project.source },
+        })
+      ).ok(),
+    ).toBe(true);
+  }
 });

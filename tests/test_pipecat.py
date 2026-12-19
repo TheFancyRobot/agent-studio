@@ -162,3 +162,75 @@ async def test_greeting_during_synthesis_is_discarded(monkeypatch):
     bot.client.play.side_effect = play
     monkeypatch.setattr("agent_studio.providers.synthesize", speech)
     assert [e.text async for e in bot.turn("Hello")] == ["Current answer"]
+
+
+@pytest.mark.parametrize("mode", ["reported", "unconfirmed", "missed", "restart", "late"])
+async def test_interruption_evidence(mode, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from agent_studio.evaluation import check
+    from agent_studio.schema import Check
+
+    pytest.importorskip("pipecat")
+    from pipecat.evals.events import EvalEventStream
+    from pipecat.evals.results import EvalTrace
+
+    bot = Pipecat("ws://localhost", True)
+    bot.stream = EvalEventStream(bot_audio=False, trace=EvalTrace())
+    bot.client = AsyncMock()
+    played = []
+    missed = mode in ("missed", "restart")
+
+    if mode == "restart":
+        append = bot.stream.append
+
+        async def restart_before_dispatch(event):
+            if event["type"] == "studio_dispatch":
+                await append({"type": "llm_started"})
+            await append(event)
+
+        monkeypatch.setattr(bot.stream, "append", restart_before_dispatch)
+
+    async def emit(kind, **data):
+        item = bot.stream.rtvi_message_to_event({"type": kind, "data": data})
+        if item:
+            await bot.stream.append(item)
+
+    async def play(line):
+        played.append(line)
+        if line == "first":
+            await emit("bot-interrupted")
+            await emit("bot-llm-started")
+            await emit("bot-started-speaking")
+            await emit("bot-llm-text", text="First reply")
+            await emit("bot-llm-stopped")
+            if missed:
+                await emit("bot-stopped-speaking")
+        else:
+            if mode == "reported":
+                await emit("bot-interrupted")
+            await emit("bot-llm-started")
+            await emit("bot-llm-text", text="Second reply")
+            await emit("bot-llm-stopped")
+            if mode == "late":
+                await emit("bot-interrupted")
+
+    bot.client.play.side_effect = play
+    monkeypatch.setattr("agent_studio.providers.synthesize", AsyncMock(return_value="first"))
+    monkeypatch.setattr("agent_studio.adapters.synthesize", AsyncMock(return_value="second"))
+    pair = {"text": "first", "interrupt": "second", "after_ms": 0 if mode == "unconfirmed" else 10}
+    async with asyncio.timeout(5):
+        events = [e.model_dump() async for e in bot.turn(pair)]
+    assert played == ["first", "second"]
+    signals = [e for e in events if e["kind"] == "interruption"]
+    assert signals[0]["data"]["status"] == ("missed" if missed else "sent")
+    assert [e["text"] for e in events[events.index(signals[0]) :] if e["kind"] == "agent"] == [
+        "Second reply"
+    ]
+    rule = Check(kind="interruption", name="Report", turn=2, expect="reported")
+    attempt = {"events": [dict(e, id=i, turn=2) for i, e in enumerate(signals, 1)]}
+    result = await check(rule, attempt, False, None)
+    assert result["outcome"] == ("pass" if mode == "reported" else "inconclusive")
+    assert result["evidence"] == ([1, 2] if mode == "reported" else [1])
+    rule.turn = 1
+    assert (await check(rule, attempt, False, None))["outcome"] == "inconclusive"
