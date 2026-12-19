@@ -159,6 +159,42 @@ async def test_only_valid_pcm_and_final_text(monkeypatch):
             await transcribe(segment(pcm))
 
 
+@pytest.mark.parametrize(
+    "connect, audio, reason",
+    [
+        (False, None, "Cannot start"),
+        (True, None, "permission prompt"),
+        (True, segment(b"ab"), "recognition timed out"),
+    ],
+)
+async def test_helper_timeouts(monkeypatch, connect, audio, reason):
+    deadlines = []
+    timeout = asyncio.timeout
+    peer = None
+
+    def short_timeout(seconds):
+        deadlines.append(seconds)
+        return timeout(0.2)
+
+    async def launch(*args, **kwargs):
+        nonlocal peer
+        if connect:
+            _, peer = await asyncio.open_unix_connection(args[5])
+        proc = AsyncMock()
+        proc.wait.return_value = proc.returncode = 0
+        return proc
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", launch)
+    monkeypatch.setattr(asyncio, "timeout", short_timeout)
+    try:
+        with pytest.raises(apple.AppleSpeechError, match=reason):
+            await apple.recognize("/helper", "en-US", audio)
+        assert deadlines == ([10, 45] if connect else [10])
+    finally:
+        if peer:
+            peer.close()
+
+
 @pytest.mark.parametrize("cancel", [False, True])
 async def test_helper_protocol_and_cleanup(monkeypatch, cancel):
     connected = asyncio.Event()

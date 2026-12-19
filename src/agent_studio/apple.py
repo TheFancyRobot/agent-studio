@@ -47,6 +47,34 @@ def build(directory):
     return str(app)
 
 
+async def _connect(server, helper, locale, rate, size):
+    proc = await asyncio.create_subprocess_exec(
+        "/usr/bin/open",
+        "-n",
+        "-g",
+        helper,
+        "--args",
+        server.getsockname(),
+        locale,
+        str(rate),
+        str(size),
+        env=_environment(),
+        stdin=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.DEVNULL,
+        stderr=asyncio.subprocess.DEVNULL,
+    )
+    try:
+        if await proc.wait():
+            raise AppleSpeechError("Cannot start the Apple speech helper.")
+    finally:
+        if proc.returncode is None:
+            proc.kill()
+            await proc.wait()
+    loop = asyncio.get_running_loop()
+    connection, _ = await loop.sock_accept(server)
+    return connection
+
+
 async def _exchange(helper, locale, rate, pcm):
     # Keep paths short enough for sockaddr_un even when TMPDIR is long.
     with tempfile.TemporaryDirectory(dir="/tmp") as folder, socket.socket(socket.AF_UNIX) as server:
@@ -54,38 +82,21 @@ async def _exchange(helper, locale, rate, pcm):
         server.bind(path)
         server.listen(1)
         server.setblocking(False)
-        proc = await asyncio.create_subprocess_exec(
-            "/usr/bin/open",
-            "-n",
-            "-g",
-            helper,
-            "--args",
-            path,
-            locale,
-            str(rate),
-            str(len(pcm)),
-            env=_environment(),
-            stdin=asyncio.subprocess.DEVNULL,
-            stdout=asyncio.subprocess.DEVNULL,
-            stderr=asyncio.subprocess.DEVNULL,
-        )
         try:
-            if await proc.wait():
-                raise AppleSpeechError("Cannot start the Apple speech helper.")
-        finally:
-            if proc.returncode is None:
-                proc.kill()
-                await proc.wait()
-        loop = asyncio.get_running_loop()
-        connection, _ = await loop.sock_accept(server)
+            async with asyncio.timeout(10):
+                connection = await _connect(server, helper, locale, rate, len(pcm))
+        except TimeoutError:
+            raise AppleSpeechError("Cannot start the Apple speech helper.") from None
         with connection:
-            await loop.sock_sendall(connection, pcm)
-            response = bytearray()
-            while chunk := await loop.sock_recv(connection, 8192):
-                response.extend(chunk)
-                if len(response) > 1 + 4 * 64000:  # Status byte and UTF-8 event text.
-                    raise AppleSpeechError("Apple transcript exceeded the size limit.")
-            return response
+            async with asyncio.timeout(45):
+                loop = asyncio.get_running_loop()
+                await loop.sock_sendall(connection, pcm)
+                response = bytearray()
+                while chunk := await loop.sock_recv(connection, 8192):
+                    response.extend(chunk)
+                    if len(response) > 1 + 4 * 64000:  # Status byte and UTF-8 event text.
+                        raise AppleSpeechError("Apple transcript exceeded the size limit.")
+                return response
 
 
 async def recognize(helper, locale, audio=None):
@@ -104,9 +115,10 @@ async def recognize(helper, locale, audio=None):
             if len(pcm) != frames * 2:
                 raise AppleSpeechError("Incomplete Apple speech segment.")
     try:
-        async with asyncio.timeout(45):
-            response = await _exchange(helper, locale, rate, pcm)
+        response = await _exchange(helper, locale, rate, pcm)
     except TimeoutError:
+        if audio is not None:
+            raise AppleSpeechError("Apple speech recognition timed out.") from None
         raise AppleSpeechError(
             "Apple speech timed out. Check the macOS permission prompt."
         ) from None

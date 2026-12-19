@@ -144,6 +144,8 @@ class Pipecat:
             await self.client.stop()
 
     def boundary(self):
+        if self.stream.harness_error is not None:
+            raise ConnectionError("Pipecat reported a session error")
         self.stream.begin_turn()
         self.stream.drop_pending_bot_output("before caller turn")
         self.stream.input_sent()

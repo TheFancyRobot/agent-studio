@@ -2,7 +2,7 @@ import AVFoundation
 import Speech
 
 // Launch Services gives this app its own permission prompt. Exchange one segment in memory.
-alarm(45)
+alarm(60)  // Backstop beyond the parent’s 10-second startup and 45-second response limits.
 let args = CommandLine.arguments
 guard args.count == 5, let count = Int(args[4]), (0...(96000 * 2 * 60)).contains(count) else { exit(1) }
 var address = sockaddr_un()

@@ -48,8 +48,9 @@ export STUDIO_STT_MAC_MODEL=en-US
 
 For an unnamed default, set `STUDIO_STT_URL=apple`. The optional `STUDIO_STT_MODEL` field selects an exact locale such as `en-US` (default) or `fr-CA`. Omit API keys. Restart the server after changing settings.
 
-- **No prompt or access denied.** Check **System Settings → Privacy & Security → Speech Recognition** on the server Mac. A rebuilt helper may need permission again. Allow access before the 45-second timeout and retry.
-- **Recognition unavailable.** Check the locale spelling, Dictation and installed language assets. Try a shorter reply. Each segment including silence must fit in 60 seconds. A recognition error during the call stops execution. Check the transcript for tool actions before retrying.
+- **Cannot start the Apple speech helper.** Studio waits up to 10 seconds for the helper to connect. Start Studio from a logged-in desktop session on the Mac and check whether macOS blocked the app from opening.
+- **No prompt or access denied.** Check **System Settings → Privacy & Security → Speech Recognition** on the server Mac. A rebuilt helper may need permission again. Once the helper connects, you have up to 45 seconds to allow access and complete the silent check. Retry if the check times out.
+- **Recognition unavailable.** Check the locale spelling, Dictation and installed language assets. Try a shorter reply. Each segment including silence must fit in 60 seconds. Studio allows 45 seconds to transcribe each segment after the helper connects. A recognition error during the call stops execution. Check the transcript for tool actions before retrying.
 - **Privacy.** Studio builds the helper in a temporary directory at startup. Audio passes to it in memory. The helper checks [on-device support](https://developer.apple.com/documentation/speech/sfspeechrecognizer/supportsondevicerecognition) and [requires local recognition](https://developer.apple.com/documentation/speech/sfspeechrecognitionrequest/requiresondevicerecognition). Studio never falls back to another recognizer. Your target, voice provider and judge still follow their own data policies.
 
 ## Use local HTTP services
