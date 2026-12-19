@@ -9,7 +9,7 @@ from agent_studio.adapters import speech_profiles
 from agent_studio.providers import synthesize, transcribe
 
 pytest.importorskip("wyoming")
-from wyoming.asr import Transcript, TranscriptChunk
+from wyoming.asr import Transcript, TranscriptChunk, TranscriptStart, TranscriptStop
 from wyoming.audio import AudioChunk, AudioStart, AudioStop
 from wyoming.event import Event, async_read_event, async_write_event
 
@@ -134,11 +134,23 @@ async def test_invalid_synthesis_never_plays_partial_audio(monkeypatch, reply):
             await synthesize("Friday")
 
 
-async def test_partial_transcript_is_never_final(monkeypatch, tmp_path):
+@pytest.mark.parametrize(
+    "final",
+    [None, b'{"type":"transcript","data":null}\n', "", "  ", "a" * 64001],
+    ids=["missing", "malformed", "empty", "blank", "oversized"],
+)
+async def test_unusable_final_cannot_promote_partial(monkeypatch, tmp_path, final):
     async def respond(reader, writer):
         while (part := await async_read_event(reader)) is not None:
             if part.type == "audio-stop":
+                await async_write_event(TranscriptStart().event(), writer)
                 await async_write_event(TranscriptChunk("Thursday").event(), writer)
+                if isinstance(final, bytes):
+                    writer.write(final)
+                    await writer.drain()
+                elif final is not None:
+                    await async_write_event(Transcript(final).event(), writer)
+                    await async_write_event(TranscriptStop().event(), writer)
                 return
 
     path = tmp_path / "reply.wav"

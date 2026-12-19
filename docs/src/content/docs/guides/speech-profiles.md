@@ -102,8 +102,52 @@ Choose **pipecat-speech** and **local** for both roles. From another terminal yo
 
 - Leave both services on their defaults or set `STUDIO_TTS_LOCAL_VOICE` and `STUDIO_STT_LOCAL_MODEL` to names your servers accept. Studio records the requested names. A blank value means the server decides. Give a changed deployment a new profile name to distinguish it in comparisons.
 - Wyoming uses unencrypted TCP. Use only a trusted service on `127.0.0.1`, `localhost` or `[::1]` with an explicit port. Omit keys, paths, credentials, query strings and the TTS model field. Check whether the service itself sends data elsewhere.
-- If a run fails, verify which port serves each role. Synthesis must stream 16-bit mono PCM at 8–96 kHz from audio-start through audio-stop. Recognition must return a final transcript. Each exchange has a 45-second timeout and a 16 MiB response limit.
+- If a run fails, verify which port serves each role. Synthesis must stream 16-bit mono PCM at 8–96 kHz from audio-start through audio-stop. Recognition must return a nonblank final transcript of at most 64,000 characters. Each exchange has a 45-second timeout and a 16 MiB response limit.
 - If a speech server stalls, cancel the run. Studio drops the connection and discards pending audio. The service may still process data it already received.
+
+### Use Wyoming Apple Speech on a Mac
+
+If you already run [Wyoming Apple Speech](https://github.com/FI-153/wyoming-apple-speech/releases/tag/v2.0.5), use it for reply recognition and keep the built-in Mac voice for caller speech. For a Mac without a bridge, [native recognition](#transcribe-replies-on-a-mac) is simpler.
+
+1. Configure the bridge for the bot’s language. For the English example, use `--uri tcp://127.0.0.1:10300 --language en-US --no-tts` when starting the bridge. These flags keep the service on this Mac and disable the bridge’s Siri voice engine. The bridge may request Speech Recognition permission and download language assets on first use.
+2. In a fresh shell, set the Pipecat address and workspace path for your test. Leave `STUDIO_STT_BRIDGE_MODEL` unset. This bridge uses its configured language and ignores the Wyoming model name.
+
+```sh
+export STUDIO_PIPECAT_URL=ws://127.0.0.1:8766
+export STUDIO_TTS_URL=apple
+export STUDIO_STT_PROFILES=bridge
+export STUDIO_STT_BRIDGE_URL=wyoming://127.0.0.1:10300
+.venv/bin/agent-studio serve ../booking-lab
+```
+
+3. Choose **pipecat-speech** and **bridge** under **Reply transcription**, or run `.venv/bin/agent-studio run confirm --target pipecat-speech --stt bridge --wait`. Use `"stt": "bridge"` with REST or MCP. Check **Agent · transcribed audio** against what the bot actually said.
+
+If you see a generated reply followed by an execution error, check the bridge logs. A worker that exits before recognition can return an empty transcript. Verify the language and the bridge’s own Speech Recognition permission. If macOS reports a missing usage description, run the bridge from a host that declares speech recognition usage or switch to the native profile. Studio never grades interim words as a final reply.
+
+#### Use a Siri caller voice
+
+**Try synthesis without granting Full Disk Access.** On macOS 26.5, the Wyoming Apple Speech v2.0.5 worker produced identical audio with `aaron-en-US-premium` in a terminal and in a one-time per-user `launchd` job. Full Disk Access was off in both tests. A persistent Homebrew service, another voice or a different macOS version may behave differently.
+
+To test with a Siri voice on the same bridge, restart the bridge without `--no-tts`. Look for **TTS enabled** and a voice ID in the bridge log. Replace `aaron-en-US-premium` below with an English voice ID the bridge can load.
+
+Stop Studio and run these commands in the same shell as the bridge recognition example. Keep the Pipecat and recognition settings.
+
+```sh
+export STUDIO_TTS_PROFILES=siri
+export STUDIO_TTS_SIRI_URL=wyoming://127.0.0.1:10300
+export STUDIO_TTS_SIRI_VOICE=aaron-en-US-premium
+.venv/bin/agent-studio serve ../booking-lab
+```
+
+Select **siri** under **Caller voice** and **bridge** under **Reply transcription**. The original Mac voice remains available as **default**. From another terminal, run `.venv/bin/agent-studio run confirm --target pipecat-speech --tts siri --stt bridge --wait`. For REST or MCP, specify `"tts": "siri", "stt": "bridge"`.
+
+Studio records the requested voice. The bridge can substitute its default for an unknown name. For a voice-specific check, use a synthetic phrase and confirm the voice ID in the bridge’s debug log. Turn off debug logging after the check.
+
+If the bridge reports no loadable voices, check the following before changing permissions.
+
+- **No voices discovered.** Confirm the selected Siri voice has finished downloading in System Settings.
+- **A voice failed to load.** Check the worker’s error and try another installed voice. The bridge maintainers have found [engine failures that looked like permission problems](https://github.com/FI-153/wyoming-apple-speech/pull/19).
+- **Works interactively but fails as a service.** Check which user and Python interpreter run the service. Try the same phrase and voice in both contexts and compare the worker logs. If the logs show a file access denial, review the [bridge’s permission guidance](https://github.com/FI-153/wyoming-apple-speech/tree/v2.0.5#enable-siri-voices-tts) and [what Full Disk Access allows](https://support.apple.com/en-us/149699) before changing anything. Agent Studio can connect to the bridge without that permission. You can also keep the built-in Mac caller voice and use the bridge only for recognition.
 
 ## Choose profiles from automation
 

@@ -36,6 +36,33 @@ STUDIO_TEST_APPLE_SPEECH=1 .venv/bin/python -m pytest -q tests/test_apple.py
 
 Allow **Agent Studio Speech** when prompted. The test uses a local WebSocket fixture with real macOS synthesis and recognition through the Pipecat worker. It expects the fictional bot to generate Thursday, say Friday and fail the Thursday check. No microphone, account or remote endpoint is needed. Without the opt-in, the suite tests the protocol and failure paths without requesting permission.
 
+## Test Wyoming Apple Speech recognition
+
+On a Mac with the voice extra and an English system voice, start a trusted [English recognition bridge](docs/src/content/docs/guides/speech-profiles.md#use-wyoming-apple-speech-on-a-mac) on loopback. Replace the port below if needed.
+
+```sh
+STUDIO_TEST_WYOMING_APPLE_PORT=10300 .venv/bin/python -m pytest -q tests/test_apple.py::test_wyoming_reply_through_pipecat
+```
+
+The test sends synthetic bot audio to the bridge on `127.0.0.1`. It checks the recorded provider and expects the spoken Friday to fail the generated Thursday check. This recognition-only test uses native macOS caller synthesis.
+
+## Test Siri caller synthesis
+
+Enable [Siri voices on the same bridge](docs/src/content/docs/guides/speech-profiles.md#use-a-siri-caller-voice). Set the port and exact installed English voice ID reported by the bridge.
+
+```sh
+STUDIO_TEST_WYOMING_APPLE_PORT=10300 STUDIO_TEST_WYOMING_SIRI_VOICE=aaron-en-US-premium \
+  .venv/bin/python -m pytest -q tests/test_apple.py::test_siri_caller_through_pipecat
+```
+
+The test checks the bridge’s advertised voices before sending speech because the bridge may substitute a default voice. It transcribes the audio received by the loopback bot and checks for “next appointment” in the caller’s question. It also checks the recorded voice ID and the Friday reply. Confirm the bridge logged the same voice ID during synthesis. A skipped test does not verify Siri.
+
+### Compare interactive and background synthesis
+
+The Pipecat test above uses an already running bridge. To isolate launch permissions, run the bridge’s synthesis worker interactively and as a one-time `launchd` job in the signed-in user’s session. Keep the account, Python executable, voice, phrase and permissions the same. Check for non-silent output and compare the raw PCM checksums. Remove the job after the test.
+
+On macOS 26.5 with Python 3.12.13 and Wyoming Apple Speech v2.0.5, both runs synthesized “When is my next appointment?” with `aaron-en-US-premium` while Full Disk Access was off. Both produced 63,408 frames of 48 kHz mono PCM16 with matching SHA-256 checksums. This comparison covered the worker only. Verify a persistent service separately under its actual launch configuration.
+
 ## Test Linux Secret Service
 
 Use Docker with Linux containers from the repository root. Build with network access and run offline. Each target installs one provider. No host keyring, desktop, SSH access or privileged container is needed.
