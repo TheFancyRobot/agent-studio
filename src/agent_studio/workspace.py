@@ -375,13 +375,19 @@ class Workspace:
 
     def snapshot(self, id):
         run = self.get(id)
-        if id in self.live:
+        if id in self.live and run["attempts"]:
+            session = self.live[id]
             events = run["attempts"][-1]["events"]
             turn = 1 + sum(e["kind"] == "caller" for e in events)
-            if run["execution"] == "waiting":
+            if session.partial and run["execution"] == "running":
+                run["partial_recognition"] = {
+                    "attempt": len(run["attempts"]),
+                    "turn": turn - 1,
+                    "text": session.partial,
+                }
+            if session.live and run["execution"] == "waiting":
                 run["audio_turn"] = turn
-            elif run["execution"] == "running" and 1 < turn <= 50:
-                session = self.live[id]
+            elif session.live and run["execution"] == "running" and 1 < turn <= 50:
                 run["live"] = {
                     "turn": turn,
                     "window": session.window if session.receipt is None else None,
@@ -439,7 +445,7 @@ class Workspace:
                 session.live = True
             async with asyncio.timeout(60):
                 await session.start()
-            if live:
+            if run["target"] in self.speech:
                 self.live[run["id"]] = session
             limit = 50 if run["manual"] else (s.max_turns if s.persona else len(s.turns))
             turns = iter(range(1, limit + 1))

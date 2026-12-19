@@ -524,3 +524,63 @@ async def test_interruptions_keep_turn_numbers_across_attempts_and_rejudging(tmp
         assert len(calls) == 6
     finally:
         await studio.stop()
+
+
+async def test_partial_recognition_is_only_in_active_snapshots(tmp_path, monkeypatch):
+    pytest.importorskip("pipecat")
+    init(tmp_path)
+    studio = Workspace(tmp_path)
+    monkeypatch.setattr(VoiceProcess, "start", AsyncMock())
+    monkeypatch.setattr(VoiceProcess, "write", AsyncMock())
+    steps = iter(
+        [
+            (None, {"partial": "Fry"}),
+            ((1, "Fry"), {"partial": "Fried egg"}),
+            ((1, "Fried egg"), {"kind": "interruption", "data": {"status": "sent"}}),
+            (None, {"partial": "Thurs"}),
+            ((2, "Thurs"), {"kind": "recognition", "text": "Friday"}),
+            (None, {"kind": "agent", "text": "Confirmed"}),
+            (None, {"partial": "Discard me"}),
+            ((2, "Discard me"), None),
+        ]
+    )
+
+    async def read(self):
+        expected, item = next(steps)
+        snapshot = studio.snapshot(run_id)
+        assert "live" not in snapshot and "audio_turn" not in snapshot
+        assert "partial_recognition" not in studio.get(run_id)
+        if expected:
+            turn, text = expected
+            assert snapshot["partial_recognition"] == {"attempt": 1, "turn": turn, "text": text}
+        else:
+            assert "partial_recognition" not in snapshot
+        return item
+
+    monkeypatch.setattr(VoiceProcess, "read", read)
+    try:
+        project = studio.project()
+        scenario = project["definition"]["scenarios"][0]
+        scenario.update(
+            target="pipecat-speech",
+            turns=["Hello", "Correction"],
+            interrupt={"turn": 2, "after_ms": 250},
+        )
+        studio.save(project["revision"], None, project["definition"])
+        (run_id,) = studio.launch(scenario["id"], "", None, False, None)
+        await studio.jobs[run_id]
+        run = studio.snapshot(run_id)
+        assert run["execution"] == "completed"
+        assert "partial_recognition" not in run
+        assert [e["kind"] for e in run["attempts"][0]["events"]] == [
+            "caller",
+            "caller",
+            "interruption",
+            "recognition",
+            "agent",
+        ]
+        assert all(
+            text not in json.dumps(run) for text in ["Fry", "Fried egg", "Thurs", "Discard me"]
+        )
+    finally:
+        await studio.stop()

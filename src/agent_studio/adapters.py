@@ -101,8 +101,28 @@ class Pipecat:
         from pipecat.evals.results import EvalTrace
         from pipecat.evals.session import EvalSessionParams
 
+        audio = self.audio
+
+        class StudioStream(EvalEventStream):
+            def rtvi_message_to_event(self, message):
+                match message:
+                    case {"type": "user-input", "data": {"input_type": "transcription"} as data}:
+                        text, final = data.get("text"), data.get("final")
+                        if not isinstance(text, str) or not isinstance(final, bool):
+                            return None
+                        if final and text.strip():
+                            return super().rtvi_message_to_event(message)
+                        if not audio:
+                            return None
+                        # Queue only a marker. Pipecat retains queued events in its trace.
+                        self.partial_text = text.strip()[:8000]
+                        self.partial_event = {"type": "studio_partial"}
+                        return self.partial_event
+                    case _:
+                        return super().rtvi_message_to_event(message)
+
         trace = EvalTrace()
-        self.stream = EvalEventStream(bot_audio=self.listen, trace=trace)
+        self.stream = StudioStream(bot_audio=self.listen, trace=trace)
         self.client = EvalClient(
             self.url,
             session_params=EvalSessionParams(record_path=self.record_path),
@@ -178,6 +198,11 @@ class Pipecat:
                 await self.stream.append(dispatch)
                 continue
             kind = event["type"]
+            if kind == "studio_partial":
+                if event is self.stream.partial_event:
+                    text, self.stream.partial_text = self.stream.partial_text, ""
+                    yield {"partial": text}
+                continue
             if event is dispatch or kind == "studio_live":
                 live = kind == "studio_live"
                 if live and (self.clip is None or event["window"] != self.window):

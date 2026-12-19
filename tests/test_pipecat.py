@@ -45,6 +45,15 @@ async def test_pipecat(source, monkeypatch):
                 if source == "microphone":
                     assert pcm[:80] in base64.b64decode(item["data"]["base64Audio"])
                 replied = True
+                for final in (None, "false", 1):
+                    await send_event(
+                        "user-input", input_type="transcription", text="Invalid", final=final
+                    )
+                if source == "tts":
+                    await send_event(
+                        "user-input", input_type="transcription", text="Draft", final=False
+                    )
+                    await send_event("user-input", input_type="transcription", text=" ", final=True)
                 await send_event("bot-llm-started")
                 await send_event("bot-llm-text", text="Let me check.")
                 await send_event("bot-llm-stopped")
@@ -78,6 +87,13 @@ async def test_pipecat(source, monkeypatch):
                     {"pcm": base64.b64encode(pcm).decode()} if source == "microphone" else "Friday"
                 )
                 events = [event async for event in agent.turn(turn)]
+                if source == "tts":
+                    assert events[:-3] in (
+                        [{"partial": ""}],
+                        [{"partial": "Draft"}, {"partial": ""}],
+                    )
+                    events = events[-3:]
+                    assert "Draft" not in str(agent.stream.events_seen)
                 assert events[-1].text == "Friday"
                 assert events[0].text == "Let me check."
                 assert events[1].data["day"] == "Friday"

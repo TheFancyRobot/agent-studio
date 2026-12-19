@@ -27,6 +27,22 @@ Expect two completed runs with passing verdicts. Without `--wait` you get run ID
 | 2 | No failure was verified, but execution or grading was incomplete, or a verdict was inconclusive or unjudged. CLI and connection errors also return 2. |
 | 0 | All runs completed and passed. |
 
+## Read partial recognition
+
+During a [Pipecat audio turn](/agent-studio/guides/connect/#watch-partial-recognition), run `.venv/bin/agent-studio show RUN_ID`, call MCP `show` or request `GET /api/runs/{id}`. For continuous updates, use the server-sent snapshots at `GET /api/runs/{id}/events`. A snapshot may contain this field.
+
+```json
+{
+  "partial_recognition": { "attempt": 1, "turn": 2, "text": "Book Friday" }
+}
+```
+
+Both numbers start at one and identify the current caller input. The interruption field `live.turn` refers to the **next** input. Replace the displayed text on each snapshot and clear it when the field is absent. Studio limits previews to 8,000 characters. A fast correction may skip a preview entirely.
+
+If you combine streaming with polling or refresh after sending a turn, a delayed response can contain an older draft. Follow the web app’s approach and ignore the response if a stream update arrived while the request was in flight. A successful send still counts. Sending again could repeat a tool action.
+
+Treat this text as untrusted and temporary. Avoid logging snapshots that contain sensitive speech. For evidence, read the numbered `recognition` events in the attempt. A missing final event leaves the words unverified.
+
 ## Automate an interruption
 
 Save the [interruption scenario](/agent-studio/reference/definitions/#scripted-interruptions) in the project and run it in scripted mode. Use `show` to inspect the interrupting turn. Its `interruption` events distinguish the dispatch timing from the target’s confirmation. Rejudge saved evidence to change the checks. Start a new run to try another delay.

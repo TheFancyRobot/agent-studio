@@ -69,7 +69,13 @@ function Status({ v }: { v: string }) {
     </span>
   );
 }
-function Entry({ item, active }: { item: Item; active: boolean }) {
+function Entry({
+  item,
+  active,
+}: {
+  item: Omit<Item, "id"> & { id?: number };
+  active: boolean;
+}) {
   const { kind, text, id, name, data, latency_ms } = item;
   const Icon =
     kind === "caller"
@@ -80,7 +86,7 @@ function Entry({ item, active }: { item: Item; active: boolean }) {
           ? Wrench
           : CornerDownRight;
   return (
-    <article className="entry" id={"event-" + id}>
+    <article className="entry" id={id ? "event-" + id : undefined}>
       <div className={"iconbox " + kind}>
         <Icon />
       </div>
@@ -107,7 +113,11 @@ function Entry({ item, active }: { item: Item; active: boolean }) {
               }[kind]
             }
           </strong>
-          <small className="font-mono">#{id}</small>
+          {id ? (
+            <small className="font-mono">#{id}</small>
+          ) : (
+            <span className="pill text-primary">Interim</span>
+          )}
           {latency_ms != null && (
             <small className="ml-auto font-mono">{latency_ms} ms</small>
           )}
@@ -274,6 +284,7 @@ function App() {
   const [follow, setFollow] = useState(false);
   const first = useRef(true);
   const serial = useRef(0);
+  const streamed = useRef(0);
   const navigation = useRef(0);
   const narrow = () => window.innerWidth <= 780;
   function reset() {
@@ -343,6 +354,7 @@ function App() {
     const generation = navigation.current;
     const poll = async () => {
       const ticket = ++serial.current;
+      const before = streamed.current;
       try {
         const [p, rows, current] = await Promise.all([
           api<Project>("project"),
@@ -357,7 +369,8 @@ function App() {
           return;
         update(p);
         list(rows);
-        view(current);
+        // A slower poll must not restore an interim row after the final transcript.
+        if (before === streamed.current) view(current);
         if (first.current) {
           first.current = false;
           if (!id && rows.length && home === "Latest run") show(rows[0].id);
@@ -399,8 +412,10 @@ function App() {
     );
     source.onmessage = (event) => {
       const snapshot = JSON.parse(event.data) as Run;
-      if (generation === navigation.current && snapshot.id === id)
+      if (generation === navigation.current && snapshot.id === id) {
+        streamed.current++;
         view(snapshot);
+      }
       if (!snapshot.busy) source.close();
     };
     return () => source.close();
@@ -475,6 +490,7 @@ function App() {
       const generation = navigation.current;
       await api("runs/" + id + "/" + path, data);
       accepted?.();
+      const before = streamed.current;
       const updated = await api<Run>("runs/" + id);
       if (generation !== navigation.current) return;
       if (path === "turn") write("");
@@ -482,7 +498,7 @@ function App() {
         selectEdition(-1);
         inspect(undefined);
       }
-      view(updated);
+      if (before === streamed.current) view(updated);
       if (path.startsWith("pin")) update(await api<Project>("project"));
     });
   }
@@ -967,6 +983,15 @@ function App() {
                             active={!!focus?.evidence.includes(e.id)}
                           />
                         ))}
+                        {run.partial_recognition?.attempt === attempt + 1 && (
+                          <Entry
+                            item={{
+                              kind: "recognition",
+                              ...run.partial_recognition,
+                            }}
+                            active={false}
+                          />
+                        )}
                       </div>
                       {run.busy && (
                         <div aria-live="polite">
