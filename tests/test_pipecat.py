@@ -234,3 +234,70 @@ async def test_interruption_evidence(mode, monkeypatch):
     assert result["evidence"] == ([1, 2] if mode == "reported" else [1])
     rule.turn = 1
     assert (await check(rule, attempt, False, None))["outcome"] == "inconclusive"
+
+
+@pytest.mark.parametrize("closed", [False, True])
+async def test_live_clip_is_bound_to_speech_at_dispatch(closed):
+    from unittest.mock import AsyncMock
+
+    pytest.importorskip("pipecat")
+    from pipecat.evals.events import EvalEventStream
+    from pipecat.evals.results import EvalTrace
+
+    bot = Pipecat("ws://localhost", audio=True, listen=True, live=True)
+    bot.stream = EvalEventStream(bot_audio=True, trace=EvalTrace())
+    bot.client = AsyncMock()
+    pcm = base64.b64encode(b"ab" * 1600).decode()
+
+    async def emit(kind):
+        await bot.stream.append(bot.stream.rtvi_message_to_event({"type": kind}))
+
+    async def play(audio):
+        if bot.client.play.await_count == 1:
+            await emit("bot-llm-started")
+            await emit("bot-started-speaking")
+        else:
+            await emit("bot-interrupted")
+            await emit("bot-llm-started")
+            await bot.stream.append({"type": "response", "text": "Corrected"})
+
+    bot.client.play.side_effect = play
+    events = []
+    async with asyncio.timeout(4):
+        async for event in bot.turn({"pcm": pcm}):
+            if isinstance(event, dict):
+                if event["window"]:
+                    clip = {**event, "pcm": pcm, "duration_ms": 100}
+                    await bot.interrupt(clip)
+                    await bot.interrupt(clip)
+                    if closed:
+                        # Stop after queueing, before the driver gets to the send.
+                        await emit("bot-stopped-speaking")
+                        await bot.stream.append({"type": "response", "text": "Original"})
+                continue
+            events.append(event)
+    assert bot.client.play.await_count == (1 if closed else 2)
+    assert events[-1].text == ("Original" if closed else "Corrected")
+    assert [e.data["status"] for e in events[:-1]] == ([] if closed else ["sent", "reported"])
+    assert bot.window is None and bot.clip is None
+    assert pcm not in str(bot.stream.events_seen)
+
+
+async def test_live_worker_reserves_one_send_and_releases_it_on_close(monkeypatch):
+    worker = VoiceProcess("ws://localhost", audio=True)
+    worker.set_window("first")
+    sent = asyncio.Event()
+
+    async def write(item):
+        assert item["window"] == "first"
+        sent.set()
+
+    monkeypatch.setattr(worker, "write", write)
+    delivery = asyncio.create_task(worker.interrupt("first", {}))
+    await asyncio.wait_for(sent.wait(), 1)
+    assert not await worker.interrupt("first", {})
+    worker.set_window("next")
+    assert not await delivery
+    assert not await worker.interrupt("first", {})
+    await worker.close()
+    assert worker.window is None

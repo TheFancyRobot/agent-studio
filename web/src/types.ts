@@ -94,6 +94,7 @@ export type Run = Omit<Summary, "scenario"> & {
   manual: boolean;
   record: boolean;
   audio_turn?: number;
+  live?: { turn: number; window: string | null };
   actor: string;
   tool_policy: string;
   mode: string;

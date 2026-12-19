@@ -5,6 +5,7 @@ import re
 import time
 from importlib.metadata import entry_points, version
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 import httpx
 from pydantic import BaseModel, SecretStr
@@ -85,7 +86,9 @@ class Chat:
 
 
 class Pipecat:
-    def __init__(self, url, audio=False, listen=False, record_path=None):
+    def __init__(self, url, audio=False, listen=False, record_path=None, live=False):
+        self.live = live
+        self.window = self.clip = None
         self.record_path = record_path
         self.listen = listen
         self.audio = audio
@@ -125,6 +128,12 @@ class Pipecat:
         self.stream.drop_pending_bot_output("before caller turn")
         self.stream.input_sent()
 
+    async def interrupt(self, clip):
+        if self.window and self.window == clip["window"] and self.clip is None:
+            # Order the send after queued evidence without putting PCM in the trace.
+            self.clip = clip
+            await self.stream.append({"type": "studio_live", "window": self.window})
+
     async def turn(self, text):
         followup = None
         delay = 0
@@ -157,20 +166,24 @@ class Pipecat:
                     if (
                         pending
                         or (self.listen and not self.stream.bot_transcribed)
-                        or (followup is not None and self.stream.bot_speaking)
+                        or ((followup is not None or self.live) and self.stream.bot_speaking)
                     ):
                         quiet_at = time.monotonic() + 0.25
                         continue
                     if followup is None:
+                        self.window = self.clip = None
                         return
                 # Drain earlier replies and tool events on their original turn, even at 0 ms.
                 dispatch = {"type": "studio_dispatch"}
                 await self.stream.append(dispatch)
                 continue
             kind = event["type"]
-            if event is dispatch:
+            if event is dispatch or kind == "studio_live":
+                live = kind == "studio_live"
+                if live and (self.clip is None or event["window"] != self.window):
+                    continue
                 dispatch = None
-                overlap = interrupt_at is not None
+                overlap = live or interrupt_at is not None
                 if overlap:
                     interrupt_at = None
                     if (
@@ -180,9 +193,17 @@ class Pipecat:
                         continue
                 elif quiet_at is None or quiet_at > time.monotonic() or self.stream.bot_speaking:
                     continue
-                self.stream.input_sent()
                 elapsed = round((time.monotonic() - started) * 1000) if overlap else None
-                await self.client.play(followup)
+                data = {"status": "sent" if overlap else "missed", "elapsed_ms": elapsed}
+                if live:
+                    data["duration_ms"] = self.clip["duration_ms"]
+                    await speak(self.client, self.clip, self.stream.input_sent)
+                    self.window = self.clip = None
+                    started = None
+                    responding = False
+                else:
+                    self.stream.input_sent()
+                    await self.client.play(followup)
                 followup = None
                 awaiting_report = overlap
                 quiet_at = None
@@ -192,10 +213,15 @@ class Pipecat:
                     text=f"Caller sent {elapsed} ms into the reply."
                     if overlap
                     else "Missed the speaking window. Sent as a regular turn.",
-                    data={"status": "sent" if overlap else "missed", "elapsed_ms": elapsed},
+                    data=data,
                 )
                 continue
-            if (
+            if kind == "bot_started_speaking" and self.live and responding:
+                started = self.stream.latest_event_times[kind]
+                self.clip = None
+                self.window = uuid4().hex
+                yield {"window": self.window}
+            elif (
                 kind == "bot_started_speaking"
                 and responding
                 and followup is not None
@@ -205,6 +231,9 @@ class Pipecat:
                 interrupt_at = started + delay
             elif kind in ("bot_stopped_speaking", "bot_interrupted", "user_started_speaking"):
                 interrupt_at = None
+                if self.window:
+                    self.window = self.clip = None
+                    yield {"window": None}
                 if kind == "bot_interrupted" and awaiting_report:
                     awaiting_report = False
                     yield Event(
@@ -234,7 +263,7 @@ class Pipecat:
                     yield Event(kind="agent", text=event["text"])
                     # Allow speech to start after the model has finished generating.
                     quiet_at = time.monotonic() + (
-                        3 if followup is not None and started is None else 0.8
+                        3 if (self.live or followup is not None) and started is None else 0.8
                     )
             elif (
                 self.listen

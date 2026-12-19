@@ -21,6 +21,19 @@ from .storage import locked, staged_history, storage
 MAX_AUDIO_BYTES = 128 * 1024 * 1024
 
 
+def _caller(events, turn, text):
+    caller = {"id": len(events) + 1, "turn": turn, "kind": "caller", "at": now()}
+    if isinstance(text, dict):
+        duration = text["duration_ms"]
+        caller.update(
+            text=f"Voice input · {duration / 1000:.1f} s",
+            data={"source": "audio", "duration_ms": duration},
+        )
+    else:
+        caller["text"] = text
+    events.append(caller)
+
+
 def init(root, *, plaintext=False):
     root.mkdir(parents=True, exist_ok=True)
     definition = root / "studio.yaml"
@@ -79,6 +92,7 @@ class Workspace:
             self.resources = stack.pop_all()
         self.jobs = {}
         self.queues = {}
+        self.live = {}
         self.slots = asyncio.Semaphore(4)
 
     def _schema(self):
@@ -317,16 +331,26 @@ class Workspace:
 
         task.add_done_callback(done)
 
-    def send_audio(self, id, turn, pcm):
-        if self.snapshot(id).get("audio_turn") != turn:
-            raise ValueError("This session is not waiting for that audio turn")
+    async def send_audio(self, id, turn, pcm, window):
+        run = self.snapshot(id)
         try:
             size = len(base64.b64decode(pcm, validate=True))
         except (ValueError, binascii.Error):
             raise ValueError("Invalid base64 PCM") from None
         if not 0 < size <= 960_000 or size % 2:
             raise ValueError("Expected up to 30 seconds of 16 kHz mono PCM16")
-        return self.send(id, {"pcm": pcm, "duration_ms": round(size / 32)})
+        clip = {"pcm": pcm, "duration_ms": round(size / 32)}
+        if window == "waiting":
+            if run.get("audio_turn") != turn:
+                raise ValueError("This session is not waiting for that audio turn")
+            return self.send(id, clip)
+        if run.get("live") != {"turn": turn, "window": window} or not await self.live[id].interrupt(
+            window, clip
+        ):
+            raise ValueError(
+                "Interruption unavailable. Check the current turn and speaking window."
+            )
+        return {"accepted": True}
 
     def send(self, id, text):
         run = self.get(id)
@@ -351,9 +375,17 @@ class Workspace:
 
     def snapshot(self, id):
         run = self.get(id)
-        if run["execution"] == "waiting" and run["target"] in self.speech:
+        if id in self.live:
             events = run["attempts"][-1]["events"]
-            run["audio_turn"] = 1 + sum(e["kind"] == "caller" for e in events)
+            turn = 1 + sum(e["kind"] == "caller" for e in events)
+            if run["execution"] == "waiting":
+                run["audio_turn"] = turn
+            elif run["execution"] == "running" and 1 < turn <= 50:
+                session = self.live[id]
+                run["live"] = {
+                    "turn": turn,
+                    "window": session.window if session.receipt is None else None,
+                }
         # A moved file can be restored. Keep this observation out of persisted grades.
         for number, part in enumerate(run["attempts"], 1):
             if part.get("recording") == "available" and not self._has_recording(run, number):
@@ -402,8 +434,13 @@ class Workspace:
                 else:
                     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
                 session.record_fd = fd
+            live = run["manual"] and run["target"] in self.speech
+            if live:
+                session.live = True
             async with asyncio.timeout(60):
                 await session.start()
+            if live:
+                self.live[run["id"]] = session
             limit = 50 if run["manual"] else (s.max_turns if s.persona else len(s.turns))
             turns = iter(range(1, limit + 1))
             for turn in turns:
@@ -431,16 +468,7 @@ class Workspace:
                     )
                     if text == "[END]":
                         break
-                caller = {"id": len(events) + 1, "turn": turn, "kind": "caller", "at": now()}
-                if isinstance(text, dict):
-                    duration = text["duration_ms"]
-                    caller.update(
-                        text=f"Voice input · {duration / 1000:.1f} s",
-                        data={"source": "audio", "duration_ms": duration},
-                    )
-                else:
-                    caller["text"] = text
-                events.append(caller)
+                _caller(events, turn, text)
                 self.store(run)
                 start = time.monotonic()
                 received = False
@@ -451,25 +479,19 @@ class Workspace:
                         "interrupt": s.turns[turn],
                         "after_ms": s.interrupt.after_ms,
                     }
-                async with asyncio.timeout(220 if pair else 100):
+                async with asyncio.timeout(220 if pair else 100) as timeout:
                     async for event in session.turn(text):
                         data = Event.model_validate(event).model_dump()
                         if (
-                            pair
+                            (pair or live)
                             and event.kind == "interruption"
                             and event.data.get("status") in ("sent", "missed")
                         ):
                             # The worker played the next line without a round trip through storage.
                             turn = next(turns)
-                            events.append(
-                                {
-                                    "id": len(events) + 1,
-                                    "turn": turn,
-                                    "kind": "caller",
-                                    "at": now(),
-                                    "text": s.turns[turn - 1],
-                                }
-                            )
+                            _caller(events, turn, event.data if live else s.turns[turn - 1])
+                            if live:
+                                timeout.reschedule(asyncio.get_running_loop().time() + 100)
                             start = time.monotonic()
                             received = False
                             pair = False
@@ -492,6 +514,7 @@ class Workspace:
             attempt["execution"] = "error"
             raise
         finally:
+            self.live.pop(run["id"], None)
             try:
                 async with asyncio.timeout(10):
                     await session.close()

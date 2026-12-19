@@ -470,10 +470,11 @@ function App() {
       choose("");
     });
   }
-  function request(path: string, data: unknown = {}) {
+  function request(path: string, data: unknown = {}, accepted?: () => void) {
     void action(async () => {
       const generation = navigation.current;
       await api("runs/" + id + "/" + path, data);
+      accepted?.();
       const updated = await api<Run>("runs/" + id);
       if (generation !== navigation.current) return;
       if (path === "turn") write("");
@@ -969,23 +970,29 @@ function App() {
                       </div>
                       {run.busy && (
                         <div aria-live="polite">
-                          {run.execution === "waiting" ? (
+                          {run.execution === "waiting" || run.live ? (
                             <form
                               className="flex gap-2 flex-wrap"
                               onSubmit={(e) => {
                                 e.preventDefault();
-                                if (text.trim()) request("turn", { text });
+                                if (!run.live && text.trim())
+                                  request("turn", { text });
                               }}
                             >
                               <VoiceTurn
-                                key={run.id + ":" + run.audio_turn}
+                                key={run.id}
                                 run={run}
                                 loading={loading}
-                                send={(pcm) =>
-                                  request("audio-turn", {
-                                    turn: run.audio_turn,
-                                    pcm,
-                                  })
+                                send={(pcm, accepted) =>
+                                  request(
+                                    "audio-turn",
+                                    {
+                                      turn: run.audio_turn ?? run.live?.turn,
+                                      window: run.live?.window,
+                                      pcm,
+                                    },
+                                    accepted,
+                                  )
                                 }
                               >
                                 <input

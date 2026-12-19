@@ -1,4 +1,9 @@
-import { test, expect } from "@playwright/test";
+import {
+  test,
+  expect,
+  type Page,
+  type APIRequestContext,
+} from "@playwright/test";
 
 test.use({
   launchOptions: {
@@ -227,4 +232,167 @@ test("schedule an interruption and inspect the target report", async ({
       ).ok(),
     ).toBe(true);
   }
+});
+
+async function speakingAgent(
+  page: Page,
+  request: APIRequestContext,
+  question: string,
+) {
+  const { targets } = await (await request.get("/api/project")).json();
+  test.skip(
+    !process.env.CI && !targets["pipecat-audio"],
+    "Install the voice extra",
+  );
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  await page.goto("/");
+  await page
+    .getByRole("combobox", { name: "Target", exact: true })
+    .selectOption("pipecat-audio");
+  await button("Interactive").click();
+  await button("Start session").click();
+  const input = page.getByLabel("Caller message");
+  await expect(input).toBeVisible({ timeout: 20000 });
+  await input.fill(question);
+  await button("Send").press("Enter");
+  await expect(page.getByText(/Agent speaking ·/)).toBeVisible();
+  const path = "/api/runs/" + new URL(page.url()).hash.slice(1);
+  const { live } = await (await request.get(path)).json();
+  return { button, input, path, live };
+}
+
+test("interrupt a speaking agent with an explicit microphone send", async ({
+  page,
+  request,
+}) => {
+  const { button, input, path, live } = await speakingAgent(
+    page,
+    request,
+    "First question",
+  );
+  expect(live.turn).toBe(2);
+  expect(live.window).toMatch(/^[0-9a-f]{32}$/);
+  const submit = (data: object) => request.post(path + "/audio-turn", { data });
+  for (const invalid of [
+    { turn: 2, pcm: "YWI=" },
+    { ...live, turn: 1, pcm: "YWI=" },
+    { ...live, window: "0".repeat(32), pcm: "YWI=" },
+    { ...live, pcm: "bad!" },
+  ]) {
+    const res = await submit(invalid);
+    expect(res.status()).toBe(422);
+  }
+  await button("Record reply").press("Enter");
+  await expect(page.getByRole("timer")).toContainText("1 / 30 s");
+  await expect(button("Stop")).toBeFocused();
+  await page.screenshot({ path: "test-results/live.png" });
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await button("Interrupt now").focus();
+  await page.screenshot({
+    path: "test-results/live-narrow.png",
+    fullPage: true,
+  });
+  expect(
+    await page.evaluate(() => document.body.scrollWidth),
+  ).toBeLessThanOrEqual(390);
+  const upload = page.waitForRequest((r) => r.url().endsWith("/audio-turn"));
+  await page.keyboard.press("Space");
+  const payload = (await upload).postDataJSON();
+  expect(payload).toMatchObject(live);
+  await expect(page.getByText("Heard the correction.")).toBeVisible({
+    timeout: 10000,
+  });
+  await expect(
+    page.getByText("Target reported an interruption."),
+  ).toBeVisible();
+  await expect(input).toBeVisible();
+  const run = await (await request.get(path)).json();
+  expect(run.audio_turn).toBe(3);
+  expect(run.live).toBeUndefined();
+  expect(JSON.stringify(run)).not.toContain(payload.pcm);
+  expect(JSON.stringify(run)).not.toContain(live.window);
+  const events = run.attempts[0].events;
+  expect(
+    events.map((e: { kind: string; turn: number }) => [e.kind, e.turn]),
+  ).toEqual([
+    ["caller", 1],
+    ["caller", 2],
+    ["interruption", 2],
+    ["interruption", 2],
+    ["agent", 2],
+  ]);
+  expect(events[1].data.duration_ms).toBeGreaterThanOrEqual(1000);
+  expect(events[2].data.elapsed_ms).toBeGreaterThanOrEqual(1000);
+  expect((await submit(payload)).status()).toBe(422);
+  await button("End").click();
+  await expect(button("Run again")).toBeVisible({ timeout: 10000 });
+});
+
+test("a missed live interruption requires a separate send", async ({
+  page,
+  request,
+}) => {
+  const { button, path, live } = await speakingAgent(
+    page,
+    request,
+    "Short answer",
+  );
+  let uploads = 0;
+  page.on("request", (req) => {
+    if (req.url().endsWith("/audio-turn")) uploads++;
+  });
+  await button("Record reply").click();
+  await expect(button("Interrupt now")).toBeEnabled();
+  await expect(page.getByText(/Agent finished ·/)).toBeVisible({
+    timeout: 10000,
+  });
+  await button("Stop").click();
+  await expect(button("Interrupt now")).toBeDisabled();
+  await expect(button("Send as next turn")).toBeEnabled();
+  expect(uploads).toBe(0);
+  for (const window of [live.window, null]) {
+    const response = await request.post(path + "/audio-turn", {
+      data: { turn: 2, window, pcm: "YWI=" },
+    });
+    expect(response.status()).toBe(422);
+  }
+  await button("Send as next turn").click();
+  await expect(page.getByText("Received microphone audio.")).toBeVisible({
+    timeout: 10000,
+  });
+  expect(uploads).toBe(1);
+  await button("End").click();
+  await expect(button("Run again")).toBeVisible({ timeout: 10000 });
+});
+
+test("another client interrupting keeps the browser's unsent reply", async ({
+  page,
+  request,
+}) => {
+  const { button, path, live } = await speakingAgent(
+    page,
+    request,
+    "First question",
+  );
+  await button("Record reply").click();
+  await expect(page.getByRole("timer")).toContainText("1 / 30 s");
+  await button("Stop").click();
+  const preview = page.getByRole("button", { name: /^Preview ·/ });
+  await expect(preview).toBeVisible();
+  const duration = await preview.innerText();
+  const other = await request.post(path + "/audio-turn", {
+    data: { ...live, pcm: btoa("cd".repeat(3200)) },
+  });
+  expect(other.ok()).toBe(true);
+  await expect(page.getByText("Heard the correction.")).toBeVisible();
+  await expect(preview).toHaveText(duration);
+  await expect(button("Interrupt now")).toBeDisabled();
+  await expect(button("Send as next turn")).toBeEnabled({ timeout: 10000 });
+  await expect(preview).toHaveText(duration);
+  await button("Discard").click();
+  await expect(button("Record")).toBeVisible();
+  await button("End").click();
+  await expect(button("Run again")).toBeVisible({ timeout: 10000 });
 });

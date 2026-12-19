@@ -37,6 +37,7 @@ class Launch(Schema):
 class AudioTurn(Schema):
     turn: int = Field(ge=1, le=50)
     pcm: str = Field(min_length=4, max_length=1_280_000)
+    window: str = Field(default="waiting", pattern=r"^(waiting|[0-9a-f]{32})$")
 
 
 class Turn(Schema):
@@ -215,7 +216,7 @@ def create_app(root: Path):
             body = AudioTurn.model_validate_json(data)
         except ValidationError:
             raise ValueError("Expected a turn number and up to 30 seconds of base64 PCM") from None
-        return w.send_audio(id, body.turn, body.pcm)
+        return await w.send_audio(id, body.turn, body.pcm, body.window)
 
     @app.post("/api/runs/{id}/turn")
     async def turn(id: str, body: Turn):
