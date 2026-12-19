@@ -264,13 +264,25 @@ test("partial recognition updates one row until the target sends evidence", asyn
   page,
   request,
 }) => {
-  const { button, path } = await sendQuestion(
+  // Hold the post-send refresh and polling so only the stream can deliver the final.
+  const delayed = Promise.withResolvers<object>();
+  let hold = false;
+  page.on("request", (r) => {
+    if (r.url().endsWith("/turn")) hold = !!r.postDataJSON().text;
+  });
+  await page.route("**/api/runs/*", async (route) => {
+    if (!hold) return route.continue();
+    await route.fulfill({ json: await delayed.promise });
+  });
+  const { button, input, path } = await sendQuestion(
     page,
     request,
     "Check recognition",
   );
   const partial = page.getByRole("article").filter({ hasText: "Interim" });
   await expect(partial).toContainText("Fry");
+  const interim = await (await request.get(path)).json();
+  expect(interim.partial_recognition.text).toBe("Fry");
   await expect(partial).not.toHaveAttribute("id");
   await partial.screenshot({ path: "test-results/interim.png" });
   await page.emulateMedia({ colorScheme: "dark" });
@@ -280,6 +292,14 @@ test("partial recognition updates one row until the target sends evidence", asyn
   await partial.screenshot({ path: "test-results/interim-dark.png" });
   await expect(page.getByText("Friday", { exact: true })).toBeVisible();
   await expect(partial).toHaveCount(0);
+  hold = false;
+  delayed.resolve(interim);
+  await expect(
+    page.getByRole("button", { name: /^Record( reply)?$/ }),
+  ).toBeEnabled();
+  expect(await partial.count()).toBe(0);
+  await expect(page.getByText("Friday", { exact: true })).toBeVisible();
+  await expect(input).toHaveValue("");
   const run = await (await request.get(path)).json();
   expect(run.partial_recognition).toBeUndefined();
   expect(run.attempts[0].events[1]).toMatchObject({

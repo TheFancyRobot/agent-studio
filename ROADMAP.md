@@ -20,7 +20,7 @@ For Wyoming, each speech segment owns its TCP connection. Abort a failed or canc
 
 For interactive Pipecat audio sessions, expose the expected caller turn in the waiting snapshot. Capture up to 30 seconds of mono audio locally and require an explicit send. Decode WAV files only in the CLI. Validate the turn and PCM before queueing. The isolated worker plays the samples through the existing Pipecat input path. Store duration and source in the caller event and keep any bot recognition separate.
 
-For partial recognition, show the latest interim caller transcript from the Pipecat target in active snapshots. Keep it out of stored events, caller simulation and grading. Clear it on final recognition, a turn change or shutdown. Only final transcripts receive evidence IDs.
+For partial recognition, show the latest interim caller transcript from the Pipecat target in active snapshots. Keep it out of stored events, caller simulation and grading. Clear it on final recognition, a turn change or shutdown. Only final transcripts receive evidence IDs. If a streamed snapshot arrives during a poll or a refresh after an action, discard the delayed snapshot so it cannot restore a draft. Still finish the action, including clearing a sent message.
 
 For live interruptions, expose the next turn and a temporary speaking window in interactive snapshots. Reject a null window on input, match both values at submission and check the same speech again in the worker before playback. Keep the clip out of the event queue and the window out of history. Retain unsent clips in the active session if another client advances the turn. A late clip requires a new decision to send. Reuse scripted interruption evidence and grading.
 

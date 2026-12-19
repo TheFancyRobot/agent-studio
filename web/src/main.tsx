@@ -490,6 +490,7 @@ function App() {
       const generation = navigation.current;
       await api("runs/" + id + "/" + path, data);
       accepted?.();
+      const before = streamed.current;
       const updated = await api<Run>("runs/" + id);
       if (generation !== navigation.current) return;
       if (path === "turn") write("");
@@ -497,7 +498,7 @@ function App() {
         selectEdition(-1);
         inspect(undefined);
       }
-      view(updated);
+      if (before === streamed.current) view(updated);
       if (path.startsWith("pin")) update(await api<Project>("project"));
     });
   }

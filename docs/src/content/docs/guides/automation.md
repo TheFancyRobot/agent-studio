@@ -39,6 +39,8 @@ During a [Pipecat audio turn](/agent-studio/guides/connect/#watch-partial-recogn
 
 Both numbers start at one and identify the current caller input. The interruption field `live.turn` refers to the **next** input. Replace the displayed text on each snapshot and clear it when the field is absent. Studio limits previews to 8,000 characters. A fast correction may skip a preview entirely.
 
+If you combine streaming with polling or refresh after sending a turn, a delayed response can contain an older draft. Follow the web app’s approach and ignore the response if a stream update arrived while the request was in flight. A successful send still counts. Sending again could repeat a tool action.
+
 Treat this text as untrusted and temporary. Avoid logging snapshots that contain sensitive speech. For evidence, read the numbered `recognition` events in the attempt. A missing final event leaves the words unverified.
 
 ## Automate an interruption
