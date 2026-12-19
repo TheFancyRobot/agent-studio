@@ -1,0 +1,52 @@
+---
+title: Test Vapi voice calls
+description: Run a short assistant or squad test over a direct audio connection and check the evidence.
+sidebar:
+  order: 6
+---
+
+Use a **Vapi voice** target when you want to check what the agent actually says. Studio connects to the deployed agent through [Vapi’s WebSocket transport](https://docs.vapi.ai/calls/websocket-transport). You do not need a phone number, a local Pipecat bot or a Vapi evaluation suite.
+
+:::caution[Live calls can incur charges]
+Use a dedicated test organization with isolated tools and no phone transfers. Each attempt creates a separate live call, even if recognition fails. Check the [maximum call duration](https://docs.vapi.ai/documentation/assistants/conversation-behavior/call-timeout-settings) and recording policy in Vapi before testing. Studio’s local recording switch only controls Studio’s copy. Anyone who can start a run on this server can use every enabled target.
+:::
+
+**Verification status.** Tested a live GPT-Live 1.1 assistant with a short spoken prompt, local macOS synthesis and recognition, and a provider-confirmed answer. Studio transcribed a live single-member squad’s greeting. The test harness cancelled that call partway through the caller’s prompt, so the live result was inconclusive. The complete squad exchange, interruptions and recording have loopback coverage. A transfer between assistants still needs separate verification.
+
+## Enable a test account
+
+For a squad, choose members that support squad calls. [Vapi lists GPT-Live squads and handoffs as unsupported](https://docs.vapi.ai/gpt-live/configuration) and says these calls are rejected at creation. A connection or greeting alone does not establish compatibility. Use GPT-Live with a standalone assistant.
+
+Install the voice extra. Configure a [named Vapi account](/agent-studio/guides/connect/#use-separate-hosted-accounts) with a private key that can read the target, read the opening assistant for a squad and create calls. Inject `STUDIO_VAPI_QA_KEY` through your secret manager. Keep keys out of YAML and shell history. Replace the example IDs and omit the assistant or squad line if you only need one.
+
+```sh
+export STUDIO_VAPI_PROFILES=qa
+export STUDIO_VAPI_QA_ORG_ID=example-org
+export STUDIO_VAPI_QA_ASSISTANT_ID=example-assistant
+export STUDIO_VAPI_QA_SQUAD_ID=example-squad
+export STUDIO_VAPI_VOICE_PROFILES=qa
+export STUDIO_TTS_URL=apple
+export STUDIO_STT_URL=apple
+.venv/bin/agent-studio serve ../booking-lab
+```
+
+This example uses [on-device English recognition on macOS](/agent-studio/guides/speech-profiles/#transcribe-replies-on-a-mac). For other systems choose [caller synthesis and reply recognition profiles](/agent-studio/guides/speech-profiles/) before starting the server. Both roles are required. Enable only the names that should be allowed to make calls in `STUDIO_VAPI_VOICE_PROFILES`. A name in the chat list alone cannot start a voice call.
+
+## Run one short test
+
+1. Choose **New scenario**. Set the target to `vapi-voice.qa` for the assistant or `vapi-squad-voice.qa` for the squad. The shorter names `vapi.qa` and `vapi-squad.qa` use text chat.
+2. Start with one attempt and one line such as “This is a test. Please say Friday. Don’t book anything.” Add an **Agent says** check for “Friday” and save. Use a test agent permitted to answer that request.
+3. Check the target and speech profiles, then select **Run test**. To send a clip instead, use [interactive microphone input](/agent-studio/guides/connect/#use-your-microphone) or [a WAV file](/agent-studio/guides/automation/#send-a-wav-file). End the interaction promptly.
+4. Look for the **Vapi call ID** on the attempt. Check that the transcript contains a caller turn followed by **Agent · transcribed audio**. Only the spoken reply can satisfy the check. A matching word in the greeting does not count.
+5. Find the same call in Vapi before retrying. Check the end reason and charges. Rejudge saved evidence to try new checks without placing another call.
+
+For automation use the same target name with REST or MCP `run`. For a saved scenario with ID `short`, the equivalent CLI command is `.venv/bin/agent-studio run short --target vapi-voice.qa --wait`. Inspect `attempts[].call_id` and the optional `greeting` or `greeting_unavailable` through `show`. Use a unique request key for each intentional launch and reuse it when retrying an uncertain submission.
+
+## Interpret the result
+
+- Studio checks the organization and target before creating a call. It accepts a matching call ID on the Vapi API or a supported regional WebSocket host. If the transport is rejected, check the Vapi dashboard before retrying. A call may already exist.
+- The connection uses raw mono PCM16 at 24 kHz as required by [GPT-Live](https://docs.vapi.ai/gpt-live/configuration). Studio resamples 16 kHz caller clips locally. Vapi receives caller audio. Typed lines also go to the selected synthesis service and incoming speech goes to the selected recognition service.
+- Studio checks the opening assistant’s first message settings, including squad overrides. If the caller speaks first, Studio starts the turn immediately. If a greeting is expected and does not start within ten seconds, the attempt stops to avoid grading a late greeting. A greeting transcription failure leaves the greeting unavailable. A missing graded reply is an execution error. Studio never substitutes generated text. Use a quiet background and clear pauses. Studio separates replies after 800 ms of quiet, so a long pause can split a response. Latency includes synthesis, transmission, the quiet interval and recognition.
+- A normal hangup finishes transcription of buffered speech. A failed connection or a hangup with no reply leaves that reply unavailable.
+- [Recording](/agent-studio/guides/connect/#review-call-audio) is optional. [Interruptions](/agent-studio/guides/connect/#test-an-interruption) use incoming audio activity. Studio records `sent` after writing the entire clip. If the previous speech and the new reply overlap without a 200 ms break, look for an `ambiguous` interruption event. Its transcript is available for inspection and does not count as a verified answer. A send during speech does not establish that Vapi accepted the interruption. The acknowledgment check stays **Inconclusive** without a target report.
+- A squad call ID proves which squad was selected. It cannot prove a handoff. Check the provider record for the active assistant, transfers and tool results. Studio does not import those artifacts automatically.

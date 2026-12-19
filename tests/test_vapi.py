@@ -1,0 +1,430 @@
+import asyncio
+import base64
+import json
+import os
+import wave
+from io import BytesIO
+
+import httpx
+import pytest
+from websockets.asyncio.server import serve
+
+from agent_studio.adapters import adapters
+from agent_studio.providers import HostedTargetError
+from agent_studio.voice_worker import VapiCall
+from agent_studio.workspace import Workspace, init
+
+pytest.importorskip("pipecat")
+
+
+@pytest.fixture
+def account(monkeypatch):
+    for key in list(os.environ):
+        if key.startswith("STUDIO_"):
+            monkeypatch.delenv(key)
+    for name, value in {
+        "VAPI_PROFILES": "qa",
+        "VAPI_QA_ASSISTANT_ID": "test-agent",
+        "VAPI_QA_SQUAD_ID": "test-team",
+        "VAPI_QA_ORG_ID": "test-org",
+        "VAPI_QA_KEY": "secret-test-key",
+        "VAPI_VOICE_PROFILES": "qa",
+        "TTS_URL": "http://localhost:8080",
+        "TTS_MODEL": "synth",
+        "TTS_VOICE": "alex",
+        "STT_URL": "http://localhost:8080",
+        "STT_MODEL": "listen",
+    }.items():
+        monkeypatch.setenv("STUDIO_" + name, value)
+    requests = []
+    call = {
+        "id": "call-1",
+        "orgId": "test-org",
+        "transport": {
+            "provider": "vapi.websocket",
+            "websocketCallUrl": "wss://api.vapi.ai/call-1/transport",
+        },
+    }
+
+    async def respond(self, request):
+        assert request.headers["authorization"] == "Bearer secret-test-key"
+        assert request.url.host == "api.vapi.ai"
+        requests.append(request.url.path)
+        if request.method == "GET":
+            target = {"id": request.url.path.split("/")[-1], "orgId": "test-org"}
+            if request.url.path.startswith("/squad/"):
+                target["members"] = [{"assistantId": "test-agent"}]
+            else:
+                target["firstMessage"] = "Hello"
+            return httpx.Response(200, json=target)
+        assert request.url.path == "/call"
+        payload = json.loads(request.content)
+        assert payload.pop("transport") == {
+            "provider": "vapi.websocket",
+            "audioFormat": {"format": "pcm_s16le", "container": "raw", "sampleRate": 24000},
+        }
+        assert payload in ({"squadId": "test-team"}, {"assistantId": "test-agent"})
+        return httpx.Response(200, json={**payload, **call})
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", respond)
+    return requests, call
+
+
+def test_calls_require_explicit_voice_account(account, monkeypatch):
+    monkeypatch.delenv("STUDIO_VAPI_VOICE_PROFILES")
+    assert "vapi-voice.qa" not in adapters()[0]
+    monkeypatch.setenv("STUDIO_VAPI_VOICE_PROFILES", "absent")
+    with pytest.raises(ValueError, match="STUDIO_VAPI_PROFILES"):
+        adapters()
+    monkeypatch.delenv("STUDIO_STT_URL")
+    with pytest.raises(ValueError, match="STUDIO_STT"):
+        adapters()
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        {"orgId": "other"},
+        {
+            "transport": {
+                "provider": "vapi.websocket",
+                "websocketCallUrl": "wss://api.vapi.ai/call-1/transport",
+                "audioFormat": {"sampleRate": 16000},
+            }
+        },
+        {
+            "transport": {
+                "provider": "vapi.websocket",
+                "websocketCallUrl": "wss://phone-call-websocket.aws-us-west-2-backend-production1.vapi.ai.example.org/call-1/transport",
+            }
+        },
+        {"id": "../different"},
+        {"squadId": "other"},
+        {
+            "transport": {
+                "provider": "vapi.websocket",
+                "websocketCallUrl": "wss://elsewhere.test/transport",
+            }
+        },
+        {
+            "transport": {
+                "provider": "vapi.websocket",
+                "websocketCallUrl": "wss://api.vapi.ai/different/transport",
+            }
+        },
+    ],
+)
+async def test_calls_reject_unexpected_identity_or_socket(account, invalid):
+    requests, call = account
+    call.update(invalid)
+    session = adapters()[0]["vapi-squad-voice.qa"].factory()
+    with pytest.raises(HostedTargetError):
+        await session.create()
+    assert requests == ["/squad/test-team", "/assistant/test-agent", "/call"]
+
+
+async def test_squad_greeting_and_invalid_call(account, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    session = adapters()[0]["vapi-squad-voice.qa"].factory()
+    client = session.factory()
+    monkeypatch.setattr(session, "factory", lambda: client)
+    squad = {
+        "members": [{"assistant": {"firstMessage": "Hi"}}],
+        "membersOverrides": {"firstMessageMode": "assistant-waits-for-user"},
+    }
+    monkeypatch.setattr(client, "verify", AsyncMock(return_value=squad))
+    monkeypatch.setattr(client, "post", AsyncMock(return_value=[]))
+    with pytest.raises(HostedTargetError, match="Unexpected Vapi call response"):
+        await session.create()
+    assert not session.expect_greeting
+
+
+async def test_squad_member_requires_same_organization(account, monkeypatch):
+    async def respond(self, request):
+        assert request.method == "GET"
+        if request.url.path == "/squad/test-team":
+            return httpx.Response(
+                200,
+                json={
+                    "id": "test-team",
+                    "orgId": "test-org",
+                    "members": [{"assistantId": "other"}],
+                },
+            )
+        assert request.url.path == "/assistant/other"
+        return httpx.Response(200, json={"id": "other", "orgId": "another-org"})
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", respond)
+    with pytest.raises(HostedTargetError, match="does not match"):
+        await adapters()[0]["vapi-squad-voice.qa"].factory().create()
+
+
+@pytest.mark.parametrize(
+    "mode",
+    ["script", "empty_greeting", "empty_reply", "hangup", "cancel", "final", "late", "broken"],
+)
+async def test_call_through_worker(account, tmp_path, monkeypatch, mode):
+    # Exercise the real worker against synthetic speech and loopback HTTP and WebSocket servers.
+    requests, _ = account
+    utterances = []
+    ended = asyncio.Event()
+    hangup = asyncio.Event()
+
+    async def speech(reader, writer):
+        headers = await reader.readuntil(b"\r\n\r\n")
+        size = int(headers.lower().split(b"content-length: ")[1].split(b"\r")[0])
+        body = await reader.readexactly(size)
+        if headers.startswith(b"POST /audio/speech "):
+            utterances.append(json.loads(body)["input"])
+            audio = BytesIO()
+            with wave.open(audio, "wb") as wav:
+                wav.setparams((1, 2, 16000, 0, "NONE", "none"))
+                wav.writeframes(b"aa" * 1600)
+            response = audio.getvalue()
+        else:
+            assert headers.startswith(b"POST /audio/transcriptions ")
+            assert bytes(1920) not in body
+            phrase = "Hello" if b"gg" * 50 in body else "Thursday at 10"
+            if mode == ("empty_greeting" if phrase == "Hello" else "empty_reply"):
+                phrase = ""
+            response = json.dumps({"text": phrase}).encode()
+        writer.write(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n" + response)
+        await writer.drain()
+        writer.close()
+
+    async def bot(ws):
+        if mode == "late":
+            await asyncio.sleep(3.2)
+        await ws.send(b"gg" * 1600)
+        await ws.send(bytes(38400))
+        if mode == "hangup":
+            await hangup.wait()
+            return
+        active = False
+        async for item in ws:
+            assert isinstance(item, bytes) and len(item) <= 960
+            if any(item):
+                active = True
+            elif active:
+                active = False
+                await ws.send('{"type":"transcript","text":"DO NOT GRADE"}')
+                await ws.send(b"bb" * 1600)
+                if mode in {"final", "broken"}:
+                    await ws.close(code=1000 if mode == "final" else 1011)
+                    return
+        ended.set()
+
+    async with (
+        await asyncio.start_server(speech, "127.0.0.1", 0) as http,
+        serve(bot, "127.0.0.1", 0) as ws,
+    ):
+        for role in ("TTS", "STT"):
+            monkeypatch.setenv(
+                f"STUDIO_{role}_URL", f"http://127.0.0.1:{http.sockets[0].getsockname()[1]}"
+            )
+        create = VapiCall.create
+
+        async def loopback(self):
+            call_id = await create(self)
+            assert self.url == "wss://api.vapi.ai/call-1/transport"
+            self.url = f"ws://127.0.0.1:{ws.sockets[0].getsockname()[1]}"
+            return call_id
+
+        monkeypatch.setattr(VapiCall, "create", loopback)
+        init(tmp_path)
+        studio = Workspace(tmp_path)
+        try:
+            manual = mode in {"hangup", "cancel", "final", "broken"}
+            (run_id,) = studio.launch(
+                "confirm" if manual else "reschedule",
+                "",
+                "vapi-squad-voice.qa" if manual else "vapi-voice.qa",
+                manual,
+                None,
+                record=True,
+            )
+            job = studio.jobs[run_id]
+            if manual:
+                async with asyncio.timeout(20):
+                    while not job.done() and studio.get(run_id)["execution"] != "waiting":
+                        await asyncio.sleep(0.02)
+                    assert studio.get(run_id)["execution"] == "waiting"
+                    assert requests == ["/squad/test-team", "/assistant/test-agent", "/call"]
+                    if mode in {"final", "broken"}:
+                        studio.send(run_id, "When?")
+                        await job
+                        row = studio.get(run_id)
+                        assert row["execution"] == ("completed" if mode == "final" else "error")
+                        assert row["verdict"] == ("pass" if mode == "final" else "inconclusive")
+                        assert row["attempts"][0]["recording"] == (
+                            "available" if mode == "final" else "unavailable"
+                        )
+                        return
+                    if mode == "hangup":
+                        hangup.set()
+                    else:
+                        job.cancel()
+                    await job
+                row = studio.get(run_id)
+                assert row["execution"] == ("cancelled" if mode == "cancel" else "error")
+                assert row["verdict"] == "inconclusive"
+                assert row["attempts"][0]["recording"] == "unavailable"
+                assert ended.is_set() == (mode == "cancel")
+                assert not utterances
+                return
+            await asyncio.wait_for(job, 25)
+            row = studio.get(run_id)
+            if mode == "empty_reply":
+                assert row["execution"] == "error" and row["verdict"] == "inconclusive"
+                assert [e["kind"] for e in row["attempts"][0]["events"]] == ["caller"]
+                return
+            assert row["execution"] == "completed", row.get("error")
+            assert requests == ["/assistant/test-agent", "/call"]
+            assert ended.is_set()
+            assert utterances == ["I need to move my appointment.", "Friday morning, please."]
+            assert all(
+                s not in json.dumps(row) for s in ("secret-test-key", "DO NOT GRADE", "wss://")
+            )
+            part = row["attempts"][0]
+            assert part["call_id"] == "call-1"
+            if mode == "empty_greeting":
+                assert part["greeting_unavailable"] and "greeting" not in part
+            else:
+                assert part["greeting"] == "Hello"
+            assert part["recording"] == "available"
+            replies = [e for e in part["events"] if e["kind"] == "agent"]
+            assert [e["turn"] for e in replies] == [1, 2]
+            assert all(
+                e["text"] == "Thursday at 10" and e["data"]["source"] == "audio" for e in replies
+            )
+        finally:
+            hangup.set()
+            await studio.stop()
+        studio = Workspace(tmp_path)
+        try:
+            assert studio.get(run_id)["attempts"][0] == part
+        finally:
+            await studio.stop()
+
+
+@pytest.mark.parametrize("mode", ["script", "live", "overlap"])
+async def test_interruption_requires_new_reply(monkeypatch, mode):
+    from unittest.mock import AsyncMock
+
+    from agent_studio import vapi
+
+    async def bot(ws):
+        await ws.send(b"gg" * 320)
+        async for item in ws:
+            if isinstance(item, str):
+                return
+            if item == b"aa" * 320:
+                await asyncio.sleep(0.05)
+                await ws.send(b"xx" * 320)
+            if item == b"bb" * 320:
+                await ws.send(b"xx" * 320)
+                await asyncio.sleep(0.1 if mode == "overlap" else 0.35)
+                await ws.send(b"yy" * 320)
+
+    async def recognize(wav):
+        if b"gg" * 20 in wav:
+            return "Hello"
+        assert (b"xx" * 20 in wav) == (mode == "overlap") and b"yy" * 20 in wav
+        return "New reply"
+
+    monkeypatch.setattr(vapi, "transcribe", recognize)
+    monkeypatch.setattr(
+        vapi,
+        "caller_audio",
+        AsyncMock(side_effect=lambda t: b"aa" * 320 if t == "first" else b"bb" * 320),
+    )
+    async with serve(bot, "127.0.0.1", 0) as ws:
+        session = vapi.VapiSocket(
+            f"ws://127.0.0.1:{ws.sockets[0].getsockname()[1]}", mode == "live", None
+        )
+        try:
+            async with asyncio.timeout(7):
+                assert await session.start() == {"greeting": "Hello"}
+                text = (
+                    "first"
+                    if mode == "live"
+                    else {"text": "first", "interrupt": "stop", "after_ms": 0}
+                )
+                events = []
+                async for event in session.turn(text):
+                    if isinstance(event, dict):
+                        if event["window"] and not events:
+                            await session.interrupt(
+                                {
+                                    "window": event["window"],
+                                    "pcm": base64.b64encode(b"bb" * 320).decode(),
+                                    "duration_ms": 20,
+                                }
+                            )
+                    else:
+                        events.append(event)
+                if mode == "overlap":
+                    assert [e.kind for e in events] == ["interruption", "interruption"]
+                    assert events[-1].data == {"status": "ambiguous", "transcript": "New reply"}
+                    return
+                assert [e.kind for e in events] == ["interruption", "agent"]
+                assert events[0].data["status"] == "sent" and events[-1].text == "New reply"
+        finally:
+            await session.close()
+
+
+async def test_regional_socket_and_pcm(account):
+    from agent_studio.vapi import caller_audio
+
+    _, call = account
+    url = "wss://phone-call-websocket.aws-us-west-2-backend-production1.vapi.ai/call-1/transport"
+    call["transport"]["websocketCallUrl"] = url
+    session = adapters()[0]["vapi-voice.qa"].factory()
+    assert await session.create() == "call-1" and session.url == url
+    pcm = await caller_audio({"pcm": base64.b64encode(b"ab" * 16000).decode()})
+    assert len(pcm) == 48000 and any(pcm)
+
+
+async def test_caller_first_and_partial_correction(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from agent_studio import vapi
+
+    async def bot(ws):
+        await ws.recv()
+        await ws.send(b"xx" * 320)
+        await ws.wait_closed()
+
+    monkeypatch.setattr(
+        vapi,
+        "caller_audio",
+        AsyncMock(side_effect=lambda t: b"aa" * 320 if t == "first" else b"bb" * 960),
+    )
+    async with serve(bot, "127.0.0.1", 0) as ws:
+        session = vapi.VapiSocket(
+            f"ws://127.0.0.1:{ws.sockets[0].getsockname()[1]}", False, None, False
+        )
+        try:
+            async with asyncio.timeout(2):
+                assert await session.start() is None
+                send = session.socket.send
+                frames = 0
+
+                async def partial(chunk):
+                    nonlocal frames
+                    if chunk.startswith(b"bb"):
+                        frames += 1
+                        if frames == 2:
+                            raise ConnectionError("send failed")
+                    await send(chunk)
+
+                monkeypatch.setattr(session.socket, "send", partial)
+                with pytest.raises(ConnectionError, match="send failed"):
+                    async for _ in session.turn(
+                        {"text": "first", "interrupt": "stop", "after_ms": 0}
+                    ):
+                        pytest.fail("Partial send was acknowledged")
+                assert frames == 2
+        finally:
+            await session.close()

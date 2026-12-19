@@ -15,6 +15,9 @@ import httpx
 
 from .sdk import Adapter, Event
 
+# GPT-Live requires an explicit 24 kHz PCM transport.
+VAPI_RATE = 24000
+
 
 class HostedTargetError(ValueError):
     """A target verification failure safe to show in run history."""
@@ -41,19 +44,22 @@ class Hosted:
         response.raise_for_status()
         return response.json()
 
+    async def verify(self, path, expected):
+        try:
+            response = await self.client.get(path)
+            response.raise_for_status()
+            target = response.json()
+        except (httpx.HTTPError, ValueError):
+            raise HostedTargetError(
+                "Cannot verify hosted target. Check the profile key, read access and ID."
+            ) from None
+        if not isinstance(target, dict) or any(target.get(k) != v for k, v in expected.items()):
+            raise HostedTargetError("Hosted target or organization does not match the profile.")
+        return target
+
     async def start(self):
         if self.lookup:
-            path, expected = self.lookup
-            try:
-                response = await self.client.get(path)
-                response.raise_for_status()
-                target = response.json()
-            except (httpx.HTTPError, ValueError):
-                raise HostedTargetError(
-                    "Cannot verify hosted target. Check the profile key, read access and ID."
-                ) from None
-            if not isinstance(target, dict) or any(target.get(k) != v for k, v in expected.items()):
-                raise HostedTargetError("Hosted target or organization does not match the profile.")
+            await self.verify(*self.lookup)
         if self.provider == "retellai":
             self.session = (await self.post("/create-chat", self.agent))["chat_id"]
 

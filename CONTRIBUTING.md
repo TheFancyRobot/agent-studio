@@ -80,3 +80,9 @@ done
 Expect **Linux Secret Service passed** for each provider. Each test uses a disposable home and separate D-Bus sessions for workspace creation, a fictional booking run and key export. It checks that losing access to the keyring blocks new and existing workspaces, then recovers the original result using the exported key.
 
 The `kwallet` target uses [KWallet 6.13's headless login protocol](https://github.com/KDE/kwallet/blob/v6.13.0/src/runtime/kwalletd/main.cpp) with disposable login data. The `gnome` target starts GNOME Keyring directly. These tests cover service integration. Desktop login prompts and automatic unlock depend on your distribution. To retry, rebuild and rerun the affected target. Keep host directories and the host session bus out of these containers.
+
+## Verify the Vapi voice transport
+
+Run `.venv/bin/python -m pytest -q tests/test_vapi.py` with the voice extra. The tests use HTTP fixtures for Vapi configuration and call creation, then run the voice worker against a loopback WebSocket and speech servers. They exercise account isolation, 24 kHz conversion, two caller turns, transcript boundaries, interruptions, cancellation, hangup, recording and reload. No provider credentials or live calls are needed.
+
+For an authorized live check, follow the [Vapi guide](docs/src/content/docs/guides/vapi.md) with one short fictional turn, a test account and a known cost limit. Allow time for local speech startup before the call. Start any separate call timer at call creation so setup time cannot truncate the caller’s prompt. Verify the call ID, selected target, caller utterance, spoken response, termination and final cost in Vapi. Confirm the Studio result cites the reply and excludes the greeting. Check squad routing separately from handoff verification. Keep identifiers, recordings, credentials and provider logs out of Git and PRs.
