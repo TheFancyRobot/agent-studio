@@ -11,6 +11,8 @@ Use a **Vapi voice** target when you want to check what the agent actually says.
 Use a dedicated test organization with isolated tools and no phone transfers. Each attempt creates a separate live call, even if recognition fails. Check the [maximum call duration](https://docs.vapi.ai/documentation/assistants/conversation-behavior/call-timeout-settings) and recording policy in Vapi before testing. Studio’s local recording switch only controls Studio’s copy. Anyone who can start a run on this server can use every enabled target.
 :::
 
+**Verification status.** Tested a live GPT-Live 1.1 assistant with a short spoken prompt, local macOS synthesis and recognition, and a provider-confirmed answer. A live single-member squad connected and delivered its greeting. The complete squad exchange, interruptions and recording have loopback coverage. A transfer between assistants still needs separate verification.
+
 ## Enable a test account
 
 Install the voice extra. Configure a [named Vapi account](/agent-studio/guides/connect/#use-separate-hosted-accounts) with a private key that can read the target and create calls. Inject `STUDIO_VAPI_QA_KEY` through your secret manager. Keep keys out of YAML and shell history. Replace the example IDs and omit the assistant or squad line if you only need one.
