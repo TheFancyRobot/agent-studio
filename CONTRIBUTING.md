@@ -44,7 +44,18 @@ On a Mac with the voice extra and an English system voice, start a trusted [Engl
 STUDIO_TEST_WYOMING_APPLE_PORT=10300 .venv/bin/python -m pytest -q tests/test_apple.py::test_wyoming_reply_through_pipecat
 ```
 
-The test sends synthetic bot audio to the bridge on `127.0.0.1`. It checks the recorded provider and expects the spoken Friday to fail the generated Thursday check. The caller uses macOS synthesis. This test does not exercise the bridge’s Siri voices or require Full Disk Access. A skipped test means the platform or opt-in is missing.
+The test sends synthetic bot audio to the bridge on `127.0.0.1`. It checks the recorded provider and expects the spoken Friday to fail the generated Thursday check. This recognition-only test uses native macOS caller synthesis.
+
+## Test Siri caller synthesis
+
+Enable [Siri voices on the same bridge](docs/src/content/docs/guides/speech-profiles.md#use-a-siri-caller-voice). Set the port and exact installed English voice ID reported by the bridge.
+
+```sh
+STUDIO_TEST_WYOMING_APPLE_PORT=10300 STUDIO_TEST_WYOMING_SIRI_VOICE=aaron-en-US-premium \
+  .venv/bin/python -m pytest -q tests/test_apple.py::test_siri_caller_through_pipecat
+```
+
+The test checks the bridge’s advertised voices before sending speech because the bridge may substitute a default voice. It transcribes the audio received by the loopback bot and checks for “next appointment” in the caller’s question. It also checks the recorded voice ID and the Friday reply. Confirm the bridge logged the same voice ID during synthesis. A skipped test does not verify Siri.
 
 ## Test Linux Secret Service
 

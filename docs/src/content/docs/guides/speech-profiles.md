@@ -124,6 +124,29 @@ export STUDIO_STT_BRIDGE_URL=wyoming://127.0.0.1:10300
 
 If you see a generated reply followed by an execution error, check the bridge logs. A worker that exits before recognition can return an empty transcript. Verify the language and the bridge’s own Speech Recognition permission. If macOS reports a missing usage description, run the bridge from a host that declares speech recognition usage or switch to the native profile. Studio never grades interim words as a final reply.
 
+#### Use a Siri caller voice
+
+To test with a Siri voice on the same bridge, restart the bridge without `--no-tts`. Look for **TTS enabled** and a voice ID in the bridge log. Replace `aaron-en-US-premium` below with an English voice ID the bridge can load.
+
+Stop Studio and run these commands in the same shell as the bridge recognition example. Keep the Pipecat and recognition settings.
+
+```sh
+export STUDIO_TTS_PROFILES=siri
+export STUDIO_TTS_SIRI_URL=wyoming://127.0.0.1:10300
+export STUDIO_TTS_SIRI_VOICE=aaron-en-US-premium
+.venv/bin/agent-studio serve ../booking-lab
+```
+
+Select **siri** under **Caller voice** and **bridge** under **Reply transcription**. The original Mac voice remains available as **default**. From another terminal, run `.venv/bin/agent-studio run confirm --target pipecat-speech --tts siri --stt bridge --wait`. For REST or MCP, specify `"tts": "siri", "stt": "bridge"`.
+
+Studio records the requested voice. The bridge can substitute its default for an unknown name. For a voice-specific check, use a synthetic phrase and confirm the voice ID in the bridge’s debug log. Turn off debug logging after the check.
+
+If the bridge reports no loadable voices, check the following before changing permissions.
+
+- **No voices discovered.** Confirm the selected Siri voice has finished downloading in System Settings.
+- **A voice failed to load.** Check the worker’s error and try another installed voice. The bridge maintainers have found [engine failures that looked like permission problems](https://github.com/FI-153/wyoming-apple-speech/pull/19).
+- **Works interactively but fails as a service.** Test from the same account and launch method you plan to use. The [bridge setup guide](https://github.com/FI-153/wyoming-apple-speech/tree/v2.0.5#enable-siri-voices-tts) describes Full Disk Access for the background bridge’s Python interpreter. That is a broad permission. Agent Studio does not need it to connect to the bridge. You can keep the built-in Mac caller voice and use the bridge only for recognition.
+
 ## Choose profiles from automation
 
 With the HTTP example above, open another terminal to list the profiles and launch a two-way speech test.

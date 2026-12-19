@@ -16,6 +16,7 @@ from agent_studio.voice_worker import VoiceProcess
 from agent_studio.workspace import Workspace, init
 
 BRIDGE_PORT = os.getenv("STUDIO_TEST_WYOMING_APPLE_PORT")
+SIRI_VOICE = os.getenv("STUDIO_TEST_WYOMING_SIRI_VOICE")
 
 
 @pytest.fixture(autouse=True)
@@ -65,7 +66,34 @@ async def test_wyoming_reply_through_pipecat(tmp_path, monkeypatch):
     await check_spoken_reply(tmp_path, monkeypatch, url)
 
 
-async def check_spoken_reply(tmp_path, monkeypatch, provider):
+@pytest.mark.skipif(
+    sys.platform != "darwin" or not BRIDGE_PORT or not SIRI_VOICE,
+    reason="Opt in with a local Wyoming Apple Speech port and an English Siri voice ID",
+)
+async def test_siri_caller_through_pipecat(tmp_path, monkeypatch):
+    pytest.importorskip("wyoming")
+    from wyoming.event import async_write_event
+    from wyoming.info import Describe, Info
+
+    from agent_studio.wyoming import exchange
+
+    url = f"wyoming://127.0.0.1:{int(BRIDGE_PORT)}"
+    # The bridge can silently substitute its default voice for an unknown name.
+    async with exchange(url) as (response, writer):
+        await async_write_event(Describe().event(), writer)
+        info = Info.from_event(await response.event())
+        assert SIRI_VOICE in {
+            voice.name
+            for program in info.tts
+            if program.name == "apple-speech" and program.installed
+            for voice in program.voices
+            if voice.installed
+        }
+    monkeypatch.setenv("STUDIO_STT_URL", url)
+    await check_spoken_reply(tmp_path, monkeypatch, url, SIRI_VOICE)
+
+
+async def check_spoken_reply(tmp_path, monkeypatch, provider, voice=None):
     import base64
     import json
 
@@ -75,25 +103,36 @@ async def check_spoken_reply(tmp_path, monkeypatch, provider):
     reply = await synthesize("Your appointment is confirmed for Friday at ten in the morning.")
     with wave.open(reply) as wav:
         pcm = wav.readframes(wav.getnframes())
+    caller = bytearray()
+    formats = set()
+    if voice:
+        monkeypatch.setenv("STUDIO_TTS_URL", provider)
+        monkeypatch.setenv("STUDIO_TTS_VOICE", voice)
 
     async def bot(ws):
         async def emit(kind, **data):
             await ws.send(json.dumps({"label": "rtvi-ai", "type": kind, "data": data, "id": "1"}))
 
+        replied = False
         async for message in ws:
             item = json.loads(message)
             if item["type"] == "client-ready":
                 await emit("bot-ready", version="1.0.0", config=[])
-            elif item["type"] == "raw-audio" and any(base64.b64decode(item["data"]["base64Audio"])):
+            elif item["type"] == "raw-audio":
+                data = item["data"]
+                chunk = base64.b64decode(data["base64Audio"])
+                if voice:
+                    formats.add((data["sampleRate"], data["numChannels"]))
+                    caller.extend(chunk)
+                if replied or not any(chunk):
+                    continue
+                replied = True
                 await emit("bot-llm-started")
                 await emit("bot-llm-text", text="Thursday at 10")
                 await emit("bot-llm-stopped")
                 await emit("bot-started-speaking")
                 await emit("eval-bot-audio", audio=base64.b64encode(pcm).decode(), sampleRate=16000)
                 await emit("bot-stopped-speaking")
-                async for _ in ws:
-                    pass  # Drain the paced caller audio until the worker disconnects.
-                return
 
     async with serve(bot, "127.0.0.1", 0) as server:
         monkeypatch.setenv(
@@ -113,6 +152,12 @@ async def check_spoken_reply(tmp_path, monkeypatch, provider):
             assert run["verdict"] == "fail"
         finally:
             await studio.stop()
+    if voice:
+        assert run["speech"]["tts"]["provider"] == provider
+        assert run["speech"]["tts"]["voice"] == voice
+        assert formats == {(16000, 1)}
+        heard = await transcribe(segment(caller))
+        assert "next appointment" in heard.lower(), heard
 
 
 def test_apple_requires_macos(monkeypatch):
