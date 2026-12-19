@@ -101,9 +101,15 @@ def delete_recording(id: str, attempt: int = 1):
     return call("POST", path(id) + f"/recordings/{attempt}/delete")
 
 
-def audio_turn(id: str, turn: int, pcm: str):
-    """Send up to 30 s of base64 mono 16 kHz signed 16-bit little-endian PCM. Use audio_turn from show as turn. CLI takes a WAV file."""
-    return call("POST", path(id) + "/audio-turn", turn=turn, pcm=pcm)
+def audio_turn(id: str, turn: int, pcm: str, window: str | None = None):
+    """Send up to 30 s of base64 mono 16 kHz PCM16 LE (WAV in CLI). Use audio_turn from show while waiting, or live.turn and live.window together to interrupt speech."""
+    return call(
+        "POST",
+        path(id) + "/audio-turn",
+        turn=turn,
+        pcm=pcm,
+        **({"window": window} if window is not None else {}),
+    )
 
 
 def _wav(path):

@@ -149,6 +149,8 @@ async def test_cli_and_mcp_speech_options(monkeypatch):
     assert sent[0]["record"] is True
     tools = await cli.mcp_server().list_tools()
     run = next(t for t in tools if t.name == "run")
+    audio = next(t for t in tools if t.name == "audio_turn")
+    assert "window" in audio.model_dump(by_alias=True)["inputSchema"]["properties"]
     assert {"recording", "delete_recording", "audio_turn"} <= {t.name for t in tools}
     assert {"tts", "stt", "record"} <= run.model_dump(by_alias=True)["inputSchema"][
         "properties"
@@ -399,6 +401,9 @@ def test_cli_audio_turn(tmp_path, monkeypatch):
         else:
             cli.main()
     assert sent == [("runs/" + "a" * 32 + "/audio-turn", {"turn": 2, "pcm": "YWI="})]
+    monkeypatch.setattr("sys.argv", [*cli.sys.argv, "--window", "b" * 32])
+    cli.main()
+    assert sent[-1][1] == {"turn": 2, "pcm": "YWI=", "window": "b" * 32}
 
 
 @pytest.mark.parametrize("target", ["pipecat-audio", "pipecat-speech", "demo"])

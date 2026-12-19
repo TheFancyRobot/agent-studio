@@ -21,6 +21,8 @@ class VoiceProcess:
         self.process = None
         self.speech_env = {}
         self.record_fd = None
+        self.live = False
+        self.window = self.receipt = None
 
     async def read(self):
         line = await self.process.stdout.readline()
@@ -55,6 +57,7 @@ class VoiceProcess:
                 "url": self.url,
                 "audio": self.audio,
                 "listen": self.listen,
+                "live": self.live,
                 "record_path": f"/dev/fd/{self.record_fd}" if self.record_fd is not None else None,
             }
         )
@@ -63,10 +66,41 @@ class VoiceProcess:
 
     async def turn(self, text):
         await self.write(text)
-        while (item := await self.read()) is not None:
-            yield Event.model_validate(item)
+        try:
+            while (item := await self.read()) is not None:
+                if "error" in item:
+                    raise ConnectionError("Voice process failed during a turn")
+                if "window" in item:
+                    self.set_window(item["window"])
+                    continue
+                event = Event.model_validate(item)
+                if self.live and event.kind == "interruption" and event.data["status"] == "sent":
+                    self.set_window(None, sent=True)
+                yield event
+        finally:
+            self.set_window(None)
+
+    def set_window(self, window, *, sent=False):
+        self.window = window
+        if self.receipt and not self.receipt.done():
+            self.receipt.set_result(sent)
+        self.receipt = None
+
+    async def interrupt(self, window, clip):
+        if not window or window != self.window or self.receipt is not None:
+            return False
+        self.receipt = receipt = asyncio.get_running_loop().create_future()
+        try:
+            async with asyncio.timeout(10):
+                await self.write({"window": window, **clip})
+                return await receipt
+        except (TimeoutError, ConnectionError):
+            raise ValueError(
+                "Could not confirm delivery. Check the transcript before retrying."
+            ) from None
 
     async def close(self):
+        self.set_window(None)
         if not self.process or self.process.returncode is not None:
             return
         self.process.stdin.close()
@@ -81,13 +115,35 @@ class VoiceProcess:
 async def main():
     config = json.loads(await asyncio.to_thread(sys.stdin.readline))
     session = Pipecat(**config)
+
+    async def respond(text):
+        try:
+            async for event in session.turn(text):
+                print(
+                    json.dumps(event) if isinstance(event, dict) else event.model_dump_json(),
+                    flush=True,
+                )
+            print("null", flush=True)
+        except Exception:
+            # Unblock the parent even if the command reader is waiting on stdin.
+            print('{"error":true}', flush=True)
+            raise
+
     try:
         await session.start()
         print('"ready"', flush=True)
-        while line := await asyncio.to_thread(sys.stdin.readline):
-            async for event in session.turn(json.loads(line)):
-                print(event.model_dump_json(), flush=True)
-            print("null", flush=True)
+        async with asyncio.TaskGroup() as tasks:
+            current = None
+            while line := await asyncio.to_thread(sys.stdin.readline):
+                item = json.loads(line)
+                if isinstance(item, dict) and "window" in item:
+                    await session.interrupt(item)
+                else:
+                    if current:
+                        await current
+                    current = tasks.create_task(respond(item))
+            if current:
+                current.cancel()
     finally:
         await session.close()
 

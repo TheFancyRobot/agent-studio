@@ -29,7 +29,7 @@ export function VoiceTurn({
   send: (pcm: string) => void;
   children: React.ReactNode;
 }) {
-  const [active, setActive] = useState(false);
+  const [active, setActive] = useState<"turn" | "reply" | null>(null);
   const [error, setError] = useState("");
   const [seconds, setSeconds] = useState<number>();
   const [clip, setClip] = useState<AudioBuffer>();
@@ -39,6 +39,7 @@ export function VoiceTurn({
   const node = useRef<AudioWorkletNode | null>(null);
   const player = useRef<AudioBufferSourceNode | null>(null);
   const mic = useRef<HTMLButtonElement>(null);
+  const interrupt = useRef<typeof send | null>(null);
 
   useEffect(() => {
     if (!active) return;
@@ -55,7 +56,7 @@ export function VoiceTurn({
       setError(
         "Couldn’t record. Check microphone access and your input device, or type a message.",
       );
-      setActive(false);
+      setActive(null);
     }
     async function start() {
       try {
@@ -88,6 +89,8 @@ export function VoiceTurn({
           });
           buffer.copyToChannel(data, 0);
           setClip(buffer);
+          interrupt.current?.(encode(data));
+          interrupt.current = null;
         };
         context.createMediaStreamSource(stream).connect(recorder);
         setSeconds(0);
@@ -99,7 +102,7 @@ export function VoiceTurn({
       if (document.hidden && (!stream || stream.active)) {
         disposed = true;
         release();
-        setActive(false);
+        setActive(null);
       }
     }
     document.addEventListener("visibilitychange", hide);
@@ -112,6 +115,7 @@ export function VoiceTurn({
       node.current = null;
       player.current = null;
       track.current = null;
+      interrupt.current = null;
       setMuted(false);
       void context?.close();
       setClip(undefined);
@@ -121,11 +125,21 @@ export function VoiceTurn({
     };
   }, [active]);
 
+  const status = (run.live || active === "reply") && (
+    <p className="w-full text-sm" role="status">
+      {run.live?.window
+        ? "Agent speaking · You can interrupt now."
+        : run.live
+          ? "Waiting for speech · You can record a reply."
+          : "Agent finished · Send separately or discard."}
+    </p>
+  );
   if (!active)
     return (
       <>
-        {children}
-        {run.audio_turn && (
+        {status}
+        {!run.live && children}
+        {(run.audio_turn || run.live) && (
           <button
             ref={mic}
             type="button"
@@ -133,11 +147,11 @@ export function VoiceTurn({
             disabled={loading}
             onClick={() => {
               setError("");
-              setActive(true);
+              setActive(run.live ? "reply" : "turn");
             }}
           >
             <Mic />
-            Record
+            {run.live ? "Record reply" : "Record"}
           </button>
         )}
         {error && (
@@ -162,27 +176,16 @@ export function VoiceTurn({
 
   return (
     <>
+      {status}
       <p className="w-full muted">
         Voice to <strong>{run.target}</strong> ·{" "}
         {run.record ? "Call recording on" : "Call recording off"}
       </p>
       {clip ? (
-        <>
-          <button autoFocus className="btn" type="button" onClick={preview}>
-            {playing ? <Square /> : <Play />}
-            {playing ? "Stop preview" : "Preview"} · {clip.duration.toFixed(1)}{" "}
-            s
-          </button>
-          <button
-            className="btn btn-primary"
-            type="button"
-            disabled={loading}
-            onClick={() => send(encode(clip.getChannelData(0)))}
-          >
-            <Send />
-            Send audio
-          </button>
-        </>
+        <button autoFocus className="btn" type="button" onClick={preview}>
+          {playing ? <Square /> : <Play />}
+          {playing ? "Stop preview" : "Preview"} · {clip.duration.toFixed(1)} s
+        </button>
       ) : seconds === undefined ? (
         <span className="self-center">Waiting for microphone…</span>
       ) : (
@@ -210,7 +213,7 @@ export function VoiceTurn({
           <button
             autoFocus
             type="button"
-            className="btn btn-primary"
+            className={active === "reply" ? "btn" : "btn btn-primary"}
             onClick={() => node.current?.port.postMessage("stop")}
           >
             <Square />
@@ -218,14 +221,53 @@ export function VoiceTurn({
           </button>
         </>
       )}
+      {active === "reply" && seconds !== undefined && (
+        <button
+          type="button"
+          className="btn btn-primary"
+          disabled={loading || !run.live?.window}
+          onClick={() => {
+            if (!run.live?.window) return;
+            if (clip) return send(encode(clip.getChannelData(0)));
+            // Bind this click to the current speech window even if Stop arrives late.
+            interrupt.current = send;
+            node.current?.port.postMessage("stop");
+          }}
+        >
+          <Send />
+          Interrupt now
+        </button>
+      )}
+      {clip && active === "turn" && run.audio_turn && (
+        <button
+          className="btn btn-primary"
+          type="button"
+          disabled={loading}
+          onClick={() => send(encode(clip.getChannelData(0)))}
+        >
+          <Send />
+          Send audio
+        </button>
+      )}
       <button
         type="button"
         className="btn"
         disabled={loading}
-        onClick={() => setActive(false)}
+        onClick={() => setActive(null)}
       >
         Discard
       </button>
+      {clip && active === "reply" && run.audio_turn && (
+        <button
+          className="btn btn-primary"
+          type="button"
+          disabled={loading}
+          onClick={() => send(encode(clip.getChannelData(0)))}
+        >
+          <Send />
+          Send as next turn
+        </button>
+      )}
     </>
   );
 }

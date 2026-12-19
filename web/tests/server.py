@@ -17,7 +17,7 @@ class Speech(BaseHTTPRequestHandler):
     def do_POST(self):
         text = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["input"]
         # Distinct PCM lets the bot distinguish the follow-up from another frame of turn one.
-        sample = b"ab" if text == "First question" else b"cd"
+        sample = {"First question": b"ab", "Short answer": b"ef"}.get(text, b"cd")
         data = BytesIO()
         with wave.open(data, "wb") as wav:
             wav.setparams((1, 2, 16000, 0, "NONE", "none"))
@@ -33,23 +33,35 @@ def bot(ws):
 
     replied = False
     speaking = False
+    remaining = 0
     for message in ws:
         item = json.loads(message)
         if item["type"] == "client-ready":
             emit("bot-ready", version="1.0.0", config=[])
+        elif remaining and item["type"] == "raw-audio":
+            remaining -= 1
+            if not remaining:
+                emit("bot-stopped-speaking")
         elif (
             item["type"] == "raw-audio"
             and not replied
             and any(base64.b64decode(item["data"]["base64Audio"]))
         ):
             audio = base64.b64decode(item["data"]["base64Audio"])
+            if b"ef" * 32 in audio:
+                emit("bot-llm-started")
+                emit("bot-started-speaking")
+                emit("bot-llm-text", text="Already finished.")
+                emit("bot-llm-stopped")
+                remaining = 75  # Three seconds of paced Pipecat audio.
+                continue
             if b"ab" * 32 in audio:
                 if not speaking:
                     emit("bot-llm-started")
                     emit("bot-started-speaking")
                     speaking = True
                 continue
-            if speaking and b"cd" * 32 in audio:
+            if speaking:
                 emit("bot-interrupted")
                 emit("bot-llm-text", text="Stale reply")
                 emit("bot-llm-stopped")

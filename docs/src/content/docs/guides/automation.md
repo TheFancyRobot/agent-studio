@@ -47,6 +47,24 @@ Replace `RUN_ID` with the returned ID. Wait for `execution` to be `waiting` and 
 
 For MCP call `audio_turn` with `id`, integer `turn` and `pcm`. For REST send the latter two fields as JSON to the route below. Encode the raw little-endian PCM samples as standard base64 without line breaks or a WAV header. Both interfaces accept audio data directly and cannot open a caller-supplied file path. Treat the clip as sensitive when choosing an MCP client.
 
+### Interrupt with a WAV file
+
+During an interactive Pipecat audio run, send a first turn and watch `show` or the event stream at `GET /api/runs/{id}/events` while the target responds. A snapshot may include the following temporary fields.
+
+```json
+{"live":{"turn":2,"window":"f18a7d60d61841f38a99bb2d7a3bd8d9"}}
+```
+
+Use both values from the same current snapshot. A null or absent window means you cannot interrupt right now. With [a prepared WAV](#send-a-wav-file), replace `RUN_ID`, `2` and `WINDOW` below.
+
+```sh
+.venv/bin/agent-studio audio_turn RUN_ID 2 ../correction.wav --window WINDOW
+```
+
+In REST or MCP, include `window` alongside `turn` and `pcm` using the format above. Only one clip can claim a speaking window. A successful response means the worker dispatched the audio. Look for `sent` and then `reported` on the new turn to confirm [acknowledgment](/agent-studio/guides/connect/#interrupt-a-speaking-agent).
+
+If the window closes, the turn changes or a second client sends first, expect a rejection. Refresh the snapshot. To send normally, wait for `audio_turn` and omit `window` in a new request. After a timeout, check the transcript before retrying to avoid repeating a tool action.
+
 ## Record a two-way test
 
 With [two-way Pipecat speech configured](/agent-studio/guides/connect/#review-call-audio), enable recording for one launch. Use the returned run ID in place of `RUN_ID`.
@@ -104,7 +122,7 @@ Use JSON bodies and `Content-Type: application/json`, including `{}` for actions
 | POST /api/runs/{id}/recordings/{attempt}/delete | delete_recording | Empty object. Permanently deletes that WAV |
 | GET /api/runs/{id}/events | show via polling | Server-sent snapshots until idle. Reconnect to resume |
 | POST /api/runs/{id}/turn | turn or end | text string, or null to end |
-| POST /api/runs/{id}/audio-turn | audio_turn | Current turn number and base64 PCM as described [above](#send-a-wav-file) |
+| POST /api/runs/{id}/audio-turn | audio_turn | Turn and base64 PCM, plus the [speaking window](#interrupt-with-a-wav-file) to interrupt |
 | POST /api/runs/{id}/cancel | cancel | Empty object |
 | POST /api/runs/{id}/rejudge | rejudge | Empty object |
 | POST /api/runs/{id}/pin | pin | Empty object, optional grade query parameter |
