@@ -22,6 +22,7 @@ class VoiceProcess:
         self.speech_env = {}
         self.record_fd = None
         self.live = False
+        self.partial = ""
         self.window = self.receipt = None
 
     async def read(self):
@@ -70,14 +71,22 @@ class VoiceProcess:
             while (item := await self.read()) is not None:
                 if "error" in item:
                     raise ConnectionError("Voice process failed during a turn")
+                if "partial" in item:
+                    self.partial = item["partial"]
+                    continue
                 if "window" in item:
                     self.set_window(item["window"])
                     continue
                 event = Event.model_validate(item)
-                if self.live and event.kind == "interruption" and event.data["status"] == "sent":
-                    self.set_window(None, sent=True)
+                if event.kind == "recognition":
+                    self.partial = ""
+                if event.kind == "interruption" and event.data.get("status") in ("sent", "missed"):
+                    self.partial = ""
+                    if self.live and event.data["status"] == "sent":
+                        self.set_window(None, sent=True)
                 yield event
         finally:
+            self.partial = ""
             self.set_window(None)
 
     def set_window(self, window, *, sent=False):

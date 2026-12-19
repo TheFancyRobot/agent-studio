@@ -4,6 +4,7 @@ import os
 import subprocess
 import tempfile
 import threading
+import time
 import wave
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.util import find_spec
@@ -17,7 +18,9 @@ class Speech(BaseHTTPRequestHandler):
     def do_POST(self):
         text = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["input"]
         # Distinct PCM lets the bot distinguish the follow-up from another frame of turn one.
-        sample = {"First question": b"ab", "Short answer": b"ef"}.get(text, b"cd")
+        sample = {"First question": b"ab", "Short answer": b"ef", "Check recognition": b"gh"}.get(
+            text, b"cd"
+        )
         data = BytesIO()
         with wave.open(data, "wb") as wav:
             wav.setparams((1, 2, 16000, 0, "NONE", "none"))
@@ -48,6 +51,11 @@ def bot(ws):
             and any(base64.b64decode(item["data"]["base64Audio"]))
         ):
             audio = base64.b64decode(item["data"]["base64Audio"])
+            if b"gh" * 32 in audio:
+                for text in ("Fry", "Fried egg"):
+                    emit("user-input", input_type="transcription", final=False, text=text)
+                    time.sleep(1.5)
+                emit("user-input", input_type="transcription", final=True, text="Friday")
             if b"ef" * 32 in audio:
                 emit("bot-llm-started")
                 emit("bot-started-speaking")

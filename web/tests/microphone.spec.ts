@@ -234,7 +234,7 @@ test("schedule an interruption and inspect the target report", async ({
   }
 });
 
-async function speakingAgent(
+async function sendQuestion(
   page: Page,
   request: APIRequestContext,
   question: string,
@@ -256,8 +256,48 @@ async function speakingAgent(
   await expect(input).toBeVisible({ timeout: 20000 });
   await input.fill(question);
   await button("Send").press("Enter");
-  await expect(page.getByText(/Agent speaking ·/)).toBeVisible();
   const path = "/api/runs/" + new URL(page.url()).hash.slice(1);
+  return { button, input, path };
+}
+
+test("partial recognition updates one row until the target sends evidence", async ({
+  page,
+  request,
+}) => {
+  const { button, path } = await sendQuestion(
+    page,
+    request,
+    "Check recognition",
+  );
+  const partial = page.getByRole("article").filter({ hasText: "Interim" });
+  await expect(partial).toContainText("Fry");
+  await expect(partial).not.toHaveAttribute("id");
+  await partial.screenshot({ path: "test-results/interim.png" });
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(partial).toContainText("Fried egg");
+  await expect(page.getByText("Fry", { exact: true })).toHaveCount(0);
+  await partial.screenshot({ path: "test-results/interim-dark.png" });
+  await expect(page.getByText("Friday", { exact: true })).toBeVisible();
+  await expect(partial).toHaveCount(0);
+  const run = await (await request.get(path)).json();
+  expect(run.partial_recognition).toBeUndefined();
+  expect(run.attempts[0].events[1]).toMatchObject({
+    id: 2,
+    kind: "recognition",
+    text: "Friday",
+  });
+  await button("End").click();
+  await expect(button("Run again")).toBeVisible({ timeout: 10000 });
+});
+
+async function speakingAgent(
+  page: Page,
+  request: APIRequestContext,
+  question: string,
+) {
+  const { button, input, path } = await sendQuestion(page, request, question);
+  await expect(page.getByText(/Agent speaking ·/)).toBeVisible();
   const { live } = await (await request.get(path)).json();
   return { button, input, path, live };
 }

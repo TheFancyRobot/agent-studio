@@ -93,6 +93,7 @@ export type Run = Omit<Summary, "scenario"> & {
   speech?: Partial<Record<SpeechRole, SpeechProfile>>;
   manual: boolean;
   record: boolean;
+  partial_recognition?: { attempt: number; turn: number; text: string };
   audio_turn?: number;
   live?: { turn: number; window: string | null };
   actor: string;

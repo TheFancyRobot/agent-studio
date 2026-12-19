@@ -83,7 +83,7 @@ def path(id):
 
 
 def show(id: str):
-    """Inspect execution, transcript, linked evidence and all grading versions for a run."""
+    """Inspect execution, live partial recognition, transcript, linked evidence and all grades."""
     return call("GET", path(id))
 
 

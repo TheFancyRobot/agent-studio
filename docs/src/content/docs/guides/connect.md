@@ -60,6 +60,18 @@ The transcript shows **Voice input** and its duration. If the bot reports what i
 
 If capture fails, check browser and system microphone permissions, select a working default input, then retry or type a message. If another client has already sent the turn, check the transcript before recording again. For repeatable input, [send a WAV file](/agent-studio/guides/automation/#send-a-wav-file). Each new clip starts with the microphone on.
 
+### Watch partial recognition
+
+Use **pipecat-audio** or **pipecat-speech** to check how the target interprets a caller’s words as it receives audio. Open **Transcript** during a scripted or interactive run. For microphone turns, recognition starts after you send the clip. Recording and preview stay local.
+
+1. Send a phrase such as “Book Friday afternoon.”
+2. Look for **Caller as recognized by target** with an **Interim** label. The same row can change from “Book five” to “Book Friday” as more speech arrives.
+3. Check the numbered recognition event for the final wording. If the target never confirms the words, the interim row disappears when the turn ends. Studio never saves or grades the interim text.
+
+If you see only the final result, try a longer sentence. Short updates can fall between snapshots. Check that the bot’s speech recognizer emits interim results and forwards them in RTVI `user-input` messages with `input_type` set to `transcription` and `final` set to `false`. The target controls this feature. Changing Studio’s reply transcription profile affects the agent’s audio only.
+
+You can also [watch recognition from another client](/agent-studio/guides/automation/#read-partial-recognition).
+
 ### Interrupt a speaking agent
 
 Use this when you want to choose the moment to correct the bot. For repeatable timing, [schedule an interruption](#test-an-interruption) instead.
