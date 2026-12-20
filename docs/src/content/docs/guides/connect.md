@@ -13,7 +13,7 @@ Use a test agent with isolated tools and test accounts. Only the built-in demos 
 
 ## Local inference
 
-Use a model you already serve. The following example assumes a compatible server and an installed model with this exact ID.
+Use a model you already serve. See [inference providers](/agent-studio/guides/inference/) for local Ollama, Synthetic, Gemini, Azure and Bedrock settings. The following example assumes a compatible server and an installed model with this exact ID.
 
 ```sh
 export STUDIO_JUDGE_URL=http://127.0.0.1:11434/v1

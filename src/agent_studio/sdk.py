@@ -1,6 +1,6 @@
 """Public backend adapter contract. Factories create isolated sessions."""
 
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 from typing import Literal, Protocol
 
@@ -29,3 +29,12 @@ class Adapter:
     tools_visible: bool = False
     tool_policy: Literal["mock", "external", "none"] = "external"
     mode: Literal["text", "audio", "telephony"] = "text"
+
+
+@dataclass(frozen=True)
+class Inference:
+    """One operator-selected model. Complete receives chat messages and a JSON mode flag."""
+
+    complete: Callable[[list[dict[str, str]], bool], Awaitable[str]]
+    version: str
+    api: int = 1

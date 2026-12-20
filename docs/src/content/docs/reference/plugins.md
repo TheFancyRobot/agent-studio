@@ -1,9 +1,9 @@
 ---
-title: Install a target plugin
-description: Add a third-party backend session with the version 1 Python interface.
+title: Install backend plugins
+description: Add target sessions and inference providers with the version 1 Python interface.
 ---
 
-The preview extension point is a **target adapter**. Plugins run in the same Python process and inherit all of its permissions, including access to provider credentials. Use only reviewed packages. Install in a dedicated environment and pin versions. An enabled plugin needs no frontend rebuild.
+Use a **target adapter** for an entire agent session or an **inference plugin** for one model role. Plugins run in the same Python process and inherit all of its permissions, including access to provider credentials. Use only reviewed packages. Install in a dedicated environment and pin versions. An enabled plugin needs no frontend rebuild.
 
 ## Try the example
 
@@ -27,3 +27,36 @@ The entry point returns an `agent_studio.sdk.Adapter` with a version and a sessi
 3. **close** releases resources after success, cancellation or a partial startup. Keep it safe to call after failed initialization.
 
 Use `tool_policy="external"` whenever real side effects are possible. Use `tools_visible=True` only if every call is observable. Otherwise absent evidence may be scored incorrectly. Verify timeouts, incomplete events, repeated turns and cancellation against a controlled endpoint before enabling the plugin for live tests.
+
+## Add an inference provider
+
+The example package also registers an echo model. After installing it, try the following with Studio stopped.
+
+```sh
+unset STUDIO_TARGET_KEY
+STUDIO_TARGET_URL=plugin:echo STUDIO_TARGET_MODEL=echo .venv/bin/agent-studio serve ../booking-lab
+```
+
+Select **chat**. Expect the same echoed reply as above. This example only supports the target role. Remove the model settings and restart to disable it. The target allowlist and inference selections are independent. A scenario cannot name a Python package to load.
+
+For your own provider, add an installed entry point and a synchronous factory. The name must start with a lowercase letter and may contain lowercase letters, digits, underscores and hyphens up to 64 characters.
+
+```toml
+[project.entry-points."agent_studio.inference"]
+lab = "your_package:inference"
+```
+
+```python
+from agent_studio.sdk import Inference
+
+def inference(*, role, model):
+    async def complete(messages, structured):
+        # Implement request in your package using the selected model.
+        return await request(model, messages, json_mode=structured)
+
+    return Inference(complete, "1.0.0")
+```
+
+- Set the relevant [role URL](/agent-studio/guides/inference/) to `plugin:lab` and set its model ID. The factory receives `TARGET`, `CALLER` or `JUDGE` and the model ID at startup. Reject unsupported roles there. Studio records the plugin name, version and model, so use public identifiers. Supply secrets via your package’s own settings. Studio rejects a leftover role key.
+- Treat the list of role and content dictionaries as untrusted input. Each call receives a copy. Return nonempty text up to 64,000 characters. Support concurrent requests and cancellation, and yield control during network operations. Studio applies a 90-second timeout to each asynchronous request.
+- For `structured=True` return a JSON string containing an outcome, a reason and an evidence array of integer event IDs, following the judge prompt. Studio validates citations and preserves inconclusive results when the response is invalid. Rejudging calls only the judge. Never log prompts, transcripts or credentials.

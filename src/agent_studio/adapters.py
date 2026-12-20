@@ -3,15 +3,16 @@ import json
 import os
 import re
 import time
+from dataclasses import dataclass
 from importlib.metadata import entry_points, version
 from urllib.parse import urlsplit
 from uuid import uuid4
 
 import httpx
-from pydantic import BaseModel, SecretStr
+from pydantic import BaseModel, Field, SecretStr
 
 from .providers import hosted, profile_names, recognition_service, speak, synthesize
-from .sdk import Adapter, Event
+from .sdk import Adapter, Event, Inference
 
 
 class Demo:
@@ -41,7 +42,8 @@ class Demo:
 class Model(BaseModel):
     url: str
     model: str
-    key: str = ""
+    key: SecretStr = Field(default=SecretStr(""), exclude=True)
+    azure: bool = False
 
     def identity(self):
         return {
@@ -55,16 +57,42 @@ class Model(BaseModel):
         payload = {"model": self.model, "messages": messages, "temperature": 0, "max_tokens": 512}
         if structured:
             payload["response_format"] = {"type": "json_object"}
-        headers = {"Authorization": f"Bearer {self.key}"} if self.key else {}
+        key = self.key.get_secret_value()
+        headers = {}
+        if key:
+            headers = {"api-key": key} if self.azure else {"Authorization": f"Bearer {key}"}
         async with httpx.AsyncClient(timeout=90, trust_env=False) as client:
             response = await client.post(
                 self.url.rstrip("/") + "/chat/completions", json=payload, headers=headers
             )
             response.raise_for_status()
-            reply = response.json()["choices"][0]["message"]["content"]
+            choice = response.json()["choices"][0]
+            if choice.get("finish_reason") in ("length", "content_filter"):
+                raise ValueError("Incomplete completion")
+            reply = choice["message"]["content"]
             if not isinstance(reply, str) or not reply.strip():
                 raise ValueError("Empty completion")
             return reply.strip()
+
+
+@dataclass(frozen=True)
+class PluginModel:
+    name: str
+    model: str
+    provider: Inference
+
+    def identity(self):
+        return {"model": self.model, "plugin": self.name, "version": self.provider.version}
+
+    async def complete(self, messages, structured=False):
+        try:
+            async with asyncio.timeout(90):
+                reply = await self.provider.complete([dict(m) for m in messages], structured)
+            if not isinstance(reply, str) or not reply.strip() or len(reply) > 64000:
+                raise ValueError
+            return reply.strip()
+        except Exception:  # noqa: BLE001 - withhold third-party errors that may contain secrets
+            raise ValueError("Inference plugin failed") from None
 
 
 class Chat:
@@ -305,13 +333,58 @@ class Pipecat:
 
 
 def configured_model(role):
-    url = os.getenv(f"STUDIO_{role}_URL")
-    if not url:
+    prefix = f"STUDIO_{role}_"
+    endpoint = os.getenv(prefix + "URL")
+    if not endpoint:
         return None
-    validate_url(url, "https", "http")
-    return Model(
-        url=url, model=os.environ[f"STUDIO_{role}_MODEL"], key=os.getenv(f"STUDIO_{role}_KEY", "")
-    )
+    model = os.getenv(prefix + "MODEL", "").strip()
+    key = os.getenv(prefix + "KEY", "")
+    if not model:
+        raise ValueError(f"Configure {prefix}MODEL for this endpoint")
+    if endpoint.startswith("plugin:"):
+        name = endpoint.removeprefix("plugin:")
+        if key:
+            raise ValueError(f"Unset {prefix}KEY and use the plugin's own configuration")
+        if not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", name):
+            raise ValueError("Invalid inference plugin name")
+        matches = list(entry_points(group="agent_studio.inference", name=name))
+        if len(matches) != 1:
+            raise ValueError(f"Duplicate or unavailable inference plugin {name}")
+        try:
+            provider = matches[0].load()(role=role, model=model)
+        except Exception:  # noqa: BLE001 - withhold third-party errors that may contain secrets
+            raise ValueError(f"Cannot load inference plugin {name}") from None
+        if (
+            not isinstance(provider, Inference)
+            or provider.api != 1
+            or not callable(provider.complete)
+            or not isinstance(provider.version, str)
+            or not re.fullmatch(r"[A-Za-z0-9._+-]{1,64}", provider.version)
+        ):
+            raise ValueError(f"Incompatible inference plugin {name}")
+        return PluginModel(name, model, provider)
+    if endpoint == "ollama":
+        if key:
+            raise ValueError(f"Unset {prefix}KEY or use an explicit authenticated endpoint")
+        return Model(url="http://127.0.0.1:11434/v1", model=model)
+    azure = False
+    if endpoint == "synthetic":
+        url = "https://api.synthetic.new/openai/v1"
+        if not model.startswith("hf:") or not model[3:].strip():
+            raise ValueError(f"Use the full hf: model ID for {prefix}MODEL")
+    elif endpoint == "gemini":
+        url = "https://generativelanguage.googleapis.com/v1beta/openai"
+    elif re.fullmatch(r"azure:[a-zA-Z0-9][a-zA-Z0-9-]{0,61}[a-zA-Z0-9]", endpoint):
+        url = f"https://{endpoint.split(':')[1]}.openai.azure.com/openai/v1"
+        azure = True
+    elif re.fullmatch(r"bedrock:[a-z]{2}(?:-[a-z]+)+-[0-9]+", endpoint):
+        url = f"https://bedrock-runtime.{endpoint.split(':')[1]}.amazonaws.com/openai/v1"
+    else:
+        validate_url(endpoint, "https", "http")
+        return Model(url=endpoint, model=model, key=SecretStr(key))
+    if not key.strip():
+        raise ValueError(f"Configure {prefix}KEY for this provider")
+    return Model(url=url, model=model, key=SecretStr(key), azure=azure)
 
 
 def validate_url(url, secure, local):
