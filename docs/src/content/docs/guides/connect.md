@@ -5,7 +5,7 @@ sidebar:
   order: 3
 ---
 
-Stop Studio. Set variables in the shell that starts the server, then restart it. No configuration is read from test YAML for URLs, plugins or credentials. Use a secret manager to inject keys. Studio requires HTTPS or WSS off loopback. On a shared machine, other local users may access this service.
+For Vapi or Retell, [save an account in Preferences](/agent-studio/guides/accounts/) while Studio is running. For environment configuration, stop Studio. Set variables in the shell that starts the server, then restart it. No configuration is read from test YAML for URLs, plugins or credentials. Use a secret manager to inject keys. Studio requires HTTPS or WSS off loopback. On a shared machine, other local users may access this service.
 
 :::caution[External actions]
 Use a test agent with isolated tools and test accounts. Only the built-in demos guarantee simulated scheduling. Provider agents and Pipecat bots control their own handlers. A text request can still spend money, send a message or update a record. Cancel stops Studio's job and cannot undo existing requests.

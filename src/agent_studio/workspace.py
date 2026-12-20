@@ -7,15 +7,16 @@ import re
 import tempfile
 import time
 from contextlib import ExitStack
+from importlib.metadata import PackageNotFoundError
 from pathlib import Path
 from uuid import uuid4
 
 import yaml
 
 from . import apple
-from .adapters import adapters, configured_model
+from .adapters import adapters, add_voice, configured_model
 from .evaluation import evaluate, now
-from .providers import HostedTargetError
+from .providers import Account, HostedTargetError, profile_names
 from .schema import Project, digest, parse
 from .sdk import Event
 from .storage import locked, staged_history, storage
@@ -87,17 +88,33 @@ class Workspace:
         self.path = root / "studio.yaml"
         self.directory = root / ".agent-studio"
         self.registry, self.speech = adapters()
+        self.accounts = {}
+        self.configured = set(self.registry)
+        self.overrides = {
+            f"{provider}.{name}"
+            for provider in ("vapi", "retell")
+            for name in profile_names(f"STUDIO_{provider.upper()}_")
+        }
         self.judge = configured_model("JUDGE")
         self.caller = configured_model("CALLER")
         with ExitStack() as stack:
+            self.db, self.encrypted = stack.enter_context(storage(root))
+            self._schema()
+            if self.encrypted:
+                self.db.execute(
+                    "CREATE TABLE IF NOT EXISTS accounts(label TEXT PRIMARY KEY, body TEXT, checked TEXT)"
+                )
+                for body, checked in self.db.execute(
+                    "SELECT body,checked FROM accounts ORDER BY label"
+                ):
+                    account = Account.model_validate_json(body)
+                    self.activate(account, checked, restoring=True)
             if any(
                 profile.url == "apple"
                 for roles in self.speech.values()
                 for profile in roles.get("stt", {}).values()
             ):
                 self.apple_helper = apple.build()
-            self.db, self.encrypted = stack.enter_context(storage(root))
-            self._schema()
             self.resources = stack.pop_all()
         self.jobs = {}
         self.queues = {}
@@ -117,10 +134,83 @@ class Workspace:
                     "UPDATE pins SET grade=(SELECT json_array_length(body,'$.grades') FROM runs WHERE runs.id=pins.id)"
                 )
 
+    def activate(self, account, checked, *, restoring=False):
+        label = account.label
+        shadowed = label in self.overrides
+        targets = {} if shadowed else account.targets()
+        speech = {}
+        if account.voice and not shadowed:
+            try:
+                add_voice(targets, speech, [account.name])
+            except (ValueError, PackageNotFoundError):
+                if not restoring:
+                    raise ValueError(
+                        "Install the voice extra and configure TTS and STT first."
+                    ) from None
+        if self.configured.intersection(targets):
+            raise ValueError("Account conflicts with a configured target.")
+        if not restoring:
+            if any(p.url == "apple" for roles in speech.values() for p in roles["stt"].values()):
+                self.apple_helper = apple.build()
+            # SecretStr masks its value on ordinary serialization. Only this write includes it.
+            body = account.model_dump(mode="json")
+            body["key"] = account.key.get_secret_value()
+            with self.db:
+                self.db.execute(
+                    "INSERT OR REPLACE INTO accounts VALUES (?,?,?)",
+                    (label, json.dumps(body), checked),
+                )
+        self.deactivate(label)
+        self.registry.update(targets)
+        self.speech.update(speech)
+        self.accounts[label] = {
+            "provider": account.provider,
+            "name": account.name,
+            "revision": account.revision,
+            "checked": checked,
+            "targets": list(targets),
+            "voice": account.voice,
+            "overridden": shadowed,
+        }
+
+    def deactivate(self, label):
+        if old := self.accounts.pop(label, None):
+            for target in old["targets"]:
+                self.registry.pop(target)
+                self.speech.pop(target, None)
+
+    def check_change(self, ref):
+        if not self.encrypted:
+            raise ValueError("Encrypt this workspace before saving provider accounts.")
+        current = self.accounts.get(ref.label, {})
+        if ref.revision != current.get("revision", ""):
+            raise ValueError("Account changed. Reload before replacing or removing it.")
+        if any(self.get(job)["target"] in current.get("targets", []) for job in self.jobs):
+            raise ValueError("Wait for active runs on this account to finish.")
+
+    async def save_account(self, account):
+        self.check_change(account)
+        if account.label in self.overrides:
+            raise ValueError("This account is configured by the server environment.")
+        await account.verify()
+        self.check_change(account)
+        self.activate(account.model_copy(update={"revision": uuid4().hex}), now())
+        return self.accounts[account.label]
+
+    def remove_account(self, ref):
+        self.check_change(ref)
+        if not ref.revision:
+            raise ValueError("Choose a saved account and its current revision.")
+        with self.db:
+            self.db.execute("DELETE FROM accounts WHERE label=?", (ref.label,))
+        self.deactivate(ref.label)
+        return {"removed": True}
+
     def project(self):
         source = self.path.read_text()
         return {
             "encrypted": self.encrypted,
+            "accounts": list(self.accounts.values()),
             "source": source,
             "revision": digest(source),
             "definition": parse(source).model_dump(exclude_none=True),

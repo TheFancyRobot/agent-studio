@@ -7,12 +7,13 @@ from pathlib import Path
 from typing import Annotated
 
 import yaml
-from fastapi import Depends, FastAPI, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import Field, ValidationError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from .providers import Account, AccountRef
 from .schema import Name, Schema, Text
 from .workspace import Workspace
 
@@ -100,6 +101,28 @@ def create_app(root: Path):
     @app.put("/api/project")
     async def save(body: Write):
         return w.save(**body.model_dump())
+
+    async def account_body(request, model):
+        # FastAPI's default validation responses can echo a rejected key or request.
+        data = bytearray()
+        async for chunk in request.stream():
+            if len(data) + len(chunk) > 8192:
+                raise HTTPException(413, "Account data too large")
+            data.extend(chunk)
+        try:
+            return model.model_validate_json(data)
+        except ValidationError:
+            raise ValueError(
+                "Check the provider, profile name, private key and target IDs."
+            ) from None
+
+    @app.post("/api/accounts")
+    async def save_account(request: Request):
+        return await w.save_account(await account_body(request, Account))
+
+    @app.post("/api/accounts/remove")
+    async def remove_account(request: Request):
+        return w.remove_account(await account_body(request, AccountRef))
 
     @app.get("/api/runs")
     async def runs(offset: int = 0):

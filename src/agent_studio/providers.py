@@ -9,10 +9,13 @@ import tempfile
 import wave
 from io import BytesIO
 from pathlib import Path
+from typing import Literal
 from urllib.parse import quote
 
 import httpx
+from pydantic import Field, SecretStr, model_validator
 
+from .schema import Schema
 from .sdk import Adapter, Event
 
 # GPT-Live requires an explicit 24 kHz PCM transport.
@@ -107,13 +110,15 @@ def profile_names(prefix):
     return names
 
 
+SPECS = {
+    "VAPI": [("vapi", "ASSISTANT", "assistantId"), ("vapi-squad", "SQUAD", "squadId")],
+    "RETELL": [("retell", "AGENT", "agent_id")],
+}
+
+
 def hosted():
     entries = {}
-    specs = {
-        "VAPI": [("vapi", "ASSISTANT", "assistantId"), ("vapi-squad", "SQUAD", "squadId")],
-        "RETELL": [("retell", "AGENT", "agent_id")],
-    }
-    for provider, targets in specs.items():
+    for provider, targets in SPECS.items():
         prefix = f"STUDIO_{provider}_"
         for profile in ["", *profile_names(prefix)]:
             base = prefix + (profile.upper() + "_" if profile else "")
@@ -122,19 +127,26 @@ def hosted():
             for name, kind, field in targets:
                 agent = os.getenv(base + kind + "_ID", "").strip()
                 if agent:
-                    entries[name + suffix] = hosted_adapter(base, profile, field, agent)
+                    entries[name + suffix] = hosted_adapter(
+                        base,
+                        profile,
+                        field,
+                        agent,
+                        os.getenv(base + "KEY", "").strip(),
+                        os.getenv(base + "ORG_ID"),
+                    )
                     configured = True
             if profile and not configured:
                 raise ValueError("Set " + " or ".join(base + k + "_ID" for _, k, _ in targets))
     return entries
 
 
-def hosted_adapter(base, profile, field, agent):
-    key = os.getenv(base + "KEY", "").strip()
+def hosted_adapter(base, profile, field, agent, key, org):
     if not key:
         raise ValueError(f"Set {base}KEY")
     retell = field == "agent_id"
-    org = os.getenv(base + "ORG_ID") if not retell else None
+    if retell:
+        org = None
     lookup = None
     if profile or org is not None:
         if not re.fullmatch(r"[A-Za-z0-9_-]+", agent):
@@ -148,6 +160,70 @@ def hosted_adapter(base, profile, field, agent):
             lookup = (f"/{resource}/{agent}", {"id": agent, "orgId": org.strip()})
     provider = "retellai" if retell else "vapi"
     return Adapter(lambda: Hosted(provider, field, agent, key, lookup=lookup), "1")
+
+
+class AccountRef(Schema):
+    provider: Literal["vapi", "retell"]
+    name: str = Field(pattern=r"^[a-z][a-z0-9_]{0,31}$")
+    revision: str = Field(default="", pattern=r"^([0-9a-f]{32})?$")
+
+    @property
+    def label(self):
+        return f"{self.provider}.{self.name}"
+
+
+class Account(AccountRef):
+    key: SecretStr
+    org_id: str = ""
+    assistant_id: str = ""
+    squad_id: str = ""
+    agent_id: str = ""
+    voice: bool = False
+
+    @model_validator(mode="after")
+    def validate_account(self):
+        if self.name == "default" or not re.fullmatch(
+            r"[!-~]{1,4096}", self.key.get_secret_value()
+        ):
+            raise ValueError("Invalid account name or key")
+        for value in (self.org_id, self.assistant_id, self.squad_id, self.agent_id):
+            if value and not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", value):
+                raise ValueError("Invalid identifier")
+        if self.provider == "vapi":
+            if self.agent_id or not self.org_id or not (self.assistant_id or self.squad_id):
+                raise ValueError("Expected an organization and at least one assistant or squad")
+        elif self.voice or self.org_id or self.assistant_id or self.squad_id or not self.agent_id:
+            raise ValueError("Expected a Retell chat agent")
+        return self
+
+    def targets(self):
+        return {
+            f"{name}.{self.name}": hosted_adapter(
+                self.label,
+                self.name,
+                field,
+                agent,
+                self.key.get_secret_value(),
+                self.org_id or None,
+            )
+            for name, kind, field in SPECS[self.provider.upper()]
+            if (agent := getattr(self, kind.lower() + "_id"))
+        }
+
+    async def verify(self):
+        try:
+            async with asyncio.timeout(10):
+                for adapter in self.targets().values():
+                    session = adapter.factory()
+                    try:
+                        # A Retell session start would create a chat.
+                        await session.verify(*session.lookup)
+                    finally:
+                        await session.close()
+        except (HostedTargetError, TimeoutError) as exc:
+            raise ValueError(
+                "Cannot verify account. Check the key, read permissions and target IDs."
+            ) from exc
 
 
 async def synthesize(text):

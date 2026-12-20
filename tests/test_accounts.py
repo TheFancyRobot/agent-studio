@@ -1,0 +1,205 @@
+import json
+import os
+import time
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from agent_studio import cli
+from agent_studio.api import create_app
+from agent_studio.workspace import init
+
+VAPI = {
+    "provider": "vapi",
+    "name": "qa",
+    "org_id": "private-org",
+    "assistant_id": "private-id",
+    "squad_id": "private-team",
+    "key": "fake-key-with-no-real-access",
+}
+RETELL = {"provider": "retell", "name": "qa", "agent_id": "private-agent", "key": "fake-retell-key"}
+
+
+@pytest.fixture(autouse=True)
+def requests(monkeypatch):
+    for name in tuple(os.environ):
+        if name.startswith("STUDIO_"):
+            monkeypatch.delenv(name)
+    calls = []
+
+    async def handle(self, request):
+        token = request.headers["authorization"]
+        calls.append((request.method, request.url.path, token))
+        if token == "Bearer rejected":
+            return httpx.Response(401, json={"error": VAPI["key"]})
+        if request.url.host == "api.retellai.com":
+            assert request.url.path == "/get-chat-agent/private-agent" and request.method == "GET"
+            return httpx.Response(200, json={"agent_id": "private-agent"})
+        assert request.url.host == "api.vapi.ai"
+        if request.method == "GET":
+            return httpx.Response(
+                200, json={"id": request.url.path.split("/")[-1], "orgId": "private-org"}
+            )
+        assert request.url.path == "/chat"
+        return httpx.Response(
+            200, json={"id": "chat", "output": [{"role": "assistant", "content": "Thursday at 10"}]}
+        )
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", handle)
+    return calls
+
+
+def serve(root):
+    return TestClient(create_app(root), base_url="http://127.0.0.1")
+
+
+def test_encrypted_account_lifecycle(tmp_path, requests):
+    init(tmp_path)
+    with serve(tmp_path) as client:
+        result = client.post("/api/accounts", json=VAPI)
+        assert result.status_code == 200, result.text
+        saved = result.json()
+        assert saved["targets"] == ["vapi.qa", "vapi-squad.qa"]
+        assert client.post("/api/accounts", json=RETELL).is_success
+        assert [c[:2] for c in requests] == [
+            ("GET", "/assistant/private-id"),
+            ("GET", "/squad/private-team"),
+            ("GET", "/get-chat-agent/private-agent"),
+        ]
+        assert client.post("/api/accounts", json=VAPI).status_code == 422
+        assert (
+            client.post(
+                "/api/accounts", json=dict(VAPI, revision=saved["revision"], key="rejected")
+            ).status_code
+            == 422
+        )
+        assert client.get("/api/project").json()["accounts"][0] == saved
+        rotated = client.post(
+            "/api/accounts", json=dict(VAPI, revision=saved["revision"], key="different-key")
+        ).json()
+        assert rotated["revision"] != saved["revision"]
+    with serve(tmp_path) as client:
+        project = client.get("/api/project").json()
+        assert rotated in project["accounts"] and "retell.qa" in project["targets"]
+        run = client.post("/api/runs", json={"selection": "confirm", "target": "vapi.qa"}).json()[
+            "ids"
+        ][0]
+        for _ in range(100):
+            row = client.get("/api/runs/" + run).json()
+            if not row["busy"]:
+                break
+            time.sleep(0.01)
+        assert row["verdict"] == "pass" and requests[-1] == (
+            "POST",
+            "/chat",
+            "Bearer different-key",
+        )
+        for value in [
+            VAPI["key"],
+            RETELL["key"],
+            "private-org",
+            "private-id",
+            "private-team",
+            "different-key",
+        ]:
+            assert value not in json.dumps([project, row, saved, rotated])
+            assert all(
+                value.encode() not in f.read_bytes() for f in tmp_path.rglob("*") if f.is_file()
+            )
+        ref = {"provider": "vapi", "name": "qa", "revision": saved["revision"]}
+        assert client.post("/api/accounts/remove", json=ref).status_code == 422
+        assert client.post(
+            "/api/accounts/remove", json=dict(ref, revision=rotated["revision"])
+        ).is_success
+        assert client.get("/api/runs/" + run).json() == row
+    with serve(tmp_path) as client:
+        targets = client.get("/api/project").json()["targets"]
+        assert (
+            "vapi.qa" not in targets and "vapi-squad.qa" not in targets and "retell.qa" in targets
+        )
+
+
+def test_plaintext_and_invalid_secrets(tmp_path, requests):
+    init(tmp_path, plaintext=True)
+    with serve(tmp_path) as client:
+        for body in [
+            VAPI,
+            dict(VAPI, key="bad " + VAPI["key"]),
+            dict(VAPI, name="../qa"),
+            dict(VAPI, url="https://example.org"),
+            dict(VAPI, squad_id="../secret"),
+        ]:
+            result = client.post("/api/accounts", json=body)
+            assert result.status_code == 422 and VAPI["key"] not in result.text
+        assert (
+            client.post(
+                "/api/accounts",
+                content=b'{"key":"' + VAPI["key"].encode(),
+                headers={"Content-Type": "application/json"},
+            ).status_code
+            == 422
+        )
+        assert client.post("/api/accounts", json=dict(VAPI, key="x" * 9000)).status_code == 413
+        assert not requests
+
+
+def test_environment_replaces_whole_account(tmp_path, monkeypatch):
+    init(tmp_path)
+    with serve(tmp_path) as client:
+        assert client.post("/api/accounts", json=VAPI).is_success
+    with monkeypatch.context() as env:
+        env.setenv("STUDIO_VAPI_PROFILES", "qa")
+        env.setenv("STUDIO_VAPI_QA_ASSISTANT_ID", "environment-id")
+        env.setenv("STUDIO_VAPI_QA_KEY", "environment-key")
+        env.setenv("STUDIO_VAPI_QA_ORG_ID", "environment-org")
+        with serve(tmp_path) as client:
+            p = client.get("/api/project").json()
+            assert "vapi-squad.qa" not in p["targets"] and p["accounts"][0]["overridden"]
+    with serve(tmp_path) as client:
+        assert "vapi-squad.qa" in client.get("/api/project").json()["targets"]
+
+
+async def test_client_import_keeps_keys_out_of_tools(tmp_path, monkeypatch):
+    from mcp import Client
+
+    init(tmp_path)
+    for field in ["key", "org_id", "assistant_id", "squad_id"]:
+        monkeypatch.setenv("STUDIO_VAPI_QA_" + field.upper(), VAPI[field])
+    with serve(tmp_path) as client:
+
+        def request(method, url, **kwargs):
+            return client.request(method, httpx.URL(url).path, json=kwargs["json"])
+
+        monkeypatch.setattr(httpx, "request", request)
+        async with Client(cli.mcp_server()) as session:
+            result = await session.call_tool("save_account", {"provider": "vapi", "name": "qa"})
+            assert not result.is_error and VAPI["key"] not in str(result)
+            revision = json.loads(result.content[0].text)["revision"]
+            assert cli.remove_account("vapi", "qa", revision) == {"removed": True}
+
+
+def test_voice_opt_in_survives_restart_without_speech(tmp_path, monkeypatch):
+    pytest.importorskip("pipecat")
+    init(tmp_path)
+    with monkeypatch.context() as env:
+        env.setenv("STUDIO_TTS_URL", "apple")
+        env.setenv("STUDIO_STT_URL", "http://localhost:5050")
+        env.setenv("STUDIO_STT_MODEL", "fixture")
+        with serve(tmp_path) as client:
+            result = client.post("/api/accounts", json=dict(VAPI, voice=True))
+            assert result.is_success, result.text
+            assert "vapi-squad-voice.qa" in result.json()["targets"]
+        with serve(tmp_path) as client:
+            assert "vapi-voice.qa" in client.get("/api/project").json()["targets"]
+    with serve(tmp_path) as client:
+        p = client.get("/api/project").json()
+        assert p["accounts"][0]["voice"]
+        assert "vapi.qa" in p["targets"] and "vapi-voice.qa" not in p["targets"]
+
+
+def test_remove_validation_cannot_echo_credentials(tmp_path):
+    init(tmp_path)
+    with serve(tmp_path) as client:
+        result = client.post("/api/accounts/remove", json=VAPI)
+        assert result.status_code == 422 and VAPI["key"] not in result.text
