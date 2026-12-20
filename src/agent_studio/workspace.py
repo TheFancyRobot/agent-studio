@@ -20,6 +20,7 @@ from .providers import Account, HostedTargetError, profile_names
 from .schema import Project, digest, parse
 from .sdk import Event
 from .storage import locked, staged_history, storage
+from .verification import GatePolicy, github_link, outcome, report
 from .voice_worker import VapiCall
 
 MAX_AUDIO_BYTES = 128 * 1024 * 1024
@@ -90,6 +91,12 @@ def _records(cursor):
 
 class Workspace:
     def __init__(self, root):
+        try:
+            self.gate = GatePolicy.model_validate_json(os.getenv("STUDIO_GATE_POLICY", "{}"))
+        except ValueError:
+            raise ValueError(
+                "Invalid STUDIO_GATE_POLICY. Check the incomplete and suites settings."
+            ) from None
         self.path = root / "studio.yaml"
         self.directory = root / ".agent-studio"
         self.registry, self.speech = adapters()
@@ -266,6 +273,8 @@ class Workspace:
         return json.loads(row[0])
 
     def store(self, run):
+        if "launch" in run and not run["busy"] and "original_outcome" not in run:
+            run["original_outcome"] = outcome(run)
         with self.db:
             self.db.execute(
                 "INSERT INTO runs VALUES (?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body",
@@ -449,6 +458,11 @@ class Workspace:
                 }
             )
         result = [r["id"] for r in runs]
+        policy = self.gate.incomplete
+        if selection in project.suites:
+            policy = self.gate.suites.get(selection, policy)
+        for run in runs:
+            run["launch"] = {"selection": selection, "ids": result, "incomplete": policy}
         with self.db:
             self.db.executemany(
                 "INSERT INTO runs VALUES (?,?)", [(r["id"], json.dumps(r)) for r in runs]
@@ -462,6 +476,19 @@ class Workspace:
                 self.queues[r["id"]] = asyncio.Queue(1)
             self.schedule(r, self.execute(r, s))
         return result
+
+    def verification(self, id):
+        launch = self.get(id).get("launch")
+        if not launch:
+            raise ValueError("This run predates launch tracking. Start a new run.")
+        rows = self.db.execute(
+            """SELECT json_extract(body,'$.original_outcome')
+            FROM runs WHERE id IN (SELECT value FROM json_each(?))""",
+            (json.dumps(launch["ids"]),),
+        ).fetchall()
+        if len(rows) != len(launch["ids"]):
+            raise ValueError("Missing evidence for this launch.")
+        return report((row[0] for row in rows), launch["incomplete"])
 
     def schedule(self, run, work):
         id = run["id"]
@@ -520,6 +547,8 @@ class Workspace:
 
     def snapshot(self, id):
         run = self.get(id)
+        if url := github_link(run.get("change", "")):
+            run["github_url"] = url
         if id in self.live and run["attempts"]:
             session = self.live[id]
             events = run["attempts"][-1]["events"]

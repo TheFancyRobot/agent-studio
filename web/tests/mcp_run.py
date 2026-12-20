@@ -31,6 +31,8 @@ async def main():
                 break
             await asyncio.sleep(0.1)
         assert row["verdict"] == "fail" and row["actor"] == "mcp"
+        gate = await client.call_tool("verification", {"id": id})
+        assert not gate.is_error and json.loads(gate.content[0].text)["decision"] == "block"
         cli = await asyncio.to_thread(
             subprocess.check_output, [exe, "show", id], env={**os.environ, "STUDIO_PORT": "18765"}
         )

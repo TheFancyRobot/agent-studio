@@ -27,6 +27,8 @@ Expect two completed runs with passing verdicts. Without `--wait` you get run ID
 | 2 | No failure was verified, but execution or grading was incomplete, or a verdict was inconclusive or unjudged. CLI and connection errors also return 2. |
 | 0 | All runs completed and passed. |
 
+For CI, [use `--gate`](/agent-studio/guides/verification/) to return only counts and a decision under the project or suite policy.
+
 ## Read partial recognition
 
 During a [Pipecat audio turn](/agent-studio/guides/connect/#watch-partial-recognition), run `.venv/bin/agent-studio show RUN_ID`, call MCP `show` or request `GET /api/runs/{id}`. For continuous updates, use the server-sent snapshots at `GET /api/runs/{id}/events`. A snapshot may contain this field.
@@ -136,6 +138,7 @@ Use JSON bodies and `Content-Type: application/json`, including `{}` for actions
 | GET /api/changes | changes | [Workspace coverage and grouped outcomes](/agent-studio/guides/changes/), optional search and offset |
 | GET /api/runs | runs | Optional exact change and offset, up to 100 newest first |
 | POST /api/runs | run | selection, optional change, target override, manual, key, tts, stt and record |
+| GET /api/runs/{id}/verification | verification | Original launch decision, policy and counts |
 | GET /api/runs/{id} | show | Snapshot, attempts and all grades |
 | GET /api/runs/{id}/recordings/{attempt} | recording | REST returns WAV audio. CLI and MCP return its URL |
 | POST /api/runs/{id}/recordings/{attempt}/delete | delete_recording | Empty object. Permanently deletes that WAV |

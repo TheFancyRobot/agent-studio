@@ -118,6 +118,11 @@ def show(id: str):
     return call("GET", path(id))
 
 
+def verification(id: str):
+    """Check the original launch of this run, including every suite member. Returns counts and gate policy only."""
+    return call("GET", path(id) + "/verification")
+
+
 def refresh_call(id: str, attempt: int = 1):
     """Refresh Vapi status, cost and assistant activity on a finished attempt without starting a call."""
     return call("POST", path(id) + f"/attempts/{attempt}/refresh-call")
@@ -203,6 +208,7 @@ commands = [
     runs,
     run,
     show,
+    verification,
     refresh_call,
     recording,
     delete_recording,
@@ -274,13 +280,20 @@ def main():
                     "--" + arg, default=param.default, type=int if param.annotation is int else str
                 )
         if fn == run:
-            p.add_argument(
+            output = p.add_mutually_exclusive_group()
+            output.add_argument(
+                "--gate",
+                action="store_true",
+                help="Wait for a fresh launch and print only its gate decision, policy and counts",
+            )
+            output.add_argument(
                 "--wait",
                 action="store_true",
                 help="Wait for automated evaluation and return a CI exit code",
             )
     args = vars(parser.parse_args())
     cmd = args.pop("cmd")
+    gate = args.pop("gate", False)
     try:
         if cmd == "init":
             from .workspace import init
@@ -319,9 +332,21 @@ def main():
             mcp_server().run()
             return
         wait = args.pop("wait", False)
+        if gate and (args.get("manual") or args.get("key") is not None):
+            parser.error("--gate requires a fresh automated run without --manual or --key")
         if wait and args.get("manual"):
             parser.error("Interactive sessions cannot use --wait")
         result = next(f for f in commands if f.__name__ == cmd)(**args)
+        if gate:
+            while True:
+                summary = verification(result["ids"][0])
+                if not summary["pending"]:
+                    break
+                time.sleep(0.35)
+            print(json.dumps(summary))
+            if summary["failed"]:
+                return 1
+            return 0 if summary["decision"] in ("pass", "warn") else 2
         if wait:
             while True:
                 results = [show(i) for i in result["ids"]]
@@ -345,5 +370,8 @@ def main():
         sqlcipher3.DatabaseError,
         UnsupportedAlgorithm,
     ) as e:
-        print(str(e), file=sys.stderr)
+        print(
+            "Verification unavailable. Check the local service." if gate else str(e),
+            file=sys.stderr,
+        )
         return 2

@@ -258,6 +258,77 @@ function Recording({
   );
 }
 
+type Gate = {
+  decision: "block" | "warn" | "pending" | "pass";
+  policy: "block" | "warn";
+  passed: number;
+  failed: number;
+  incomplete: number;
+  pending: number;
+};
+
+function Verification({ id, selection }: { id: string; selection: string }) {
+  const [gate, setGate] = useState<Gate>();
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+  async function check() {
+    setLoading(true);
+    setError("");
+    try {
+      setGate(await api<Gate>("runs/" + id + "/verification"));
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setLoading(false);
+    }
+  }
+  return (
+    <section
+      aria-label="Launch verification"
+      className="border-t border-base-300 mt-5 pt-4 space-y-2"
+    >
+      <h3 className="wrap-anywhere">Launch · {selection}</h3>
+      {error && <p role="alert">{error}</p>}
+      {gate && !error && (
+        <div role="status">
+          <strong
+            className={
+              {
+                block: "fail",
+                warn: "inconclusive",
+                pass: "pass",
+                pending: "muted",
+              }[gate.decision]
+            }
+          >
+            {
+              {
+                block: "Blocked",
+                warn: "Allowed with warning",
+                pass: "Passed",
+                pending: "Pending",
+              }[gate.decision]
+            }
+          </strong>
+          <p>
+            {gate.passed} passed · {gate.failed} failed · {gate.incomplete}{" "}
+            incomplete · {gate.pending} pending
+          </p>
+          <p className="muted mt-1">
+            Original results only. Incomplete runs{" "}
+            {gate.policy === "block" ? "block merging" : "trigger a warning"}.
+          </p>
+        </div>
+      )}
+      {(!gate || gate.pending > 0) && (
+        <button disabled={loading} className="linkbtn" onClick={check}>
+          {gate ? "Refresh verification" : "Check merge gate"}
+        </button>
+      )}
+    </section>
+  );
+}
+
 function App() {
   const [theme, setTheme] = useState(localStorage.theme ?? "System");
   const [home, setHome] = useState(localStorage.home ?? "Scenarios");
@@ -902,7 +973,23 @@ function App() {
                         {run.change && (
                           <>
                             <GitBranch />
-                            {run.change}
+                            {run.github_url ? (
+                              <a
+                                href={run.github_url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="link wrap-anywhere"
+                                aria-label={
+                                  "Open on GitHub in a new tab · " + run.change
+                                }
+                              >
+                                {run.change}
+                              </a>
+                            ) : (
+                              <span className="wrap-anywhere">
+                                {run.change}
+                              </span>
+                            )}
                           </>
                         )}
                       </div>
@@ -1248,6 +1335,13 @@ function App() {
                       <code>{(run?.revision ?? p.revision).slice(0, 8)}</code>
                     </p>
                   </div>
+                  {run?.launch && (
+                    <Verification
+                      key={run.id}
+                      id={run.id}
+                      selection={run.launch.selection}
+                    />
+                  )}
                   {run && !run.busy && grade && (
                     <div className="mt-5 pt-4 border-t border-base-300 space-y-3">
                       <h3>Baseline</h3>

@@ -43,3 +43,21 @@ jobs:
           uv venv .smoke
           uv pip install --python .smoke/bin/python dist/*.whl ./examples/echo
           STUDIO_PLUGINS=echo .smoke/bin/python scripts/smoke.py
+      - name: Verify a demo suite with a counts-only report
+        env:
+          STUDIO_PORT: "18766"
+        run: |
+          set -euo pipefail
+          lab=$(mktemp -d)
+          export STUDIO_KEY_FILE="$lab/key"
+          studio=.venv/bin/agent-studio
+          "$studio" keygen "$STUDIO_KEY_FILE"
+          "$studio" init "$lab/workspace"
+          "$studio" serve "$lab/workspace" >"$lab/service.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; wait "$pid" || true; rm -rf "$lab"' EXIT
+          curl --retry 10 --retry-delay 1 --retry-connrefused --max-time 5 --silent --fail \
+            "http://127.0.0.1:$STUDIO_PORT/api/project" >/dev/null
+          kill -0 "$pid"
+          echo '### Agent Studio demo suite' >> "$GITHUB_STEP_SUMMARY"
+          "$studio" run booking --target demo-fixed --change "$GITHUB_SHA" --gate >> "$GITHUB_STEP_SUMMARY"
