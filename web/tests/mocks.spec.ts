@@ -49,12 +49,14 @@ for (const theme of ["light", "dark"] as const) {
       await btn("Edit").click();
       await expect(input).toHaveValue(/"9007199254740993"/);
       await btn("Save changes").click();
+      await expect(dialog).toBeHidden();
       const target = page.getByRole("combobox", {
         name: "Target",
         exact: true,
       });
       if (original.targets.pipecat) {
         await target.selectOption("pipecat");
+        await expect(target).toHaveValue("pipecat");
         await expect(btn("Run test")).toBeDisabled();
         await expect(page.getByText(/cannot apply these mock/)).toBeVisible();
       }
