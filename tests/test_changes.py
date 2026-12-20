@@ -1,0 +1,100 @@
+import json
+
+import pytest
+from fastapi.testclient import TestClient
+from mcp import Client
+
+from agent_studio import cli
+from agent_studio.api import create_app
+from agent_studio.workspace import Workspace, init
+
+REF = "fix/#54?x=1 & y+%_"
+
+
+@pytest.mark.asyncio
+async def test_coverage_over_all_history(tmp_path):
+    init(tmp_path)
+    w = Workspace(tmp_path)
+    try:
+        assert w.changes() == {"total": 0, "tagged": 0, "distinct": 0, "actors": {}, "items": []}
+        run = {
+            "change": REF,
+            "target": "alpha",
+            "actor": "cli",
+            "scenario": {"id": "test", "name": "One"},
+            "execution": "completed",
+            "busy": False,
+            "verdict": "pass",
+            "events": ["private evidence"],
+        }
+        for i, patch in enumerate(
+            [
+                {"change": "  " + REF + "  "},
+                {"target": "beta", "actor": "mcp", "execution": "error", "verdict": "fail"},
+                {"execution": "cancelled", "verdict": "inconclusive"},
+                {"grading_error": "interrupted"},
+                {"busy": True},
+                {"verdict": "unjudged"},
+                {"change": "  \t "},
+                {"change": REF.upper()},
+            ]
+        ):
+            w.store({**run, **patch, "id": str(i), "started": f"2026-01-0{i + 1}"})
+        for i in range(101):
+            w.store(dict(run, id=f"new{i}", change=f"new{i}", started="2026-02-01"))
+        assert len(w.changes()["items"]) == 100
+        assert w.changes(offset=100)["items"][-1]["change"] == REF
+        result = w.changes(search="#54?x=1 & y+%_")
+        assert result == {
+            "total": 109,
+            "tagged": 108,
+            "distinct": 103,
+            "actors": {"mcp": 1, "cli": 108},
+            "items": [
+                {
+                    "change": REF,
+                    "runs": 6,
+                    "targets": 2,
+                    "scenarios": 1,
+                    "latest": "2026-01-06",
+                    "passed": 1,
+                    "failed": 1,
+                    "inconclusive": 1,
+                    "errors": 1,
+                    "cancelled": 1,
+                    "actors": ["cli", "mcp"],
+                    "judged": 3,
+                }
+            ],
+        }
+        assert [r["id"] for r in w.history(change="")] == ["6"]
+        assert [r["id"] for r in w.history(4, REF)] == ["1", "0"]
+        assert w.history(change=REF + "x") == []
+        assert w.history(change=REF)[4]["actor"] == "mcp"
+        assert "private evidence" not in str(w.history(change=REF))
+    finally:
+        await w.stop()
+
+
+@pytest.mark.asyncio
+async def test_change_filters_over_http_and_mcp(tmp_path, monkeypatch):
+    init(tmp_path)
+    with TestClient(create_app(tmp_path), base_url="http://127.0.0.1") as client:
+
+        def get(method, path):
+            assert method == "GET"
+            return client.get("/api/" + path).raise_for_status().json()
+
+        monkeypatch.setattr(cli, "call", get)
+        for change in [REF, REF + "x", ""]:
+            client.post(
+                "/api/runs", json={"selection": "confirm", "change": change}
+            ).raise_for_status()
+        assert len(cli.runs()) == 3
+        assert len(cli.runs(change="")) == 1
+        assert len(cli.changes(search=REF)["items"]) == 2
+        async with Client(cli.mcp_server()) as agent:
+            response = await agent.call_tool("runs", {"change": REF})
+            assert [json.loads(row.text)["change"] for row in response.content] == [REF]
+            response = await agent.call_tool("changes", {"search": REF, "offset": 1})
+            assert json.loads(response.content[0].text)["items"][0]["change"] == REF

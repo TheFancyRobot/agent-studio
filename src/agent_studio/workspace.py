@@ -83,6 +83,11 @@ def _read_audio(fd):
         return audio
 
 
+def _records(cursor):
+    keys = [column[0] for column in cursor.description]
+    return [dict(zip(keys, row)) for row in cursor]
+
+
 class Workspace:
     def __init__(self, root):
         self.path = root / "studio.yaml"
@@ -122,6 +127,7 @@ class Workspace:
         self.slots = asyncio.Semaphore(4)
 
     def _schema(self):
+        self.db.create_function("change_ref", 1, lambda value: (value or "").strip())
         self.db.executescript("""
         CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY, body TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS pins(scenario TEXT PRIMARY KEY, id TEXT NOT NULL);
@@ -266,35 +272,73 @@ class Workspace:
                 (run["id"], json.dumps(run, allow_nan=False)),
             )
 
-    def history(self, offset=0):
-        rows = self.db.execute(
-            """SELECT id,json_extract(body,'$.scenario.id'),json_extract(body,'$.scenario.name'),
-        json_extract(body,'$.started'),json_extract(body,'$.execution'),json_extract(body,'$.verdict'),
-        json_extract(body,'$.change'),json_extract(body,'$.target'),json_extract(body,'$.busy'),
-        json_extract(body,'$.grading_error')
-        FROM runs ORDER BY rowid DESC LIMIT 100 OFFSET ?""",
-            (offset,),
-        )
-        return [
-            dict(
-                zip(
-                    (
-                        "id",
-                        "scenario",
-                        "name",
-                        "started",
-                        "execution",
-                        "verdict",
-                        "change",
-                        "target",
-                        "busy",
-                        "grading_error",
-                    ),
-                    row,
-                )
+    def changes(self, offset=0, search=""):
+        total, tagged, distinct, actors = self.db.execute("""
+            WITH tags AS (
+                SELECT nullif(change_ref(json_extract(body,'$.change')), '') AS ref,
+                    coalesce(json_extract(body,'$.actor'), 'unknown') AS actor
+                FROM runs
             )
-            for row in rows
-        ]
+            SELECT count(*), count(ref), count(DISTINCT ref),
+                (SELECT json_group_object(actor, n)
+                 FROM (SELECT actor, count(*) AS n FROM tags GROUP BY actor))
+            FROM tags
+        """).fetchone()
+        rows = self.db.execute(
+            """
+            WITH summary AS (
+                SELECT rowid AS seq, change_ref(json_extract(body,'$.change')) AS ref,
+                    json_extract(body,'$.target') AS target,
+                    json_extract(body,'$.scenario.id') AS scenario,
+                    coalesce(json_extract(body,'$.actor'), 'unknown') AS actor,
+                    json_extract(body,'$.started') AS started,
+                    json_extract(body,'$.execution') AS execution,
+                    CASE WHEN NOT json_extract(body,'$.busy')
+                        AND json_extract(body,'$.grading_error') IS NULL
+                        THEN json_extract(body,'$.verdict') END AS grade
+                FROM runs
+            )
+            SELECT ref AS change, count(*) AS runs, count(DISTINCT target) AS targets,
+                count(DISTINCT scenario) AS scenarios, max(started) AS latest,
+                count(*) FILTER (WHERE grade='pass') AS passed,
+                count(*) FILTER (WHERE grade='fail') AS failed,
+                count(*) FILTER (WHERE grade='inconclusive') AS inconclusive,
+                count(*) FILTER (WHERE execution='error') AS errors,
+                count(*) FILTER (WHERE execution='cancelled') AS cancelled,
+                json_group_array(DISTINCT actor) AS actors
+            FROM summary WHERE ref != '' AND instr(ref, ?)
+            GROUP BY ref ORDER BY max(seq) DESC LIMIT 100 OFFSET ?
+            """,
+            (search, offset),
+        )
+        items = _records(rows)
+        for item in items:
+            item["actors"] = sorted(json.loads(item["actors"]))
+            item["judged"] = item["passed"] + item["failed"] + item["inconclusive"]
+        return {
+            "total": total,
+            "tagged": tagged,
+            "distinct": distinct,
+            "actors": json.loads(actors),
+            "items": items,
+        }
+
+    def history(self, offset=0, change=None):
+        return _records(
+            self.db.execute(
+                """SELECT id,json_extract(body,'$.scenario.id') AS scenario,
+                json_extract(body,'$.scenario.name') AS name,
+                json_extract(body,'$.started') AS started,
+                json_extract(body,'$.execution') AS execution,
+                json_extract(body,'$.verdict') AS verdict,
+                json_extract(body,'$.change') AS change, json_extract(body,'$.actor') AS actor,
+                json_extract(body,'$.target') AS target, json_extract(body,'$.busy') AS busy,
+                json_extract(body,'$.grading_error') AS grading_error
+            FROM runs WHERE ? IS NULL OR change_ref(json_extract(body,'$.change')) = ?
+            ORDER BY rowid DESC LIMIT 100 OFFSET ?""",
+                (change, change.strip() if change is not None else None, offset),
+            )
+        )
 
     def recover(self):
         rows = self.db.execute("SELECT id FROM runs WHERE json_extract(body,'$.busy')=1").fetchall()

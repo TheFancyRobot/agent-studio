@@ -58,6 +58,7 @@ export type Project = {
   pins: Record<string, { id: string; grade: number }>;
 };
 export type Summary = {
+  actor: string;
   id: string;
   name: string;
   scenario: string;
@@ -116,7 +117,6 @@ export type Run = Omit<Summary, "scenario"> & {
   partial_recognition?: { attempt: number; turn: number; text: string };
   audio_turn?: number;
   live?: { turn: number; window: string | null };
-  actor: string;
   tool_policy: string;
   mode: string;
 };

@@ -14,6 +14,7 @@ Agent Studio is a local-first tool for AI integration engineers. Its purpose is 
 1. [Write a test](/agent-studio/guides/write-a-test/) that catches an incorrect appointment day.
 2. [Choose the evidence](/agent-studio/guides/choose-a-mode/) a connection can actually provide.
 3. [Interpret a result](/agent-studio/reference/verdicts/) when the caller hears a confirmation but the scheduling tool disagrees.
+4. [Verify a change](/agent-studio/guides/changes/) across scenarios, targets and test clients.
 
 ## How the pieces fit
 

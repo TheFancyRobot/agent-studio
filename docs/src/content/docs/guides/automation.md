@@ -133,7 +133,8 @@ Use JSON bodies and `Content-Type: application/json`, including `{}` for actions
 | POST /api/accounts | save_account | [Verify and import a profile](/agent-studio/guides/accounts/#automate-setup) from the client environment for CLI or MCP. REST supplies the credentials directly |
 | POST /api/accounts/remove | remove_account | Provider, name and account revision |
 | PUT /api/project | save | Current revision plus source YAML, or definition object via REST |
-| GET /api/runs | runs | Optional offset, up to 100 newest first |
+| GET /api/changes | changes | [Workspace coverage and grouped outcomes](/agent-studio/guides/changes/), optional search and offset |
+| GET /api/runs | runs | Optional exact change and offset, up to 100 newest first |
 | POST /api/runs | run | selection, optional change, target override, manual, key, tts, stt and record |
 | GET /api/runs/{id} | show | Snapshot, attempts and all grades |
 | GET /api/runs/{id}/recordings/{attempt} | recording | REST returns WAV audio. CLI and MCP return its URL |

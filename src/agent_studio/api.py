@@ -124,9 +124,13 @@ def create_app(root: Path):
     async def remove_account(request: Request):
         return w.remove_account(await account_body(request, AccountRef))
 
+    @app.get("/api/changes")
+    async def changes(offset: int = 0, search: str = ""):
+        return w.changes(offset, search)
+
     @app.get("/api/runs")
-    async def runs(offset: int = 0):
-        return w.history(offset)
+    async def runs(offset: int = 0, change: str | None = None):
+        return w.history(offset, change)
 
     @app.post("/api/runs", status_code=202)
     async def launch(body: Launch, request: Request):
