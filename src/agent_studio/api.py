@@ -4,7 +4,7 @@ import re
 from collections import Counter
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 import yaml
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
@@ -34,6 +34,17 @@ class Launch(Schema):
     manual: bool = False
     record: bool = Field(default=False, strict=True)
     key: Name | None = None
+
+
+Reference = Literal["pass", "fail", "inconclusive", "unset"]
+
+
+class Calibration(Schema):
+    grade: int = Field(ge=1)
+    attempt: int = Field(ge=1)
+    check: Text
+    expected: Reference
+    previous: Reference = "unset"
 
 
 class AudioTurn(Schema):
@@ -268,6 +279,10 @@ def create_app(root: Path):
     @app.post("/api/runs/{id}/rejudge", status_code=202)
     async def rejudge(id: str):
         return w.rejudge(id)
+
+    @app.post("/api/runs/{id}/calibration")
+    async def calibrate(id: str, body: Calibration):
+        return w.calibrate(id, **body.model_dump())
 
     @app.post("/api/runs/{id}/pin")
     async def pin(id: str, grade: int = 0):

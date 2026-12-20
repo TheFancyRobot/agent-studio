@@ -151,3 +151,35 @@ async def evaluate(run, scenario, judge):
         "attempts": attempts,
         "verdict": overall,
     }
+
+
+def calibration(grade, labels):
+    """Compare only identical criteria on the same recorded attempt."""
+    rows = []
+    matched = labeled = compared = 0
+    for number, part in enumerate(grade["attempts"], 1):
+        for rule, result in zip(grade["policy"]["checks"], part["checks"], strict=True):
+            if rule["kind"] != "judge":
+                continue
+            expected = labels.get(digest([number, rule]), "unset")
+            # A valid judgment always cites evidence, even when the judge abstains.
+            actual = result["outcome"] if result["evidence"] else None
+            if expected != "unset":
+                labeled += 1
+                compared += actual is not None
+                matched += expected == actual
+            rows.append(
+                {
+                    "attempt": number,
+                    "check": rule["name"],
+                    "expected": expected,
+                    "actual": actual,
+                }
+            )
+    return {
+        "matched": matched,
+        "compared": compared,
+        "labeled": labeled,
+        "total": len(rows),
+        "rows": rows,
+    }

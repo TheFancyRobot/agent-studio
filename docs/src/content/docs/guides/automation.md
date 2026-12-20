@@ -147,6 +147,7 @@ Use JSON bodies and `Content-Type: application/json`, including `{}` for actions
 | POST /api/runs/{id}/audio-turn | audio_turn | Turn and base64 PCM, plus the [speaking window](#interrupt-with-a-wav-file) to interrupt |
 | POST /api/runs/{id}/cancel | cancel | Empty object |
 | POST /api/runs/{id}/attempts/{attempt}/refresh-call | refresh_call | [Fetch Vapi call details](/agent-studio/guides/vapi/#refresh-call-details) without initiating a new call. Attempts start at 1 |
+| POST /api/runs/{id}/calibration | calibrate | [Set or remove a judge reference](/agent-studio/guides/calibration/) with grade, attempt, check, expected and previous |
 | POST /api/runs/{id}/rejudge | rejudge | Empty object |
 | POST /api/runs/{id}/pin | pin | Empty object, optional grade query parameter |
 | GET /api/runs/{id}/compare | compare | Optional grade and baseline query parameters |

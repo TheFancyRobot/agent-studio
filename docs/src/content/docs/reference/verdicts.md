@@ -13,6 +13,8 @@ Execution describes how the session ended. The verdict describes the evidence fo
 
 Optional observations do not change the verdict. A session with no evaluation is unjudged.
 
+[Reference outcomes](/agent-studio/guides/calibration/) measure agreement with a judge. Saving one leaves the verdict and any launch gate unchanged.
+
 ## Examples
 
 | Observation | Execution | Verdict |

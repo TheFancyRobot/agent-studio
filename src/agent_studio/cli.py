@@ -190,6 +190,21 @@ def rejudge(id: str):
     return call("POST", path(id) + "/rejudge")
 
 
+def calibrate(
+    id: str, grade: int, attempt: int, check: str, expected: str, previous: str = "unset"
+):
+    """Set a judge reference to pass, fail, inconclusive or unset. Use 1-based grade and attempt and supply previous to replace a label. Grades stay unchanged."""
+    return call(
+        "POST",
+        path(id) + "/calibration",
+        grade=grade,
+        attempt=attempt,
+        check=check,
+        expected=expected,
+        previous=previous,
+    )
+
+
 def pin(id: str, grade: int = 0):
     """Use this run as the comparison baseline for its scenario."""
     return call("POST", path(id) + f"/pin?grade={grade}")
@@ -219,6 +234,7 @@ commands = [
     end,
     cancel,
     rejudge,
+    calibrate,
     pin,
     compare,
 ]
