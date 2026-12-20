@@ -27,6 +27,16 @@ export type SpeechProfile = {
 };
 export type SpeechRole = "tts" | "stt";
 export type Project = {
+  encrypted: boolean;
+  accounts: {
+    provider: string;
+    name: string;
+    revision: string;
+    voice: boolean;
+    targets: string[];
+    checked: string;
+    overridden: boolean;
+  }[];
   revision: string;
   source: string;
   definition: {

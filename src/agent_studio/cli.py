@@ -37,8 +37,31 @@ def call(method, path, **body):
 
 
 def project():
-    """Read scenarios, source YAML, revision, targets, model identities and baseline pins."""
+    """Read scenarios, source YAML, revision, targets, saved account labels, models and pins."""
     return call("GET", "project")
+
+
+def save_account(provider: str, name: str, revision: str = "", voice: bool = False):
+    """Import a Vapi or Retell account from this client's named profile environment. Verify with read-only lookups. To replace, supply the current revision from project. Never pass a key as a tool argument."""
+    from .providers import AccountRef
+
+    try:
+        AccountRef(provider=provider, name=name, revision=revision)
+    except ValueError:
+        raise StudioInputError("Check the provider, account name and revision.") from None
+    prefix = f"STUDIO_{provider.upper()}_{name.upper()}_"
+    fields = ["org_id", "assistant_id", "squad_id"] if provider == "vapi" else ["agent_id"]
+    values = {field: os.getenv(prefix + field.upper(), "") for field in ["key", *fields]}
+    if not values["key"]:
+        raise StudioInputError(f"Set {prefix}KEY in the client environment.")
+    return call(
+        "POST", "accounts", provider=provider, name=name, revision=revision, voice=voice, **values
+    )
+
+
+def remove_account(provider: str, name: str, revision: str):
+    """Remove one saved account using its project revision. Does not revoke the provider key."""
+    return call("POST", "accounts/remove", provider=provider, name=name, revision=revision)
 
 
 def save(revision: str, source: str):
@@ -165,6 +188,8 @@ def compare(id: str, baseline: str = "", grade: int = 0):
 
 commands = [
     project,
+    save_account,
+    remove_account,
     save,
     runs,
     run,

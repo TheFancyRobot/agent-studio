@@ -6,7 +6,7 @@ Revoke any exposed credentials at the provider immediately. Removing a file from
 
 ## Workspace evidence
 
-New histories and saved calls use authenticated SQLCipher storage with ML-KEM-1024 key establishment. Existing plaintext workspaces require explicit migration. Keep private keys separate from database backups. Treat the running loopback service, local plugins and downloaded evidence as sensitive. See [key recovery, migration and limitations](docs/src/content/docs/guides/encryption.md).
+New histories and saved calls use authenticated SQLCipher storage with ML-KEM-1024 key establishment. Saved Vapi and Retell credentials share this database. Existing plaintext workspaces require explicit migration. The running service trusts all local clients. Protect backups and revoke old provider keys when replacing or removing a stored credential. Limit the MCP process environment to accounts that it may import. Keep private keys separate from database backups. Treat the running loopback service, local plugins and downloaded evidence as sensitive. See [key recovery, migration and limitations](docs/src/content/docs/guides/encryption.md).
 
 ## Maintainers
 

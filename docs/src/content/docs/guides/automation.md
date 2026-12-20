@@ -129,7 +129,9 @@ Use JSON bodies and `Content-Type: application/json`, including `{}` for actions
 
 | Method and route | CLI or MCP name | Input |
 | --- | --- | --- |
-| GET /api/project | project | Definitions, revision, targets and pins |
+| GET /api/project | project | Definitions, revision, targets, saved account labels and pins |
+| POST /api/accounts | save_account | [Verify and import a profile](/agent-studio/guides/accounts/#automate-setup) from the client environment for CLI or MCP. REST supplies the credentials directly |
+| POST /api/accounts/remove | remove_account | Provider, name and account revision |
 | PUT /api/project | save | Current revision plus source YAML, or definition object via REST |
 | GET /api/runs | runs | Optional offset, up to 100 newest first |
 | POST /api/runs | run | selection, optional change, target override, manual, key, tts, stt and record |

@@ -43,6 +43,7 @@ import {
   type Item,
   type Result,
 } from "./types";
+import { Accounts } from "./Accounts";
 import { Editor, Modal, Seg } from "./editor";
 import "./style.css";
 
@@ -1328,28 +1329,30 @@ function App() {
       {dialog === "settings" && (
         <Modal title="Preferences" close={() => modal("")}>
           <section className="space-y-4 p-5">
-            <h3>Appearance</h3>
-            <Seg
-              values={["System", "Light", "Dark"]}
-              current={theme}
-              choose={(v) => {
-                localStorage.theme = v;
-                setTheme(v);
-              }}
-            />
-            <h3>Start on</h3>
-            <Seg
-              values={["Scenarios", "Latest run", "Follow runs"]}
-              current={home}
-              choose={(v) => {
-                localStorage.home = v;
-                setHome(v);
-              }}
-            />
-            <p className="muted">
-              Follow runs opens the newest session, including tests started by
-              CLI or MCP.
-            </p>
+            <Accounts project={p} update={update}>
+              <h3>Appearance</h3>
+              <Seg
+                values={["System", "Light", "Dark"]}
+                current={theme}
+                choose={(v) => {
+                  localStorage.theme = v;
+                  setTheme(v);
+                }}
+              />
+              <h3>Start on</h3>
+              <Seg
+                values={["Scenarios", "Latest run", "Follow runs"]}
+                current={home}
+                choose={(v) => {
+                  localStorage.home = v;
+                  setHome(v);
+                }}
+              />
+              <p className="muted">
+                Follow runs opens the newest session, including tests started by
+                CLI or MCP.
+              </p>
+            </Accounts>
           </section>
         </Modal>
       )}

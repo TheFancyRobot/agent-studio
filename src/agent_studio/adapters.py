@@ -425,24 +425,7 @@ def adapters():
                     lambda: VoiceProcess(url, True, True), version("pipecat-ai"), mode="audio"
                 )
     registry.update(hosted())
-    if voice_profiles := profile_names("STUDIO_VAPI_VOICE_"):
-        from .voice_worker import VapiCall
-
-        profiles = {"tts": speech_profiles("TTS"), "stt": speech_profiles("STT")}
-        if not all(profiles.values()):
-            raise ValueError("Configure both STUDIO_TTS and STUDIO_STT for Vapi voice calls")
-        for profile in voice_profiles:
-            if not any(f"{name}.{profile}" in registry for name in ("vapi", "vapi-squad")):
-                raise ValueError(f"Add {profile} to STUDIO_VAPI_PROFILES before enabling voice")
-            for name in ("vapi", "vapi-squad"):
-                if chat := registry.get(f"{name}.{profile}"):
-                    target = f"{name}-voice.{profile}"
-                    speech[target] = profiles
-                    registry[target] = Adapter(
-                        lambda factory=chat.factory: VapiCall(factory),
-                        version("pipecat-ai"),
-                        mode="audio",
-                    )
+    add_voice(registry, speech, profile_names("STUDIO_VAPI_VOICE_"))
     for name in filter(None, os.getenv("STUDIO_PLUGINS", "").split(",")):
         matches = list(entry_points(group="agent_studio.targets", name=name))
         if len(matches) != 1 or name in registry:
@@ -452,3 +435,25 @@ def adapters():
             raise ValueError(f"Incompatible plugin {name}")
         registry[name] = adapter
     return registry, speech
+
+
+def add_voice(registry, speech, voice_profiles):
+    if voice_profiles:
+        from .voice_worker import VapiCall
+
+        profiles = {"tts": speech_profiles("TTS"), "stt": speech_profiles("STT")}
+        if not all(profiles.values()):
+            raise ValueError("Configure both STUDIO_TTS and STUDIO_STT for Vapi voice calls")
+        voice_version = version("pipecat-ai")
+        for profile in voice_profiles:
+            if not any(f"{name}.{profile}" in registry for name in ("vapi", "vapi-squad")):
+                raise ValueError(f"Add {profile} to STUDIO_VAPI_PROFILES before enabling voice")
+            for name in ("vapi", "vapi-squad"):
+                if chat := registry.get(f"{name}.{profile}"):
+                    target = f"{name}-voice.{profile}"
+                    speech[target] = profiles
+                    registry[target] = Adapter(
+                        lambda factory=chat.factory: VapiCall(factory),
+                        voice_version,
+                        mode="audio",
+                    )

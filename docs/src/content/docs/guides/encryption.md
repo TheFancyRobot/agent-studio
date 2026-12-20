@@ -13,7 +13,7 @@ Studio checks encrypted database pages before serving evidence. Large recording 
 
 | Protected in encrypted history | Outside this protection |
 | --- | --- |
-| Transcripts, tool arguments and results, run settings, change references, grades, judge evidence, baseline pins, retry keys and saved call audio | `studio.yaml`, Git history, downloaded WAVs, terminal output, provider logs, OS swap and other backups |
+| Transcripts, tool arguments and results, run settings, change references, grades, judge evidence, baseline pins, retry keys, [saved provider credentials](/agent-studio/guides/accounts/) and saved call audio | `studio.yaml`, Git history, downloaded WAVs, terminal output, provider logs, OS swap and other backups |
 
 Studio decrypts evidence while running. Local clients, processes with key access and trusted plugins can read it. Use a trusted workstation and full-disk encryption. Protect data sent to providers separately. HTTP and Wyoming caller synthesis use memory. macOS `say` needs a temporary caller WAV in a private system temporary directory. Studio removes it before playback on normal completion. A hard crash can leave temporary data behind.
 
