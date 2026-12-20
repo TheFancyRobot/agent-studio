@@ -428,3 +428,116 @@ async def test_caller_first_and_partial_correction(monkeypatch):
                 assert frames == 2
         finally:
             await session.close()
+
+
+async def test_account_scoped_call_details(account, tmp_path, monkeypatch):
+    result = {
+        "orgId": "test-org",
+        "id": "call-1",
+        "squadId": "test-team",
+        "status": "ended",
+        "endedReason": "customer-ended-call",
+        "cost": 0.0012,
+        "artifact": {
+            "transcript": "private",
+            "presignedUrl": "private",
+            "assistantActivations": [
+                {"assistantId": "private-a"},
+                {"assistantId": "private-b"},
+                {"assistantId": "private-a"},
+            ],
+        },
+    }
+    reads = []
+
+    async def handle(self, request):
+        assert request.method == "GET" and str(request.url) == "https://api.vapi.ai/call/call-1"
+        assert request.headers["authorization"] == "Bearer secret-test-key"
+        reads.append(request.url.path)
+        return httpx.Response(200, json=result)
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", handle)
+    init(tmp_path)
+    studio = Workspace(tmp_path)
+    run = {
+        "id": "a" * 32,
+        "busy": False,
+        "target": "vapi-squad-voice.qa",
+        "grades": [{"verdict": "fail"}],
+        "attempts": [
+            {"events": []},
+            {"call_id": "call-1", "events": [{"kind": "caller", "text": "hello"}]},
+        ],
+    }
+    studio.store(run)
+    try:
+        for index in [0, 1, 3]:
+            with pytest.raises(ValueError):
+                await studio.refresh_call(run["id"], index)
+        assert not reads
+        data = await studio.refresh_call(run["id"], 2)
+        assert data == {
+            "checked": data["checked"],
+            "status": "ended",
+            "cost_usd": 0.0012,
+            "end_reason": "customer-ended-call",
+            "assistant_sequence": [1, 2, 1],
+        }
+        assert "private" not in json.dumps(studio.get(run["id"]))
+        for field in ["id", "squadId", "orgId"]:
+            original = result[field]
+            result[field] = "mismatch"
+            with pytest.raises(ValueError, match="Cannot verify"):
+                await studio.refresh_call(run["id"], 2)
+            result[field] = original
+        assert len(reads) == 4
+    finally:
+        await studio.stop()
+    studio = Workspace(tmp_path)
+    try:
+        saved = studio.get(run["id"])
+        assert saved["attempts"][1].pop("vapi") == data and saved == run
+        result.update(cost=0, artifact={}, endedReason=None)
+        latest = await studio.refresh_call(run["id"], 2)
+        assert (
+            latest["cost_usd"] == 0
+            and "assistant_sequence" not in latest
+            and "end_reason" not in latest
+        )
+        result.update(cost=True, artifact={"assistantActivations": [{}]})
+        latest = await studio.refresh_call(run["id"], 2)
+        assert set(latest) == {"checked", "status"}
+    finally:
+        await studio.stop()
+
+
+async def test_call_refresh_rechecks_storage_after_fetch(account, tmp_path, monkeypatch):
+    init(tmp_path)
+    studio = Workspace(tmp_path)
+    run = {
+        "id": "b" * 32,
+        "target": "vapi-voice.qa",
+        "attempts": [{"call_id": "call-1", "recording": "available"}],
+        "busy": False,
+    }
+    studio.store(run)
+
+    async def fetch(self, call_id):
+        run["attempts"][0]["recording"] = "deleted"
+        studio.store(run)
+        return {"status": "ended"}
+
+    monkeypatch.setattr(VapiCall, "details", fetch)
+    try:
+        await studio.refresh_call(run["id"], 1)
+        assert studio.get(run["id"])["attempts"][0]["recording"] == "deleted"
+
+        async def rotate(self, call_id):
+            del studio.registry[run["target"]]
+            return {"status": "ended"}
+
+        monkeypatch.setattr(VapiCall, "details", rotate)
+        with pytest.raises(ValueError, match="account changed"):
+            await studio.refresh_call(run["id"], 1)
+    finally:
+        await studio.stop()

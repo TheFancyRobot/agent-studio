@@ -110,6 +110,11 @@ def show(id: str):
     return call("GET", path(id))
 
 
+def refresh_call(id: str, attempt: int = 1):
+    """Refresh Vapi status, cost and assistant activity on a finished attempt without starting a call."""
+    return call("POST", path(id) + f"/attempts/{attempt}/refresh-call")
+
+
 def recording(id: str, attempt: int = 1):
     """Get the local WAV playback URL for a recorded attempt, numbered from 1."""
     parts = show(id)["attempts"]
@@ -189,6 +194,7 @@ commands = [
     runs,
     run,
     show,
+    refresh_call,
     recording,
     delete_recording,
     turn,

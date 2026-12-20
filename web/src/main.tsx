@@ -943,6 +943,57 @@ function App() {
                         <div className="mt-3 text-sm wrap-anywhere">
                           <span className="muted">Vapi call ID </span>
                           <code className="select-all">{part.call_id}</code>
+                          {!run.busy && (
+                            <div className="flex flex-wrap gap-2 items-center mt-2">
+                              <button
+                                className="btn btn-sm"
+                                disabled={loading}
+                                onClick={() =>
+                                  request(
+                                    "attempts/" +
+                                      (attempt + 1) +
+                                      "/refresh-call",
+                                  )
+                                }
+                              >
+                                Refresh call details
+                              </button>
+                              <span className="muted">
+                                Read only · No new call
+                              </span>
+                            </div>
+                          )}
+                          {part.vapi && (
+                            <section
+                              aria-label="Vapi call details"
+                              className="cardline mt-3 p-3 space-y-2"
+                            >
+                              <div className="flex flex-wrap justify-between gap-2">
+                                <strong>Vapi · {part.vapi.status}</strong>
+                                <span className="font-mono">
+                                  {part.vapi.cost_usd == null
+                                    ? "Cost unavailable"
+                                    : "USD " + part.vapi.cost_usd}
+                                </span>
+                              </div>
+                              {part.vapi.end_reason && (
+                                <p>End reason · {part.vapi.end_reason}</p>
+                              )}
+                              {run.target.startsWith("vapi-squad-") && (
+                                <p>
+                                  Assistant activity ·{" "}
+                                  {part.vapi.assistant_sequence
+                                    ?.map((n) => "Assistant " + n)
+                                    .join(" → ") ?? "Unavailable"}
+                                </p>
+                              )}
+                              <p className="muted">
+                                Checked{" "}
+                                {new Date(part.vapi.checked).toLocaleString()} ·
+                                Ungraded
+                              </p>
+                            </section>
+                          )}
                           {part.greeting_unavailable && (
                             <p className="mt-2 muted">
                               Greeting received · Transcript unavailable

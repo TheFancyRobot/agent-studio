@@ -38,9 +38,19 @@ This example uses [on-device English recognition on macOS](/agent-studio/guides/
 2. Start with one attempt and one line such as “This is a test. Please say Friday. Don’t book anything.” Add an **Agent says** check for “Friday” and save. Use a test agent permitted to answer that request.
 3. Check the target and speech profiles, then select **Run test**. To send a clip instead, use [interactive microphone input](/agent-studio/guides/connect/#use-your-microphone) or [a WAV file](/agent-studio/guides/automation/#send-a-wav-file). End the interaction promptly.
 4. Look for the **Vapi call ID** on the attempt. Check that the transcript contains a caller turn followed by **Agent · transcribed audio**. Only the spoken reply can satisfy the check. A matching word in the greeting does not count.
-5. Find the same call in Vapi before retrying. Check the end reason and charges. Rejudge saved evidence to try new checks without placing another call.
+5. Select **Refresh call details** before retrying. Check the end reason and charges. Rejudge saved evidence to try new checks without placing another call.
 
 For automation use the same target name with REST or MCP `run`. For a saved scenario with ID `short`, the equivalent CLI command is `.venv/bin/agent-studio run short --target vapi-voice.qa --wait`. Inspect `attempts[].call_id` and the optional `greeting` or `greeting_unavailable` through `show`. Use a unique request key for each intentional launch and reuse it when retrying an uncertain submission.
+
+## Refresh call details
+
+Open a finished run, choose the attempt and select **Refresh call details** beside its Vapi call ID. This works for failed and cancelled attempts too, if Studio saved the ID. Keep the original voice target configured with permission to read calls. Studio checks that the [Vapi call record](https://docs.vapi.ai/api-reference/calls/get) matches the saved call ID, organization and configured assistant or squad. It never accepts a caller-supplied URL or call ID.
+
+The panel shows the provider status, reported USD cost, end reason and last check time. **Cost unavailable** means Vapi did not supply a valid amount. A zero cost is displayed separately. If the call is still processing, refresh again later. A successful refresh replaces this attempt’s previous snapshot. A lookup error preserves it. No background polling runs.
+
+For squads, **Assistant activity** numbers the distinct assistant IDs in Vapi’s activation list in order of first appearance within that call. For example, **Assistant 1 → Assistant 2 → Assistant 1** shows a return to the first assistant. A missing, incomplete or oversized list (over 100 entries) shows **Unavailable**. These labels are local to each snapshot. An activation alone cannot tell you whether a transfer reached the intended destination or the caller received a reply.
+
+Use `.venv/bin/agent-studio refresh_call RUN_ID --attempt 1`, MCP `refresh_call` with `id` and `attempt`, or POST an empty JSON object to `/api/runs/RUN_ID/attempts/1/refresh-call`. Attempts start at 1. Read `attempts[].vapi` with `show` to inspect the saved snapshot after restarting. Refresh never starts a call or changes the transcript, execution result, grades or judge evidence. Studio excludes recording URLs, raw assistant IDs, provider messages and tool arguments from this snapshot.
 
 ## Interpret the result
 

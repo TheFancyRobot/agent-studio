@@ -499,6 +499,36 @@ class Workspace:
                 part["recording"] = "missing"
         return run
 
+    async def refresh_call(self, id, attempt):
+        run = self.get(id)
+        if run["busy"] or not 1 <= attempt <= len(run["attempts"]):
+            raise ValueError("Choose a finished attempt.")
+        part = run["attempts"][attempt - 1]
+        target = run["target"]
+        adapter = self.registry.get(target)
+        if (
+            not part.get("call_id")
+            or not adapter
+            or not target.startswith(("vapi-voice.", "vapi-squad-voice."))
+        ):
+            raise ValueError("Select a saved Vapi voice call with its original target configured.")
+        session = adapter.factory()
+        if not isinstance(session, VapiCall):
+            raise TypeError("The target must be a Vapi voice account.")
+        details = await session.details(part["call_id"])
+        # Re-read after the network request to preserve grades and recording changes.
+        latest = self.get(id)
+        current = latest["attempts"][attempt - 1]
+        if (
+            latest["busy"]
+            or self.registry.get(target) is not adapter
+            or current.get("vapi") != part.get("vapi")
+        ):
+            raise ValueError("The run or account changed. Refresh and retry.")
+        current["vapi"] = {**details, "checked": now()}
+        self.store(latest)
+        return current["vapi"]
+
     def recording(self, id, attempt, *, delete=False):
         run = self.get(id)
         if not 1 <= attempt <= len(run["attempts"]):
