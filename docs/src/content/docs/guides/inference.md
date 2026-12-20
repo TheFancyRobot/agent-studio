@@ -1,0 +1,69 @@
+---
+title: Choose inference providers
+description: Use a local model for the target, caller or judge, then configure cloud endpoints independently.
+sidebar:
+  order: 4
+---
+
+Studio uses the inference services you provide. It never installs a model or falls back to a hosted service. These settings control text generation for the chat target, the simulated caller and the judge. For voice input and output use [speech profiles](/agent-studio/guides/speech-profiles/).
+
+## Start with a local judge
+
+Use an existing [Ollama server](https://docs.ollama.com/api/openai-compatibility) listening on `127.0.0.1:11434`. Run `ollama list` and choose an installed local model with JSON object support. The example uses `qwen2.5:7b`. Stop Studio before changing the server environment.
+
+```sh
+unset STUDIO_JUDGE_KEY
+export STUDIO_JUDGE_URL=ollama
+export STUDIO_JUDGE_MODEL=qwen2.5:7b
+.venv/bin/agent-studio serve ../booking-lab
+```
+
+The shorthand uses the loopback API without authentication. A leftover key stops startup. Use the full compatible URL for another port or an authenticated proxy. Verify the model runs locally if sensitive data must stay on the machine. A loopback service can still forward requests elsewhere.
+
+In the [demo workspace](/agent-studio/guides/quickstart/), edit **Reschedule an appointment**. Add an **LLM judge** check named **Requested day**. Enter `The tool saves the day the caller requested.` Save and test against **demo** and **demo-fixed**. Compare the judgment with the exact argument check. Inspect cited events before trusting the result.
+
+## Run a simulated conversation
+
+Set `STUDIO_TARGET_URL` and `STUDIO_CALLER_URL` to `ollama` and set both corresponding `_MODEL` values to the same local model. Unset their `_KEY` variables. Keep the judge configured and restart Studio.
+
+Add this scenario to the existing `scenarios` list in the YAML editor. Keep one copy of each scenario ID.
+
+```yaml
+- id: local-time
+  name: Ask for a time
+  target: chat
+  turns:
+    - I need to visit on Friday. Please ask me what time works.
+  persona: You need an appointment at 2 PM. Your next line is 'Two in the afternoon works for me.'
+  max_turns: 2
+  checks:
+    - name: Time
+      kind: judge
+      turn: 1
+      expect: The agent asks which time works.
+```
+
+Run **Ask for a time**. The first caller line is scripted. Look for a question from the agent, a generated caller reply, then a second agent answer. The check is scoped to the first exchange. With Ollama 0.24.0 and Qwen 2.5 7B, we observed both turns and a passing judgment citing the first agent answer. Model output varies. A caller that returns `[END]` can stop early. Give the caller an unfinished task if it stops after the first turn.
+
+## Configure each role
+
+Set `STUDIO_<ROLE>_URL`, `STUDIO_<ROLE>_MODEL` and, for hosted services, `STUDIO_<ROLE>_KEY`. Replace `<ROLE>` with `TARGET`, `CALLER` or `JUDGE`. Only the server reads these variables. Inject credentials using your secret manager. They are separate from [saved voice accounts](/agent-studio/guides/accounts/).
+
+| URL setting | Model setting | Authentication |
+| --- | --- | --- |
+| `ollama` | Exact installed local tag | No key |
+| `http://127.0.0.1:8000/v1` or your HTTPS API base | Model ID offered by your compatible endpoint | Optional bearer token |
+| [Synthetic](https://dev.synthetic.new/docs/openai/chat-completions) `synthetic` | Full ID including `hf:` | Synthetic API key |
+| [Google Gemini](https://ai.google.dev/gemini-api/docs/openai) `gemini` | Gemini model ID | Gemini API key |
+| [Azure OpenAI](https://learn.microsoft.com/en-us/azure/ai-foundry/openai/latest) `azure:my-resource` | Deployment name | Resource API key in the `api-key` header |
+| [Amazon Bedrock](https://docs.aws.amazon.com/bedrock/latest/userguide/inference-chat-completions.html) `bedrock:us-west-2` | Supported model ID in your region | Bedrock API key as a bearer token |
+
+Replace the Azure resource or AWS region with your own. The Bedrock preset uses the standard regional runtime endpoint and requires a Bedrock API key. IAM request signing is unavailable. Each preset uses the Chat Completions route. A full URL must be a base without the final `/chat/completions`, embedded credentials, query parameters or fragments.
+
+The hosted configurations were tested against HTTP fixtures. Verify deployment access and model support for temperature zero and `max_tokens` before relying on them. Judging additionally requires JSON object output. A test may incur charges and send [conversation evidence](/agent-studio/guides/connect/#local-inference) off the machine.
+
+## Troubleshoot a missing result
+
+- **Startup stops.** Check the model name, endpoint and key for each configured role. Remove unused role variables and restart.
+- **No target or caller reply.** Check service logs for access errors, unsupported parameters and timeouts. Studio rejects empty replies and completions reported as truncated or content-filtered. Check execution separately from the verdict.
+- **Judge is inconclusive.** Check that the model returns a complete JSON object with valid event IDs. After correcting its settings, restart Studio and rejudge saved evidence. Rejudging can send the same events to the newly configured judge.
