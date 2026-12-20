@@ -91,6 +91,8 @@ Deepgram and ElevenLabs can read the caller’s lines for any target that takes 
 The selected service receives caller text, including simulated turns and prepared interruptions that may never play. Each synthesis request can incur charges. Use fictional data and a limited test key. Keep an existing local voice as the default if you want hosted synthesis only on explicit selection.
 :::
 
+To keep keys in the encrypted workspace instead of the server environment, [save a speech key](/agent-studio/guides/inference-keys/#save-a-speech-key).
+
 With the voice extra and an audio target configured, add either or both profiles to your server environment. This example assumes your secret manager supplies both API keys and an ElevenLabs voice ID you can use. To enable just one, list only that name and omit the other provider’s settings. Preserve any existing profile names in the list.
 
 ```sh

@@ -641,3 +641,101 @@ async def test_hosted_caller_profile(monkeypatch, provider):
     monkeypatch.delenv("STUDIO_TTS_LOCAL_KEY")
     with pytest.raises(ValueError, match="LOCAL_KEY"):
         speech_profiles("TTS")
+
+
+async def test_encrypted_speech_keys_only_reach_selected_workers(tmp_path, monkeypatch):
+    from pydantic import SecretStr
+
+    pytest.importorskip("pipecat")
+    init(tmp_path)
+    for prefix in ("STUDIO_TTS_LOCAL_", "STUDIO_STT_CLOUD_"):
+        monkeypatch.delenv(prefix + "KEY")
+        monkeypatch.setenv(prefix + "KEY_SOURCE", "workspace")
+    monkeypatch.setenv("STUDIO_TTS_LOCAL_URL", "elevenlabs")
+    sent = []
+
+    async def start(session):
+        sent.append(session.speech_env.copy())
+
+    async def turn(session, text):
+        yield Event(kind="agent", text="Thursday at 10")
+
+    monkeypatch.setattr(VoiceProcess, "start", start)
+    monkeypatch.setattr(VoiceProcess, "turn", turn)
+    args = ("confirm", "", "pipecat-speech", False)
+    studio = Workspace(tmp_path)
+    try:
+        with pytest.raises(ValueError, match="tts.local"):
+            studio.launch(*args, "missing", tts="local")
+        saved = studio.change_key("tts.local", "elevenlabs", "", SecretStr("secret-one"))
+        with pytest.raises(ValueError, match="stt.cloud"):
+            studio.launch(*args, "missing", tts="local", stt="cloud")
+        assert not studio.jobs and not sent
+        saved = studio.change_key(
+            "tts.local", "elevenlabs", saved["revision"], SecretStr("secret-two")
+        )
+        studio.change_key("stt.cloud", "deepgram", "", SecretStr("secret-three"))
+    finally:
+        await studio.stop()
+
+    studio = Workspace(tmp_path)
+    try:
+        (hosted,) = studio.launch(*args, "hosted", tts="local", stt="cloud")
+        await studio.jobs[hosted]
+        (offline,) = studio.launch(*args, "offline")
+        await studio.jobs[offline]
+        assert sent[0]["STUDIO_TTS_KEY"] == "secret-two"
+        assert sent[0]["STUDIO_STT_KEY"] == "secret-three"
+        assert not any(k.endswith("_KEY") for k in sent[1])
+        assert "secret-" not in json.dumps([studio.get(hosted), studio.project()])
+        studio.change_key("tts.local", "elevenlabs", saved["revision"])
+        with pytest.raises(ValueError, match="tts.local"):
+            studio.launch(*args, "deleted", tts="local")
+    finally:
+        await studio.stop()
+
+
+def test_workspace_speech_credential_binding(tmp_path, monkeypatch):
+    init(tmp_path)
+    monkeypatch.setenv("STUDIO_TTS_URL", "deepgram")
+    monkeypatch.setenv("STUDIO_TTS_MODEL", "example")
+    monkeypatch.setenv("STUDIO_TTS_KEY_SOURCE", "workspace")
+    data = {"role": "tts.default", "provider": "deepgram", "key": "secret-key"}
+    with TestClient(create_app(tmp_path), base_url="http://127.0.0.1") as client:
+        project = client.get("/api/project").json()
+        definition = project["definition"]
+        definition["scenarios"][1]["target"] = "pipecat-speech"
+        assert client.put(
+            "/api/project", json={"revision": project["revision"], "definition": definition}
+        ).is_success
+        blocked = client.post("/api/runs", json={"selection": "booking"})
+        assert blocked.status_code == 422 and "tts.default" in blocked.text
+        assert client.get("/api/runs").json() == []
+        assert client.post("/api/inference-keys", json=data).json()["active"]
+    monkeypatch.setenv("STUDIO_TTS_URL", "elevenlabs")
+    monkeypatch.setenv("STUDIO_TTS_VOICE", "example")
+    with TestClient(create_app(tmp_path), base_url="http://127.0.0.1") as client:
+        state = client.get("/api/project").json()["inference_keys"]["tts.default"]
+        assert not state["active"] and state["saved_provider"] == "deepgram"
+        assert (
+            client.post(
+                "/api/inference-keys", json={**data, "revision": state["revision"]}
+            ).status_code
+            == 422
+        )
+    monkeypatch.setenv("STUDIO_TTS_KEY", "fixture")
+    with pytest.raises(ValueError, match="without STUDIO_TTS_KEY"):
+        speech_profiles("TTS")
+    monkeypatch.delenv("STUDIO_TTS_KEY")
+    monkeypatch.setenv("STUDIO_TTS_URL", "https://example.org/v1")
+    with pytest.raises(ValueError, match="hosted speech preset"):
+        speech_profiles("TTS")
+
+
+def test_client_uses_speech_profile_variables(monkeypatch):
+    monkeypatch.setattr(cli, "call", lambda method, path, **fields: fields)
+    assert cli.save_inference_key("stt.cloud")["key"] == "secret-recognition"
+    monkeypatch.setenv("STUDIO_TTS_KEY", "fixture")
+    assert cli.save_inference_key("tts.default")["key"] == "fixture"
+    with pytest.raises(cli.StudioInputError):
+        cli.save_inference_key("tts.cloud.other")

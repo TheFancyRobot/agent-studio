@@ -98,6 +98,9 @@ class Hosted:
             await self.client.aclose()
 
 
+KEY_ROLE = r"^(judge|caller|target|(tts|stt)\.[a-z][a-z0-9_]{0,31})$"
+
+
 def profile_names(prefix):
     names = []
     for entry in os.getenv(prefix + "PROFILES", "").split(","):

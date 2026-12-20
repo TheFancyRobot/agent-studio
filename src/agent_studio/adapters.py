@@ -429,6 +429,7 @@ def validate_url(url, secure, local):
 
 class SpeechProfile(BaseModel):
     name: str
+    key_role: str = ""
     url: str
     model: str = ""
     voice: str = ""
@@ -472,6 +473,16 @@ def speech_profiles(role):
         model = os.getenv(base + "MODEL", "")
         voice = os.getenv(base + "VOICE", "") if role == "TTS" else ""
         key = os.getenv(base + "KEY")
+        source = os.getenv(base + "KEY_SOURCE", "environment")
+        key_role = ""
+        if source == "workspace":
+            if key or not (url == "deepgram" or (url == "elevenlabs" and role == "TTS")):
+                raise ValueError(
+                    f"Workspace storage needs a hosted speech preset without {base}KEY"
+                )
+            key_role = f"{role.lower()}.{name}"
+        elif source != "environment":
+            raise ValueError(f"Use workspace or environment for {base}KEY_SOURCE")
         if url == "apple" and role == "TTS":
             model, key = "", None
         elif url == "apple":
@@ -491,18 +502,20 @@ def speech_profiles(role):
                     f"Wyoming accepts only {base}URL and {base}{'VOICE' if role == 'TTS' else 'MODEL'}"
                 )
         elif url == "deepgram":
-            if not key or not model or voice:
+            if not (key or key_role) or not model or voice:
                 raise ValueError(
                     f"Set {base}KEY and {base}MODEL. Deepgram selects the voice by model."
                 )
         elif url == "elevenlabs" and role == "TTS":
-            if not key or not model or not re.fullmatch(r"[A-Za-z0-9_-]+", voice):
+            if not (key or key_role) or not model or not re.fullmatch(r"[A-Za-z0-9_-]+", voice):
                 raise ValueError(f"Set {base}KEY, {base}MODEL and a voice ID in {base}VOICE")
         else:
             validate_url(url, "https", "http")
             if not model or (role == "TTS" and not voice):
                 raise ValueError(f"Check {base}MODEL and any required voice or key")
-        profiles[name] = SpeechProfile(name=name, url=url, model=model, voice=voice, key=key)
+        profiles[name] = SpeechProfile(
+            name=name, url=url, model=model, voice=voice, key=key, key_role=key_role
+        )
     return profiles
 
 
