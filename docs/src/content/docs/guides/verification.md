@@ -7,6 +7,8 @@ sidebar:
 
 Use a gate when a decision needs to cover exactly one launch. A [change reference](/agent-studio/guides/changes/) can group many experiments. The gate uses only the runs created together by one request, even if another run has the same reference.
 
+For scenario-level differences between two requests, [compare launches](/agent-studio/guides/regressions/).
+
 ## Try a passing and a failing gate
 
 [Start the demo workspace](/agent-studio/guides/quickstart/). Use a second terminal from the repository root.

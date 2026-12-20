@@ -44,3 +44,61 @@ for (const theme of ["light", "dark"] as const) {
     await page.screenshot({ path: "test-results/gate-" + theme + ".png" });
   });
 }
+
+for (const theme of ["light", "dark"] as const) {
+  test("review launch regressions in " + theme, async ({ page, request }) => {
+    await page.emulateMedia({ colorScheme: theme });
+    if (theme === "dark")
+      await page.setViewportSize({ width: 360, height: 800 });
+    async function launch(target: string) {
+      const { ids } = await (
+        await request.post("/api/runs", {
+          data: { selection: "booking", target },
+        })
+      ).json();
+      await expect
+        .poll(
+          async () =>
+            (
+              await (
+                await request.get("/api/runs/" + ids[0] + "/verification")
+              ).json()
+            ).pending,
+        )
+        .toBe(0);
+      return ids;
+    }
+    const before = await launch("demo-fixed");
+    const after = await launch("demo");
+    await page.goto("/#" + after[1]);
+    await page.getByRole("button", { name: "Compare launches" }).press("Enter");
+    const dialog = page.getByRole("dialog", {
+      name: "Compare launches · booking",
+    });
+    await expect(dialog.getByText("regressed", { exact: true })).toBeVisible();
+    await expect(dialog.getByRole("status")).toContainText(
+      "1 regressed · 0 recovered · 2 total",
+    );
+    await expect(dialog.getByText("unchanged", { exact: true })).toBeVisible();
+    expect(
+      await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth),
+    ).toBe(true);
+    await page.screenshot({
+      path: "test-results/regressions-" + theme + ".png",
+    });
+    const input = dialog.getByLabel(/Baseline run ID/);
+    await input.fill(after[0]);
+    await input.press("Enter");
+    await expect(dialog.getByRole("alert")).toContainText("different launch");
+    await expect(dialog.getByText("regressed", { exact: true })).toHaveCount(0);
+    await input.fill(before[1]);
+    await input.press("Enter");
+    await dialog
+      .getByRole("button", {
+        name: "Baseline for reschedule, demo-fixed, passed",
+      })
+      .press("Enter");
+    await expect(page).toHaveURL(new RegExp("#" + before[0] + "$"));
+    await expect(dialog).toHaveCount(0);
+  });
+}

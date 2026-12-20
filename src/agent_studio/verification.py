@@ -6,7 +6,7 @@ from typing import Literal
 
 from pydantic import Field
 
-from .schema import Name, Schema
+from .schema import Name, Schema, digest
 
 Incomplete = Literal["block", "warn"]
 
@@ -48,6 +48,55 @@ def report(results, policy):
         "incomplete": counts["incomplete"],
         "pending": counts[None],
     }
+
+
+def launch_results(launch, get):
+    entries = {}
+    for id in launch["ids"]:
+        run = get(id)
+        scenario = run["scenario"]["id"]
+        if run.get("launch") != launch or scenario in entries:
+            raise ValueError("Inconsistent launch membership.")
+        setup = digest(
+            [
+                {k: v for k, v in run["scenario"].items() if k not in {"name", "target"}},
+                run.get("speech"),
+                run.get("caller"),
+                run["tool_policy"],
+                run["grades"][0]["revision"] if run["grades"] else None,
+            ]
+        )
+        entries[scenario] = (
+            {"id": id, "target": run["target"], "outcome": run.get("original_outcome", "pending")},
+            setup,
+            run["manual"],
+        )
+    return entries
+
+
+def regressions(before, after):
+    rows = []
+    for scenario in dict.fromkeys([*after, *before]):
+        old, previous, manual = before.get(scenario, (None, None, False))
+        new, current, interactive = after.get(scenario, (None, None, False))
+        if not old:
+            status = "added"
+        elif not new:
+            status = "removed"
+        elif "pending" in (old["outcome"], new["outcome"]):
+            status = "pending"
+        elif "incomplete" in (old["outcome"], new["outcome"]):
+            status = "incomplete"
+        elif manual or interactive:
+            status = "interactive"
+        elif previous != current:
+            status = "setup_changed"
+        elif old["outcome"] == new["outcome"]:
+            status = "unchanged"
+        else:
+            status = "regressed" if new["outcome"] == "failed" else "recovered"
+        rows.append({"scenario": scenario, "status": status, "before": old, "after": new})
+    return rows
 
 
 def github_link(change):
