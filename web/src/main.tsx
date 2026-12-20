@@ -417,7 +417,7 @@ function App() {
   const [follow, setFollow] = useState(false);
   const first = useRef(true);
   const serial = useRef(0);
-  const streamed = useRef(0);
+  const runUpdates = useRef(0);
   const navigation = useRef(0);
   const narrow = () => window.innerWidth <= 780;
   function reset() {
@@ -487,7 +487,7 @@ function App() {
     const generation = navigation.current;
     const poll = async () => {
       const ticket = ++serial.current;
-      const before = streamed.current;
+      const before = runUpdates.current;
       try {
         const [p, rows, current] = await Promise.all([
           api<Project>("project"),
@@ -502,8 +502,8 @@ function App() {
           return;
         update(p);
         list(rows);
-        // A slower poll must not restore an interim row after the final transcript.
-        if (before === streamed.current) view(current);
+        // Discard snapshots older than a stream event or a completed mutation.
+        if (before === runUpdates.current) view(current);
         if (first.current) {
           first.current = false;
           if (!id && rows.length && home === "Latest run") show(rows[0].id);
@@ -546,7 +546,7 @@ function App() {
     source.onmessage = (event) => {
       const snapshot = JSON.parse(event.data) as Run;
       if (generation === navigation.current && snapshot.id === id) {
-        streamed.current++;
+        runUpdates.current++;
         view(snapshot);
       }
       if (!snapshot.busy) source.close();
@@ -629,7 +629,7 @@ function App() {
       const generation = navigation.current;
       await api("runs/" + id + "/" + path, data);
       accepted?.();
-      const before = streamed.current;
+      const before = runUpdates.current;
       const updated = await api<Run>("runs/" + id);
       if (generation !== navigation.current) return;
       if (path === "turn") write("");
@@ -637,7 +637,10 @@ function App() {
         selectEdition(-1);
         inspect(undefined);
       }
-      if (before === streamed.current) view(updated);
+      if (before === runUpdates.current) {
+        runUpdates.current++;
+        view(updated);
+      }
       if (path.startsWith("pin")) update(await api<Project>("project"));
     });
   }
