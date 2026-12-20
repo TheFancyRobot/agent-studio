@@ -33,6 +33,7 @@ Wait for active runs and grading to finish. Choose **Replace key** and supply th
 
 - Changing the provider, Azure resource or AWS region leaves the previous key inactive. Remove it before saving another. Changing the model under the same preset reuses the key.
 - To switch to environment credentials, unset the role’s `KEY_SOURCE` setting, inject its `KEY` in the server environment and restart. This leaves the saved key inactive. Deleting the inactive key does not change the environment override. Setting a server key and choosing workspace storage at the same time prevents startup.
+- If Studio confirms a key change but cannot reload its status, choose **Refresh status**. This only reads the project. If the save itself failed, correct the error and submit the form again.
 - If Studio reports a stale revision, reload Preferences and check the current provider before making another change.
 
 ## CLI, MCP and REST

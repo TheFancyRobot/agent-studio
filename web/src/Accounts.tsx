@@ -312,6 +312,7 @@ function InferenceKey({
   update: (p: Project) => void;
 }) {
   const [action, edit] = useState<"save" | "remove">();
+  const [changed, markChanged] = useState(false);
   const [busy, lock] = useState(false);
   const [error, fail] = useState("");
   const { active, revision, saved_provider, model, provider } = settings;
@@ -341,6 +342,18 @@ function InferenceKey({
           key: new FormData(form).get("key"),
         });
       form.reset();
+      markChanged(true);
+    } catch (e) {
+      fail((e as Error).message);
+      lock(false);
+      return;
+    }
+    await refresh();
+  }
+  async function refresh() {
+    lock(true);
+    fail("");
+    try {
       update(await api<Project>("project"));
     } catch (e) {
       fail((e as Error).message);
@@ -360,13 +373,28 @@ function InferenceKey({
         </p>
       )}
       <p className="muted" role="status">
-        {active
-          ? "Saved · Access not verified"
-          : saved_provider
-            ? "Inactive key for " + saved_provider
-            : "No key saved"}
+        {changed
+          ? removing
+            ? "Key removed."
+            : "Key saved."
+          : active
+            ? "Saved · Access not verified"
+            : saved_provider
+              ? "Inactive key for " + saved_provider
+              : "No key saved"}
       </p>
-      {action ? (
+      {changed ? (
+        error && (
+          <>
+            <p role="alert" className="text-error">
+              Couldn't refresh the key status.
+            </p>
+            <button className="btn btn-sm" disabled={busy} onClick={refresh}>
+              Refresh status
+            </button>
+          </>
+        )
+      ) : action ? (
         <form
           className="space-y-2"
           onSubmit={(e) => {

@@ -34,3 +34,51 @@ for (const theme of ["Dark", "Light"]) {
     await expect(page.getByText("No key saved")).toBeVisible();
   });
 }
+
+test("retry a failed project refresh without repeating a key change", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Preferences" }).click();
+  const section = page.getByRole("region", {
+    name: "Simulated caller inference key",
+  });
+  const button = (name: string) =>
+    section.getByRole("button", { name, exact: true });
+  await button("Add key").click();
+  let writes = 0;
+  let offline = false;
+  await page.route("**/api/inference-keys**", async (route) => {
+    writes++;
+    if (writes === 1)
+      return route.fulfill({
+        status: 422,
+        json: { detail: "Rejected fixture" },
+      });
+    offline = true;
+    return route.continue();
+  });
+  await page.route("**/api/project", (route) =>
+    offline ? route.abort() : route.continue(),
+  );
+  const key = section.getByLabel("New simulated caller API key");
+  await key.fill("example");
+  await button("Save key").click();
+  await expect(section.getByRole("alert")).toContainText("Rejected fixture");
+  await expect(key).toHaveValue("example");
+  for (const [action, next, count] of [
+    ["Save key", "Remove key", 2],
+    ["Confirm removal", "Add key", 3],
+  ] as const) {
+    await button(action).click();
+    const retry = button("Refresh status");
+    await expect(retry).toBeEnabled({ timeout: 2500 });
+    await expect(key).toHaveCount(0);
+    await expect(button(action)).toHaveCount(0);
+    offline = false;
+    await retry.press("Enter");
+    await expect(button(next)).toBeVisible();
+    expect(writes).toBe(count);
+    if (next === "Remove key") await button(next).click();
+  }
+});
