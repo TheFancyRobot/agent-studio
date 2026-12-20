@@ -371,7 +371,7 @@ def test_scripted_interruption_limits(client):
     ).is_success
     for selection in ("booking", "reschedule"):
         result = client.post("/api/runs", json={"selection": selection})
-        assert result.status_code == 422 and "Pipecat audio" in result.text
+        assert result.status_code == 422 and "audio target with caller synthesis" in result.text
     assert client.get("/api/runs").json() == []
 
 

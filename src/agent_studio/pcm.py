@@ -11,6 +11,7 @@ from pipecat.audio.utils import create_file_resampler, is_silence, mix_channels,
 from pipecat.evals.client_transport import EvalClientRecorder
 from websockets.asyncio.client import connect
 
+from . import deepgram
 from .providers import synthesize, transcribe
 from .sdk import Event
 
@@ -39,10 +40,11 @@ async def caller_audio(text, output_rate):
 
 
 class PcmSocket:
-    def __init__(self, url, live, record_path, rate, expect_greeting=False, key=""):
+    def __init__(self, url, live, record_path, rate, expect_greeting=False, key="", settings=None):
         self.rate = rate
         self.frame = rate * 2 // 50  # 20 ms of mono PCM16.
         self.key = key
+        self.settings = settings
         self.url, self.live, self.record_path = url, live, record_path
         self.expect_greeting = expect_greeting
         self.recorder = EvalClientRecorder(self.rate) if record_path else None
@@ -54,15 +56,18 @@ class PcmSocket:
         self.changed = asyncio.Event()
 
     async def start(self):
+        scheme = "Token " if self.settings else "Bearer "
         self.socket = await DirectSocket(
             self.url,
-            additional_headers={"Authorization": "Bearer " + self.key} if self.key else None,
+            additional_headers={"Authorization": scheme + self.key} if self.key else None,
             proxy=None,
             compression=None,
             open_timeout=10,
             close_timeout=2,
             max_size=64000,
         )
+        if self.settings:
+            await deepgram.configure(self.socket, self.settings)
         self.reader = asyncio.create_task(self.receive())
         if self.expect_greeting:
             async for event in self.listen(greeting=True):
@@ -72,7 +77,8 @@ class PcmSocket:
     async def receive(self):
         total = 0
         try:
-            async for packet in self.socket:
+            source = deepgram.packets(self) if self.settings else self.socket
+            async for packet in source:
                 if isinstance(packet, str):
                     kind = json.loads(packet).get("type")
                     if kind == "error":
@@ -114,8 +120,9 @@ class PcmSocket:
             try:
                 await self.socket.close()
             finally:
-                self.reader.cancel()
-                await asyncio.gather(self.reader, return_exceptions=True)
+                if self.reader:
+                    self.reader.cancel()
+                    await asyncio.gather(self.reader, return_exceptions=True)
             if self.recorder:
                 await self.recorder.write(self.record_path)
 
@@ -123,6 +130,10 @@ class PcmSocket:
         if self.window and clip["window"] == self.window and self.clip is None:
             self.clip = clip
             self.changed.set()
+
+    async def send_audio(self, chunk):
+        await self.socket.send(chunk)
+        self.last_sent = asyncio.get_running_loop().time()
 
     async def send(self, pcm):
         self.segment = self.started = None
@@ -132,7 +143,7 @@ class PcmSocket:
                 self.reader.result()
                 raise ConnectionError("Voice call ended during send")
             chunk = pcm[offset : offset + self.frame]
-            await self.socket.send(chunk)
+            await self.send_audio(chunk)
             if self.recorder:
                 self.recorder.add_user(chunk, self.rate)
             if offset + self.frame < len(pcm):
@@ -172,7 +183,7 @@ class PcmSocket:
             wake = deadline
             # Send trailing silence so the remote detector can close the caller turn.
             if not self.started and now < silence_until:
-                await self.socket.send(bytes(self.frame))
+                await self.send_audio(bytes(self.frame))
                 wake = now + 0.02
             if self.started:
                 gap = QUIET if ended else now - self.last_voice
@@ -216,6 +227,8 @@ class PcmSocket:
                             raise ValueError("Missing final transcript")
                         reply = Event(kind="agent", text=text, data={"source": "audio"})
                     except Exception:
+                        if self.reader.done():
+                            self.reader.result()
                         if self.ambiguous:
                             yield Event(
                                 kind="interruption",
@@ -228,6 +241,9 @@ class PcmSocket:
                         # An ungraded greeting must never consume the caller's turn.
                         yield None
                         return
+                    # A provider error can arrive while the final audio is being transcribed.
+                    if self.reader.done():
+                        self.reader.result()
                     if self.ambiguous:
                         yield Event(
                             kind="interruption",

@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import json
 import os
@@ -7,6 +8,7 @@ from io import BytesIO
 import pytest
 from websockets.asyncio.server import serve
 
+from agent_studio import deepgram
 from agent_studio.adapters import adapters
 from agent_studio.providers import VAPI_RATE
 from agent_studio.voice_worker import VapiCall
@@ -130,3 +132,191 @@ async def test_bearer_stays_on_configured_endpoint():
         with pytest.raises(InvalidStatus):
             await session.start()
     assert seen == [("/voice", "Bearer test-key")]
+
+
+@pytest.fixture
+def agent(tmp_path, monkeypatch):
+    config = {
+        "type": "Settings",
+        "audio": {
+            "input": {"encoding": "linear16", "sample_rate": 16000},
+            "output": {"encoding": "linear16", "sample_rate": 16000, "container": "none"},
+        },
+        "agent": {"greeting": "Welcome", "think": {"prompt": "private-prompt"}},
+    }
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps(config))
+    monkeypatch.setenv("STUDIO_DEEPGRAM_AGENT_SETTINGS", str(path))
+    monkeypatch.setenv("STUDIO_DEEPGRAM_AGENT_KEY", "agent-secret")
+    return path, config
+
+
+@pytest.mark.parametrize(
+    "field,value", [("sample_rate", 8000), ("encoding", "mulaw"), ("container", "wav")]
+)
+def test_deepgram_rejects_incompatible_settings(agent, field, value):
+    path, config = agent
+    config["audio"]["output"][field] = value
+    path.write_text(json.dumps(config))
+    with pytest.raises(ValueError, match="linear16"):
+        adapters()
+
+
+def test_deepgram_operator_file_only(agent, monkeypatch):
+    path, config = agent
+    registry, _ = adapters()
+    session = registry["deepgram"].factory()
+    assert session.url == "wss://agent.deepgram.com/v1/agent/converse" and session.expect_greeting
+    assert registry["websocket"].factory().socket_key == "fixture-secret"
+    assert session.socket_key == "agent-secret"
+    assert "agent-secret" not in repr(registry) and "private-prompt" not in repr(registry)
+    del config["agent"]["greeting"]
+    path.write_text(json.dumps(config))
+    assert not adapters()[0]["deepgram"].factory().expect_greeting
+    path.write_text("private-prompt")
+    with pytest.raises(ValueError, match="Settings") as err:
+        adapters()
+    assert "private-prompt" not in str(err.value)
+    monkeypatch.setenv("STUDIO_DEEPGRAM_AGENT_SETTINGS", "relative.json")
+    with pytest.raises(ValueError, match="absolute"):
+        adapters()
+
+
+async def test_deepgram_voice_worker(agent, monkeypatch):
+    _, config = agent
+    observed = []
+
+    async def recognize(reader, writer):
+        headers = await reader.readuntil(b"\r\n\r\n")
+        count = int(headers.lower().split(b"content-length: ")[1].split(b"\r")[0])
+        data = await reader.readexactly(count)
+        phrase = "Welcome" if b"gg" * 30 in data else "Friday"
+        writer.write(
+            b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n" + json.dumps({"text": phrase}).encode()
+        )
+        await writer.drain()
+        writer.close()
+
+    async def bot(ws):
+        observed.append(ws.request.headers["Authorization"])
+        await ws.send('{"type":"Welcome","request_id":"local"}')
+        observed.append(json.loads(await ws.recv()))
+        await ws.send('{"type":"SettingsApplied"}')
+        await ws.send(b"gg" * 1600)
+        async for packet in ws:
+            if not any(packet):
+                break
+            observed.append(len(packet))
+        await ws.send('{"type":"ConversationText","role":"assistant","content":"false text"}')
+        await ws.send(b"bb" * 1600)
+        await ws.send('{"type":"AgentAudioDone"}')
+
+    async with (
+        serve(bot, "127.0.0.1", 0) as ws,
+        await asyncio.start_server(recognize, "127.0.0.1", 0) as http,
+    ):
+        monkeypatch.setattr(
+            deepgram, "ENDPOINT", f"ws://127.0.0.1:{ws.sockets[0].getsockname()[1]}"
+        )
+        monkeypatch.setenv("STUDIO_STT_URL", f"http://127.0.0.1:{http.sockets[0].getsockname()[1]}")
+        registry, speech = adapters()
+        session = registry["deepgram"].factory()
+        session.speech_env = speech["deepgram"]["stt"]["default"].environment("STT")
+        try:
+            async with asyncio.timeout(20):
+                await session.start()
+                assert session.greeting == "Welcome"
+                clip = {"pcm": base64.b64encode(b"ab" * 1600).decode()}
+                replies = [event async for event in session.turn(clip)]
+                assert [event.text for event in replies] == ["Friday"]
+                assert observed == ["Token agent-secret", config] + [640] * 5
+        finally:
+            await session.close()
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        '{"type":"Error","description":"provider-secret"}',
+        '{"type":"FunctionCallRequest","functions":[{"client_side":true}]}',
+    ],
+)
+async def test_deepgram_idle_and_error_handling(agent, monkeypatch, response):
+    _, config = agent
+    observed = []
+    monkeypatch.setattr(deepgram, "KEEPALIVE", 0.04)
+
+    async def bot(ws):
+        await ws.send('{"type":"Welcome"}')
+        observed.append(json.loads(await ws.recv()))
+        await ws.send('{"type":"SettingsApplied"}')
+        observed.append(json.loads(await ws.recv()))
+        await ws.send(response)
+
+    async with serve(bot, "127.0.0.1", 0) as ws:
+        session = pcm.PcmSocket(
+            f"ws://127.0.0.1:{ws.sockets[0].getsockname()[1]}", False, None, 16000, settings=config
+        )
+        try:
+            await session.start()
+            with pytest.raises(ConnectionError) as error:
+                await asyncio.wait_for(session.reader, 2)
+            assert "provider-secret" not in str(error.value)
+            assert observed == [config, {"type": "KeepAlive"}]
+        finally:
+            await session.close()
+
+
+async def test_deepgram_waits_for_welcome_before_sending_settings(agent):
+    sent = []
+
+    async def bot(ws):
+        await ws.send('{"type":"Error","description":"secret"}')
+        async for packet in ws:
+            sent.append(packet)
+
+    async with serve(bot, "127.0.0.1", 0) as ws:
+        session = pcm.PcmSocket(
+            f"ws://127.0.0.1:{ws.sockets[0].getsockname()[1]}",
+            False,
+            None,
+            16000,
+            settings=agent[1],
+        )
+        try:
+            with pytest.raises(ConnectionError, match="setup failed"):
+                await session.start()
+        finally:
+            await session.close()
+    assert sent == []
+
+
+async def test_deepgram_function_request_during_final_transcription(agent, monkeypatch):
+    transcribing = asyncio.Event()
+
+    async def bot(ws):
+        await ws.send('{"type":"Welcome"}')
+        await ws.recv()
+        await ws.send('{"type":"SettingsApplied"}')
+        await ws.recv()
+        await ws.send(b"xy" * 1600)
+        await asyncio.wait_for(transcribing.wait(), 3)
+        await ws.send('{"type":"FunctionCallRequest","functions":[{"client_side":true}]}')
+
+    async def transcribe(audio):
+        transcribing.set()
+        done, _ = await asyncio.wait({session.reader}, timeout=2)
+        assert done
+        return "Friday"
+
+    monkeypatch.setattr(pcm, "transcribe", transcribe)
+    async with serve(bot, "127.0.0.1", 0) as server:
+        url = f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}"
+        session = pcm.PcmSocket(url, False, None, 16000, settings=agent[1])
+        await session.start()
+        try:
+            turn = session.turn({"pcm": base64.b64encode(b"ab" * 320).decode()})
+            with pytest.raises(ConnectionError, match="Client-side functions"):
+                await asyncio.wait_for(anext(turn), 5)
+        finally:
+            await session.close()
