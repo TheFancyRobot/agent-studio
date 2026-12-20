@@ -82,6 +82,10 @@ To test recovery, restore the directory and definition into a separate workspace
 - **Cannot open history** — check the selected account and key file. Restore the matching header and database together. Preserve the damaged directory for recovery.
 - **Interrupted migration** — stop all writers and preserve both directories. If the original `.agent-studio/` is still present, move `.agent-studio-staging/` to a safe location outside the project. If the original has moved, first restore the backup's entire `.agent-studio/` directory to its original name while Studio is stopped. Move staging aside, verify the original history and retry with a new backup name. Never initialize over a partial restore.
 
+## Related controls
+
+See the [threat model](/agent-studio/reference/threat-model/) for who can access an unlocked workspace and the [inference key guide](/agent-studio/guides/inference-keys/) for role-specific credentials.
+
 ## How encryption works
 
 Studio uses [ML-KEM-1024](https://csrc.nist.gov/pubs/fips/203/final) to establish a fresh 256-bit database secret. The `mlkem1024` file holds the public encapsulation ciphertext. [SQLCipher](https://www.zetetic.net/sqlcipher/design/) encrypts database pages with AES-256 and authenticates them with HMAC-SHA512. Post-quantum protection applies to key establishment. It does not change provider connections or imply FIPS certification.

@@ -9,6 +9,8 @@ Agent Studio is a local-first tool for AI integration engineers. Its purpose is 
 [Run your first local test](/agent-studio/guides/quickstart/) from source. No credentials are needed. This preview supports text, synthesized speech and [microphone input](/agent-studio/guides/connect/#use-your-microphone) on Pipecat. Full duplex audio, telephony and team deployment are still in development.
 :::
 
+Before using private evidence or real credentials, read the [local threat model](/agent-studio/reference/threat-model/).
+
 ## Start with a scheduling regression
 
 1. [Write a test](/agent-studio/guides/write-a-test/) that catches an incorrect appointment day.
