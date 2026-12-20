@@ -871,6 +871,9 @@ function App() {
                           />
                         </label>
                       </div>
+                      {name === "websocket" && adapter && (
+                        <p className="muted mt-3">{adapter.version}</p>
+                      )}
                       {adapter?.speech?.tts && (
                         <div className="grid gap-3 mt-3">{setup.fields}</div>
                       )}
@@ -917,8 +920,9 @@ function App() {
                         <>
                           {s.interrupt && !adapter?.speech?.tts && (
                             <p role="alert" className="mt-3 text-error">
-                              Select a Pipecat audio or Vapi voice target for
-                              this interruption or turn it off in Edit.
+                              Select a Pipecat audio, WebSocket or Vapi voice
+                              target for this interruption or turn it off in
+                              Edit.
                             </p>
                           )}
                           <div className="thread">
@@ -1005,6 +1009,9 @@ function App() {
                           </>
                         )}
                       </div>
+                      {run.target === "websocket" && (
+                        <p className="muted mt-2">{run.adapter}</p>
+                      )}
                       {speechRoles.map((role) => {
                         const profile = run.speech?.[role];
                         return (
@@ -1097,20 +1104,18 @@ function App() {
                               </p>
                             </section>
                           )}
-                          {part.greeting_unavailable && (
-                            <p className="mt-2 muted">
-                              Greeting received · Transcript unavailable
-                            </p>
-                          )}
-                          {part.greeting && (
-                            <p className="mt-2">
-                              <span className="muted">
-                                Greeting · Ungraded{" "}
-                              </span>
-                              {part.greeting}
-                            </p>
-                          )}
                         </div>
+                      )}
+                      {part?.greeting_unavailable && (
+                        <p className="mt-2 muted">
+                          Greeting received · Transcript unavailable
+                        </p>
+                      )}
+                      {part?.greeting && (
+                        <p className="mt-2">
+                          <span className="muted">Greeting · Ungraded </span>
+                          {part.greeting}
+                        </p>
                       )}
                       {focus && (
                         <div className={"cardline p-4 mt-5 " + focus.outcome}>

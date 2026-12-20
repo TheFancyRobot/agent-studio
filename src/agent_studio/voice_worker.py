@@ -59,7 +59,8 @@ class VoiceProcess:
         await self.write(
             {
                 "url": self.url,
-                "vapi": isinstance(self, VapiCall),
+                "pcm_rate": getattr(self, "rate", None),
+                "socket_key": getattr(self, "socket_key", ""),
                 "expect_greeting": getattr(self, "expect_greeting", False),
                 "audio": self.audio,
                 "listen": self.listen,
@@ -109,7 +110,7 @@ class VoiceProcess:
             return False
         self.receipt = receipt = asyncio.get_running_loop().create_future()
         try:
-            delivery = clip["duration_ms"] / 1000 if isinstance(self, VapiCall) else 0
+            delivery = clip["duration_ms"] / 1000 if isinstance(self, PcmCall) else 0
             async with asyncio.timeout(10 + delivery):
                 await self.write({"window": window, **clip})
                 return await receipt
@@ -131,10 +132,12 @@ class VoiceProcess:
                 await self.process.wait()
 
 
-class VapiCall(VoiceProcess):
-    def __init__(self, factory):
-        super().__init__(None, audio=True, listen=True)
-        self.factory = factory
+class PcmCall(VoiceProcess):
+    def __init__(self, url, rate, expect_greeting=False, key=""):
+        super().__init__(url, audio=True, listen=True)
+        self.rate = rate
+        self.socket_key = key
+        self.expect_greeting = expect_greeting
         self.greeting = None
         self.greeting_unavailable = False
 
@@ -147,12 +150,18 @@ class VapiCall(VoiceProcess):
             if disconnected.done():
                 if disconnected.result() == {"ended": True}:
                     return None
-                raise HostedTargetError("Vapi disconnected. Check the call in the Vapi dashboard.")
+                raise HostedTargetError("Voice socket disconnected while waiting for input.")
             return caller.result()
         finally:
             caller.cancel()
             disconnected.cancel()
             await asyncio.gather(caller, disconnected, return_exceptions=True)
+
+
+class VapiCall(PcmCall):
+    def __init__(self, factory):
+        super().__init__(None, VAPI_RATE)
+        self.factory = factory
 
     async def expects_greeting(self, account):
         target = await account.verify(*account.lookup)
@@ -266,12 +275,15 @@ class VapiCall(VoiceProcess):
 
 async def main():
     config = json.loads(await asyncio.to_thread(sys.stdin.readline))
-    vapi = config.pop("vapi", False)
+    rate = config.pop("pcm_rate", None)
+    key = config.pop("socket_key", "")
     expect_greeting = config.pop("expect_greeting", False)
-    if vapi:
-        from .vapi import VapiSocket
+    if rate:
+        from .pcm import PcmSocket
 
-        session = VapiSocket(config["url"], config["live"], config["record_path"], expect_greeting)
+        session = PcmSocket(
+            config["url"], config["live"], config["record_path"], rate, expect_greeting, key
+        )
     else:
         session = Pipecat(**config)
 
@@ -299,7 +311,7 @@ async def main():
     current = None
     try:
         ready = await session.start()
-        if vapi and session.live:
+        if rate and session.live:
             session.reader.add_done_callback(disconnected)
         print(json.dumps(ready or "ready"), flush=True)
         async with asyncio.TaskGroup() as tasks:

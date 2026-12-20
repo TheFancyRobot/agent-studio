@@ -96,6 +96,7 @@ export type Grade = {
 export type Run = Omit<Summary, "scenario"> & {
   github_url?: string;
   launch?: { selection: string };
+  adapter: string;
   scenario: Scenario;
   revision: string;
   attempts: {
