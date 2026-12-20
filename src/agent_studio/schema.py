@@ -3,7 +3,15 @@ import json
 from typing import Annotated, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
 Name = Annotated[str, StringConstraints(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}$")]
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=8000)]
@@ -51,11 +59,21 @@ class Scenario(Schema):
     target: Name
     turns: list[Text] = Field(min_length=1, max_length=50)
     checks: list[Check] = Field(max_length=50)
+    mocks: dict[Name, dict[str, JsonValue]] | None = Field(
+        default=None, min_length=1, max_length=50, exclude_if=lambda value: value is None
+    )
     interrupt: Interruption | None = None
     persona: Text | None = None
     max_turns: int = Field(default=6, ge=1, le=50)
     repeats: int = Field(default=1, ge=1, le=20)
     threshold: float = Field(default=1.0, gt=0, le=1)
+
+    @field_validator("mocks")
+    @classmethod
+    def mock_responses(cls, value):
+        if value is None or len(json.dumps(value, allow_nan=False)) > 64000:
+            raise ValueError("Supply tool response objects up to 64,000 characters in total")
+        return value
 
     @model_validator(mode="after")
     def unique_names(self):

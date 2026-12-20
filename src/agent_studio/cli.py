@@ -91,8 +91,9 @@ def run(
     tts: str | None = None,
     stt: str | None = None,
     record: bool = False,
+    revision: str | None = None,
 ):
-    """Start a scenario or suite. Pick tts/stt profiles from project. Only enable record to retain two-way speech locally. Use a unique key for safe retries. External tools can cause side effects."""
+    """Start a scenario or suite. Pick tts/stt profiles from project. Only enable record to retain two-way speech locally. Use the project revision to guard tool settings and a unique key for safe retries. External tools can cause side effects."""
     return call(
         "POST",
         "runs",
@@ -104,6 +105,7 @@ def run(
         tts=tts,
         stt=stt,
         record=record,
+        revision=revision,
     )
 
 

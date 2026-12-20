@@ -25,6 +25,7 @@ class Write(Schema):
 
 
 class Launch(Schema):
+    revision: str | None = Field(default=None, max_length=128)
     selection: Name
     change: str = Field(default="", max_length=200)
     target: Name | None = None

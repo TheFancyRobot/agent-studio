@@ -13,6 +13,7 @@ export type Scenario = {
   name: string;
   target: string;
   turns: string[];
+  mocks?: Record<string, Record<string, unknown>>;
   interrupt?: { turn: number; after_ms: number };
   checks: Check[];
   persona?: string;
@@ -49,6 +50,7 @@ export type Project = {
     {
       version: string;
       tools: string;
+      mock_tools: string[];
       mode: string;
       speech: Partial<Record<SpeechRole, SpeechProfile[]>>;
     }
@@ -148,6 +150,7 @@ export type Comparison = {
   before: string;
   after: string;
   target: string;
+  same_tools: boolean;
   same_policy: boolean;
   same_speech: boolean;
   same_definition: boolean;
@@ -158,3 +161,16 @@ export type Comparison = {
     after: string | null;
   }[];
 };
+
+export function mocksSupported(
+  mocks: Scenario["mocks"],
+  target?: Project["targets"][string],
+) {
+  if (!mocks) return true;
+  const names = target?.mock_tools ?? [];
+  return (
+    names.length > 0 &&
+    names.length === Object.keys(mocks).length &&
+    names.every((name) => Object.hasOwn(mocks, name))
+  );
+}

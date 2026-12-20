@@ -16,8 +16,9 @@ from .sdk import Adapter, Event, Inference
 
 
 class Demo:
-    def __init__(self, fixed=False):
+    def __init__(self, fixed=False, mocks=None):
         self.fixed = fixed
+        self.mocks = mocks
 
     async def start(self):
         pass
@@ -35,8 +36,14 @@ class Demo:
             day = "Friday" if self.fixed and "friday" in text.lower() else "Thursday"
             yield Event(kind="tool", name="reschedule", data={"day": day, "time": "10:00"})
             await asyncio.sleep(0.15)
-            yield Event(kind="result", name="reschedule", data={"saved": True, "day": day})
-            yield Event(kind="agent", text=f"You're all set for {day} at 10 AM.")
+            result = self.mocks["reschedule"] if self.mocks else {"saved": True, "day": day}
+            yield Event(kind="result", name="reschedule", data=result)
+            if result.get("saved") is True:
+                yield Event(kind="agent", text=f"You're all set for {day} at 10 AM.")
+            else:
+                yield Event(
+                    kind="agent", text="I couldn't save that appointment. Please try another time."
+                )
 
 
 class Model(BaseModel):
@@ -476,8 +483,22 @@ def speech_profiles(role):
 
 def adapters():
     registry = {
-        "demo": Adapter(Demo, "1", tools_visible=True, tool_policy="mock"),
-        "demo-fixed": Adapter(lambda: Demo(True), "2", tools_visible=True, tool_policy="mock"),
+        "demo": Adapter(
+            Demo,
+            "1",
+            tools_visible=True,
+            tool_policy="mock",
+            mock_tools=("reschedule",),
+            mock_factory=lambda mocks: Demo(mocks=mocks),
+        ),
+        "demo-fixed": Adapter(
+            lambda: Demo(True),
+            "2",
+            tools_visible=True,
+            tool_policy="mock",
+            mock_tools=("reschedule",),
+            mock_factory=lambda mocks: Demo(True, mocks),
+        ),
     }
     if model := configured_model("TARGET"):
         registry["chat"] = Adapter(lambda: Chat(model), json.dumps(model.identity()))

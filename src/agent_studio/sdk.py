@@ -29,6 +29,8 @@ class Adapter:
     tools_visible: bool = False
     tool_policy: Literal["mock", "external", "none"] = "external"
     mode: Literal["text", "audio", "telephony"] = "text"
+    mock_tools: tuple[str, ...] = ()
+    mock_factory: Callable[[dict[str, dict[str, JsonValue]]], Session] | None = None
 
 
 @dataclass(frozen=True)
