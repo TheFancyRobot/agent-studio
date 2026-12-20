@@ -56,6 +56,65 @@ const date = (s: string) =>
     hour: "numeric",
     minute: "2-digit",
   });
+function ReferenceOutcome({
+  check,
+  previous,
+  disabled,
+  onSave,
+}: {
+  check: Result;
+  previous: string;
+  disabled: boolean;
+  onSave: (value: string) => void;
+}) {
+  const [value, setValue] = useState(previous);
+  return (
+    <div className="mt-2 space-y-2">
+      <p className="text-sm wrap-anywhere">
+        {check.turn ? "Turn " + check.turn + " · " : ""}
+        {check.expect}
+      </p>
+      <label className="block text-sm">
+        Reference outcome
+        <select
+          aria-label={"Reference outcome for " + check.name}
+          className="select select-sm w-full mt-1"
+          disabled={disabled}
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+        >
+          <option value="unset">Unlabeled</option>
+          <option value="pass">Pass</option>
+          <option value="fail">Fail</option>
+          <option value="inconclusive">Inconclusive</option>
+        </select>
+      </label>
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          disabled={disabled || value === previous}
+          className="btn btn-sm"
+          onClick={() => onSave(value)}
+        >
+          Save reference
+        </button>
+        {value !== previous ? (
+          <span className="muted text-sm">Unsaved</span>
+        ) : (
+          previous !== "unset" && (
+            <span className="text-sm">
+              {!check.evidence.length
+                ? "Reference saved"
+                : previous === check.outcome
+                  ? "Agrees"
+                  : "Disagrees"}
+            </span>
+          )
+        )}
+      </div>
+    </div>
+  );
+}
+
 function Status({ v }: { v: string }) {
   const Icon =
     v === "fail"
@@ -526,6 +585,7 @@ function App() {
       : gradePart?.checks.find((c) => c.outcome === "fail");
   const pin = p.pins[s.id];
   const version = edition === -1 ? (run?.grades.length ?? 0) : edition + 1;
+  const calibration = run?.calibration?.[version - 1];
   const suggestion = history.find(
     (r) =>
       r.scenario === s.id &&
@@ -1262,64 +1322,107 @@ function App() {
                       ))}
                     </select>
                   )}
+                  {!!calibration?.total && (
+                    <p role="status" className="mb-3 text-sm">
+                      {calibration.compared
+                        ? `Judge agreement · ${calibration.matched} of ${calibration.compared} compared`
+                        : calibration.labeled
+                          ? "No cited judgment to compare"
+                          : "Compare with a reference outcome"}
+                      <span className="muted block">
+                        {calibration.labeled} of {calibration.total} labeled
+                        across all attempts
+                      </span>
+                    </p>
+                  )}
                   <div className="space-y-3">
                     {checks.map((c, i) => {
                       const r = "outcome" in c ? (c as Result) : undefined;
+                      const reference =
+                        c.kind === "judge" &&
+                        calibration?.rows.find(
+                          (row) =>
+                            row.attempt === attempt + 1 && row.check === c.name,
+                        );
                       return (
-                        <button
-                          key={i}
-                          disabled={!r}
-                          className={
-                            "cardline text-left p-3.5 w-full disabled:cursor-default enabled:hover:border-primary " +
-                            (r && focus === r ? "border-primary!" : "")
-                          }
-                          onClick={() => {
-                            inspect(i);
-                            document
-                              .getElementById("event-" + r?.evidence[0])
-                              ?.scrollIntoView({ block: "center" });
-                          }}
-                        >
-                          <div className="flex gap-2 items-center mb-2">
-                            {r ? (
-                              <Status v={r.outcome} />
-                            ) : (
-                              <span className="kicker">
-                                {c.kind === "judge" ? "LLM judge" : c.kind}
+                        <div key={i}>
+                          <button
+                            disabled={!r}
+                            className={
+                              "cardline text-left p-3.5 w-full disabled:cursor-default enabled:hover:border-primary " +
+                              (r && focus === r ? "border-primary!" : "")
+                            }
+                            onClick={() => {
+                              inspect(i);
+                              document
+                                .getElementById("event-" + r?.evidence[0])
+                                ?.scrollIntoView({ block: "center" });
+                            }}
+                          >
+                            <div className="flex gap-2 items-center mb-2">
+                              {r ? (
+                                <Status v={r.outcome} />
+                              ) : (
+                                <span className="kicker">
+                                  {c.kind === "judge" ? "LLM judge" : c.kind}
+                                </span>
+                              )}
+                              <small className="ml-auto">
+                                {c.critical
+                                  ? "Critical"
+                                  : c.required === false
+                                    ? "Optional"
+                                    : "Required"}
+                              </small>
+                            </div>
+                            <h3>{c.name}</h3>
+                            <div className="muted mt-1">
+                              {r ? (
+                                r.reason
+                              ) : (
+                                <>
+                                  {c.turn ? "Turn " + c.turn + " · " : ""}
+                                  {c.tool
+                                    ? c.tool +
+                                      (c.field ? "." + c.field + " = " : "")
+                                    : ""}
+                                  {c.kind !== "tool" && c.expect}
+                                  {c.kind === "latency" ? " ms" : ""}
+                                </>
+                              )}
+                            </div>
+                            {r && r.evidence.length > 0 && (
+                              <span className="linkbtn mt-2 text-xs">
+                                Evidence{" "}
+                                {r.evidence.map((n) => "#" + n).join(", ")}{" "}
+                                <ChevronRight />
                               </span>
                             )}
-                            <small className="ml-auto">
-                              {c.critical
-                                ? "Critical"
-                                : c.required === false
-                                  ? "Optional"
-                                  : "Required"}
-                            </small>
-                          </div>
-                          <h3>{c.name}</h3>
-                          <div className="muted mt-1">
-                            {r ? (
-                              r.reason
-                            ) : (
-                              <>
-                                {c.turn ? "Turn " + c.turn + " · " : ""}
-                                {c.tool
-                                  ? c.tool +
-                                    (c.field ? "." + c.field + " = " : "")
-                                  : ""}
-                                {c.kind !== "tool" && c.expect}
-                                {c.kind === "latency" ? " ms" : ""}
-                              </>
-                            )}
-                          </div>
-                          {r && r.evidence.length > 0 && (
-                            <span className="linkbtn mt-2 text-xs">
-                              Evidence{" "}
-                              {r.evidence.map((n) => "#" + n).join(", ")}{" "}
-                              <ChevronRight />
-                            </span>
+                          </button>
+                          {reference && run && r && (
+                            <ReferenceOutcome
+                              key={JSON.stringify([
+                                run.id,
+                                version,
+                                attempt,
+                                c.name,
+                                reference.expected,
+                              ])}
+                              check={r}
+                              previous={reference.expected}
+                              disabled={loading || run.busy}
+                              onSave={(expected) =>
+                                request("calibration", {
+                                  grade: version,
+                                  attempt: attempt + 1,
+                                  check: c.name,
+                                  expected,
+                                  previous: reference.expected,
+                                })
+                              }
+                            />
                           )}
-                        </button>
+                        </div>
                       );
                     })}
                   </div>

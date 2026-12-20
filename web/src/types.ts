@@ -115,6 +115,18 @@ export type Run = Omit<Summary, "scenario"> & {
     recording?: "pending" | "available" | "unavailable" | "deleted" | "missing";
   }[];
   grades: Grade[];
+  calibration: {
+    matched: number;
+    compared: number;
+    labeled: number;
+    total: number;
+    rows: {
+      attempt: number;
+      check: string;
+      expected: string;
+      actual: string | null;
+    }[];
+  }[];
   error?: string;
   speech?: Partial<Record<SpeechRole, SpeechProfile>>;
   manual: boolean;

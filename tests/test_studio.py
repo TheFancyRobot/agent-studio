@@ -510,3 +510,88 @@ def test_hosted_profile_never_inherits_defaults(monkeypatch, field, value):
     monkeypatch.setenv("STUDIO_VAPI_" + field, value)
     with pytest.raises(ValueError, match="STUDIO_VAPI_"):
         hosted()
+
+
+def test_calibrate_reference_and_reject_stale_updates(client):
+    project = client.get("/api/project").json()
+    scenario = project["definition"]["scenarios"][1]
+    scenario["checks"].append({"name": "Time", "kind": "judge", "expect": "Gives a time"})
+    assert client.put(
+        "/api/project", json={"definition": project["definition"], "revision": project["revision"]}
+    ).is_success
+    id = client.post("/api/runs", json={"selection": "confirm"}).json()["ids"][0]
+    original = wait(client, id)
+    path = "/api/runs/" + id
+    label = {"grade": 1, "attempt": 1, "check": "Time", "expected": "pass"}
+    for invalid in [
+        {"check": "Give the date and time"},
+        {"attempt": 0},
+        {"grade": 2},
+        {"grade": False},
+        {"attempt": 2},
+        {"expected": "maybe"},
+    ]:
+        assert client.post(path + "/calibration", json=label | invalid).status_code == 422
+    report = client.post(path + "/calibration", json=label).json()
+    assert report == {
+        "labeled": 1,
+        "total": 1,
+        "matched": 0,
+        "compared": 0,
+        "rows": [{"attempt": 1, "check": "Time", "expected": "pass", "actual": None}],
+    }
+    assert client.post(path + "/calibration", json=label | {"expected": "fail"}).status_code == 422
+    updated = client.get(path).json()
+    assert updated["calibration"] == [report]
+    assert updated["grades"] == original["grades"]
+    removed = client.post(
+        path + "/calibration", json=label | {"expected": "unset", "previous": "pass"}
+    )
+    assert removed.json()["labeled"] == 0
+
+
+async def test_calibration_per_attempt_survives_rejudging_and_restart(tmp_path):
+    init(tmp_path)
+    path = tmp_path / "studio.yaml"
+    project = yaml.safe_load(path.read_text())
+    scenario = project["scenarios"][1]
+    scenario.update(repeats=2, checks=[{"name": "Time", "kind": "judge", "expect": "Gives a time"}])
+    path.write_text(yaml.safe_dump(project))
+    w = Workspace(tmp_path)
+    try:
+        (id,) = w.launch("confirm", "", None, False, None)
+        with pytest.raises(ValueError, match="finished"):
+            w.calibrate(id, 1, 1, "Time", "pass", "unset")
+        await w.jobs[id]
+        original = w.get(id)
+        gate = w.verification(id)
+        w.calibrate(id, 1, 1, "Time", "pass", "unset")
+        w.calibrate(id, 1, 2, "Time", "fail", "unset")
+    finally:
+        await w.stop()
+
+    w = Workspace(tmp_path)
+    try:
+        w.judge = AsyncMock()
+        w.judge.identity = lambda: {"model": "fixture"}
+        w.judge.complete.return_value = '{"outcome":"pass","reason":"Gives a time","evidence":[2]}'
+        w.rejudge(id)
+        await w.jobs[id]
+        current = w.snapshot(id)
+        first, second = current["calibration"]
+        assert first["matched"] == first["compared"] == 0
+        assert second["matched"] == 1 and second["compared"] == 2
+        assert second["labeled"] == second["total"] == 2
+        assert [r["expected"] for r in second["rows"]] == ["pass", "fail"]
+        assert current["grades"][0] == original["grades"][0]
+        assert current["attempts"] == original["attempts"]
+        assert current["verdict"] == "pass" and w.verification(id) == gate
+        scenario["checks"][0]["expect"] = "Gives a date"
+        path.write_text(yaml.safe_dump(project))
+        w.rejudge(id)
+        await w.jobs[id]
+        first, second, third = w.snapshot(id)["calibration"]
+        assert first["labeled"] == second["labeled"] == 2 and third["labeled"] == 0
+        assert w.judge.complete.await_count == 4
+    finally:
+        await w.stop()

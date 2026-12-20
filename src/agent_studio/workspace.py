@@ -16,7 +16,7 @@ import yaml
 
 from . import apple
 from .adapters import adapters, add_voice, configured_model
-from .evaluation import evaluate, now
+from .evaluation import calibration, evaluate, now
 from .providers import Account, HostedTargetError, profile_names
 from .schema import Project, digest, parse
 from .sdk import Event
@@ -570,8 +570,34 @@ class Workspace:
             )
         return not path.is_symlink() and path.is_file()
 
+    def calibrate(self, id, grade, attempt, check, expected, previous):
+        run = self.get(id)
+        if run["busy"] or not 1 <= grade <= len(run["grades"]):
+            raise ValueError("Choose a finished grading version.")
+        edition = run["grades"][grade - 1]
+        if not 1 <= attempt <= len(edition["attempts"]):
+            raise ValueError("Choose a recorded attempt.")
+        rule = next(
+            (c for c in edition["policy"]["checks"] if c["name"] == check and c["kind"] == "judge"),
+            None,
+        )
+        if not rule:
+            raise ValueError("Choose an LLM judge check from this grading version.")
+        labels = run.setdefault("reference_labels", {})
+        key = digest([attempt, rule])
+        if labels.get(key, "unset") != previous:
+            raise ValueError("The reference changed. Reload and review the current label.")
+        if expected == "unset":
+            labels.pop(key, None)
+        else:
+            labels[key] = expected
+        self.store(run)
+        return calibration(edition, labels)
+
     def snapshot(self, id):
         run = self.get(id)
+        labels = run.pop("reference_labels", {})
+        run["calibration"] = [calibration(g, labels) for g in run["grades"]]
         if url := github_link(run.get("change", "")):
             run["github_url"] = url
         if id in self.live and run["attempts"]:
