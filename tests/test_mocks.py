@@ -16,6 +16,8 @@ from agent_studio.workspace import Workspace, init
         {},
         {"save": "no"},
         {"save": {"x": float("inf")}},
+        {"save": {"nested": [{"id": 9007199254740993}]}},
+        {"save": {"nested": [-9007199254740992]}},
         {"tool": {"long": "x" * 64001}},
         {"bad tool": {}},
     ],
@@ -132,3 +134,26 @@ async def test_queued_mock_cannot_fall_back_to_live(tmp_path):
         live.assert_not_called()
     finally:
         await w.stop()
+
+
+def test_mock_integer_limits_in_yaml_and_api(tmp_path):
+    init(tmp_path)
+    with TestClient(create_app(tmp_path), base_url="http://127.0.0.1") as client:
+        project = client.get("/api/project").json()
+        source = (
+            project["source"] + "\n    mocks:\n      reschedule:\n        id: [9007199254740993]\n"
+        )
+        payload = {"revision": project["revision"], "source": source}
+        response = client.put("/api/project", json=payload)
+        assert response.status_code == 422 and "safe integer" in response.text
+        assert client.get("/api/project").json()["source"] == project["source"]
+        payload["source"] = source.replace(
+            "9007199254740993", '"9007199254740993", 9007199254740991, -9007199254740991'
+        )
+        assert client.put("/api/project", json=payload).is_success
+        value = client.get("/api/project").json()["definition"]["scenarios"][1]["mocks"]
+        assert value["reschedule"]["id"] == [
+            "9007199254740993",
+            9007199254740991,
+            -9007199254740991,
+        ]

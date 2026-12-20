@@ -73,6 +73,15 @@ class Scenario(Schema):
     def mock_responses(cls, value):
         if value is None or len(json.dumps(value, allow_nan=False)) > 64000:
             raise ValueError("Supply tool response objects up to 64,000 characters in total")
+        pending = [value]
+        while pending:
+            item = pending.pop()
+            if isinstance(item, dict):
+                pending.extend(item.values())
+            elif isinstance(item, list):
+                pending.extend(item)
+            elif isinstance(item, (int, float)) and abs(item) > 2**53 - 1:
+                raise ValueError("Quote mock numbers outside the safe integer range as strings.")
         return value
 
     @model_validator(mode="after")

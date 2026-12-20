@@ -43,7 +43,7 @@ mocks:
     reason: slot unavailable
 ```
 
-Use one JSON-compatible object per tool. Provide all and only the tool names offered by the target. The full map is limited to 50 tools and 64,000 serialized characters. Delete the field to restore defaults. Null, empty and partial maps are invalid. Each attempt receives a fresh copy.
+Use one JSON-compatible object per tool. Provide all and only the tool names offered by the target. The full map is limited to 50 tools and 64,000 serialized characters. For numeric IDs outside the safe integer range (−9,007,199,254,740,991 through 9,007,199,254,740,991), use quoted strings such as `"9007199254740993"`. Studio rejects larger magnitudes to prevent rounding in the editor. Delete the field to restore defaults. Null, empty and partial maps are invalid. Each attempt receives a fresh copy.
 
 ## Automate safely
 

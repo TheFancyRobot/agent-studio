@@ -16,9 +16,22 @@ for (const theme of ["light", "dark"] as const) {
       await input.fill("{");
       await btn("Save changes").click();
       await expect(page.getByRole("alert")).toContainText("valid JSON");
+      for (const unsafe of ["9007199254740993", "-9007199254740992", "1e400"]) {
+        await input.fill(`{"reschedule":{"nested":[{"id":${unsafe}}]}}`);
+        await btn("Save changes").press("Enter");
+        await expect(page.getByRole("alert")).toContainText("safe integer");
+        await expect(input).toBeFocused();
+        await expect(input).toHaveValue(new RegExp(unsafe));
+      }
       await input.fill(
         JSON.stringify(
-          { reschedule: { saved: false, reason: "slot unavailable" } },
+          {
+            reschedule: {
+              saved: false,
+              reason: "slot unavailable",
+              id: "9007199254740993",
+            },
+          },
           null,
           2,
         ),
@@ -33,6 +46,9 @@ for (const theme of ["light", "dark"] as const) {
       await page.screenshot({ path: "test-results/mocks-" + theme + ".png" });
       await btn("Save changes").click();
       await expect(page.getByText("Mock responses · reschedule")).toBeVisible();
+      await btn("Edit").click();
+      await expect(input).toHaveValue(/"9007199254740993"/);
+      await btn("Save changes").click();
       const target = page.getByRole("combobox", {
         name: "Target",
         exact: true,

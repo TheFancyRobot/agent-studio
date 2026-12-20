@@ -117,9 +117,21 @@ export function Editor({
     let mocks: Scenario["mocks"];
     if (mode === "Form" && useMocks) {
       try {
-        mocks = JSON.parse(draft);
-      } catch {
-        invalidMock("Enter valid JSON for the mock responses.");
+        mocks = JSON.parse(draft, (_, value) => {
+          if (
+            typeof value === "number" &&
+            Math.abs(value) > Number.MAX_SAFE_INTEGER
+          ) {
+            throw new RangeError();
+          }
+          return value;
+        });
+      } catch (error) {
+        invalidMock(
+          error instanceof RangeError
+            ? "Quote mock numbers outside the safe integer range as strings."
+            : "Enter valid JSON for the mock responses.",
+        );
         return;
       }
       if (
