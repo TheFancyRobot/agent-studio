@@ -61,6 +61,7 @@ class VoiceProcess:
                 "url": self.url,
                 "pcm_rate": getattr(self, "rate", None),
                 "socket_key": getattr(self, "socket_key", ""),
+                "deepgram": getattr(self, "deepgram", None),
                 "expect_greeting": getattr(self, "expect_greeting", False),
                 "audio": self.audio,
                 "listen": self.listen,
@@ -133,10 +134,11 @@ class VoiceProcess:
 
 
 class PcmCall(VoiceProcess):
-    def __init__(self, url, rate, expect_greeting=False, key=""):
+    def __init__(self, url, rate, expect_greeting=False, key="", deepgram=None):
         super().__init__(url, audio=True, listen=True)
         self.rate = rate
         self.socket_key = key
+        self.deepgram = deepgram
         self.expect_greeting = expect_greeting
         self.greeting = None
         self.greeting_unavailable = False
@@ -277,12 +279,19 @@ async def main():
     config = json.loads(await asyncio.to_thread(sys.stdin.readline))
     rate = config.pop("pcm_rate", None)
     key = config.pop("socket_key", "")
+    settings = config.pop("deepgram", None)
     expect_greeting = config.pop("expect_greeting", False)
     if rate:
         from .pcm import PcmSocket
 
         session = PcmSocket(
-            config["url"], config["live"], config["record_path"], rate, expect_greeting, key
+            config["url"],
+            config["live"],
+            config["record_path"],
+            rate,
+            expect_greeting,
+            key,
+            settings,
         )
     else:
         session = Pipecat(**config)

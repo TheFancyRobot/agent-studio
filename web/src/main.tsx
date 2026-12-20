@@ -934,9 +934,18 @@ function App() {
                           />
                         </label>
                       </div>
-                      {name === "websocket" && adapter && (
-                        <p className="muted mt-3">{adapter.version}</p>
-                      )}
+                      {(name === "websocket" || name === "deepgram") &&
+                        adapter && (
+                          <p className="muted mt-3">
+                            {adapter.version}
+                            {name === "deepgram" && (
+                              <span className="block">
+                                Each Deepgram Voice Agent session can incur
+                                charges.
+                              </span>
+                            )}
+                          </p>
+                        )}
                       {adapter?.speech?.tts && (
                         <div className="grid gap-3 mt-3">{setup.fields}</div>
                       )}
@@ -983,9 +992,8 @@ function App() {
                         <>
                           {s.interrupt && !adapter?.speech?.tts && (
                             <p role="alert" className="mt-3 text-error">
-                              Select a Pipecat audio, WebSocket or Vapi voice
-                              target for this interruption or turn it off in
-                              Edit.
+                              Select an audio target with caller synthesis for
+                              this interruption or turn it off in Edit.
                             </p>
                           )}
                           <div className="thread">
@@ -1072,7 +1080,8 @@ function App() {
                           </>
                         )}
                       </div>
-                      {run.target === "websocket" && (
+                      {(run.target === "websocket" ||
+                        run.target === "deepgram") && (
                         <p className="muted mt-2">{run.adapter}</p>
                       )}
                       {speechRoles.map((role) => {

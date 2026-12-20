@@ -23,7 +23,7 @@ Studio binds to `127.0.0.1`. The local API has no user authentication or per-cli
 | Browser, CLI or stdio MCP client | Local HTTP service | Definitions, controls, submitted audio, explicit credential imports and evidence. The API can act on behalf of every enabled account. |
 | Local service | Workspace and key store | `studio.yaml` is ordinary text. Encrypted history holds transcripts, grades, references, saved provider keys and saved call audio. The private unlocking key lives separately. |
 | Service | Voice worker and speech services | The worker receives selected settings and audio. Typed caller text can go to synthesis. Reply audio can go to recognition. A local endpoint can forward data elsewhere. |
-| Service or voice worker | Deployed agent | Caller messages or audio and provider authentication. The deployment controls its own tools, call retention and downstream destinations. |
+| Service or voice worker | Deployed agent | Caller messages or audio and provider authentication. The deployment controls its own tools, call retention and downstream destinations. [Deepgram](/agent-studio/guides/deepgram/) also receives the full operator-supplied Settings file. Keep that file private. |
 | Service | Caller and judge models | The caller receives its persona and events. The judge receives a criterion and matching events. Rejudging can send historical data to a different provider. |
 | Git and build jobs | Review services, CI logs and Pages | Committed source, definitions, documentation and test fixtures. The sample gate publishes counts. A custom workflow can expose more. |
 

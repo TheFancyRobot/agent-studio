@@ -541,8 +541,6 @@ def adapters():
                     lambda: VoiceProcess(url, True, True), version("pipecat-ai"), mode="audio"
                 )
     if socket_url := os.getenv("STUDIO_WEBSOCKET_URL"):
-        from .voice_worker import PcmCall
-
         validate_url(socket_url, "wss", "ws")
         rate = os.getenv("STUDIO_WEBSOCKET_RATE", "16000")
         greeting = os.getenv("STUDIO_WEBSOCKET_GREETING", "0")
@@ -553,19 +551,13 @@ def adapters():
             raise ValueError("Set STUDIO_WEBSOCKET_GREETING to 0 or 1")
         if key and (not key.isascii() or not key.isprintable() or " " in key or len(key) > 4096):
             raise ValueError("Invalid WebSocket key")
-        profiles = {"tts": speech_profiles("TTS"), "stt": speech_profiles("STT")}
-        if not all(profiles.values()):
-            raise ValueError("Configure both STUDIO_TTS and STUDIO_STT for WebSocket audio")
-        try:
-            version("pipecat-ai")
-        except PackageNotFoundError:
-            raise ValueError("Install the voice extra for WebSocket audio") from None
-        speech["websocket"] = profiles
-        registry["websocket"] = Adapter(
-            lambda: PcmCall(socket_url, int(rate), greeting == "1", key),
-            f"PCM16 · {rate} Hz · {'agent' if greeting == '1' else 'caller'} first",
-            mode="audio",
-        )
+        add_pcm(registry, speech, "websocket", socket_url, int(rate), greeting == "1", key)
+    if filename := os.getenv("STUDIO_DEEPGRAM_AGENT_SETTINGS"):
+        from . import deepgram
+
+        key = os.getenv("STUDIO_DEEPGRAM_AGENT_KEY", "")
+        config, rate, greeting = deepgram.settings(filename, key)
+        add_pcm(registry, speech, "deepgram", deepgram.ENDPOINT, rate, greeting, key, config)
     registry.update(hosted())
     add_voice(registry, speech, profile_names("STUDIO_VAPI_VOICE_"))
     for name in filter(None, os.getenv("STUDIO_PLUGINS", "").split(",")):
@@ -577,6 +569,24 @@ def adapters():
             raise ValueError(f"Incompatible plugin {name}")
         registry[name] = adapter
     return registry, speech
+
+
+def add_pcm(registry, speech, name, url, rate, greeting, key, settings=None):
+    from .voice_worker import PcmCall
+
+    profiles = {"tts": speech_profiles("TTS"), "stt": speech_profiles("STT")}
+    if not all(profiles.values()):
+        raise ValueError(f"Configure both STUDIO_TTS and STUDIO_STT for {name} audio")
+    try:
+        version("pipecat-ai")
+    except PackageNotFoundError:
+        raise ValueError("Install the voice extra for WebSocket audio") from None
+    speech[name] = profiles
+    registry[name] = Adapter(
+        lambda: PcmCall(url, rate, greeting, key, settings),
+        f"PCM16 · {rate} Hz · {'agent' if greeting else 'caller'} first",
+        mode="audio",
+    )
 
 
 def add_voice(registry, speech, voice_profiles):

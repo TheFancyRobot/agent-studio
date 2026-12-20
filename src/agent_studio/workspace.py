@@ -527,7 +527,7 @@ class Workspace:
             profiles = self.speech.get(name, {})
             if s.interrupt and not manual and "tts" not in profiles:
                 raise ValueError(
-                    "Scripted interruptions require a Pipecat audio, WebSocket or Vapi voice target"
+                    "Scripted interruptions require an audio target with caller synthesis"
                 )
             if record and "stt" not in profiles:
                 raise ValueError("Recording requires two-way audio for every scenario")

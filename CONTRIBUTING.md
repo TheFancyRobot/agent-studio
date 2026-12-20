@@ -96,3 +96,7 @@ For an authorized live check, follow the [Vapi guide](docs/src/content/docs/guid
 ## Verify raw WebSocket audio
 
 With the voice extra installed, run `.venv/bin/python -m pytest -q tests/test_pcm.py tests/test_vapi.py` to exercise the shared transport on loopback. Run `cd web && npx playwright test websocket.spec.ts` after the web build for a synthetic greeting and two spoken answers. The fixture sends a conflicting transcript so the test can detect accidental use of server text. See [the wire format](docs/src/content/docs/guides/websocket.md) before connecting an external server.
+
+## Check Deepgram Voice Agent locally
+
+With the voice extra installed, run `.venv/bin/python -m pytest tests/test_pcm.py -k deepgram -q`. Expect authentication, setup ordering, a greeting, an audio turn, idle traffic, error handling and configuration checks on loopback. No external credentials are needed. The [live setup](docs/src/content/docs/guides/deepgram.md) can incur charges. Keep settings and test credentials outside the checkout.

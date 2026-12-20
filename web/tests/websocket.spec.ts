@@ -42,3 +42,45 @@ for (const theme of ["light", "dark"] as const) {
     await page.screenshot({ path: "test-results/socket-" + theme + ".png" });
   });
 }
+
+for (const theme of ["light", "dark"] as const) {
+  test(
+    "review the Deepgram connection before calling in " + theme,
+    async ({ page, request }) => {
+      const project = await (await request.get("/api/project")).json();
+      test.skip(!project.targets.websocket, "Requires voice extra");
+      await page.emulateMedia({ colorScheme: theme });
+      if (theme === "dark")
+        await page.setViewportSize({ width: 360, height: 800 });
+      project.targets.deepgram = {
+        ...project.targets.websocket,
+        version: "PCM16 · 24000 Hz · caller first",
+      };
+      await page.route("**/api/project", (route) =>
+        route.fulfill({ json: project }),
+      );
+      await page.goto("/");
+      const target = page.getByRole("combobox", {
+        name: "Target",
+        exact: true,
+      });
+      await target.selectOption("deepgram");
+      const warning = page.getByText(
+        "Each Deepgram Voice Agent session can incur charges.",
+      );
+      await expect(warning).toBeVisible();
+      await expect(
+        page.getByText(/PCM16 · 24000 Hz · caller first/),
+      ).toBeVisible();
+      await warning.scrollIntoViewIfNeeded();
+      expect(
+        await page.evaluate(() => document.body.scrollWidth <= innerWidth),
+      ).toBe(true);
+      await page.screenshot({
+        path: "test-results/deepgram-" + theme + ".png",
+      });
+      await target.selectOption("websocket");
+      await expect(warning).toHaveCount(0);
+    },
+  );
+}
