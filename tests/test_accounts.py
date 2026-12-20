@@ -120,11 +120,20 @@ def test_encrypted_account_lifecycle(tmp_path, requests):
         )
 
 
-def test_plaintext_and_invalid_secrets(tmp_path, requests):
+def test_plaintext_rejects_valid_account(tmp_path, requests):
     init(tmp_path, plaintext=True)
     with serve(tmp_path) as client:
+        result = client.post("/api/accounts", json=VAPI)
+        assert result.status_code == 422 and "Encrypt this workspace" in result.text
+        assert VAPI["key"] not in result.text and not requests
+
+
+def test_encrypted_rejects_invalid_secrets_before_lookup(tmp_path, requests):
+    init(tmp_path)
+    with serve(tmp_path) as client:
         for body in [
-            VAPI,
+            dict(VAPI, key=""),
+            dict(VAPI, key="x" * 4097),
             dict(VAPI, key="bad " + VAPI["key"]),
             dict(VAPI, name="../qa"),
             dict(VAPI, url="https://example.org"),
@@ -132,6 +141,7 @@ def test_plaintext_and_invalid_secrets(tmp_path, requests):
         ]:
             result = client.post("/api/accounts", json=body)
             assert result.status_code == 422 and VAPI["key"] not in result.text
+            assert not requests
         assert (
             client.post(
                 "/api/accounts",
