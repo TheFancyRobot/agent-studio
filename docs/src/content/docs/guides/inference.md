@@ -7,7 +7,7 @@ sidebar:
 
 Studio uses the inference services you provide. It never installs a model or falls back to a hosted service. These settings control text generation for the chat target, the simulated caller and the judge. For voice input and output use [speech profiles](/agent-studio/guides/speech-profiles/).
 
-For a custom protocol, [install an inference plugin](/agent-studio/reference/plugins/#add-an-inference-provider) for one or more roles.
+To keep hosted preset credentials in an encrypted workspace, [save a key for each role](/agent-studio/guides/inference-keys/). For a custom protocol, [install an inference plugin](/agent-studio/reference/plugins/#add-an-inference-provider) for one or more roles.
 
 ## Start with a local judge
 

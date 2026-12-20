@@ -110,6 +110,11 @@ with tempfile.TemporaryDirectory() as temp, serve(bot, "127.0.0.1", 0) as server
     exe = Path("../.venv/bin/agent-studio")
     env = {k: v for k, v in os.environ.items() if not k.startswith("STUDIO_")}
     env["STUDIO_KEY_FILE"] = str(Path(temp) / "key")
+    env.update(
+        STUDIO_CALLER_URL="gemini",
+        STUDIO_CALLER_MODEL="fixture",
+        STUDIO_CALLER_KEY_SOURCE="workspace",
+    )
     if find_spec("pipecat") is not None:
         threading.Thread(target=server.serve_forever, daemon=True).start()
         env["STUDIO_PIPECAT_URL"] = f"ws://127.0.0.1:{server.socket.getsockname()[1]}"

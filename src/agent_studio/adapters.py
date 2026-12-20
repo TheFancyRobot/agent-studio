@@ -342,6 +342,13 @@ class Pipecat:
 def configured_model(role):
     prefix = f"STUDIO_{role}_"
     endpoint = os.getenv(prefix + "URL")
+    source = os.getenv(prefix + "KEY_SOURCE", "environment")
+    if source == "workspace":
+        if os.getenv(prefix + "KEY"):
+            raise ValueError(f"Unset {prefix}KEY before selecting workspace storage")
+        return None
+    if source != "environment":
+        raise ValueError(f"Use environment or workspace for {prefix}KEY_SOURCE")
     if not endpoint:
         return None
     model = os.getenv(prefix + "MODEL", "").strip()
@@ -374,6 +381,20 @@ def configured_model(role):
         if key:
             raise ValueError(f"Unset {prefix}KEY or use an explicit authenticated endpoint")
         return Model(url="http://127.0.0.1:11434/v1", model=model)
+    if urlsplit(endpoint).scheme in {"https", "http"}:
+        validate_url(endpoint, "https", "http")
+        return Model(url=endpoint, model=model, key=SecretStr(key))
+    provider = preset_model(role, endpoint)
+    if not key.strip():
+        raise ValueError(f"Configure {prefix}KEY for this provider")
+    return provider.model_copy(update={"key": SecretStr(key)})
+
+
+def preset_model(role, endpoint):
+    prefix = f"STUDIO_{role}_"
+    model = os.getenv(prefix + "MODEL", "").strip()
+    if not model:
+        raise ValueError(f"Configure {prefix}MODEL for this provider")
     azure = False
     if endpoint == "synthetic":
         url = "https://api.synthetic.new/openai/v1"
@@ -387,11 +408,8 @@ def configured_model(role):
     elif re.fullmatch(r"bedrock:[a-z]{2}(?:-[a-z]+)+-[0-9]+", endpoint):
         url = f"https://bedrock-runtime.{endpoint.split(':')[1]}.amazonaws.com/openai/v1"
     else:
-        validate_url(endpoint, "https", "http")
-        return Model(url=endpoint, model=model, key=SecretStr(key))
-    if not key.strip():
-        raise ValueError(f"Configure {prefix}KEY for this provider")
-    return Model(url=url, model=model, key=SecretStr(key), azure=azure)
+        raise ValueError(f"Choose a supported hosted preset for {prefix}URL")
+    return Model(url=url, model=model, azure=azure)
 
 
 def validate_url(url, secure, local):
@@ -481,6 +499,10 @@ def speech_profiles(role):
     return profiles
 
 
+def chat_adapter(model):
+    return Adapter(lambda: Chat(model), json.dumps(model.identity()))
+
+
 def adapters():
     registry = {
         "demo": Adapter(
@@ -501,7 +523,7 @@ def adapters():
         ),
     }
     if model := configured_model("TARGET"):
-        registry["chat"] = Adapter(lambda: Chat(model), json.dumps(model.identity()))
+        registry["chat"] = chat_adapter(model)
     speech = {}
     if url := os.getenv("STUDIO_PIPECAT_URL"):
         from .voice_worker import VoiceProcess

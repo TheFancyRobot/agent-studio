@@ -64,6 +64,22 @@ def remove_account(provider: str, name: str, revision: str):
     return call("POST", "accounts/remove", provider=provider, name=name, revision=revision)
 
 
+def save_inference_key(role: str, revision: str = ""):
+    """Import the client role's preset and key into an encrypted workspace. Use project for the current revision. Do not pass a secret as an argument."""
+    if role not in ("judge", "caller", "target"):
+        raise StudioInputError("Choose judge, caller or target.")
+    prefix = f"STUDIO_{role.upper()}_"
+    provider, key = os.getenv(prefix + "URL"), os.getenv(prefix + "KEY")
+    if not provider or not key:
+        raise StudioInputError(f"Set {prefix}URL and {prefix}KEY in the client environment.")
+    return call("POST", "inference-keys", role=role, provider=provider, key=key, revision=revision)
+
+
+def remove_inference_key(role: str, provider: str, revision: str):
+    """Remove the saved key for this exact role and provider. Provider access remains valid."""
+    return call("POST", "inference-keys/remove", role=role, provider=provider, revision=revision)
+
+
 def save(revision: str, source: str):
     """Replace studio.yaml with validated YAML only if the revision matches."""
     return call("PUT", "project", revision=revision, source=source)
@@ -220,6 +236,8 @@ commands = [
     project,
     save_account,
     remove_account,
+    save_inference_key,
+    remove_inference_key,
     save,
     changes,
     runs,

@@ -13,9 +13,10 @@ from pathlib import Path
 from uuid import uuid4
 
 import yaml
+from pydantic import SecretStr
 
 from . import apple
-from .adapters import adapters, add_voice, configured_model
+from .adapters import adapters, add_voice, chat_adapter, configured_model, preset_model
 from .evaluation import calibration, evaluate, now
 from .providers import Account, HostedTargetError, profile_names
 from .schema import Project, digest, parse
@@ -113,7 +114,33 @@ class Workspace:
         with ExitStack() as stack:
             self.db, self.encrypted = stack.enter_context(storage(root))
             self._schema()
+            self.key_models = {}
+            self.inference_keys = {}
+            for role in ("target", "caller", "judge"):
+                prefix = f"STUDIO_{role.upper()}_"
+                if os.getenv(prefix + "KEY_SOURCE") == "workspace":
+                    if role == "target" and "chat" in self.registry:
+                        raise ValueError("Workspace target conflicts with the chat plugin.")
+                    endpoint = os.getenv(prefix + "URL", "")
+                    model = preset_model(role.upper(), endpoint)
+                    self.key_models[role] = model
+                    self.inference_keys[role] = {
+                        "provider": endpoint,
+                        "model": model.model,
+                        "revision": "",
+                        "active": False,
+                    }
             if self.encrypted:
+                self.db.execute(
+                    "CREATE TABLE IF NOT EXISTS inference_keys(role TEXT PRIMARY KEY, provider TEXT, revision TEXT, secret TEXT)"
+                )
+                for role, provider, revision, secret in self.db.execute(
+                    "SELECT role,provider,revision,secret FROM inference_keys"
+                ):
+                    current = self.inference_keys.setdefault(role, {})
+                    current.update(saved_provider=provider, revision=revision, active=False)
+                    if current.get("provider") == provider:
+                        self._apply_key(role, SecretStr(secret))
                 self.db.execute(
                     "CREATE TABLE IF NOT EXISTS accounts(label TEXT PRIMARY KEY, body TEXT, checked TEXT)"
                 )
@@ -220,11 +247,65 @@ class Workspace:
         self.deactivate(ref.label)
         return {"removed": True}
 
+    def _apply_key(self, role, key):
+        model = self.key_models[role].model_copy(update={"key": key}) if key else None
+        if role == "target":
+            if model:
+                self.registry["chat"] = chat_adapter(model)
+            else:
+                self.registry.pop("chat", None)
+        elif role == "caller":
+            self.caller = model
+        else:
+            self.judge = model
+        self.inference_keys[role]["active"] = bool(model)
+
+    def change_key(self, role, provider, revision, key=None):
+        if not self.encrypted:
+            raise ValueError("Encrypt this workspace before managing inference keys.")
+        current = self.inference_keys.get(role)
+        if not current or revision != current["revision"]:
+            raise ValueError("Check the server role and reload its current key settings.")
+        if self.jobs:
+            raise ValueError("Wait for runs and grading to finish before changing keys.")
+        if key is None:
+            if not revision or current.get("saved_provider") != provider:
+                raise ValueError("Choose the saved provider and revision.")
+            with self.db:
+                self.db.execute("DELETE FROM inference_keys WHERE role=?", (role,))
+            if current["active"]:
+                self._apply_key(role, None)
+            if role in self.key_models:
+                current.pop("saved_provider")
+                current["revision"] = ""
+            else:
+                del self.inference_keys[role]
+            return {"removed": True}
+        if (
+            current.get("provider") != provider
+            or current.get("saved_provider", provider) != provider
+        ):
+            raise ValueError(
+                "Check the configured provider. Remove an inactive key before switching."
+            )
+        if not re.fullmatch(r"[!-~]{1,4096}", key.get_secret_value()):
+            raise ValueError("Check the inference key.")
+        revision = uuid4().hex
+        with self.db:
+            self.db.execute(
+                "INSERT OR REPLACE INTO inference_keys VALUES(?,?,?,?)",
+                (role, provider, revision, key.get_secret_value()),
+            )
+        current.update(saved_provider=provider, revision=revision)
+        self._apply_key(role, key)
+        return dict(current)
+
     def project(self):
         source = self.path.read_text()
         return {
             "encrypted": self.encrypted,
             "accounts": list(self.accounts.values()),
+            "inference_keys": self.inference_keys,
             "source": source,
             "revision": digest(source),
             "definition": parse(source).model_dump(exclude_none=True),
