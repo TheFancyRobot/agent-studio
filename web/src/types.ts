@@ -29,6 +29,16 @@ export type SpeechProfile = {
 export type SpeechRole = "tts" | "stt";
 export type Project = {
   encrypted: boolean;
+  inference_keys: Record<
+    string,
+    {
+      provider?: string;
+      model?: string;
+      saved_provider?: string;
+      active: boolean;
+      revision: string;
+    }
+  >;
   accounts: {
     provider: string;
     name: string;

@@ -5,6 +5,8 @@ sidebar:
   order: 4
 ---
 
+For model credentials, see [Save an inference key](/agent-studio/guides/inference-keys/).
+
 Save a test account once to reuse it across restarts. This works for Vapi assistant and squad targets and Retell chat. For temporary credentials, use [server environment profiles](/agent-studio/guides/connect/#use-separate-hosted-accounts).
 
 :::caution[Use a trusted workstation]

@@ -62,6 +62,16 @@ export function Accounts({
   return (
     <>
       {!action && children}
+      {!action &&
+        project.encrypted &&
+        Object.entries(project.inference_keys).map(([role, settings]) => (
+          <InferenceKey
+            key={role + settings.revision}
+            role={role}
+            settings={settings}
+            update={update}
+          />
+        ))}
       <section
         aria-label="Provider accounts"
         className={
@@ -289,5 +299,175 @@ export function Accounts({
         {status && <p role="status">{status}</p>}
       </section>
     </>
+  );
+}
+
+function InferenceKey({
+  role,
+  settings,
+  update,
+}: {
+  role: string;
+  settings: Project["inference_keys"][string];
+  update: (p: Project) => void;
+}) {
+  const [action, edit] = useState<"save" | "remove">();
+  const [changed, markChanged] = useState(false);
+  const [busy, lock] = useState(false);
+  const [error, fail] = useState("");
+  const { active, revision, saved_provider, model, provider } = settings;
+  const removing = action === "remove";
+  const title =
+    role === "judge"
+      ? "Judge"
+      : role === "caller"
+        ? "Simulated caller"
+        : "Chat target";
+  const save = active ? "Replace key" : "Add key";
+  async function submit(form: HTMLFormElement) {
+    lock(true);
+    fail("");
+    try {
+      if (removing)
+        await api("inference-keys/remove", {
+          role,
+          revision,
+          provider: saved_provider,
+        });
+      else
+        await api("inference-keys", {
+          role,
+          revision,
+          provider,
+          key: new FormData(form).get("key"),
+        });
+      form.reset();
+      markChanged(true);
+    } catch (e) {
+      fail((e as Error).message);
+      lock(false);
+      return;
+    }
+    await refresh();
+  }
+  async function refresh() {
+    lock(true);
+    fail("");
+    try {
+      update(await api<Project>("project"));
+    } catch (e) {
+      fail((e as Error).message);
+    } finally {
+      lock(false);
+    }
+  }
+  return (
+    <section
+      className="border-t border-base-300 space-y-2 pt-4 wrap-anywhere"
+      aria-label={title + " inference key"}
+    >
+      <h3>{title} inference key</h3>
+      {provider && (
+        <p>
+          {provider} · {model}
+        </p>
+      )}
+      <p className="muted" role="status">
+        {changed
+          ? removing
+            ? "Key removed."
+            : "Key saved."
+          : active
+            ? "Saved · Access not verified"
+            : saved_provider
+              ? "Inactive key for " + saved_provider
+              : "No key saved"}
+      </p>
+      {changed ? (
+        error && (
+          <>
+            <p role="alert" className="text-error">
+              Couldn't refresh the key status.
+            </p>
+            <button className="btn btn-sm" disabled={busy} onClick={refresh}>
+              Refresh status
+            </button>
+          </>
+        )
+      ) : action ? (
+        <form
+          className="space-y-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void submit(e.currentTarget);
+          }}
+        >
+          {removing ? (
+            <p>
+              Remove the saved {saved_provider} key from this workspace? The
+              provider key stays valid until revoked.
+            </p>
+          ) : (
+            <>
+              <label className="block">
+                New {title.toLowerCase()} API key
+                <input
+                  autoFocus
+                  required
+                  name="key"
+                  type="password"
+                  autoComplete="new-password"
+                  maxLength={4096}
+                  className="input w-full mt-1"
+                />
+              </label>
+              <p className="muted">
+                Saved in this encrypted workspace. Anyone who can run tests here
+                can use this provider. Saving makes no provider request.
+              </p>
+            </>
+          )}
+          {error && (
+            <p role="alert" className="text-error">
+              {error}
+            </p>
+          )}
+          <div className="flex gap-2 flex-wrap">
+            <button
+              disabled={busy}
+              className={
+                "btn btn-sm " + (removing ? "btn-error" : "btn-primary")
+              }
+            >
+              {removing ? "Confirm removal" : "Save key"}
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              className="btn btn-sm"
+              onClick={() => {
+                edit(undefined);
+                fail("");
+              }}
+            >
+              Cancel
+            </button>
+          </div>
+        </form>
+      ) : (
+        <div className="flex gap-2 flex-wrap">
+          {(!saved_provider || active) && (
+            <button className="btn btn-sm" onClick={() => edit("save")}>
+              {save}
+            </button>
+          )}
+          {saved_provider && (
+            <button className="btn btn-sm" onClick={() => edit("remove")}>
+              Remove key
+            </button>
+          )}
+        </div>
+      )}
+    </section>
   );
 }

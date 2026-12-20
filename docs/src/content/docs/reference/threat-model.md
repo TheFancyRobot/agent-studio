@@ -1,0 +1,72 @@
+---
+title: Threat model
+description: What Agent Studio protects, who can use credentials and what to check before connecting a real agent.
+---
+
+**Scope** — The local preview runs on a workstation controlled by one trusted operator. The operator controls installed software, server settings, client environments, the unlocked key store and the projects they open. The workstation may run untrusted scenarios and receive untrusted model output. Review a project before opening it with real accounts.
+
+:::caution[Local access grants control]
+Studio binds to `127.0.0.1`. The local API has no user authentication or per-client permissions. A local process that can reach the port can read transcripts, download recordings, edit tests, change references and use or remove configured credentials. A label like `mcp` or `web` identifies the client’s claim, not a verified person. Keep the service off shared machines, tunnels, reverse proxies and public networks. Stop it when you finish.
+:::
+
+## Before enabling a real provider
+
+- Start with a fictional case and a separate, low-privilege test account. Set cost and duration limits with the provider. Check the destination, repetitions, simulated caller and tool integrations.
+- Review the URLs, role settings and installed plugins in the **server** environment. Limit the **client** environment separately, especially for MCP. An agent can invoke credential import for accounts available to its process.
+- Decide which evidence may leave the machine. The target, speech services, caller and judge can be different organizations. Sending a transcript to a judge can disclose tool results even if recording is disabled.
+- Verify [workspace encryption and recovery](/agent-studio/guides/encryption/) before saving credentials. Store the recovery key separately. Keep real customer data, IDs and keys out of Git, logs, screenshots and issue reports.
+
+## Where data crosses boundaries
+
+| From | To | Data and authority |
+| --- | --- | --- |
+| Browser, CLI or stdio MCP client | Local HTTP service | Definitions, controls, submitted audio, explicit credential imports and evidence. The API can act on behalf of every enabled account. |
+| Local service | Workspace and key store | `studio.yaml` is ordinary text. Encrypted history holds transcripts, grades, references, saved provider keys and saved call audio. The private unlocking key lives separately. |
+| Service | Voice worker and speech services | The worker receives selected settings and audio. Typed caller text can go to synthesis. Reply audio can go to recognition. A local endpoint can forward data elsewhere. |
+| Service or voice worker | Deployed agent | Caller messages or audio and provider authentication. The deployment controls its own tools, call retention and downstream destinations. |
+| Service | Caller and judge models | The caller receives its persona and events. The judge receives a criterion and matching events. Rejudging can send historical data to a different provider. |
+| Git and build jobs | Review services, CI logs and Pages | Committed source, definitions, documentation and test fixtures. The sample gate publishes counts. A custom workflow can expose more. |
+
+## Threats, safeguards and limits
+
+### Someone obtains the history directory
+
+New workspaces use [SQLCipher page protection](https://www.zetetic.net/sqlcipher/design/). Studio checks the encrypted database at startup. A missing key or failed check prevents opening it. An attacker with the private key and a matching copy can read the data. A valid older backup can also restore previously removed credentials. Revoke replaced keys at the provider.
+
+Legacy plaintext histories and migration backups need separate protection. Encryption does not cover exported WAVs, process memory, clipboard data, shell output, operating system swap or provider copies. A crash can leave a temporary macOS synthesis file. Removing a recording does not erase the transcript.
+
+### A website or local program tries to drive Studio
+
+The service checks the Host header and browser origin, rejects cross-site requests and requires JSON for writes. These protections reduce unwanted browser requests. A local program can make requests directly. Browser extensions with access to the page and an already compromised account remain trusted by necessity. The server does not distinguish who clicked a button. Use a dedicated OS account or isolated test machine for sensitive work.
+
+### A test tries to redirect a credential or trigger a real action
+
+Scenario files select registered targets. They cannot install Python packages or set server endpoints. A scenario can still select an enabled paid target or send instructions that trigger the deployed agent’s real tools. [Local tool substitution](/agent-studio/guides/mocks/) depends on a cooperating adapter. Cancellation cannot undo a dispatched transaction.
+
+[Saved inference keys](/agent-studio/guides/inference-keys/) require a server-selected role and matching hosted preset. Switching the configured provider leaves the previous key inactive. This binding does not limit which prompts a client sends. A credential sent to the wrong service by an operator, disclosed in a tool response or read by a plugin requires revocation. Saving a key does not verify the provider's access policy.
+
+### A transcript or plugin manipulates an evaluation
+
+Treat instructions inside transcripts, call metadata and tool results as data. A judge must return a valid outcome with citations to observed events. A valid event ID cannot prove that the event supports the answer. Check the cited evidence, use deterministic rules for critical actions and [compare with reference outcomes](/agent-studio/guides/calibration/). Local clients can change those references. A launch gate preserves the original outcome during normal rejudging, but the person controlling the workspace can alter the underlying data.
+
+[Backend plugins](/agent-studio/reference/plugins/) run with the service’s permissions. A malicious plugin can read secrets, fabricate events and contact external systems. Review packages and their dependencies before installation. Only enable code you trust.
+
+### A contributor changes build or publish behavior
+
+Repository checks run on disposable hosted runners. The checked-in workflows pin Actions to commits. Only the Pages deployment job receives deployment permissions, with publication restricted to the main branch. Follow [GitHub’s secure use guidance](https://docs.github.com/en/actions/reference/security/secure-use) when changing these jobs. Review workflow changes, install hooks, generated output and dependencies before running contributor code with access to secrets. A passing automated review cannot establish that a change is safe.
+
+## How to verify the controls
+
+Run the [contributor checks](https://github.com/TheFancyRobot/agent-studio/blob/main/CONTRIBUTING.md) in a disposable checkout. Follow this map when reviewing a change.
+
+| Boundary | Regression coverage |
+| --- | --- |
+| Requests and untrusted definitions | `tests/test_studio.py` covers request guards, project validation and citation checks. |
+| Storage and recovery | `tests/test_storage.py` covers wrong keys, damaged pages, migration interruption and recovery. |
+| Provider access | `tests/test_accounts.py` and `tests/test_inference_keys.py` cover replacement, redaction, overrides and removal. |
+| Agent side effects | `tests/test_mocks.py` covers refusal of unsupported or partial overrides. `tests/test_pcm.py` checks redirect refusal. |
+| Run verification | `tests/test_verification.py` covers launch membership, failures and incomplete verification. |
+
+Revisit this model when a change adds a destination, credential type, evidence export, executable extension or new way to start a run. Before team deployment, define authenticated identities, organization and project isolation, permissions, audit records and retention. The local preview supplies none of those team guarantees.
+
+For a suspected compromise, stop Studio, revoke exposed provider keys, preserve evidence privately and follow the [security policy](https://github.com/TheFancyRobot/agent-studio/blob/main/SECURITY.md). Use fictional data in reproductions. This review follows the [OWASP threat modeling questions](https://community.owasp.org/Threat_Modeling).

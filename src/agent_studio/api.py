@@ -10,7 +10,7 @@ import yaml
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import Field, ValidationError
+from pydantic import Field, SecretStr, ValidationError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .providers import Account, AccountRef
@@ -45,6 +45,16 @@ class Calibration(Schema):
     check: Text
     expected: Reference
     previous: Reference = "unset"
+
+
+class KeyRef(Schema):
+    role: Literal["judge", "caller", "target"]
+    provider: str = Field(min_length=1, max_length=128)
+    revision: str = Field(default="", pattern=r"^([0-9a-f]{32})?$")
+
+
+class InferenceKey(KeyRef):
+    key: SecretStr
 
 
 class AudioTurn(Schema):
@@ -124,6 +134,8 @@ def create_app(root: Path):
         try:
             return model.model_validate_json(data)
         except ValidationError:
+            if model in (KeyRef, InferenceKey):
+                raise ValueError("Check the role, provider, revision and private key.") from None
             raise ValueError(
                 "Check the provider, profile name, private key and target IDs."
             ) from None
@@ -135,6 +147,14 @@ def create_app(root: Path):
     @app.post("/api/accounts/remove")
     async def remove_account(request: Request):
         return w.remove_account(await account_body(request, AccountRef))
+
+    @app.post("/api/inference-keys")
+    async def save_key(request: Request):
+        return w.change_key(**(await account_body(request, InferenceKey)).model_dump())
+
+    @app.post("/api/inference-keys/remove")
+    async def remove_key(request: Request):
+        return w.change_key(**(await account_body(request, KeyRef)).model_dump())
 
     @app.get("/api/changes")
     async def changes(offset: int = 0, search: str = ""):
