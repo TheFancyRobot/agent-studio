@@ -490,10 +490,17 @@ def speech_profiles(role):
                 raise ValueError(
                     f"Wyoming accepts only {base}URL and {base}{'VOICE' if role == 'TTS' else 'MODEL'}"
                 )
+        elif url == "deepgram":
+            if not key or not model or voice:
+                raise ValueError(
+                    f"Set {base}KEY and {base}MODEL. Deepgram selects the voice by model."
+                )
+        elif url == "elevenlabs" and role == "TTS":
+            if not key or not model or not re.fullmatch(r"[A-Za-z0-9_-]+", voice):
+                raise ValueError(f"Set {base}KEY, {base}MODEL and a voice ID in {base}VOICE")
         else:
-            if url != "deepgram" or role != "STT":
-                validate_url(url, "https", "http")
-            if not model or (role == "TTS" and not voice) or (url == "deepgram" and not key):
+            validate_url(url, "https", "http")
+            if not model or (role == "TTS" and not voice):
                 raise ValueError(f"Check {base}MODEL and any required voice or key")
         profiles[name] = SpeechProfile(name=name, url=url, model=model, voice=voice, key=key)
     return profiles

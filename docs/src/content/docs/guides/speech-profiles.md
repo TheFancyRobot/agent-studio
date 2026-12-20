@@ -83,6 +83,31 @@ Synthesis requires a compatible `/audio/speech` endpoint returning WAV. Transcri
 The synthesis service receives caller text. The transcription service receives recorded bot speech. To use Deepgram, set a transcription profile’s URL to `deepgram`, set its model and supply its own key. This sends speech to Deepgram and may incur charges. There is no automatic fallback if a service fails.
 :::
 
+## Use a hosted caller voice
+
+Deepgram and ElevenLabs can read the caller’s lines for any target that takes synthesized input. You can keep recognition local. This choice is separate from the target’s own speech services, including [Deepgram Voice Agent](/agent-studio/guides/deepgram/).
+
+:::caution[Charges and data sharing]
+The selected service receives caller text, including simulated turns and prepared interruptions that may never play. Each synthesis request can incur charges. Use fictional data and a limited test key. Keep an existing local voice as the default if you want hosted synthesis only on explicit selection.
+:::
+
+With the voice extra and an audio target configured, add either or both profiles to your server environment. This example assumes your secret manager supplies both API keys and an ElevenLabs voice ID you can use. To enable just one, list only that name and omit the other provider’s settings. Preserve any existing profile names in the list.
+
+```sh
+export STUDIO_TTS_PROFILES=aura,reader
+export STUDIO_TTS_AURA_URL=deepgram
+export STUDIO_TTS_AURA_MODEL=aura-2-thalia-en
+export STUDIO_TTS_AURA_KEY="${DEEPGRAM_API_KEY:?Set a test key}"
+export STUDIO_TTS_READER_URL=elevenlabs
+export STUDIO_TTS_READER_MODEL=eleven_multilingual_v2
+export STUDIO_TTS_READER_VOICE="${ELEVENLABS_VOICE_ID:?Choose a voice ID}"
+export STUDIO_TTS_READER_KEY="${ELEVENLABS_API_KEY:?Set a test key}"
+```
+
+Restart Studio. Check **Caller voice** or run `.venv/bin/agent-studio project` to confirm the names without sending text. Without a default voice or an earlier profile, **aura** becomes the default. Select **reader** in the launcher or pass `--tts reader` to use ElevenLabs. Check the recorded speech profile after a short test.
+
+[Deepgram](https://developers.deepgram.com/reference/text-to-speech/speak-request) selects the voice through the model alone. Leave its `_VOICE` unset. [ElevenLabs](https://elevenlabs.io/docs/api-reference/text-to-speech/convert) requires the voice ID, separate from the model. If synthesis fails, check the ID, model access, key permissions and quota before retrying. Studio requests 16 kHz mono PCM and accepts up to 60 seconds per line. Split long lines. No other provider is tried on failure.
+
 ## Use local Wyoming services
 
 Use [Wyoming](https://github.com/OHF-Voice/wyoming) for either or both speech roles. Install the voice extra with `uv sync --locked --extra voice`. Start your own speech servers and check their listening ports. Studio doesn’t install voices, download models or start the servers. On macOS you can use a separately configured [Apple speech bridge](https://github.com/FI-153/wyoming-apple-speech).

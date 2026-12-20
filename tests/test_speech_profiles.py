@@ -584,3 +584,60 @@ async def test_partial_recognition_is_only_in_active_snapshots(tmp_path, monkeyp
         )
     finally:
         await studio.stop()
+
+
+@pytest.mark.parametrize("provider", ["deepgram", "elevenlabs"])
+async def test_hosted_caller_profile(monkeypatch, provider):
+
+    import httpx
+
+    from agent_studio.providers import synthesize
+
+    monkeypatch.setenv("STUDIO_TTS_LOCAL_URL", provider)
+    monkeypatch.delenv("STUDIO_TTS_LOCAL_VOICE")
+    if provider == "elevenlabs":
+        with pytest.raises(ValueError, match="voice ID"):
+            speech_profiles("TTS")
+        monkeypatch.setenv("STUDIO_TTS_LOCAL_VOICE", "../other")
+        with pytest.raises(ValueError, match="voice ID"):
+            speech_profiles("TTS")
+        monkeypatch.setenv("STUDIO_TTS_LOCAL_VOICE", "SampleId")
+    profile = speech_profiles("TTS")["local"]
+    assert profile.identity()["provider"] == provider
+    assert "secret-" not in json.dumps(profile.identity())
+    for key, value in profile.environment("TTS").items():
+        monkeypatch.setenv(key, value)
+    pcm = bytes([1, 2]) * 1600
+
+    def service(request):
+        assert request.method == "POST"
+        if provider == "deepgram":
+            assert request.url.host == "api.deepgram.com" and request.url.path == "/v1/speak"
+            assert request.headers["authorization"] == "Token secret-synthesis"
+            assert dict(request.url.params) == {
+                "model": "synth",
+                "encoding": "linear16",
+                "container": "none",
+                "sample_rate": "16000",
+            }
+            assert json.loads(request.content) == {"text": "Thursday"}
+        else:
+            assert (
+                str(request.url)
+                == "https://api.elevenlabs.io/v1/text-to-speech/SampleId?output_format=pcm_16000"
+            )
+            assert request.headers["xi-api-key"] == "secret-synthesis"
+            assert json.loads(request.content) == {"text": "Thursday", "model_id": "synth"}
+        return httpx.Response(200, content=pcm)
+
+    audio = await synthesize("Thursday", httpx.MockTransport(service))
+    with wave.open(audio, "rb") as wav:
+        assert wav.getparams()[:4] == (1, 2, 16000, 1600)
+        assert wav.readframes(1600) == pcm
+
+    pcm = b"x"
+    with pytest.raises(ValueError, match="PCM16"):
+        await synthesize("Thursday", httpx.MockTransport(service))
+    monkeypatch.delenv("STUDIO_TTS_LOCAL_KEY")
+    with pytest.raises(ValueError, match="LOCAL_KEY"):
+        speech_profiles("TTS")
