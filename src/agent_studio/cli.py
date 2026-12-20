@@ -69,9 +69,17 @@ def save(revision: str, source: str):
     return call("PUT", "project", revision=revision, source=source)
 
 
-def runs(offset: int = 0):
-    """List up to 100 sessions in reverse creation order."""
-    return call("GET", f"runs?offset={offset}")
+def changes(offset: int = 0, search: str = ""):
+    """Summarize all run coverage and up to 100 changes containing the search text."""
+    return call("GET", "changes?" + str(httpx.QueryParams(offset=offset, search=search)))
+
+
+def runs(offset: int = 0, change: str | None = None):
+    """List up to 100 newest sessions, optionally for one exact change (empty for untagged)."""
+    query = httpx.QueryParams(offset=offset)
+    if change is not None:
+        query = query.set("change", change)
+    return call("GET", "runs?" + str(query))
 
 
 def run(
@@ -191,6 +199,7 @@ commands = [
     save_account,
     remove_account,
     save,
+    changes,
     runs,
     run,
     show,

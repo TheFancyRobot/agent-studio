@@ -43,6 +43,7 @@ import {
   type Item,
   type Result,
 } from "./types";
+import { Changes } from "./Changes";
 import { Accounts } from "./Accounts";
 import { Editor, Modal, Seg } from "./editor";
 import "./style.css";
@@ -605,6 +606,9 @@ function App() {
                 ))}
             </div>
           )}
+          <button className="row" onClick={() => modal("changes")}>
+            <GitBranch /> Changes
+          </button>
           <div className="border-t border-base-300 pt-4">
             <div className="flex items-center justify-between px-2 mb-2">
               <h3 className="kicker">Recent runs</h3>
@@ -641,7 +645,7 @@ function App() {
                     <div className="mt-1 flex gap-2 items-center">
                       <span
                         className={
-                          "meta font-medium capitalize " +
+                          "meta shrink-0 font-medium capitalize " +
                           (r.grading_error ? "inconclusive" : r.verdict)
                         }
                       >
@@ -1326,6 +1330,17 @@ function App() {
           )}
         </main>
       </div>
+      {dialog === "changes" && (
+        <Modal title="Changes" close={() => modal("")}>
+          <Changes
+            open={(id) => {
+              modal("");
+              setFollow(false);
+              show(id);
+            }}
+          />
+        </Modal>
+      )}
       {dialog === "settings" && (
         <Modal title="Preferences" close={() => modal("")}>
           <section className="space-y-4 p-5">
