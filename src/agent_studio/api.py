@@ -222,6 +222,10 @@ def create_app(root: Path):
     async def turn(id: str, body: Turn):
         return w.send(id, body.text)
 
+    @app.post("/api/runs/{id}/attempts/{attempt}/refresh-call")
+    async def refresh_call(id: str, attempt: int):
+        return await w.refresh_call(id, attempt)
+
     @app.post("/api/runs/{id}/cancel")
     async def cancel(id: str):
         if id not in w.jobs:
