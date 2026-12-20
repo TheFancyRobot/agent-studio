@@ -289,3 +289,34 @@ async def test_deepgram_waits_for_welcome_before_sending_settings(agent):
         finally:
             await session.close()
     assert sent == []
+
+
+async def test_deepgram_function_request_during_final_transcription(agent, monkeypatch):
+    transcribing = asyncio.Event()
+
+    async def bot(ws):
+        await ws.send('{"type":"Welcome"}')
+        await ws.recv()
+        await ws.send('{"type":"SettingsApplied"}')
+        await ws.recv()
+        await ws.send(b"xy" * 1600)
+        await asyncio.wait_for(transcribing.wait(), 3)
+        await ws.send('{"type":"FunctionCallRequest","functions":[{"client_side":true}]}')
+
+    async def transcribe(audio):
+        transcribing.set()
+        done, _ = await asyncio.wait({session.reader}, timeout=2)
+        assert done
+        return "Friday"
+
+    monkeypatch.setattr(pcm, "transcribe", transcribe)
+    async with serve(bot, "127.0.0.1", 0) as server:
+        url = f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}"
+        session = pcm.PcmSocket(url, False, None, 16000, settings=agent[1])
+        await session.start()
+        try:
+            turn = session.turn({"pcm": base64.b64encode(b"ab" * 320).decode()})
+            with pytest.raises(ConnectionError, match="Client-side functions"):
+                await asyncio.wait_for(anext(turn), 5)
+        finally:
+            await session.close()

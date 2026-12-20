@@ -44,7 +44,7 @@ export STUDIO_STT_URL=apple
 ## Troubleshoot
 
 - **Setup fails.** Verify the API key, complete Settings object, provider credentials and audio formats. Studio follows the [Welcome and SettingsApplied sequence](https://developers.deepgram.com/docs/voice-agent-message-flow). It does not send caller audio before confirmation. Studio suppresses raw provider errors to keep configuration details private.
-- **Agent needs a local function.** A client-side function request stops the attempt. Studio does not execute code or call URLs from those requests. A server-side integration may still act on the provider side.
+- **Agent needs a local function.** A client-side function request stops the attempt, even if Studio is already transcribing the final reply. Studio does not execute code or call URLs from those requests. A server-side integration may still act on the provider side.
 - **Long silence.** Studio sends [KeepAlive](https://developers.deepgram.com/docs/agent-keep-alive) during idle intervals. A long pause during a reply may still be interpreted as its end. See [audio boundaries](/agent-studio/guides/websocket/#wire-format-and-troubleshooting).
 
 **Verification status** — Tested against a local WebSocket server, synthetic audio and a local transcription fixture. Live provider acceptance, audio quality, cost and tool behavior remain unverified.

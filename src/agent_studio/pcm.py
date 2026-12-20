@@ -227,6 +227,8 @@ class PcmSocket:
                             raise ValueError("Missing final transcript")
                         reply = Event(kind="agent", text=text, data={"source": "audio"})
                     except Exception:
+                        if self.reader.done():
+                            self.reader.result()
                         if self.ambiguous:
                             yield Event(
                                 kind="interruption",
@@ -239,6 +241,9 @@ class PcmSocket:
                         # An ungraded greeting must never consume the caller's turn.
                         yield None
                         return
+                    # A provider error can arrive while the final audio is being transcribed.
+                    if self.reader.done():
+                        self.reader.result()
                     if self.ambiguous:
                         yield Event(
                             kind="interruption",
