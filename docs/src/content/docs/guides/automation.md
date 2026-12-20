@@ -137,7 +137,7 @@ Use JSON bodies and `Content-Type: application/json`, including `{}` for actions
 | PUT /api/project | save | Current revision plus source YAML, or definition object via REST |
 | GET /api/changes | changes | [Workspace coverage and grouped outcomes](/agent-studio/guides/changes/), optional search and offset |
 | GET /api/runs | runs | Optional exact change and offset, up to 100 newest first |
-| POST /api/runs | run | selection, optional change, target override, manual, key, tts, stt and record |
+| POST /api/runs | run | selection, optional change, target override, manual, key, tts, stt, record and [project revision](/agent-studio/guides/mocks/#automate-safely) |
 | GET /api/runs/{id}/verification | verification | Original launch decision, policy and counts |
 | GET /api/runs/{id} | show | Snapshot, attempts and all grades |
 | GET /api/runs/{id}/recordings/{attempt} | recording | REST returns WAV audio. CLI and MCP return its URL |

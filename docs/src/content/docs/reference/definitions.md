@@ -5,6 +5,8 @@ description: Define scenarios, simulations, repeated trials and suites in studio
 
 The **Edit** form rewrites the project in normalized YAML. It removes comments. Use **Project YAML** to preserve hand-written formatting. Only the active editor is saved. A revision mismatch means someone changed the file after the editor opened. Copy your draft, close the editor, reload and reapply it to the new version.
 
+Use [mock tool responses](/agent-studio/guides/mocks/) to test a local agent against fixed results.
+
 ## Minimal project
 
 ```yaml

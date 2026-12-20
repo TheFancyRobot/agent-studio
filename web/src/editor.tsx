@@ -1,6 +1,12 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Plus, Trash2, X } from "lucide-react";
-import { api, type Scenario, type Project, type Check } from "./types";
+import {
+  api,
+  mocksSupported,
+  type Scenario,
+  type Project,
+  type Check,
+} from "./types";
 
 export function Seg({
   values,
@@ -70,6 +76,24 @@ export function Editor({
   const [s, set] = useState<Scenario>(
     scenario ?? { id: "", name: "", target: "demo", turns: [""], checks: [] },
   );
+  const tools = project.targets[s.target]?.mock_tools ?? [];
+  const [mockError, setMockError] = useState("");
+  const mockInput = useRef<HTMLTextAreaElement>(null);
+  function invalidMock(message: string) {
+    setMockError(message);
+    mockInput.current?.focus();
+  }
+  const [useMocks, toggleMocks] = useState(!!s.mocks);
+  const [responses, editResponses] = useState<string | undefined>(
+    s.mocks && JSON.stringify(s.mocks, null, 2),
+  );
+  const draft =
+    responses ??
+    JSON.stringify(
+      Object.fromEntries(tools.map((tool) => [tool, {}])),
+      null,
+      2,
+    );
   const [source, write] = useState(project.source);
   const [mode, modeSet] = useState("Form");
   const [error, fail] = useState("");
@@ -90,11 +114,48 @@ export function Editor({
         return;
       }
     }
+    let mocks: Scenario["mocks"];
+    if (mode === "Form" && useMocks) {
+      try {
+        mocks = JSON.parse(draft, (_, value) => {
+          if (
+            typeof value === "number" &&
+            Math.abs(value) > Number.MAX_SAFE_INTEGER
+          ) {
+            throw new RangeError();
+          }
+          return value;
+        });
+      } catch (error) {
+        invalidMock(
+          error instanceof RangeError
+            ? "Quote mock numbers outside the safe integer range as strings."
+            : "Enter valid JSON for the mock responses.",
+        );
+        return;
+      }
+      if (
+        !mocks ||
+        Array.isArray(mocks) ||
+        !mocksSupported(mocks, project.targets[s.target]) ||
+        Object.values(mocks).some(
+          (v) => v === null || typeof v !== "object" || Array.isArray(v),
+        )
+      ) {
+        invalidMock(
+          tools.length
+            ? "Enter a response object for each listed tool."
+            : "This target does not accept mock responses. Select a compatible target or disable mocks.",
+        );
+        return;
+      }
+    }
+    const edited = { ...s, mocks };
     lock(true);
     const d = project.definition;
     const scenarios = scenario
-      ? d.scenarios.map((v) => (v.id === scenario.id ? s : v))
-      : [...d.scenarios, s];
+      ? d.scenarios.map((v) => (v.id === scenario.id ? edited : v))
+      : [...d.scenarios, edited];
     try {
       const p = await api<Project>(
         "project",
@@ -155,6 +216,53 @@ export function Editor({
                 ))}
               </select>
             </label>
+            {(tools.length > 0 || useMocks) && (
+              <fieldset className="space-y-2">
+                <label className="flex gap-2 items-center font-medium">
+                  <input
+                    type="checkbox"
+                    checked={useMocks}
+                    className="checkbox checkbox-sm checkbox-primary"
+                    onChange={(e) => {
+                      toggleMocks(e.target.checked);
+                      setMockError("");
+                    }}
+                  />
+                  Mock tool responses
+                </label>
+                {useMocks && (
+                  <>
+                    <p className="muted wrap-anywhere">
+                      {tools.length
+                        ? "Enter a fixed result for each tool. Include " +
+                          tools.join(", ") +
+                          ". Use fictional data only."
+                        : "This target does not support mocks. Your responses are preserved while editing."}
+                    </p>
+                    <label className="field">
+                      Responses (JSON)
+                      <textarea
+                        className="textarea w-full font-mono min-h-44"
+                        ref={mockInput}
+                        aria-invalid={!!mockError}
+                        aria-describedby={mockError ? "mock-error" : undefined}
+                        spellCheck={false}
+                        value={draft}
+                        onChange={(e) => {
+                          editResponses(e.target.value);
+                          setMockError("");
+                        }}
+                      />
+                    </label>
+                    {mockError && (
+                      <p id="mock-error" role="alert" className="text-error">
+                        {mockError}
+                      </p>
+                    )}
+                  </>
+                )}
+              </fieldset>
+            )}
             <h3>Caller turns</h3>
             {s.turns.map((line, i) => (
               <div className="flex gap-2 items-center" key={i}>

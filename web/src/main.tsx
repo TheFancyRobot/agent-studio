@@ -35,6 +35,7 @@ import {
 } from "lucide-react";
 import {
   api,
+  mocksSupported,
   type Project,
   type SpeechRole,
   type SpeechProfile,
@@ -511,6 +512,7 @@ function App() {
   const current = scenarios.find((v) => v.id === s.id);
   const name = target || current?.target || s.target;
   const adapter = p.targets[name];
+  const missingMocks = !mocksSupported(s.mocks, adapter);
   const grade = run?.grades.at(edition);
   const threshold = grade?.policy.threshold ?? s.threshold ?? 1;
   const gradePart = grade?.attempts[attempt];
@@ -536,6 +538,9 @@ function App() {
   const suite = p.definition.suites[dialog.slice(6)];
   const setup = speechSetup([adapter], speech, setSpeech);
   const members = suite?.map((k) => scenarios.find((s) => s.id === k)!) ?? [];
+  const incompatible = members.filter(
+    (m) => !mocksSupported(m.mocks, p.targets[m.target]),
+  );
   const batch = speechSetup(
     members.map((s) => p.targets[s.target]),
     suiteSpeech,
@@ -546,6 +551,7 @@ function App() {
       const generation = navigation.current;
       const { ids } = await api<{ ids: string[] }>("runs", {
         selection,
+        revision: p.revision,
         change,
         target: suite ? null : name,
         ...(suite ? batch : setup).values,
@@ -809,6 +815,7 @@ function App() {
                         disabled={
                           loading ||
                           !adapter ||
+                          missingMocks ||
                           setup.missing ||
                           !!(
                             s.interrupt &&
@@ -871,11 +878,16 @@ function App() {
                         <ShieldCheck />
                         {!adapter
                           ? "Target unavailable. Check server configuration."
-                          : adapter.tools === "mock"
-                            ? "Local demo · Mock tools only"
-                            : adapter.tools === "external"
-                              ? "External target · Tools may perform real actions"
-                              : "Tools disabled"}
+                          : missingMocks
+                            ? "Target cannot apply these mock responses. Choose a compatible target."
+                            : s.mocks
+                              ? "Mock responses · " +
+                                Object.keys(s.mocks).join(", ")
+                              : adapter.tools === "mock"
+                                ? "Mock tools only"
+                                : adapter.tools === "external"
+                                  ? "External target · Tools may perform real actions"
+                                  : "Tools disabled"}
                       </div>
                       <div className="mt-7 pt-5 border-t border-base-300 flex items-center justify-between">
                         <h2>
@@ -1382,6 +1394,11 @@ function App() {
                               <p>
                                 {baseline.before} → {grade.verdict}
                               </p>
+                              {baseline.same_tools === false && (
+                                <p className="text-warning">
+                                  Tool policies or mock responses differ
+                                </p>
+                              )}
                               {baseline.same_speech === false && (
                                 <p className="text-warning">
                                   Speech profiles differ
@@ -1488,7 +1505,8 @@ function App() {
             {members.map((a) => {
               return (
                 <p key={a.id}>
-                  {a.name} · {a.target} · {p.targets[a.target]?.tools} tools
+                  {a.name} · {a.target} ·{" "}
+                  {a.mocks ? "mock" : p.targets[a.target]?.tools} tools
                   {speechRoles.map((role) => {
                     const fallback = p.targets[a.target]?.speech?.[role]?.[0];
                     return (
@@ -1503,6 +1521,12 @@ function App() {
                 </p>
               );
             })}
+            {incompatible.length > 0 && (
+              <p role="alert">
+                Targets cannot apply mock responses for{" "}
+                {incompatible.map((m) => m.name).join(", ")}.
+              </p>
+            )}
             {batch.fields}
             <p className="muted">External targets may perform real actions.</p>
             <label className="field">
@@ -1515,7 +1539,9 @@ function App() {
             </label>
             <button
               className="btn btn-primary"
-              disabled={!suite || loading || batch.missing}
+              disabled={
+                !suite || loading || batch.missing || incompatible.length > 0
+              }
               onClick={() => {
                 modal("");
                 launch(dialog.slice(6), true);

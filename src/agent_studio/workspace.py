@@ -7,6 +7,7 @@ import re
 import tempfile
 import time
 from contextlib import ExitStack
+from copy import deepcopy
 from importlib.metadata import PackageNotFoundError
 from pathlib import Path
 from uuid import uuid4
@@ -231,6 +232,7 @@ class Workspace:
                 name: {
                     "version": a.version,
                     "tools": a.tool_policy,
+                    "mock_tools": list(a.mock_tools) if a.mock_factory else [],
                     "mode": a.mode,
                     "speech": {
                         role: [profile.identity() for profile in options.values()]
@@ -384,10 +386,22 @@ class Workspace:
         self.resources.close()
 
     def launch(
-        self, selection, change, target, manual, key, actor="api", tts=None, stt=None, record=False
+        self,
+        selection,
+        change,
+        target,
+        manual,
+        key,
+        actor="api",
+        tts=None,
+        stt=None,
+        record=False,
+        revision=None,
     ):
         overrides = {k: v for k, v in {"tts": tts, "stt": stt}.items() if v is not None}
         params = [selection, change, target, manual]
+        if revision is not None:
+            params.append({"revision": revision})
         if overrides:
             params.append(overrides)
         if record:
@@ -402,6 +416,10 @@ class Workspace:
                     raise ValueError("Request key already used with different parameters")
                 return json.loads(row[1])
         source = self.path.read_text()
+        if revision is not None and revision != digest(source):
+            raise ValueError(
+                "The project changed. Refresh and check tool settings before launching."
+            )
         project = parse(source)
         choices = {s.id: s for s in project.scenarios}
         ids = project.suites.get(selection, [selection])
@@ -418,6 +436,13 @@ class Workspace:
             if s.persona and not manual and not self.caller:
                 raise ValueError("Configure a caller model for this persona")
             adapter = self.registry[name]
+            if s.mocks is not None:
+                if adapter.mock_factory is None:
+                    raise ValueError(f"{name} does not support mock responses. No runs started.")
+                if set(adapter.mock_tools) != s.mocks.keys():
+                    raise ValueError(
+                        f"Provide exactly these mock responses for {name}: {', '.join(adapter.mock_tools)}"
+                    )
             profiles = self.speech.get(name, {})
             if s.interrupt and not manual and "tts" not in profiles:
                 raise ValueError(
@@ -444,7 +469,7 @@ class Workspace:
                     "mode": adapter.mode,
                     "adapter": adapter.version,
                     "tools_visible": adapter.tools_visible,
-                    "tool_policy": adapter.tool_policy,
+                    "tool_policy": "mock" if s.mocks is not None else adapter.tool_policy,
                     "caller": self.caller.identity() if s.persona and self.caller else None,
                     "scenario": s.model_dump(),
                     "project": project.project,
@@ -623,7 +648,13 @@ class Workspace:
         return path
 
     async def attempt(self, run, s):
-        session = self.registry[run["target"]].factory()
+        adapter = self.registry[run["target"]]
+        if s.mocks is not None:
+            if adapter.mock_factory is None or set(adapter.mock_tools) != s.mocks.keys():
+                raise ValueError("The target no longer supports these mock tools.")
+            session = adapter.mock_factory(deepcopy(s.mocks))
+        else:
+            session = adapter.factory()
         for role, identity in run["speech"].items():
             profile = self.speech[run["target"]][role][identity["name"]]
             session.speech_env.update(profile.environment(role))
@@ -867,6 +898,8 @@ class Workspace:
             "before": before["verdict"],
             "after": after["verdict"],
             "target": base["target"],
+            "same_tools": base["tool_policy"] == run["tool_policy"]
+            and digest(base["scenario"].get("mocks")) == digest(run["scenario"].get("mocks")),
             "same_speech": base.get("speech", {}) == run.get("speech", {}),
             "same_policy": before["revision"] == after["revision"],
             "same_definition": base["revision"] == run["revision"],

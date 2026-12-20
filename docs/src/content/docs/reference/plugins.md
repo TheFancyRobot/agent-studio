@@ -60,3 +60,25 @@ def inference(*, role, model):
 - Set the relevant [role URL](/agent-studio/guides/inference/) to `plugin:lab` and set its model ID. The factory receives `TARGET`, `CALLER` or `JUDGE` and the model ID at startup. Reject unsupported roles there. Studio records the plugin name, version and model, so use public identifiers. Supply secrets via your package’s own settings. Studio rejects a leftover role key.
 - Treat the list of role and content dictionaries as untrusted input. Each call receives a copy. Return nonempty text up to 64,000 characters. Support concurrent requests and cancellation, and yield control during network operations. Studio applies a 90-second timeout to each asynchronous request.
 - For `structured=True` return a JSON string containing an outcome, a reason and an evidence array of integer event IDs, following the judge prompt. Studio validates citations and preserves inconclusive results when the response is invalid. Rejudging calls only the judge. Never log prompts, transcripts or credentials.
+
+## Support mock responses
+
+A local adapter can expose [fixed tool results](/agent-studio/guides/mocks/) by supplying two optional arguments on the v1 contract. In this example, the plugin implements both session classes.
+
+```python
+from agent_studio.sdk import Adapter
+
+def register():
+    return Adapter(
+        factory=LiveBookingSession,
+        version="2",
+        tool_policy="external",
+        tools_visible=True,
+        mock_tools=("reschedule",),
+        mock_factory=MockBookingSession,
+    )
+```
+
+`MockBookingSession(responses)` receives a fresh dictionary of response objects for each attempt. Connect only replacement handlers to this session. Return `responses["reschedule"]` for that tool and emit the actual arguments and returned data as separate `tool` and `result` events. Treat the data as untrusted. Never interpret it as code, credentials or endpoint configuration. Fail on unknown tools without invoking the live handler.
+
+The normal factory is used when a scenario omits mocks. Studio checks declared tool names and chooses the factory, but it cannot sandbox a plugin. Test with live handlers that raise if called, including cancellation, failed startup and repeated attempts. See the [demo implementation](https://github.com/TheFancyRobot/agent-studio/blob/main/src/agent_studio/adapters.py) for a credential-free example.
