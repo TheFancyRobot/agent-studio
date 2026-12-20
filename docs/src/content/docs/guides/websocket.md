@@ -1,0 +1,43 @@
+---
+title: Connect a PCM WebSocket
+description: Test a voice server that receives and returns raw audio with a configurable sample rate.
+sidebar:
+  order: 7
+---
+
+Choose **websocket** for a server that accepts a direct connection and exchanges binary audio in both directions. Studio grades speech using your selected recognizer. For a Pipecat eval server use [Pipecat](/agent-studio/guides/connect/) instead. For Vapi use [Vapi voice](/agent-studio/guides/vapi/) to create and track a provider call.
+
+## Connect your agent
+
+Install the voice extra with `uv sync --locked --extra voice`. Start your agent and check its path, sample rate and who speaks first. Stop Studio, then configure [synthesis and recognition](/agent-studio/guides/speech-profiles/) in the server shell. Both roles are required, even if you plan to use a microphone.
+
+This example assumes a caller-first server on port 9000, the sample workspace and on-device macOS speech. Replace the first two settings with your speech profiles on other systems.
+
+```sh
+export STUDIO_TTS_URL=apple
+export STUDIO_STT_URL=apple
+export STUDIO_WEBSOCKET_URL=ws://127.0.0.1:9000/audio
+export STUDIO_WEBSOCKET_RATE=16000
+export STUDIO_WEBSOCKET_GREETING=0
+.venv/bin/agent-studio serve ../booking-lab
+```
+
+Use `wss://` off loopback. If your server uses bearer authentication, inject `STUDIO_WEBSOCKET_KEY` from a secret manager. Studio sends it in the Authorization header on connection. Redirects, credentials in the URL, queries and fragments are unsupported. The scenario selects a target by name. Only the operator can configure the endpoint.
+
+:::caution[Check the destination before running]
+Anyone with access to Studio can use this target. Each attempt opens a new connection. The agent controls its own tools, billing and recording. Choose a test agent with isolated integrations. Caller text goes to synthesis, caller audio goes to the agent and reply audio goes to recognition.
+:::
+
+## Verify one turn
+
+1. Select **websocket** and confirm the displayed rate and speaker order. Set `STUDIO_WEBSOCKET_GREETING=1` and restart Studio if the agent speaks first. Studio waits up to ten seconds for the greeting to begin and excludes it from grades.
+2. Use a short fictional request. For the sample workspace, run **Confirm an existing booking** once. From another terminal you can use `.venv/bin/agent-studio run confirm --target websocket --wait`. Use the same target in REST and MCP.
+3. Check the transcript against [recorded audio](/agent-studio/guides/connect/#review-call-audio) if you enabled recording. The agent's own text transcript cannot satisfy a check. A successful exchange can still fail the scenario.
+4. Inspect interruptions separately. Studio can send a correction while the agent speaks. The raw audio cannot confirm that the agent detected the interruption or executed a tool. Required checks without evidence are inconclusive unless a failure takes precedence.
+
+## Wire format and troubleshooting
+
+- Use the same rate in both directions. Choose 8000, 16000 (default), 24000 or 48000 Hz. Send mono signed 16-bit little-endian PCM in binary messages of at most 64,000 bytes each. Omit WAV headers. There is no setup message or codec negotiation.
+- Studio sends roughly 20 ms per packet and up to 1.2 seconds of trailing silence. Return audio after the caller finishes. Stream speech at playback speed. Studio uses about 800 ms of quiet to end a reply. Long pauses can split a turn. A response must complete within 60 seconds.
+- A higher or lower pitch than expected typically means a rate mismatch. For a timeout, check speaker order, path, speech detection and authentication. A server requiring JSON-wrapped audio, a custom handshake or continuous silence needs its own adapter.
+- Text messages must be JSON objects. Studio recognizes an `error` type as a failure and `end-call` or `hangup` as termination. Other types are ignored.

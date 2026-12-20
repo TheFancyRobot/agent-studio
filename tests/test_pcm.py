@@ -1,0 +1,132 @@
+import base64
+import json
+import os
+import wave
+from io import BytesIO
+
+import pytest
+from websockets.asyncio.server import serve
+
+from agent_studio.adapters import adapters
+from agent_studio.providers import VAPI_RATE
+from agent_studio.voice_worker import VapiCall
+
+pytest.importorskip("pipecat")
+from agent_studio import pcm
+
+
+@pytest.fixture(autouse=True)
+def settings(monkeypatch):
+    for key in list(os.environ):
+        if key.startswith("STUDIO_"):
+            monkeypatch.delenv(key)
+    for field, value in {
+        "TTS_URL": "http://127.0.0.1:10000",
+        "TTS_MODEL": "synth",
+        "TTS_VOICE": "fixture",
+        "STT_URL": "http://127.0.0.1:10001",
+        "STT_MODEL": "listen",
+        "WEBSOCKET_URL": "ws://localhost:9090/audio",
+        "WEBSOCKET_KEY": "fixture-secret",
+    }.items():
+        monkeypatch.setenv("STUDIO_" + field, value)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("WEBSOCKET_RATE", "44100"),
+        ("WEBSOCKET_GREETING", "yes"),
+        ("WEBSOCKET_URL", "ws://example.org/agent"),
+        ("WEBSOCKET_URL", "wss://example.org/agent?token=unsafe"),
+        ("WEBSOCKET_KEY", "invalid\nheader"),
+        ("TTS_URL", ""),
+        ("STT_URL", ""),
+    ],
+)
+def test_invalid_configuration(field, value, monkeypatch):
+    monkeypatch.setenv("STUDIO_" + field, value)
+    with pytest.raises(ValueError):
+        adapters()
+
+
+def test_endpoints_and_keys_are_isolated(monkeypatch):
+    monkeypatch.setenv("STUDIO_PIPECAT_URL", "ws://localhost:19999/rtvi")
+    registry, speech = adapters()
+    assert registry["pipecat"].factory().url.endswith("/rtvi")
+    raw = registry["websocket"]
+    assert "fixture-secret" not in repr(raw)
+    assert raw.tool_policy == "external" and not raw.tools_visible
+    assert set(speech["websocket"]) == {"tts", "stt"}
+    session = raw.factory()
+    assert not session.expect_greeting and session.rate == 16000
+    assert session.url == "ws://localhost:9090/audio" and session.socket_key == "fixture-secret"
+    vapi = VapiCall(lambda: None)
+    assert not vapi.socket_key and vapi.rate == VAPI_RATE == 24000
+
+
+@pytest.mark.parametrize("rate", [8000, 16000, 24000, 48000])
+async def test_pcm_rate_and_recording(rate, tmp_path, monkeypatch):
+    data = base64.b64encode(b"ab" * 1600).decode()
+    sent = []
+
+    async def bot(ws):
+        async for packet in ws:
+            if any(packet):
+                sent.append(len(packet))
+            elif sent:
+                await ws.send(json.dumps({"type": "transcript", "text": "incorrect"}))
+                await ws.send(b"xy" * (rate // 10))
+                break
+
+    async def transcribe(audio):
+        with wave.open(BytesIO(audio), "rb") as wav:
+            assert wav.getframerate() == rate and wav.getnchannels() == 1
+            assert wav.readframes(1) == b"xy"
+        return "Friday"
+
+    monkeypatch.setattr(pcm, "transcribe", transcribe)
+    path = str(tmp_path / "recording.wav")
+    async with serve(bot, "127.0.0.1", 0) as server:
+        url = f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}"
+        session = pcm.PcmSocket(url, False, path, rate)
+        await session.start()
+        try:
+            events = [e async for e in session.turn({"pcm": data})]
+        finally:
+            await session.close()
+    assert len(events) == 1 and events[0].text == "Friday"
+    assert sent == [rate * 2 // 50] * 5
+    with wave.open(path, "rb") as wav:
+        assert wav.getframerate() == rate
+        assert wav.getsampwidth() == 2 and wav.getnframes() > 0
+
+
+def test_missing_voice_extra(monkeypatch):
+    from importlib.metadata import PackageNotFoundError
+
+    def missing(name):
+        raise PackageNotFoundError(name)
+
+    monkeypatch.setattr("agent_studio.adapters.version", missing)
+    with pytest.raises(ValueError, match="voice extra"):
+        adapters()
+
+
+async def test_bearer_stays_on_configured_endpoint():
+    from websockets.exceptions import InvalidStatus
+
+    seen = []
+
+    def redirect(ws, request):
+        seen.append((request.path, request.headers.get("Authorization")))
+        response = ws.respond(302, "redirect")
+        response.headers["Location"] = "/other"
+        return response
+
+    async with serve(None, "127.0.0.1", 0, process_request=redirect) as server:
+        url = f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}/voice"
+        session = pcm.PcmSocket(url, False, None, 16000, key="test-key")
+        with pytest.raises(InvalidStatus):
+            await session.start()
+    assert seen == [("/voice", "Bearer test-key")]

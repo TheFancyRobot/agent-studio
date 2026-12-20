@@ -4,7 +4,7 @@ import os
 import re
 import time
 from dataclasses import dataclass
-from importlib.metadata import entry_points, version
+from importlib.metadata import PackageNotFoundError, entry_points, version
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -518,6 +518,32 @@ def adapters():
                 registry["pipecat-speech"] = Adapter(
                     lambda: VoiceProcess(url, True, True), version("pipecat-ai"), mode="audio"
                 )
+    if socket_url := os.getenv("STUDIO_WEBSOCKET_URL"):
+        from .voice_worker import PcmCall
+
+        validate_url(socket_url, "wss", "ws")
+        rate = os.getenv("STUDIO_WEBSOCKET_RATE", "16000")
+        greeting = os.getenv("STUDIO_WEBSOCKET_GREETING", "0")
+        key = os.getenv("STUDIO_WEBSOCKET_KEY", "")
+        if rate not in {"8000", "16000", "24000", "48000"}:
+            raise ValueError("STUDIO_WEBSOCKET_RATE must be 8000, 16000, 24000 or 48000")
+        if greeting not in {"0", "1"}:
+            raise ValueError("Set STUDIO_WEBSOCKET_GREETING to 0 or 1")
+        if key and (not key.isascii() or not key.isprintable() or " " in key or len(key) > 4096):
+            raise ValueError("Invalid WebSocket key")
+        profiles = {"tts": speech_profiles("TTS"), "stt": speech_profiles("STT")}
+        if not all(profiles.values()):
+            raise ValueError("Configure both STUDIO_TTS and STUDIO_STT for WebSocket audio")
+        try:
+            version("pipecat-ai")
+        except PackageNotFoundError:
+            raise ValueError("Install the voice extra for WebSocket audio") from None
+        speech["websocket"] = profiles
+        registry["websocket"] = Adapter(
+            lambda: PcmCall(socket_url, int(rate), greeting == "1", key),
+            f"PCM16 · {rate} Hz · {'agent' if greeting == '1' else 'caller'} first",
+            mode="audio",
+        )
     registry.update(hosted())
     add_voice(registry, speech, profile_names("STUDIO_VAPI_VOICE_"))
     for name in filter(None, os.getenv("STUDIO_PLUGINS", "").split(",")):

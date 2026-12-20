@@ -312,7 +312,7 @@ async def test_call_through_worker(account, tmp_path, monkeypatch, mode):
 async def test_interruption_requires_new_reply(monkeypatch, mode):
     from unittest.mock import AsyncMock
 
-    from agent_studio import vapi
+    from agent_studio import pcm
 
     async def bot(ws):
         await ws.send(b"gg" * 320)
@@ -333,15 +333,15 @@ async def test_interruption_requires_new_reply(monkeypatch, mode):
         assert (b"xx" * 20 in wav) == (mode == "overlap") and b"yy" * 20 in wav
         return "New reply"
 
-    monkeypatch.setattr(vapi, "transcribe", recognize)
+    monkeypatch.setattr(pcm, "transcribe", recognize)
     monkeypatch.setattr(
-        vapi,
+        pcm,
         "caller_audio",
-        AsyncMock(side_effect=lambda t: b"aa" * 320 if t == "first" else b"bb" * 320),
+        AsyncMock(side_effect=lambda t, rate: b"aa" * 320 if t == "first" else b"bb" * 320),
     )
     async with serve(bot, "127.0.0.1", 0) as ws:
-        session = vapi.VapiSocket(
-            f"ws://127.0.0.1:{ws.sockets[0].getsockname()[1]}", mode == "live", None
+        session = pcm.PcmSocket(
+            f"ws://127.0.0.1:{ws.sockets[0].getsockname()[1]}", mode == "live", None, 24000, True
         )
         try:
             async with asyncio.timeout(7):
@@ -375,21 +375,21 @@ async def test_interruption_requires_new_reply(monkeypatch, mode):
 
 
 async def test_regional_socket_and_pcm(account):
-    from agent_studio.vapi import caller_audio
+    from agent_studio.pcm import caller_audio
 
     _, call = account
     url = "wss://phone-call-websocket.aws-us-west-2-backend-production1.vapi.ai/call-1/transport"
     call["transport"]["websocketCallUrl"] = url
     session = adapters()[0]["vapi-voice.qa"].factory()
     assert await session.create() == "call-1" and session.url == url
-    pcm = await caller_audio({"pcm": base64.b64encode(b"ab" * 16000).decode()})
+    pcm = await caller_audio({"pcm": base64.b64encode(b"ab" * 16000).decode()}, 24000)
     assert len(pcm) == 48000 and any(pcm)
 
 
 async def test_caller_first_and_partial_correction(monkeypatch):
     from unittest.mock import AsyncMock
 
-    from agent_studio import vapi
+    from agent_studio import pcm
 
     async def bot(ws):
         await ws.recv()
@@ -397,13 +397,13 @@ async def test_caller_first_and_partial_correction(monkeypatch):
         await ws.wait_closed()
 
     monkeypatch.setattr(
-        vapi,
+        pcm,
         "caller_audio",
-        AsyncMock(side_effect=lambda t: b"aa" * 320 if t == "first" else b"bb" * 960),
+        AsyncMock(side_effect=lambda t, rate: b"aa" * 320 if t == "first" else b"bb" * 960),
     )
     async with serve(bot, "127.0.0.1", 0) as ws:
-        session = vapi.VapiSocket(
-            f"ws://127.0.0.1:{ws.sockets[0].getsockname()[1]}", False, None, False
+        session = pcm.PcmSocket(
+            f"ws://127.0.0.1:{ws.sockets[0].getsockname()[1]}", False, None, 24000, False
         )
         try:
             async with asyncio.timeout(2):

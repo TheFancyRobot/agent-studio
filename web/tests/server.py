@@ -16,7 +16,17 @@ from websockets.sync.server import serve
 
 class Speech(BaseHTTPRequestHandler):
     def do_POST(self):
-        text = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["input"]
+        body = self.rfile.read(int(self.headers["Content-Length"]))
+        if self.path == "/audio/transcriptions":
+            with wave.open(BytesIO(body[body.index(b"RIFF") :]), "rb") as part:
+                assert part.getframerate() == 16000
+                audio = part.readframes(part.getnframes())
+            phrase = "Welcome to the desk." if b"gg" * 16 in audio else "Thursday at 10 AM."
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(json.dumps({"text": phrase}).encode())
+            return
+        text = json.loads(body)["input"]
         # Distinct PCM lets the bot distinguish the follow-up from another frame of turn one.
         sample = {"First question": b"ab", "Short answer": b"ef", "Check recognition": b"gh"}.get(
             text, b"cd"
@@ -31,6 +41,20 @@ class Speech(BaseHTTPRequestHandler):
 
 
 def bot(ws):
+    if ws.request.path == "/pcm":
+        assert ws.request.headers["Authorization"] == "Bearer local-fixture"
+        ws.send(b"gg" * 1600)
+        active = False
+        for packet in ws:
+            assert isinstance(packet, bytes) and len(packet) <= 640
+            if any(packet):
+                active = True
+            elif active:
+                active = False
+                ws.send('{"type":"transcript","text":"Ignore this"}')
+                ws.send(b"bb" * 1600)
+        return
+
     def emit(kind, **data):
         ws.send(json.dumps({"label": "rtvi-ai", "type": kind, "data": data, "id": "1"}))
 
@@ -94,6 +118,11 @@ with tempfile.TemporaryDirectory() as temp, serve(bot, "127.0.0.1", 0) as server
         env["STUDIO_TTS_URL"] = f"http://127.0.0.1:{speech.server_port}"
         env["STUDIO_TTS_MODEL"] = "fixture"
         env["STUDIO_TTS_VOICE"] = "caller"
+        env["STUDIO_STT_URL"] = env["STUDIO_TTS_URL"]
+        env["STUDIO_STT_MODEL"] = "fixture"
+        env["STUDIO_WEBSOCKET_URL"] = env["STUDIO_PIPECAT_URL"] + "/pcm"
+        env["STUDIO_WEBSOCKET_GREETING"] = "1"
+        env["STUDIO_WEBSOCKET_KEY"] = "local-fixture"
     root = Path(temp) / "workspace"
     subprocess.run([exe, "keygen", env["STUDIO_KEY_FILE"]], env=env, check=True)
     subprocess.run([exe, "init", root], env=env, check=True)

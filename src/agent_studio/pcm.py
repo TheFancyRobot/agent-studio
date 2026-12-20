@@ -1,4 +1,4 @@
-"""Vapi raw 24 kHz PCM transport, isolated in the voice worker."""
+"""Raw PCM WebSocket transport, isolated in the voice worker."""
 
 import asyncio
 import base64
@@ -11,11 +11,9 @@ from pipecat.audio.utils import create_file_resampler, is_silence, mix_channels,
 from pipecat.evals.client_transport import EvalClientRecorder
 from websockets.asyncio.client import connect
 
-from .providers import VAPI_RATE as RATE
 from .providers import synthesize, transcribe
 from .sdk import Event
 
-FRAME = RATE * 2 // 50  # 20 ms mono PCM16.
 QUIET = 0.8
 
 
@@ -25,10 +23,10 @@ class DirectSocket(connect):
         return exc
 
 
-async def caller_audio(text):
+async def caller_audio(text, output_rate):
     if isinstance(text, dict):
         pcm = base64.b64decode(text["pcm"], validate=True)
-        return await create_file_resampler().resample(pcm, 16000, RATE)
+        return await create_file_resampler().resample(pcm, 16000, output_rate)
     with wave.open(await synthesize(text), "rb") as wav:
         channels, width, rate, frames, *_ = wav.getparams()
         if width != 2 or not 8000 <= rate <= 96000 or not 0 < frames <= 60 * rate:
@@ -37,14 +35,17 @@ async def caller_audio(text):
         if len(pcm) != frames * channels * width:
             raise ValueError("Truncated caller audio")
         audio = mix_channels(pcm, channels)
-        return await create_file_resampler().resample(audio, rate, RATE)
+        return await create_file_resampler().resample(audio, rate, output_rate)
 
 
-class VapiSocket:
-    def __init__(self, url, live, record_path, expect_greeting=True):
+class PcmSocket:
+    def __init__(self, url, live, record_path, rate, expect_greeting=False, key=""):
+        self.rate = rate
+        self.frame = rate * 2 // 50  # 20 ms of mono PCM16.
+        self.key = key
         self.url, self.live, self.record_path = url, live, record_path
         self.expect_greeting = expect_greeting
-        self.recorder = EvalClientRecorder(RATE) if record_path else None
+        self.recorder = EvalClientRecorder(self.rate) if record_path else None
         self.socket = self.reader = None
         self.window = self.clip = None
         self.segment = self.started = None
@@ -54,7 +55,13 @@ class VapiSocket:
 
     async def start(self):
         self.socket = await DirectSocket(
-            self.url, proxy=None, compression=None, open_timeout=10, close_timeout=2, max_size=64000
+            self.url,
+            additional_headers={"Authorization": "Bearer " + self.key} if self.key else None,
+            proxy=None,
+            compression=None,
+            open_timeout=10,
+            close_timeout=2,
+            max_size=64000,
         )
         self.reader = asyncio.create_task(self.receive())
         if self.expect_greeting:
@@ -69,17 +76,17 @@ class VapiSocket:
                 if isinstance(packet, str):
                     kind = json.loads(packet).get("type")
                     if kind == "error":
-                        raise ConnectionError("Vapi call failed")
+                        raise ConnectionError("Voice call failed")
                     if kind in {"end-call", "hangup"}:
                         return
                     continue
                 if not packet:
                     continue
                 total += len(packet)
-                if len(packet) % 2 or total > 2 * RATE * 1800:
+                if len(packet) % 2 or total > 2 * self.rate * 1800:
                     raise ValueError("Invalid or excessive audio")
                 if self.recorder:
-                    self.recorder.add_bot(packet, RATE)
+                    self.recorder.add_bot(packet, self.rate)
                 if not is_silence(packet):
                     now = time.monotonic()
                     if self.settling:
@@ -95,7 +102,7 @@ class VapiSocket:
                         self.started = self.started or self.last_voice
                         self.changed.set()
                 if self.segment is not None and self.started:
-                    if len(self.segment) + len(packet) > RATE * 2 * 60:
+                    if len(self.segment) + len(packet) > self.rate * 2 * 60:
                         raise ValueError("Reply exceeds one minute")
                     self.segment.extend(packet)
         finally:
@@ -103,7 +110,7 @@ class VapiSocket:
 
     async def close(self):
         if self.socket:
-            # GPT-Live accepts binary frames only. Closing the socket ends the call.
+            # Close the socket without sending a text control frame.
             try:
                 await self.socket.close()
             finally:
@@ -120,23 +127,23 @@ class VapiSocket:
     async def send(self, pcm):
         self.segment = self.started = None
         self.settling = self.ambiguous = False
-        for offset in range(0, len(pcm), FRAME):
+        for offset in range(0, len(pcm), self.frame):
             if self.reader.done():
                 self.reader.result()
-                raise ConnectionError("Vapi call ended during send")
-            chunk = pcm[offset : offset + FRAME]
+                raise ConnectionError("Voice call ended during send")
+            chunk = pcm[offset : offset + self.frame]
             await self.socket.send(chunk)
             if self.recorder:
-                self.recorder.add_user(chunk, RATE)
-            if offset + FRAME < len(pcm):
+                self.recorder.add_user(chunk, self.rate)
+            if offset + self.frame < len(pcm):
                 await asyncio.sleep(0.02)
 
     async def turn(self, text):
         followup = None
         if isinstance(text, dict) and "interrupt" in text:
-            followup = (await caller_audio(text["interrupt"]), text["after_ms"] / 1000)
+            followup = (await caller_audio(text["interrupt"], self.rate), text["after_ms"] / 1000)
             text = text["text"]
-        pcm = await caller_audio(text)
+        pcm = await caller_audio(text, self.rate)
         # Don't count a greeting or a delayed prompt as an answer.
         while (delay := self.last_voice + QUIET - time.monotonic()) > 0:
             if self.reader.done():
@@ -156,7 +163,7 @@ class VapiSocket:
             if ended:
                 self.reader.result()
                 if not self.started:
-                    raise ConnectionError("Vapi call ended before speech")
+                    raise ConnectionError("Voice call ended before speech")
             now = time.monotonic()
             if greeting and self.started:
                 deadline = self.started + 30
@@ -165,7 +172,7 @@ class VapiSocket:
             wake = deadline
             # Send trailing silence so the remote detector can close the caller turn.
             if not self.started and now < silence_until:
-                await self.socket.send(bytes(FRAME))
+                await self.socket.send(bytes(self.frame))
                 wake = now + 0.02
             if self.started:
                 gap = QUIET if ended else now - self.last_voice
@@ -183,7 +190,7 @@ class VapiSocket:
                 if speaking and (self.clip or (followup and now >= self.started + followup[1])):
                     data = {"status": "sent", "elapsed_ms": round((now - self.started) * 1000)}
                     if self.clip:
-                        pcm = await caller_audio(self.clip)
+                        pcm = await caller_audio(self.clip, self.rate)
                         data["duration_ms"] = self.clip["duration_ms"]
                     else:
                         pcm = followup[0]
@@ -201,10 +208,10 @@ class VapiSocket:
                     audio, self.segment = self.segment, None
                     self.settling = False
                     # Extended trailing silence can produce an empty macOS final transcript.
-                    while len(audio) > FRAME and is_silence(audio[-FRAME:]):
-                        del audio[-FRAME:]
+                    while len(audio) > self.frame and is_silence(audio[-self.frame :]):
+                        del audio[-self.frame :]
                     try:
-                        text = (await transcribe(pcm_to_wav(audio, RATE))).strip()
+                        text = (await transcribe(pcm_to_wav(audio, self.rate))).strip()
                         if not text:
                             raise ValueError("Missing final transcript")
                         reply = Event(kind="agent", text=text, data={"source": "audio"})

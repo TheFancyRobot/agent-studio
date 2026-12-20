@@ -22,7 +22,7 @@ from .schema import Project, digest, parse
 from .sdk import Event
 from .storage import locked, staged_history, storage
 from .verification import GatePolicy, github_link, outcome, report
-from .voice_worker import VapiCall
+from .voice_worker import PcmCall, VapiCall
 
 MAX_AUDIO_BYTES = 128 * 1024 * 1024
 
@@ -446,7 +446,7 @@ class Workspace:
             profiles = self.speech.get(name, {})
             if s.interrupt and not manual and "tts" not in profiles:
                 raise ValueError(
-                    "Scripted interruptions require a Pipecat audio or Vapi voice target"
+                    "Scripted interruptions require a Pipecat audio, WebSocket or Vapi voice target"
                 )
             if record and "stt" not in profiles:
                 raise ValueError("Recording requires two-way audio for every scenario")
@@ -686,7 +686,7 @@ class Workspace:
                     attempt["call_id"] = await session.create()
                     self.store(run)
                 await session.start()
-                if isinstance(session, VapiCall):
+                if isinstance(session, PcmCall):
                     if session.greeting_unavailable:
                         attempt["greeting_unavailable"] = True
                     elif session.greeting:
@@ -704,7 +704,7 @@ class Workspace:
                     async with asyncio.timeout(600):
                         text = (
                             await session.wait_input(queue)
-                            if isinstance(session, VapiCall)
+                            if isinstance(session, PcmCall)
                             else await queue.get()
                         )
                     run["execution"] = "running"

@@ -11,6 +11,8 @@ For Vapi or Retell, [save an account in Preferences](/agent-studio/guides/accoun
 Use a test agent with isolated tools and test accounts. Only the built-in demos guarantee simulated scheduling. Provider agents and Pipecat bots control their own handlers. A text request can still spend money, send a message or update a record. Cancel stops Studio's job and cannot undo existing requests.
 :::
 
+For a server that exchanges binary audio directly, [connect a PCM WebSocket](/agent-studio/guides/websocket/). Choose **pipecat** for the Pipecat eval protocol.
+
 ## Local inference
 
 Use a model you already serve. See [inference providers](/agent-studio/guides/inference/) for local Ollama, Synthetic, Gemini, Azure and Bedrock settings. The following example assumes a compatible server and an installed model with this exact ID.
@@ -118,7 +120,7 @@ The bot must support bidirectional audio and forward its synthesized output thro
 
 Use this when you need to hear a pronunciation, a pause or a discrepancy between the draft and what the bot said. Recording is off by default. Only record test conversations you have permission to retain.
 
-1. Select **pipecat-speech** or a [Vapi voice target](/agent-studio/guides/vapi/) with [both speech profiles configured](/agent-studio/guides/speech-profiles/). For a suite, every target must support two-way audio.
+1. Select **pipecat-speech**, **websocket** or a [Vapi voice target](/agent-studio/guides/vapi/) with [both speech profiles configured](/agent-studio/guides/speech-profiles/). For a suite, every target must support two-way audio.
 2. Enable **Save call audio** and start the test. **Run again** keeps the profile choices and resets recording to off.
 3. After the attempt completes, choose an attempt if the test repeats. Use the player above **Transcript** to listen or seek. **Download WAV** saves a separate copy. The file mixes the caller’s sent audio and the audio the bot sent to Studio. It cannot confirm what reached a remote caller’s speaker.
 4. For Pipecat, compare **Generated reply** with **Agent · transcribed audio**. The transcript still determines the result. Rejudging uses existing events and never sends the WAV to a judge.
