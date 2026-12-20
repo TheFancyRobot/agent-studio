@@ -87,6 +87,13 @@ export type Run = Omit<Summary, "scenario"> & {
     events: Item[];
     recording_error?: string;
     call_id?: string;
+    vapi?: {
+      checked: string;
+      status: string;
+      cost_usd?: number;
+      end_reason?: string;
+      assistant_sequence?: number[];
+    };
     greeting?: string;
     greeting_unavailable?: boolean;
     recording?: "pending" | "available" | "unavailable" | "deleted" | "missing";

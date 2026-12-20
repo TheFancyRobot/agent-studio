@@ -6,6 +6,7 @@ these handlers so Ctrl+C always remains under the web server's control.
 
 import asyncio
 import json
+import math
 import os
 import re
 import sys
@@ -179,6 +180,51 @@ class VapiCall(VoiceProcess):
         return mode != "assistant-waits-for-user" and bool(
             (target.get("firstMessage") or "").strip()
         )
+
+    async def details(self, call_id):
+        if not isinstance(call_id, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", call_id):
+            raise ValueError("Invalid saved Vapi call ID.")
+        account = self.factory()
+        try:
+            async with asyncio.timeout(10):
+                call = await account.verify(
+                    f"/call/{call_id}",
+                    {"id": call_id, "orgId": account.lookup[1]["orgId"], **account.agent},
+                )
+        except (HostedTargetError, TimeoutError):
+            raise ValueError(
+                "Cannot verify this call. Check the original Vapi account, target and call read access."
+            ) from None
+        finally:
+            await account.close()
+
+        # Do not retain provider URLs, transcripts, private IDs or arbitrary metadata.
+        result = {}
+        for field, key in (("status", "status"), ("endedReason", "end_reason")):
+            value = call.get(field)
+            if isinstance(value, str) and re.fullmatch(r"[a-zA-Z0-9_.-]{1,180}", value):
+                result[key] = value
+        if "status" not in result:
+            raise ValueError("Vapi did not return a valid call status.")
+        cost = call.get("cost")
+        if type(cost) in (int, float) and 0 <= cost < 1e12 and math.isfinite(cost):
+            result["cost_usd"] = cost
+        artifact = call.get("artifact")
+        if isinstance(artifact, dict):
+            activations = artifact.get("assistantActivations")
+            if isinstance(activations, list) and 0 < len(activations) <= 100:
+                labels = {}
+                sequence = []
+                for row in activations:
+                    member = row.get("assistantId") if isinstance(row, dict) else None
+                    if not isinstance(member, str) or not re.fullmatch(
+                        r"[a-zA-Z0-9_-]{1,128}", member
+                    ):
+                        break
+                    sequence.append(labels.setdefault(member, len(labels) + 1))
+                else:
+                    result["assistant_sequence"] = sequence
+        return result
 
     async def create(self):
         account = self.factory()
