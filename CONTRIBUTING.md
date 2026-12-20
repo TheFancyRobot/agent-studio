@@ -28,7 +28,9 @@ Keep compiled assets out of Git. Run the web build before packaging the Python w
 
 ## Test local inference
 
-With Qwen 2.5 7B already installed in a local Ollama service on port 11434, run `STUDIO_TEST_OLLAMA=1 .venv/bin/python -m pytest tests/test_inference.py -q`. This exercises a two-turn fictional conversation with local target, caller and judge roles. Expect two caller and two agent events and a passing judge check citing the first agent reply. Check the installed model and service logs if the caller ends early or the judge omits its citation. The default suite uses fixtures and needs no provider account or model download.
+The opt-in test requires the exact tag `qwen2.5:7b` on a local Ollama service at port 11434. Check `ollama list`. If the tag is missing, download it with `ollama pull qwen2.5:7b`. If you already have the same model under another tag, use `ollama cp SOURCE qwen2.5:7b`, replacing `SOURCE` with the installed tag.
+
+Run `STUDIO_TEST_OLLAMA=1 .venv/bin/python -m pytest tests/test_inference.py -q`. This exercises a two-turn fictional conversation with local target, caller and judge roles. Expect two caller and two agent events and a passing judge check citing the first agent reply. Check the installed model and service logs if the caller ends early or the judge omits its citation. The default suite uses fixtures and needs no provider account or model download.
 
 ## Test native Apple recognition
 
