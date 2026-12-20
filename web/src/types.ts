@@ -86,6 +86,9 @@ export type Run = Omit<Summary, "scenario"> & {
   attempts: {
     events: Item[];
     recording_error?: string;
+    call_id?: string;
+    greeting?: string;
+    greeting_unavailable?: boolean;
     recording?: "pending" | "available" | "unavailable" | "deleted" | "missing";
   }[];
   grades: Grade[];

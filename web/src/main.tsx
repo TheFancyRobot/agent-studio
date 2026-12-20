@@ -809,7 +809,7 @@ function App() {
                         </h2>
                         <span className="muted flex gap-2 items-center">
                           <MessageSquareText />
-                          {name === "pipecat-speech"
+                          {adapter?.speech?.stt
                             ? "Two-way audio"
                             : adapter?.mode === "audio"
                               ? "Spoken input"
@@ -829,8 +829,8 @@ function App() {
                         <>
                           {s.interrupt && !adapter?.speech?.tts && (
                             <p role="alert" className="mt-3 text-error">
-                              Select a Pipecat audio target for this
-                              interruption or turn it off in Edit.
+                              Select a Pipecat audio or Vapi voice target for
+                              this interruption or turn it off in Edit.
                             </p>
                           )}
                           <div className="thread">
@@ -937,6 +937,25 @@ function App() {
                             </option>
                           ))}
                         </select>
+                      )}
+                      {part?.call_id && (
+                        <div className="mt-3 text-sm wrap-anywhere">
+                          <span className="muted">Vapi call ID </span>
+                          <code className="select-all">{part.call_id}</code>
+                          {part.greeting_unavailable && (
+                            <p className="mt-2 muted">
+                              Greeting received · Transcript unavailable
+                            </p>
+                          )}
+                          {part.greeting && (
+                            <p className="mt-2">
+                              <span className="muted">
+                                Greeting · Ungraded{" "}
+                              </span>
+                              {part.greeting}
+                            </p>
+                          )}
+                        </div>
                       )}
                       {focus && (
                         <div className={"cardline p-4 mt-5 " + focus.outcome}>
