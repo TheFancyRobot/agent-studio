@@ -144,7 +144,7 @@ async def test_ollama_local_roles(tmp_path, monkeypatch):
                 "name": "Ask for a time",
                 "target": "chat",
                 "turns": ["I need to visit on Friday. Please ask me what time works."],
-                "persona": "You need an appointment at 2 PM. Your next line is 'Two in the afternoon works for me.'",
+                "persona": "You are scheduling an appointment. You still need to tell the receptionist your preferred time. Say 'Friday at 2 PM please.' Wait for confirmation before ending the call.",
                 "max_turns": 2,
                 "checks": [
                     {
@@ -170,3 +170,93 @@ async def test_ollama_local_roles(tmp_path, monkeypatch):
         assert check["outcome"] == "pass" and events[1]["id"] in check["evidence"], check
     finally:
         await w.stop()
+
+
+def register(monkeypatch, *plugins):
+    from types import SimpleNamespace
+
+    def discover(*, group, name):
+        assert group == "agent_studio.inference" and name == "fixture"
+        return [SimpleNamespace(load=lambda p=p: p) for p in plugins]
+
+    monkeypatch.setattr("agent_studio.adapters.entry_points", discover)
+    for role in ("TARGET", "CALLER", "JUDGE"):
+        monkeypatch.setenv(f"STUDIO_{role}_URL", "plugin:fixture")
+        monkeypatch.setenv(f"STUDIO_{role}_MODEL", role.lower())
+
+
+async def test_plugin_roles_and_rejudging(tmp_path, monkeypatch):
+    from agent_studio.sdk import Inference
+
+    calls = []
+
+    def factory(*, role, model):
+        assert model == role.lower()
+
+        async def complete(messages, structured):
+            calls.append(role)
+            assert structured == (role == "JUDGE")
+            if structured:
+                reply = json.loads(messages[-1]["content"])["events"][1]
+                assert reply["text"] == "Friday"
+                return json.dumps({"outcome": "pass", "evidence": [reply["id"]], "reason": "Day"})
+            return "Friday" if role == "TARGET" else "Which time?"
+
+        return Inference(complete, "1.2.3")
+
+    register(monkeypatch, factory)
+    init(tmp_path)
+    path = tmp_path / "studio.yaml"
+    project = yaml.safe_load(path.read_text())
+    item = project["scenarios"][0]
+    item.update(
+        target="chat",
+        turns=["Which day?"],
+        persona="Confirm the time.",
+        max_turns=2,
+        checks=[{"name": "Day", "kind": "judge", "expect": "Says Friday."}],
+    )
+    path.write_text(yaml.safe_dump(project))
+    w = Workspace(tmp_path)
+    try:
+        (id,) = w.launch(item["id"], "", None, False, None)
+        await w.jobs[id]
+        run = w.get(id)
+        assert run["verdict"] == "pass" and calls == ["TARGET", "CALLER", "TARGET", "JUDGE"]
+        assert run["caller"] == {"model": "caller", "plugin": "fixture", "version": "1.2.3"}
+        assert run["grades"][0]["policy"]["judge"]["plugin"] == "fixture"
+        w.rejudge(id)
+        await w.jobs[id]
+        assert calls[4:] == ["JUDGE"]
+    finally:
+        await w.stop()
+
+
+def test_inference_plugin_operator_selection(monkeypatch):
+    from agent_studio.sdk import Inference
+
+    def bad(**kwargs):
+        raise RuntimeError("secret")
+
+    for providers in ([], [bad, bad], [bad], [lambda **kw: Inference(bad, "1", api=2)]):
+        register(monkeypatch, *providers)
+        with pytest.raises(ValueError, match="plugin") as exc:
+            configured_model("JUDGE")
+        assert "secret" not in str(exc.value)
+    monkeypatch.setenv("STUDIO_JUDGE_KEY", "secret")
+    with pytest.raises(ValueError, match="Unset"):
+        configured_model("JUDGE")
+
+
+async def test_inference_plugin_rejects_invalid_output(monkeypatch):
+    from agent_studio.sdk import Inference
+
+    async def complete(messages, structured):
+        messages[0].clear()
+        return "  "
+
+    register(monkeypatch, lambda **kw: Inference(complete, "1"))
+    original = [{"role": "user", "content": "Test"}]
+    with pytest.raises(ValueError, match="plugin failed"):
+        await configured_model("CALLER").complete(original)
+    assert original[0]["content"] == "Test"

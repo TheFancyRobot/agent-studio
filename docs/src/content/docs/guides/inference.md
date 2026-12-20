@@ -7,6 +7,8 @@ sidebar:
 
 Studio uses the inference services you provide. It never installs a model or falls back to a hosted service. These settings control text generation for the chat target, the simulated caller and the judge. For voice input and output use [speech profiles](/agent-studio/guides/speech-profiles/).
 
+For a custom protocol, [install an inference plugin](/agent-studio/reference/plugins/#add-an-inference-provider) for one or more roles.
+
 ## Start with a local judge
 
 Use an existing [Ollama server](https://docs.ollama.com/api/openai-compatibility) listening on `127.0.0.1:11434`. Run `ollama list` and choose an installed local model with JSON object support. The example uses `qwen2.5:7b`. Stop Studio before changing the server environment.
@@ -34,7 +36,7 @@ Add this scenario to the existing `scenarios` list in the YAML editor. Keep one 
   target: chat
   turns:
     - I need to visit on Friday. Please ask me what time works.
-  persona: You need an appointment at 2 PM. Your next line is 'Two in the afternoon works for me.'
+  persona: You are scheduling an appointment. You still need to tell the receptionist your preferred time. Say 'Friday at 2 PM please.' Wait for confirmation before ending the call.
   max_turns: 2
   checks:
     - name: Time

@@ -3,6 +3,7 @@ import json
 import os
 import re
 import time
+from dataclasses import dataclass
 from importlib.metadata import entry_points, version
 from urllib.parse import urlsplit
 from uuid import uuid4
@@ -11,7 +12,7 @@ import httpx
 from pydantic import BaseModel, Field, SecretStr
 
 from .providers import hosted, profile_names, recognition_service, speak, synthesize
-from .sdk import Adapter, Event
+from .sdk import Adapter, Event, Inference
 
 
 class Demo:
@@ -72,6 +73,26 @@ class Model(BaseModel):
             if not isinstance(reply, str) or not reply.strip():
                 raise ValueError("Empty completion")
             return reply.strip()
+
+
+@dataclass(frozen=True)
+class PluginModel:
+    name: str
+    model: str
+    provider: Inference
+
+    def identity(self):
+        return {"model": self.model, "plugin": self.name, "version": self.provider.version}
+
+    async def complete(self, messages, structured=False):
+        try:
+            async with asyncio.timeout(90):
+                reply = await self.provider.complete([dict(m) for m in messages], structured)
+            if not isinstance(reply, str) or not reply.strip() or len(reply) > 64000:
+                raise ValueError
+            return reply.strip()
+        except Exception:  # noqa: BLE001 - withhold third-party errors that may contain secrets
+            raise ValueError("Inference plugin failed") from None
 
 
 class Chat:
@@ -320,6 +341,28 @@ def configured_model(role):
     key = os.getenv(prefix + "KEY", "")
     if not model:
         raise ValueError(f"Configure {prefix}MODEL for this endpoint")
+    if endpoint.startswith("plugin:"):
+        name = endpoint.removeprefix("plugin:")
+        if key:
+            raise ValueError(f"Unset {prefix}KEY and use the plugin's own configuration")
+        if not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", name):
+            raise ValueError("Invalid inference plugin name")
+        matches = list(entry_points(group="agent_studio.inference", name=name))
+        if len(matches) != 1:
+            raise ValueError(f"Duplicate or unavailable inference plugin {name}")
+        try:
+            provider = matches[0].load()(role=role, model=model)
+        except Exception:  # noqa: BLE001 - withhold third-party errors that may contain secrets
+            raise ValueError(f"Cannot load inference plugin {name}") from None
+        if (
+            not isinstance(provider, Inference)
+            or provider.api != 1
+            or not callable(provider.complete)
+            or not isinstance(provider.version, str)
+            or not re.fullmatch(r"[A-Za-z0-9._+-]{1,64}", provider.version)
+        ):
+            raise ValueError(f"Incompatible inference plugin {name}")
+        return PluginModel(name, model, provider)
     if endpoint == "ollama":
         if key:
             raise ValueError(f"Unset {prefix}KEY or use an explicit authenticated endpoint")
