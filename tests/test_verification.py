@@ -1,0 +1,161 @@
+import asyncio
+import json
+
+import pytest
+from fastapi.testclient import TestClient
+
+from agent_studio import cli
+from agent_studio.api import create_app
+from agent_studio.verification import github_link, outcome, report
+from agent_studio.workspace import Workspace, init
+
+
+@pytest.mark.parametrize(
+    ("execution", "verdict", "expected"),
+    [
+        ("completed", "pass", "passed"),
+        ("completed", "fail", "failed"),
+        ("cancelled", "fail", "failed"),
+        ("error", "pass", "incomplete"),
+        ("completed", "unjudged", "incomplete"),
+        ("completed", "inconclusive", "incomplete"),
+        ("cancelled", "pass", "incomplete"),
+    ],
+)
+def test_outcome(execution, verdict, expected):
+    assert outcome({"execution": execution, "verdict": verdict}) == expected
+
+
+@pytest.mark.parametrize(
+    ("results", "policy", "decision", "code"),
+    [
+        (["passed", "incomplete"], "block", "block", 2),
+        (["incomplete"], "warn", "warn", 0),
+        (["incomplete", "failed"], "warn", "block", 1),
+        (["passed"], "block", "pass", 0),
+    ],
+)
+def test_gate_cli_returns_counts_only(monkeypatch, capsys, results, policy, decision, code):
+    final = report(results, policy)
+    assert final["decision"] == decision
+    pending = report([None], policy)
+    responses = iter([{"ids": ["a" * 32]}, pending, final])
+
+    def call(method, path, **body):
+        if method == "GET":
+            assert path.endswith("/verification")
+        return next(responses)
+
+    monkeypatch.setattr(cli, "call", call)
+    monkeypatch.setattr("time.sleep", lambda _: None)
+    monkeypatch.setattr(
+        "sys.argv", ["agent-studio", "run", "secret", "--change", "private", "--gate"]
+    )
+    assert cli.main() == code
+    captured = capsys.readouterr()
+    assert json.loads(captured.out) == final and not captured.err
+
+
+def test_gate_cli_errors_are_private(monkeypatch, capsys):
+    def fail(*args, **kwargs):
+        raise cli.StudioInputError("private model and target")
+
+    monkeypatch.setattr(cli, "call", fail)
+    monkeypatch.setattr("sys.argv", ["agent-studio", "run", "secret", "--gate"])
+    assert cli.main() == 2
+    captured = capsys.readouterr()
+    assert not captured.out and "private" not in captured.err
+
+
+@pytest.mark.parametrize("option", ["--manual", "--key=test", "--wait"])
+def test_gate_rejects_unsafe_options(monkeypatch, option):
+    monkeypatch.setattr("sys.argv", ["agent-studio", "run", "confirm", "--gate", option])
+    with pytest.raises(SystemExit, match="2"):
+        cli.main()
+
+
+async def test_gate_isolates_launch_and_survives_restart(tmp_path, monkeypatch):
+    init(tmp_path)
+    monkeypatch.setenv("STUDIO_GATE_POLICY", '{"incomplete":"warn","suites":{"booking":"block"}}')
+    w = Workspace(tmp_path)
+    try:
+        pair = w.launch("booking", "private", None, False, None)
+        fixed = w.launch("booking", "private", "demo-fixed", False, None)
+        assert w.verification(pair[0])["pending"] == 2
+        await asyncio.gather(*w.jobs.values())
+        original = w.verification(pair[1])
+        assert original == {
+            "decision": "block",
+            "policy": "block",
+            "passed": 1,
+            "failed": 1,
+            "incomplete": 0,
+            "pending": 0,
+        }
+        assert w.verification(fixed[0])["decision"] == "pass"
+        run = w.get(pair[0])
+        assert run["verdict"] == "fail"
+        run["verdict"] = "pass"
+        w.store(run)
+        assert w.verification(pair[0]) == original
+        del run["launch"]
+        run["id"] = "b" * 32
+        w.store(run)
+        with pytest.raises(ValueError, match="predates"):
+            w.verification(run["id"])
+    finally:
+        await w.stop()
+    monkeypatch.setenv("STUDIO_GATE_POLICY", '{"incomplete":"warn"}')
+    with TestClient(create_app(tmp_path), base_url="http://127.0.0.1") as client:
+        response = client.get("/api/runs/" + pair[0] + "/verification")
+        assert response.json() == original
+
+
+async def test_grading_interruption_does_not_turn_green_after_rejudge(tmp_path, monkeypatch):
+    init(tmp_path)
+    monkeypatch.setenv("STUDIO_GATE_POLICY", '{"incomplete":"warn","suites":{"confirm":"block"}}')
+    w = Workspace(tmp_path)
+    try:
+
+        async def interrupted(*args):
+            raise ValueError("interrupted")
+
+        with monkeypatch.context() as patch:
+            patch.setattr("agent_studio.workspace.evaluate", interrupted)
+            (id,) = w.launch("confirm", "", None, False, None)
+            with pytest.raises(ValueError, match="interrupted"):
+                await w.jobs[id]
+        assert w.verification(id)["decision"] == "warn"
+        w.rejudge(id)
+        await w.jobs[id]
+        assert w.get(id)["verdict"] == "pass"
+        assert w.verification(id)["incomplete"] == 1
+    finally:
+        await w.stop()
+
+
+def test_bad_operator_policy_prevents_startup(tmp_path, monkeypatch):
+    init(tmp_path)
+    monkeypatch.setenv("STUDIO_GATE_POLICY", '{"incomplete":"ignore"}')
+    with pytest.raises(ValueError, match="STUDIO_GATE_POLICY"):
+        Workspace(tmp_path)
+
+
+def test_github_links_only_for_canonical_references():
+    repo = "https://github.com/example/agent-studio"
+    assert github_link(" example/agent-studio#17 ") == repo + "/issues/17"
+    for path in ["/issues/17", "/pull/17", "/commit/" + "0" * 40, "/commit/" + "a" * 64]:
+        assert github_link(repo + path) == repo + path
+    for ref in [
+        "#17",
+        "javascript:alert(1)",
+        "https://github.com.evil.test/example/a/issues/1",
+        "example/..#17",
+        "example/.#1",
+        "example/%2f#1",
+        repo + "/pull/1?private=true",
+        repo + "/pull/1#comment",
+        repo + "/commit/1234567",
+        "https://github.com@evil.test/a/b/issues/1",
+    ]:
+        assert github_link(ref) is None

@@ -139,6 +139,10 @@ def create_app(root: Path):
             actor = "api"
         return {"ids": w.launch(actor=actor, **body.model_dump())}
 
+    @app.get("/api/runs/{id}/verification")
+    async def verification(id: str):
+        return w.verification(id)
+
     @app.get("/api/runs/{id}")
     async def show(id: str):
         return w.snapshot(id)
