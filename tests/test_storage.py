@@ -280,7 +280,7 @@ async def test_download_protects_audio_until_response_finishes(root, monkeypatch
         assert (await client.get(url)).status_code == 422
 
 
-@pytest.mark.parametrize("failure", ["prepare", "restart", "unlink", "commit"])
+@pytest.mark.parametrize("failure", ["prepare", "restart", "unlink", "sync", "commit"])
 async def test_plain_recording_delete_survives_write_failure(root, key_store, monkeypatch, failure):
     init(root, plaintext=True)
     w = Workspace(root)
@@ -309,22 +309,26 @@ async def test_plain_recording_delete_survives_write_failure(root, key_store, mo
             patch.setattr(w, "store", fail)
             if failure == "unlink":
                 patch.setattr(Path, "unlink", stop_unlink)
+            if failure == "sync":
+                from unittest.mock import Mock
+
+                patch.setattr(os, "fsync", Mock(side_effect=OSError("interrupted")))
             with pytest.raises(OSError, match="interrupted"):
                 w.recording(run_id, 1, delete=True)
-        if failure != "commit":
+        if failure not in ("sync", "commit"):
             assert wav.read_bytes() == b"RIFF original"
         else:
             assert not wav.exists()
     finally:
         await w.stop()
     backup = root.parent / "before"
-    if failure in ("restart", "commit"):
+    if failure in ("restart", "sync", "commit"):
         with pytest.raises(ValueError, match="Restart Studio"):
             storage.encrypt(root, backup)
     w = Workspace(root)
     try:
         w.recover()
-        expected = "deleted" if failure == "commit" else "available"
+        expected = "deleted" if failure in ("sync", "commit") else "available"
         assert w.snapshot(run_id)["attempts"][0]["recording"] == expected
         if expected == "available":
             w.recording(run_id, 1, delete=True)

@@ -383,6 +383,7 @@ class Workspace:
             try:
                 self._recording_path(run, number).lstat()
             except FileNotFoundError:
+                self._sync_recording_directory()
                 run["attempts"][number - 1]["recording"] = "deleted"
         return run
 
@@ -718,6 +719,13 @@ class Workspace:
             raise ValueError("Invalid recording ID")
         return self.directory / f"{run['id']}-{attempt}.wav"
 
+    def _sync_recording_directory(self):
+        fd = os.open(self.directory, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
     def _has_recording(self, run, attempt):
         path = self._recording_path(run, attempt)
         if self.encrypted:
@@ -831,6 +839,7 @@ class Workspace:
                     except OSError:
                         self.store(run)
                         raise
+                    self._sync_recording_directory()
                 part["recording"] = "deleted"
                 self.store(run)
         return path
