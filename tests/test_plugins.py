@@ -472,3 +472,24 @@ def test_offline_plugin_validation(package, tmp_path, monkeypatch):
         assert message in proc.stdout + proc.stderr
         assert "private-value" not in proc.stdout + proc.stderr
         assert not (tmp_path / "studio_contract_test/loaded").exists()
+
+
+def test_same_distribution_metadata_cannot_supply_another_packages_factory(
+    package, tmp_path, monkeypatch
+):
+    manifest = package(capabilities=["target"])
+    owner = tmp_path / "studio_contract_test-1.2.0.dist-info"
+    (owner / "entry_points.txt").write_text(
+        "[agent_studio.manifests]\nprobe = studio_contract_test\n"
+    )
+    other = tmp_path / "unrelated-1.2.0.dist-info"
+    other.mkdir()
+    (other / "METADATA").write_bytes((owner / "METADATA").read_bytes())
+    (other / "entry_points.txt").write_text(
+        "[agent_studio.targets]\nprobe = studio_contract_test:target\n"
+    )
+    assert {"manifest": manifest, "status": "invalid target registration"} in plugins.discover()
+    monkeypatch.setenv("STUDIO_PLUGINS", "probe")
+    with pytest.raises(ValueError, match="manifest does not match"):
+        adapters()
+    assert not (tmp_path / "studio_contract_test/loaded").exists()

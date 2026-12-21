@@ -106,7 +106,9 @@ def _check_factory(entry, declaration, manifest, capability):
     except (AttributeError, AssertionError, ValueError):
         raise ValueError(f"Invalid {capability} registration for {name}") from None
     if (
-        entry.dist.name != declaration.dist.name
+        # Neighboring installations can report the same Name and Version in METADATA.
+        entry.dist._normalized_name != declaration.dist._normalized_name
+        or entry.dist.name != declaration.dist.name
         or entry.dist.version != manifest.version
         or entry.dist.locate_file("") != declaration.dist.locate_file("")
         or module.partition(".")[0] != declaration.value
