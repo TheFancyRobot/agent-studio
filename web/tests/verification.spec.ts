@@ -192,6 +192,10 @@ for (const theme of ["light", "dark"] as const) {
     });
     const input = dialog.getByLabel(/Baseline run ID/);
     await input.fill(after[0]);
+    await expect(exportButton).toHaveCount(0);
+    await expect(
+      dialog.getByRole("button", { name: "Preview rejudging both launches" }),
+    ).toHaveCount(0);
     await input.press("Enter");
     await expect(dialog.getByRole("alert")).toContainText("different launch");
     await expect(exportButton).toHaveCount(0);
@@ -215,6 +219,27 @@ for (const theme of ["light", "dark"] as const) {
     await expect(page).toHaveURL(new RegExp("#" + before[0] + "$"));
     await expect(dialog).toHaveCount(0);
     await expect(page.getByLabel("Grading version")).toHaveValue("0");
+    await page.getByRole("button", { name: "Compare launches" }).click();
+    const baseline = page.getByLabel(/Baseline run ID/);
+    await baseline.fill(after[0]);
+    await baseline.press("Enter");
+    await page
+      .getByRole("button", { name: "Preview rejudging both launches" })
+      .press("Enter");
+    const joint = page.getByRole("dialog", { name: /Rejudge both launches/ });
+    await expect(
+      joint.getByText("Baseline " + after[0].slice(0, 8) + " · reschedule"),
+    ).toBeVisible();
+    await expect(
+      joint.getByText("Current " + before[0].slice(0, 8) + " · reschedule"),
+    ).toBeVisible();
+    await page.screenshot({ path: "test-results/joint-" + theme + ".png" });
+    await joint.getByRole("button", { name: "Rejudge 4 runs" }).press("Enter");
+    await expect(joint.getByRole("status")).toContainText("Rejudging finished");
+    await expect(joint.getByText("v3 · pass")).toBeVisible();
+    expect(await joint.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+      true,
+    );
   });
 }
 

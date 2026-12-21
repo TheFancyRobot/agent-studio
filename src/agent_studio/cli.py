@@ -245,14 +245,15 @@ def cancel(id: str):
     return call("POST", path(id) + "/cancel")
 
 
-def launch_grades(id: str):
-    """Preview the original launch members, latest grades and possible judge calls. Read again to check progress."""
-    return call("GET", path(id) + "/launch-grades")
+def launch_grades(id: str, baseline: str = ""):
+    """Preview original launch members, latest grades and possible judge calls. Include a baseline run ID to rejudge both launches. Read again to check progress."""
+    query = "?" + str(httpx.QueryParams(baseline=baseline)) if baseline else ""
+    return call("GET", path(id) + "/launch-grades" + query)
 
 
-def rejudge_launch(id: str, revision: str):
-    """Regrade the original launch using the revision from launch_grades. The judge may receive saved evidence and incur charges. Targets stay idle."""
-    return call("POST", path(id) + "/rejudge-launch", revision=revision)
+def rejudge_launch(id: str, revision: str, baseline: str = ""):
+    """Regrade the launch and optional baseline using the revision from launch_grades. The judge may receive saved evidence and incur charges. Targets stay idle."""
+    return call("POST", path(id) + "/rejudge-launch", revision=revision, baseline=baseline)
 
 
 def rejudge(id: str, revision: str | None = None):

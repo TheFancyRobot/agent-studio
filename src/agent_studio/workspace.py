@@ -825,7 +825,7 @@ class Workspace:
             raise ValueError("Inconsistent launch membership.")
         return launch
 
-    def regression_report(self, id, baseline=""):
+    def _comparison(self, id, baseline):
         launch = self._membership(id)
         first = launch["ids"][0]
         if not baseline:
@@ -840,11 +840,15 @@ class Workspace:
         previous = self._membership(baseline)
         if previous["selection"] != launch["selection"] or first in previous["ids"]:
             raise ValueError("Choose a different launch of the same scenario or suite.")
+        return previous, launch
+
+    def regression_report(self, id, baseline=""):
+        previous, launch = self._comparison(id, baseline)
         rows = regressions(launch_results(previous, self.get), launch_results(launch, self.get))
         return {
             "selection": launch["selection"],
             "baseline": previous["ids"][0],
-            "current": first,
+            "current": launch["ids"][0],
             "coverage": {
                 "comparable": sum(
                     row["status"] in {"regressed", "recovered", "unchanged"} for row in rows
@@ -1328,19 +1332,23 @@ class Workspace:
         self._queue_grades([self.get(id)], scenarios)
         return {"id": id}
 
-    def launch_grades(self, id, revision=None):
-        launch = self._membership(id)
+    def launch_grades(self, id, revision=None, baseline=""):
+        launches = self._comparison(id, baseline) if baseline else (self._membership(id),)
+        members = [(launch, member) for launch in launches for member in launch["ids"]]
+        if len(members) > 100:
+            raise ValueError("Rejudge the launches separately. The combined limit is 100 runs.")
         source = self.path.read_text()
         scenarios = parse(source).resolved
         rows, runs, requests = [], [], []
         seen = set()
         judge_checks = evaluator_checks = 0
-        for member in launch["ids"]:
+        for launch, member in members:
             run = self.get(member)
             name = run["scenario"]["id"]
-            if run["id"] != member or run.get("launch") != launch or name in seen:
+            identity = (launch["ids"][0], name)
+            if run["id"] != member or run.get("launch") != launch or identity in seen:
                 raise ValueError("Inconsistent launch membership.")
-            seen.add(name)
+            seen.add(identity)
             requests.append(run.get("grading_request"))
             scenario = scenarios.get(name)
             if scenario:
@@ -1353,6 +1361,7 @@ class Workspace:
             rows.append(
                 {
                     "id": member,
+                    "launch": launch["ids"][0],
                     "scenario": name,
                     "missing": scenario is None,
                     "busy": run["busy"],
@@ -1390,7 +1399,7 @@ class Workspace:
         if revision != token:
             raise ValueError("The preview expired. Review the launch again.")
         self._queue_grades(runs, scenarios)
-        return {"ids": launch["ids"]}
+        return {"ids": [row["id"] for row in rows]}
 
     def failure_draft(self, id, grade, attempt, include_caller=False):
         run = self.get(id)

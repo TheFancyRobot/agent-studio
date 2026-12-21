@@ -477,7 +477,7 @@ function Verification({
   open: (id: string, edition: number) => void;
 }) {
   const [comparing, compare] = useState(false);
-  const [grading, rejudge] = useState(false);
+  const [grading, rejudge] = useState<string>();
   const [gate, setGate] = useState<Gate>();
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -515,17 +515,18 @@ function Verification({
           Compare launches
         </button>
         {multiple && (
-          <button className="linkbtn" onClick={() => rejudge(true)}>
+          <button className="linkbtn" onClick={() => rejudge("")}>
             Rejudge launch
           </button>
         )}
       </div>
-      {grading && (
+      {grading !== undefined && (
         <LaunchGrades
           id={id}
+          baseline={grading}
           selection={selection}
           open={(member) => open(member, -1)}
-          close={() => rejudge(false)}
+          close={() => rejudge(undefined)}
         />
       )}
       {comparing && (
@@ -536,6 +537,10 @@ function Verification({
           <Regressions
             key={id}
             id={id}
+            preview={(baseline) => {
+              compare(false);
+              rejudge(baseline);
+            }}
             open={(member) => {
               compare(false);
               open(member, 0);

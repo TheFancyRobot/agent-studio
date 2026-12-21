@@ -57,6 +57,22 @@ agent-studio launch_grades RUN_ID
 
 MCP exposes the same commands. REST uses `GET /api/runs/{id}/launch-grades` and `POST /api/runs/{id}/rejudge-launch` with `{"revision":"PREVIEW_REVISION"}`. A 202 returns the original run IDs. Read the preview again until no row is busy. Check each row's `grading_error` before using its latest verdict. A successful rejudge adds one grade to each member. These are live results and can change again after other grading requests.
 
+## Rejudge both launches together
+
+From the comparison, choose **Preview rejudging both launches**. Check the baseline and current IDs. Changing the baseline field hides the previous report until you apply the new value with **Compare**.
+
+The preview includes all original members on both sides, even scenarios present in only one launch. Review the combined estimate for the judge and evaluator. Saved evidence may leave the workspace and judge calls may incur charges. For the sample, choose **Rejudge 4 runs** to use the same current checks on both sets of attempts. Select a row to inspect its latest grade. The comparison and JSON export still show the original results.
+
+Studio checks both launches before queueing either one. It accepts up to 100 runs combined, subject to available queue capacity. Rejudge larger launches separately. If any member is missing, busy or changed, resolve the issue and reopen the preview. An interruption after acceptance can leave some grades complete. Inspect the individual rows before retrying.
+
+```sh
+agent-studio launch_grades CURRENT_RUN_ID --baseline BASELINE_RUN_ID
+agent-studio rejudge_launch CURRENT_RUN_ID PREVIEW_REVISION --baseline BASELINE_RUN_ID
+agent-studio launch_grades CURRENT_RUN_ID --baseline BASELINE_RUN_ID
+```
+
+MCP accepts `baseline` on both commands. For REST, add `?baseline=BASELINE_RUN_ID` to the preview and include `"baseline": "BASELINE_RUN_ID"` alongside `revision` in the submission. Each preview row identifies the first run of its launch in `launch`. A preview for one pair cannot authorize a different pair or a single launch.
+
 ## Choose a baseline
 
 Leave **Baseline run ID** blank for the preceding launch of the same scenario or suite in workspace insertion order. This includes unfinished launches and ignores change labels, pins and pass rates. To compare a specific release, paste the full ID of any member of that launch from the run URL after `#`. Select **Compare**. The header abbreviates the first member ID for each launch.

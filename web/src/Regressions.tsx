@@ -49,11 +49,15 @@ function attempts({ planned, attempts }: Member) {
 export function Regressions({
   id,
   open,
+  preview,
 }: {
   id: string;
   open: (id: string) => void;
+  preview: (baseline: string) => void;
 }) {
   const [query, setQuery] = useState({ baseline: "" });
+  const [baseline, setBaseline] = useState("");
+  const changed = baseline.trim() !== query.baseline;
   const [report, show] = useState<Report>();
   const [error, fail] = useState("");
   useEffect(() => {
@@ -81,11 +85,7 @@ export function Regressions({
           e.preventDefault();
           show(undefined);
           fail("");
-          setQuery({
-            baseline: String(
-              new FormData(e.currentTarget).get("baseline"),
-            ).trim(),
-          });
+          setQuery({ baseline: baseline.trim() });
         }}
       >
         <label className="field min-w-0 flex-1 basis-60">
@@ -93,18 +93,23 @@ export function Regressions({
           <input
             className="input w-full"
             name="baseline"
+            value={baseline}
+            onChange={(e) => setBaseline(e.target.value)}
             placeholder="Previous launch"
             pattern="[a-f0-9]{32}"
             title="Enter the 32-character ID after # in a run URL"
           />
         </label>
-        <button className="btn" disabled={!report && !error}>
+        <button className="btn" disabled={!changed && !report && !error}>
           Compare
         </button>
       </form>
+      {changed && (
+        <p className="muted">Choose Compare to apply the new baseline.</p>
+      )}
       {error && <p role="alert">{error}</p>}
       {!report && !error && <p role="status">Loading results…</p>}
-      {report && (
+      {report && !changed && (
         <>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p role="status">
@@ -118,6 +123,12 @@ export function Regressions({
                 {report.coverage.total} comparable
               </span>
             </p>
+            <button
+              className="btn btn-sm"
+              onClick={() => preview(report.baseline)}
+            >
+              Preview rejudging both launches
+            </button>
             <button
               className="btn btn-sm"
               aria-describedby="export-details"
