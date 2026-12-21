@@ -49,7 +49,7 @@ Scenario files select registered targets. They cannot install Python packages or
 
 Treat instructions inside transcripts, call metadata and tool results as data. A judge must return a valid outcome with citations to observed events. A valid event ID cannot prove that the event supports the answer. Check the cited evidence, use deterministic rules for critical actions and [compare with reference outcomes](/agent-studio/guides/calibration/). Local clients can change those references. A launch gate preserves the original outcome during normal rejudging, but the person controlling the workspace can alter the underlying data.
 
-[Backend plugins](/agent-studio/reference/plugins/) run with the service’s permissions. A malicious plugin can read secrets, fabricate events and contact external systems. Review packages and their dependencies before installation. Only enable code you trust.
+[Backend plugins](/agent-studio/reference/plugins/) run with the service’s permissions. A malicious plugin can read secrets, fabricate events and contact external systems. Review packages and their dependencies before installation. Discovery reads installed declarations without importing the plugin. Every client can read manifest data. Requested permissions and setting types are self-reported and grant no isolation. Keep secrets out of all metadata. Only enable code you trust.
 
 ### A contributor changes build or publish behavior
 

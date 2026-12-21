@@ -13,6 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import Field, SecretStr, ValidationError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from .plugins import discover
 from .providers import KEY_ROLE, Account, AccountRef
 from .schema import Name, Schema, Text
 from .workspace import Workspace
@@ -115,6 +116,10 @@ def create_app(root: Path):
             if mark := getattr(exc, "problem_mark", None):
                 msg += f" at line {mark.line + 1}"
         return JSONResponse({"detail": msg}, 422)
+
+    @app.get("/api/plugins")
+    def plugins():
+        return discover()
 
     @app.get("/api/project")
     async def project():

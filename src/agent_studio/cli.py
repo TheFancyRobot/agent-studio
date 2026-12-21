@@ -37,6 +37,11 @@ def call(method, path, **body):
     return r.json()
 
 
+def plugins():
+    """Inspect installed backend manifests on the server without enabling plugins."""
+    return call("GET", "plugins")
+
+
 def project():
     """Read scenarios, source YAML, revision, targets, saved account labels, models and pins."""
     return call("GET", "project")
@@ -237,6 +242,7 @@ def compare(id: str, baseline: str = "", grade: int = 0):
 
 commands = [
     project,
+    plugins,
     save_account,
     remove_account,
     save_inference_key,

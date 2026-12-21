@@ -6,6 +6,7 @@ import tempfile
 from pathlib import Path
 
 from agent_studio import workspace
+from agent_studio.plugins import discover
 from agent_studio.storage import keygen
 
 
@@ -13,6 +14,9 @@ async def main():
     package = Path(workspace.__file__).parent
     for asset in ("static/index.html", "AppleSpeech.swift", "AppleSpeech.plist"):
         assert (package / asset).is_file()
+    [echo] = [row for row in discover() if row.get("manifest", {}).get("id") == "echo"]
+    assert echo["status"] == "compatible"
+    assert echo["manifest"]["capabilities"] == ["target", "inference"]
     with tempfile.TemporaryDirectory() as directory:
         key = Path(directory) / "key"
         keygen(key)
