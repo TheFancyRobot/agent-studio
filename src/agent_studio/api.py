@@ -60,6 +60,14 @@ class ManualGrade(Schema):
     event: int = Field(default=0, ge=0)
 
 
+class Triage(Schema):
+    revision: int = Field(ge=0)
+    grade: int = Field(ge=0)
+    disposition: Literal["investigating", "confirmed", "expected", "resolved"]
+    owner: str = Field(default="", max_length=80)
+    note: Text
+
+
 class Calibration(Schema):
     grade: int = Field(ge=1)
     attempt: int = Field(ge=1)
@@ -355,6 +363,10 @@ def create_app(root: Path):
     @app.post("/api/runs/{id}/manual-grade")
     async def manual_grade(id: str, body: ManualGrade, request: Request):
         return w.manual_grade(id, actor=client_name(request), **body.model_dump())
+
+    @app.post("/api/runs/{id}/triage")
+    async def triage(id: str, body: Triage, request: Request):
+        return w.triage(id, actor=client_name(request), **body.model_dump())
 
     @app.post("/api/runs/{id}/calibration")
     async def calibrate(id: str, body: Calibration):

@@ -878,3 +878,75 @@ def test_manual_grade_validates_decision_and_client(client):
     check = wait(client, id)["grades"][1]["attempts"][0]["checks"][0]
     assert (check["manual_client"], check["evidence"]) == ("api", [2])
     assert client.post(path, json=body | {"grade": 2, "outcome": "inconclusive"}).is_success
+
+
+def test_triage_tracks_owner_without_changing_evidence_or_reporting_notes(client):
+    baseline = client.post("/api/runs", json={"selection": "reschedule"}).json()["ids"][0]
+    wait(client, baseline)
+    id = client.post("/api/runs", json={"selection": "reschedule", "change": "fix-17"}).json()[
+        "ids"
+    ][0]
+    path = "/api/runs/" + id
+    before = wait(client, id)
+    gate = client.get(path + "/verification").json()
+    item = {
+        "revision": 0,
+        "grade": 1,
+        "disposition": "investigating",
+        "owner": " qa ",
+        "note": "private evidence",
+    }
+    for invalid in [
+        {"grade": True},
+        {"revision": -1},
+        {"grade": 0},
+        {"owner": "x" * 81},
+        {"note": "   "},
+        {"disposition": "pass"},
+    ]:
+        assert client.post(path + "/triage", json=item | invalid).status_code == 422
+    first = client.post(path + "/triage", json=item, headers={"x-studio-client": "cli"})
+    assert first.json() == {"revision": 1}
+    assert client.post(path + "/triage", json=item).status_code == 422
+    summary = client.get("/api/runs?change=fix-17").json()[0]
+    assert (summary["owner"], summary["disposition"]) == ("qa", "investigating")
+    after = client.get(path).json()
+    notes = after.pop("triage")
+    assert after == before
+    assert notes[0]["note"] == item["note"] and notes[0]["client"] == "cli"
+    assert client.post(path + "/rejudge", json={}).is_success
+    graded = wait(client, id)
+    assert graded["triage"] == notes
+    update = {
+        "revision": 1,
+        "grade": 1,
+        "disposition": "resolved",
+        "note": "Fixed in next revision",
+    }
+    assert client.post(path + "/triage", json=update).status_code == 422
+    assert client.post(path + "/triage", json=update | {"grade": 2}).json() == {"revision": 2}
+    assert client.get("/api/runs").json()[0]["owner"] == ""
+    latest = client.get(path).json()
+    assert latest["triage"][0] == notes[0]
+    assert latest["triage"][1]["grade"] == 2
+    assert latest["grades"] == graded["grades"]
+    assert client.get(path + "/verification").json() == gate
+    for url in [
+        "/api/runs",
+        "/api/changes",
+        path + "/verification",
+        path + "/launch-grades",
+        path + "/regressions",
+    ]:
+        result = client.get(url)
+        assert result.is_success and item["note"] not in result.text
+
+
+def test_triage_rejects_active_session(client):
+    id = client.post("/api/runs", json={"selection": "confirm", "manual": True}).json()["ids"][0]
+    path = "/api/runs/" + id
+    item = {"revision": 0, "grade": 0, "disposition": "expected", "note": "Still live"}
+    reject = client.post(path + "/triage", json=item)
+    assert reject.status_code == 422 and "Wait for" in reject.text
+    client.post(path + "/cancel", json={})
+    assert not wait(client, id).get("triage")

@@ -86,6 +86,8 @@ export type Summary = {
   target: string;
   busy: boolean;
   grading_error?: string | null;
+  owner?: string | null;
+  disposition?: string | null;
 };
 export type Item = {
   kind: string;
@@ -131,6 +133,14 @@ export type Run = Omit<Summary, "scenario"> & {
     recording?: "pending" | "available" | "unavailable" | "deleted" | "missing";
   }[];
   grades: Grade[];
+  triage?: {
+    at: string;
+    grade: number;
+    client: string;
+    owner: string;
+    disposition: string;
+    note: string;
+  }[];
   calibration: {
     matched: number;
     compared: number;

@@ -246,6 +246,19 @@ def failure_draft(id: str, grade: int, attempt: int, include_caller: bool = Fals
     )
 
 
+def triage(id: str, revision: int, grade: int, disposition: str, note: str, owner: str = ""):
+    """Append a run note. From show, count triage entries (default 0) and grades. Set investigating, confirmed, expected or resolved. Supply owner each time or omit to unassign. No change to grades or gates."""
+    return call(
+        "POST",
+        path(id) + "/triage",
+        revision=revision,
+        grade=grade,
+        disposition=disposition,
+        note=note,
+        owner=owner,
+    )
+
+
 def manual_grade(
     id: str, grade: int, attempt: int, check: str, outcome: str, reason: str, event: int = 0
 ):
@@ -315,6 +328,7 @@ commands = [
     rejudge_launch,
     failure_draft,
     manual_grade,
+    triage,
     calibrate,
     pin,
     compare,

@@ -479,7 +479,9 @@ class Workspace:
                 json_extract(body,'$.verdict') AS verdict,
                 json_extract(body,'$.change') AS change, json_extract(body,'$.actor') AS actor,
                 json_extract(body,'$.target') AS target, json_extract(body,'$.busy') AS busy,
-                json_extract(body,'$.grading_error') AS grading_error
+                json_extract(body,'$.grading_error') AS grading_error,
+                json_extract(body,'$.triage[#-1].owner') AS owner,
+                json_extract(body,'$.triage[#-1].disposition') AS disposition
             FROM runs WHERE ? IS NULL OR change_ref(json_extract(body,'$.change')) = ?
             ORDER BY rowid DESC LIMIT 100 OFFSET ?""",
                 (change, change.strip() if change is not None else None, offset),
@@ -1167,6 +1169,26 @@ class Workspace:
                     text if len(text) <= 8000 and "\n" not in text and "\r" not in text else ""
                 )
         return {"id": "", "name": "", "target": "demo", "turns": turns or [""], "checks": checks}
+
+    def triage(self, id, revision, grade, disposition, note, owner, actor):
+        run = self.get(id)
+        entries = run.setdefault("triage", [])
+        if run["busy"]:
+            raise ValueError("Wait for execution and grading to finish.")
+        if revision != len(entries) or grade != len(run["grades"]):
+            raise ValueError("The run changed. Review the latest grade and triage notes.")
+        entries.append(
+            {
+                "at": now(),
+                "grade": grade,
+                "client": actor,
+                "owner": owner.strip(),
+                "disposition": disposition,
+                "note": note,
+            }
+        )
+        self.store(run)
+        return {"revision": len(entries)}
 
     def manual_grade(self, id, grade, attempt, check, outcome, reason, event, actor):
         run = self.get(id)

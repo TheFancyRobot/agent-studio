@@ -48,6 +48,7 @@ import {
   type Item,
   type Result,
 } from "./types";
+import { Triage } from "./Triage";
 import { Changes } from "./Changes";
 import { Accounts } from "./Accounts";
 import { Editor, Modal, passRate, Seg } from "./editor";
@@ -1013,7 +1014,15 @@ function App() {
             {history
               .filter((r) =>
                 includes(
-                  [r.name, r.change, r.target, r.verdict, r.id].join(" "),
+                  [
+                    r.name,
+                    r.change,
+                    r.target,
+                    r.verdict,
+                    r.id,
+                    r.owner,
+                    r.disposition,
+                  ].join(" "),
                 ),
               )
               .map((r) => (
@@ -1044,6 +1053,11 @@ function App() {
                         {r.change || date(r.started)}
                       </small>
                     </div>
+                    {r.disposition && (
+                      <div className="truncate muted text-xs">
+                        {r.disposition} · {r.owner || "Unassigned"}
+                      </div>
+                    )}
                   </div>
                 </button>
               ))}
@@ -1750,6 +1764,15 @@ function App() {
                       <code>{(run?.revision ?? p.revision).slice(0, 8)}</code>
                     </p>
                   </div>
+                  {run && (
+                    <Triage
+                      key={"triage-" + run.id}
+                      run={run}
+                      version={version}
+                      loading={loading}
+                      save={(entry, done) => request("triage", entry, done)}
+                    />
+                  )}
                   {run?.launch && (
                     <Verification
                       key={run.id}
