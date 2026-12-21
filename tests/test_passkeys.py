@@ -204,16 +204,34 @@ def test_team_passkey_lifecycle():
                 ("north", "alice", "demo", "dev")
             ]
 
-            def readable(org="north", env="dev"):
+            def readable(db, org="north", env="dev"):
                 return db.execute(
                     "SELECT version FROM studio.read_project(%s,false,%s,'demo',%s)",
                     (token, org, env),
                 ).fetchone()
 
-            assert readable() == (1,)
-            assert not readable("south") and not readable(env="prod")
+            assert readable(db) == (1,)
+            assert not readable(db, "south") and not readable(db, env="prod")
+            updated = lab / "updated.yaml"
+            updated.write_text(
+                source.read_text().replace("booking: [reschedule, confirm]", "active: [confirm]")
+            )
+            team_projects.publish(
+                db,
+                team_projects.load_cipher(lab / "north.key"),
+                ("north", "demo", "dev"),
+                updated,
+                1,
+            )
+            assert readable(db) == (2,)
+        current = team_projects.catalog(
+            team_projects.runtime_keys(keys), token, False, ("north", "demo", "dev")
+        )
+        assert current.version == 2 and current.suites == {"active": ["confirm"]}
+        assert current.revision == team_projects.digest(updated.read_text())
+        with team.connect("agent-studio") as db:
             db.execute("DELETE FROM studio.grants WHERE org='north'")
-            assert not readable()
+            assert not readable(db)
             assert db.execute("SELECT * FROM studio.visible_scopes(%s)", (token,)).fetchall() == [
                 ("north", "alice", None, None)
             ]
@@ -244,15 +262,66 @@ def test_team_passkey_lifecycle():
             timeout=50,
         )
 
-        def history(org, principal=USER):
+        def history(org, principal=USER, *options):
             return json.loads(
                 subprocess.run(
-                    [*studio, "history", org, principal], check=True, capture_output=True, text=True
+                    [*studio, "history", org, principal, *options],
+                    check=True,
+                    capture_output=True,
+                    text=True,
                 ).stdout
             )
 
         assert history("south") == []
         assert history("north", USER[:-1] + "2") == []
+        user_history = history("north", USER, "--requests")
+        service_history = history("north", USER[:-1] + "2", "--requests")
+        assert history("south", USER, "--requests") == []
+        assert user_history[0]["decision"] == "denied"
+        for entries, kind in ((user_history, "user"), (service_history, "service")):
+            assert {e["kind"] for e in entries} == {kind}
+            assert {e["decision"] for e in entries} == {"allowed", "denied"}
+            assert any(e["request"] == "catalog" and e["decision"] == "allowed" for e in entries)
+            assert all(e["org"] == "north" for e in entries)
+            assert any(e["decision"] == "denied" and "project" not in e for e in entries)
+            assert all(
+                set(e)
+                <= {
+                    "id",
+                    "time",
+                    "decision",
+                    "org",
+                    "kind",
+                    "principal",
+                    "project",
+                    "environment",
+                    "permission",
+                    "request",
+                }
+                for e in entries
+            )
+        assert "private-input" not in json.dumps(service_history)
+        with team.connect("agent-studio") as db:
+            db.execute(
+                "UPDATE studio.access_history SET occurred_at='2000-01-01' WHERE id=%s",
+                (user_history[-1]["id"],),
+            )
+
+        def prune(org, cutoff, *flags, expected=0):
+            result = subprocess.run(
+                [*studio, "prune-requests", org, "--before", cutoff, *flags],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            assert result.returncode == expected
+            return result.stdout
+
+        prune("north", "2999-01-01", "--apply", expected=2)
+        assert "Would delete 1" in prune("north", "2001-01-01")
+        assert "Deleted 0" in prune("south", "2001-01-01", "--apply")
+        assert "Deleted 1" in prune("north", "2001-01-01", "--apply")
+        assert history("north", USER, "--requests") == user_history[:-1]
         events = history("north")
         assert all(set(e) == {"id", "time", "login", "event"} for e in events)
         assert [e["event"] for e in reversed(events)] == [
@@ -324,6 +393,7 @@ async def verify_service_access(lab, studio, client):
     assert client.get(route.replace("north", "south"), headers=auth).json() is False
     assert client.get(route.replace("dev", "prod"), headers=auth).json() is False
     assert client.get(route.replace("run.start", "access.manage"), headers=auth).json() is False
+    assert client.get(route.replace("run.start", "private-input"), headers=auth).json() is False
     catalog = "/v1/catalog/north/demo/dev"
     assert client.get(catalog).status_code == 401
     response = client.get(catalog, headers=auth)

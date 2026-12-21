@@ -66,6 +66,7 @@ def catalog(keys, token, service, scope):
     if cipher is None:
         return None
     with connect() as db:
+        db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         row = db.execute(
             "SELECT * FROM studio.read_project(%s,%s,%s,%s,%s)", (token, service, *scope)
         ).fetchone()

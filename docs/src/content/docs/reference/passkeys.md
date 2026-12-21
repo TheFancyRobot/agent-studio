@@ -27,7 +27,7 @@ Expect **5 passed**. The script uses a disposable PostgreSQL 19 cluster with a r
 ```sql
 \set ON_ERROR_STOP on
 \i team/002_passkeys.sql
-\i team/003_sign_in_history.sql
+\i team/003_access_history.sql
 \set runtime studio_runtime
 \i team/runtime.sql
 INSERT INTO studio.principals (org, id, kind)
@@ -67,7 +67,7 @@ If Studio cannot confirm the session, choose **Retry** or **Sign out**. A lost c
 
 ## Inspect sign-in history
 
-If the test database already has the passkey schema, stop the team server and apply only `team/003_sign_in_history.sql` once in `psql` as the schema owner. Confirm the transaction committed before restarting. The server can still run without this migration, but it will not record sign-in history. Earlier events cannot be reconstructed.
+If the test database already has the passkey schema, stop the team server and apply `team/003_access_history.sql` once as the schema owner. In the same `psql` session, run `\set runtime studio_runtime` and then `\i team/runtime.sql` on its own line to grant the service check. Confirm both transactions committed before restarting. Earlier events cannot be reconstructed.
 
 In the operator terminal, use the organization and principal ID from the invitation.
 
@@ -82,7 +82,7 @@ Expect JSON containing up to 100 events in descending database ID order. After t
 - `reset` covers the entire account, including its passkeys and sessions. Previous events remain searchable after reset. See [permission changes](/agent-studio/reference/team-access/#inspect-permission-changes) for suspension and grant changes.
 - An empty list can mean no matching events. Check the migration, organization and internal ID. A database error exits with code 2. Check operator privileges and connection settings.
 
-Failed attempts, reads and rolled-back changes have no entry. The command limits output only. The database retains history until the operator removes it. Keep history private and protect backups.
+Failed sign-ins and rolled-back changes have no entry. Inspect [request decisions](/agent-studio/reference/team-access/#inspect-request-decisions) separately. The command limits output only. The database retains history until the operator removes it. Keep history private and protect backups.
 
 ## Recover a lost or exposed passkey
 

@@ -4,6 +4,7 @@ import hashlib
 import json
 import re
 import secrets
+from datetime import date
 from pathlib import Path
 from uuid import UUID
 
@@ -30,6 +31,10 @@ def arguments(parser):
                 cmd.add_argument(field)
         if name == "check":
             cmd.add_argument("permission")
+    prune = commands.add_parser("prune-requests", help="Preview or delete old request decisions")
+    prune.add_argument("organization")
+    prune.add_argument("--before", type=date.fromisoformat, required=True, metavar="YYYY-MM-DD")
+    prune.add_argument("--apply", action="store_true")
     for name in ("invite", "reset", "history"):
         cmd = commands.add_parser(name)
         cmd.add_argument("organization")
@@ -37,6 +42,8 @@ def arguments(parser):
         if name == "invite":
             cmd.add_argument("label")
             cmd.add_argument("--output", type=Path, required=True)
+        elif name == "history":
+            cmd.add_argument("--requests", action="store_true")
         elif name == "reset":
             cmd.add_argument("--revoke-all", action="store_true", required=True)
 
@@ -100,25 +107,47 @@ def execute(operation, **args):
             limit_concurrency=64,
         )
         return
-    org, principal = args["organization"], args["principal"]
+    org = args["organization"]
     if not re.fullmatch("[a-z][a-z0-9_-]{0,62}", org):
         raise ValueError("Invalid organization")
     try:
         with connect("agent-studio") as db:
+            if operation == "prune-requests":
+                cutoff = args["before"]
+                today = db.execute("SELECT (now() AT TIME ZONE 'UTC')::date").fetchone()[0]
+                if cutoff > today:
+                    raise ValueError("Choose today or an earlier UTC date.")
+                affected = """ FROM studio.access_history WHERE relation='requests'
+                    AND replacement->>'org'=%s AND occurred_at < (%s::timestamp AT TIME ZONE 'UTC')"""
+                if args["apply"]:
+                    count = db.execute("DELETE" + affected, (org, cutoff)).rowcount
+                    db.commit()
+                    print("Deleted", count, "request decisions for", org)
+                else:
+                    count = db.execute("SELECT count(*)" + affected, (org, cutoff)).fetchone()[0]
+                    print("Would delete", count, "request decisions for", org)
+                return
+            principal = args["principal"]
             if operation == "history":
-                events = db.execute(
-                    """SELECT id, occurred_at, login, operation FROM studio.access_history
+                query = (
+                    """SELECT id, occurred_at, jsonb_build_object('decision',operation) || replacement
+                    FROM studio.access_history
+                    WHERE relation='requests' AND replacement->>'org'=%s
+                      AND replacement->>'principal'=%s ORDER BY id DESC LIMIT 100"""
+                    if args["requests"]
+                    else """SELECT id, occurred_at, jsonb_build_object('login',login,'event',operation)
+                    FROM studio.access_history
                     WHERE relation IN ('accounts', 'passkeys', 'sessions')
                       AND COALESCE(previous,replacement)->>'org'=%s
                       AND COALESCE(previous,replacement)->>'principal'=%s
-                    ORDER BY id DESC LIMIT 100""",
-                    (org, str(principal)),
+                    ORDER BY id DESC LIMIT 100"""
                 )
+                events = db.execute(query, (org, str(principal)))
                 print(
                     json.dumps(
                         [
-                            {"id": i, "time": when.isoformat(), "login": login, "event": event}
-                            for i, when, login, event in events
+                            {"id": i, "time": when.isoformat(), **details}
+                            for i, when, details in events
                         ],
                         indent=2,
                     )

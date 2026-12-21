@@ -94,7 +94,7 @@ Expect **Allowed** (exit 0) for the replacement. Exit 2 means invalid input or a
 
 ## Check a service over HTTPS
 
-Use the separate [team sign-in server](/agent-studio/reference/passkeys/#prepare-a-test-team). If upgrading from the first passkey preview, run `GRANT EXECUTE ON FUNCTION studio.service_allowed TO studio_runtime;` as schema owner in the test database. New installs already get the grant from `team/runtime.sql`. Keep operator credentials out of the service client.
+Use the separate [team sign-in server](/agent-studio/reference/passkeys/#prepare-a-test-team). If upgrading from the first passkey preview, follow the [history upgrade instructions](/agent-studio/reference/passkeys/#inspect-sign-in-history). New installs already get the grant from `team/runtime.sql`. Keep operator credentials out of the service client.
 
 In the [rotation exercise](#rotate-a-service-key-with-the-cli), pause after issuing the first key and before revoking it. Adjust the hostname and port to match your trusted team server. Use a certificate trusted by the client, or append `--ca /private/path/to/test-ca.pem` for a private trust root. Never send the key to a server supplied by an agent or scenario.
 
@@ -129,7 +129,29 @@ SELECT occurred_at, login, previous, replacement
  ORDER BY id DESC;
 ```
 
-Check that `disabled` changed from false to true. The operator-only history includes inserts, updates and deletes on principals, roles, grants and service key metadata. It records the database session login, which may be shared. It contains internal IDs and scope names. Protect this data and its backups. Changes rolled back with the transaction leave no entry. Reads, failed attempts and table truncation are outside this history. A privileged owner can alter it.
+Check that `disabled` changed from false to true. The operator-only history includes inserts, updates and deletes on principals, roles, grants and service key metadata. It records the database session login, which may be shared. It contains internal IDs and scope names. Protect this data and its backups. Changes rolled back with the transaction leave no entry. Table truncation and rolled-back changes are outside this history. A privileged owner can alter it.
+
+## Inspect request decisions
+
+As the operator, use the internal ID of the service from the rotation exercise, or substitute a team member’s ID.
+
+```sh
+"$studio" team history clinic 00000000-0000-0000-0000-000000000001 --requests
+```
+
+After the two HTTPS checks, expect the newest entry to say `denied` for prod and the previous one to say `allowed` for sandbox. Results show up to 100 decisions in descending database ID order. The caller’s credential determines the organization. A cross-organization or unknown scope omits project and environment. Unknown permission strings are omitted. Missing, expired and revoked credentials produce no request entry.
+
+The history covers team HTTPS service permission checks and [catalog lookups](/agent-studio/reference/team-projects/#show-the-published-catalog) for configured organizations. An allowed lookup confirms permission. Publication, decryption or delivery can still fail. Looking up an environment list, checking a key directly with `team-key`, and reading this log do not add entries. See [sign-in history](/agent-studio/reference/passkeys/#inspect-sign-in-history) for account events.
+
+## Limit request history
+
+The database retains decisions until an operator removes them. Select a date consistent with your organization’s policy and review the count first. These examples use a fixed date for a disposable test database.
+
+```sh
+"$studio" team prune-requests clinic --before 2001-01-01
+```
+
+Expect `Would delete 0 request decisions for clinic` on a new database. The cutoff excludes midnight UTC at the start of that date and every later event. Future dates are rejected. After checking the organization, cutoff and backup, add `--apply` to delete matching request decisions permanently. This runs a fresh query. After a connection failure, repeat the preview to confirm what remains. Account and grant history, published projects, other organizations and backups are untouched. There is no automatic cleanup.
 
 ## Check rotation and revocation
 
@@ -164,4 +186,4 @@ A grant with both project and environment omitted covers the organization, inclu
 
 The schema owner controls provisioning. Keep that credential private. The [permission function](https://www.postgresql.org/docs/current/sql-createfunction.html#SQL-CREATEFUNCTION-SECURITY) trusts the caller to supply a verified principal and organization. A UUID alone proves nothing about identity. No application login receives privileges during installation. The test harness gives a separate checker access only to `studio.service_allowed`. It verifies that the checker cannot supply an arbitrary actor ID to `studio.allowed`, read grants, service keys or history, or create organizations. Only a trusted service may compute the digest from a high-entropy token. Never accept a digest from a client as proof of possession.
 
-The separate [team sign-in preview](/agent-studio/reference/passkeys/) uses passkeys and revocable sessions to list accessible environments. Enforcement on shared runs, evidence policy and application auditing remain open. See the [threat model](/agent-studio/reference/threat-model/) before planning a deployment.
+The separate [team sign-in preview](/agent-studio/reference/passkeys/) uses passkeys and revocable sessions to list accessible environments. Enforcement on shared runs, evidence policy and auditing of unauthenticated requests remain open. See the [threat model](/agent-studio/reference/threat-model/) before planning a deployment.

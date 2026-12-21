@@ -199,7 +199,7 @@ def create_app(origin, project_keys=()):
         fingerprint = service_token(request)
         with connect() as db:
             return db.execute(
-                "SELECT studio.service_allowed(%s,%s,%s,%s,%s)",
+                "SELECT studio.check_access(%s,%s,%s,%s,%s)",
                 (fingerprint, org, project, environment, permission),
             ).fetchone()[0]
 
