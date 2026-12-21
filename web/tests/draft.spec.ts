@@ -87,3 +87,47 @@ test("Back dismisses a draft with private caller turns", async ({ page }) => {
   await expect(btn("Create test from failure")).toBeVisible();
   await expect(page.getByRole("dialog")).toHaveCount(0);
 });
+
+test("a late save cannot replace another draft after Back and Forward", async ({
+  page,
+  request,
+}) => {
+  const btn = (name: string) => page.getByRole("button", { name, exact: true });
+  const project = await (await request.get("/api/project")).json();
+  await page.goto("/");
+  await btn("Run test").click();
+  await btn("Create test from failure").click();
+  await page.getByLabel("Include recorded caller text").check();
+  await btn("Create draft").click();
+  const name = page.getByLabel("Name", { exact: true });
+  await name.fill("First draft");
+  await page.getByLabel("Scenario ID").fill("first");
+  await btn("Preview").click();
+  const pending = Promise.withResolvers<import("@playwright/test").Route>();
+  await page.route("**/api/project", (route) =>
+    route.request().method() === "PUT"
+      ? pending.resolve(route)
+      : route.continue(),
+  );
+  await btn("Save changes").click();
+  const save = await pending.promise;
+  await page.goBack();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page.goForward();
+  await btn("Create test from failure").click();
+  await btn("Create draft").click();
+  await name.fill("Second draft");
+  const done = page.waitForEvent(
+    "requestfinished",
+    (r) => r.method() === "PUT",
+  );
+  await save.fulfill({ json: project });
+  await done;
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      ),
+  );
+  await expect(name).toHaveValue("Second draft", { timeout: 2000 });
+});

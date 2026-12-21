@@ -535,7 +535,10 @@ function App() {
   const [filter, search] = useState("");
   const [mobile, drawer] = useState(false);
   const [dialog, modal] = useState("");
-  const [template, setTemplate] = useState<Scenario>();
+  const [template, setTemplate] = useState<{
+    draft: Scenario;
+    generation: number;
+  }>();
   const [error, fail] = useState("");
   const [text, write] = useState("");
   const [loading, lock] = useState(false);
@@ -549,7 +552,6 @@ function App() {
   const serial = useRef(0);
   const runUpdates = useRef(0);
   const navigation = useRef(0);
-  const draftNavigation = useRef(0);
   const narrow = () => window.innerWidth <= 780;
   function reset() {
     inspect(undefined);
@@ -1766,8 +1768,7 @@ function App() {
               { ...source, include_caller: include },
             );
             if (generation !== navigation.current) return;
-            draftNavigation.current = generation;
-            setTemplate(draft);
+            setTemplate({ draft, generation });
             modal("draft");
           }}
         />
@@ -1776,7 +1777,7 @@ function App() {
         <Editor
           project={p}
           scenario={dialog === "edit" ? s : undefined}
-          template={dialog === "draft" ? template : undefined}
+          template={dialog === "draft" ? template?.draft : undefined}
           close={() => {
             setTemplate(undefined);
             modal("");
@@ -1784,7 +1785,7 @@ function App() {
           saved={(v, key) => {
             if (
               dialog === "draft" &&
-              draftNavigation.current !== navigation.current
+              template?.generation !== navigation.current
             )
               return;
             setTemplate(undefined);
