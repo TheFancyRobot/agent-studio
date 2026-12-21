@@ -31,7 +31,7 @@ from .plugins import RolePlugin, load_role
 from .providers import Account, HostedTargetError, profile_names
 from .schema import Project, digest, parse
 from .sdk import MAX_EVENT_SIZE, Event
-from .storage import locked, staged_history, storage
+from .storage import locked, staged_history, storage, sync_directory
 from .verification import GatePolicy, github_link, launch_results, outcome, regressions, report
 from .voice_worker import PcmCall, VapiCall
 
@@ -432,7 +432,7 @@ class Workspace:
             try:
                 self._recording_path(run, number).lstat()
             except FileNotFoundError:
-                self._sync_recording_directory()
+                sync_directory(self.directory)
                 run["attempts"][number - 1]["recording"] = "deleted"
         return run
 
@@ -840,13 +840,6 @@ class Workspace:
             raise ValueError("Invalid recording ID")
         return self.directory / f"{run['id']}-{attempt}.wav"
 
-    def _sync_recording_directory(self):
-        fd = os.open(self.directory, os.O_RDONLY | os.O_DIRECTORY)
-        try:
-            os.fsync(fd)
-        finally:
-            os.close(fd)
-
     def _has_recording(self, run, attempt):
         path = self._recording_path(run, attempt)
         if self.encrypted:
@@ -964,7 +957,7 @@ class Workspace:
                     except OSError:
                         self.store(run)
                         raise
-                    self._sync_recording_directory()
+                    sync_directory(self.directory)
                 part["recording"] = "deleted"
                 self.store(run)
         return path

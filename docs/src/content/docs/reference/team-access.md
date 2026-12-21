@@ -7,7 +7,7 @@ This developer preview lets you test the permission rules for the planned team s
 
 ## Run the isolation checks
 
-From a checkout with Docker running, use `./scripts/test-team.sh`. The first run pulls a pinned PostgreSQL 19.0 image. The script creates a disposable cluster with no network, runs the access migration as a non-superuser and checks two fictional organizations with matching project and environment names. It removes the container on exit.
+From a checkout with Docker running, use `uv sync --locked --extra voice --extra livekit` followed by `./scripts/test-team.sh`. The first run pulls a pinned PostgreSQL 19.0 image. The script creates a disposable cluster with no network, runs the access migration as a non-superuser and checks two fictional organizations with matching project and environment names. It removes the container on exit.
 
 Expect **Team permission checks passed.** If startup fails, check Docker access and available memory. If an assertion fails, read the printed SQL context and rerun the script in a fresh checkout. No local database or workspace needs to be reset.
 
@@ -42,6 +42,55 @@ UPDATE studio.principals SET disabled = true
 ```
 
 Disabling a principal retains the grants. Re-enabling restores them. Delete the specific grant to remove that access permanently.
+
+## Rotate a service key with the CLI
+
+This operator command uses `psql` directly. It is separate from Studio’s local server, web app and MCP tools. Use it only to test database permissions. The local app cannot accept this key.
+
+1. Use a checkout with the CLI installed and PostgreSQL 19’s [psql](https://www.postgresql.org/docs/current/app-psql.html) on your path. Keep the disposable database above. Re-enable the test service with `UPDATE studio.principals SET disabled = false WHERE org = 'clinic' AND id = '00000000-0000-0000-0000-000000000001';`.
+2. Add a dedicated [PostgreSQL service](https://www.postgresql.org/docs/current/libpq-pgservice.html) to your private service file, typically `~/.pg_service.conf`. Replace the local socket directory, database and schema owner below. Keep credentials out of the checkout and use a [private password file](https://www.postgresql.org/docs/current/libpq-pgpass.html) if needed. The command does not prompt for passwords.
+3. Verify `psql -X -w -d service=agent-studio -c 'SELECT current_database(), current_user'` selects the disposable database. An operator can issue and revoke keys. An account limited to schema usage and execution of `studio.service_allowed` can only check them. Select a different service file with `PGSERVICEFILE` when switching accounts.
+
+```ini
+[agent-studio]
+host=/var/run/postgresql
+dbname=studio_lab
+user=provisioner
+```
+
+Create a private directory outside Git and all workspaces. Issue a key, verify it and issue a replacement **before** revoking the first. The command prints the key ID. Keep the ID for revocation. The secret goes into the new owner-only file. Never print it or commit it.
+
+```sh
+keys=$(mktemp -d)
+service=00000000-0000-0000-0000-000000000001
+studio=.venv/bin/agent-studio
+first=$("$studio" team-key issue clinic "$service" --hours 1 --output "$keys/old")
+"$studio" team-key check clinic booking sandbox run.start --file "$keys/old"
+second=$("$studio" team-key issue clinic "$service" --output "$keys/new")
+"$studio" team-key check clinic booking sandbox run.start --file "$keys/new"
+```
+
+Stop if either check does not say **Allowed**. Once both pass, run this block in the same shell. It revokes the old key and expects **Denied** (exit 1). Only that result lets the replacement check proceed.
+
+```sh
+(
+  "$studio" team-key revoke clinic "$first" || exit 2
+  old_result=0
+  "$studio" team-key check clinic booking sandbox run.start --file "$keys/old" || old_result=$?
+  if [ "$old_result" -ne 1 ]; then
+    echo "Expected the revoked key to be denied. Stop and inspect the registration." >&2
+    exit 2
+  fi
+  "$studio" team-key check clinic booking sandbox run.start --file "$keys/new" || exit 2
+  "$studio" team-key revoke clinic "$second"
+)
+```
+
+Expect **Allowed** (exit 0) for the replacement. Exit 2 means invalid input or an unavailable check. Stop on any unexpected result. The last command revokes the replacement after the exercise. If the block stops early, check both IDs and revoke any remaining test keys before removing both files from the private directory.
+
+- Keys expire after 24 hours by default. Choose a shorter test window with `--hours` (1 to 8760). Files are never overwritten. Keep each in a private directory and use a regular owner-only file without symlinks.
+- If registration fails after the file is created, keep the reported ID. If interrupted, recover the ID offline with `"$studio" team-key id --file "$keys/old"` for the original key or use the replacement file. This reads the ID without displaying the secret or confirming registration. Check the service account, connection and database permissions. Confirm the registration state in `studio.service_keys` by organization and ID, revoke any registered key, then remove the file. Retry with a new path. A timeout can leave the commit status uncertain.
+- The command sends the SHA-256 digest to the configured database through the client’s standard input. Restrict access to the database, connection configuration, SQL logs, error logs and backups. They can contain this sensitive digest. Never send credentials through an untrusted database service.
 
 ## Inspect permission changes
 
@@ -90,4 +139,4 @@ A grant with both project and environment omitted covers the organization, inclu
 
 The schema owner controls provisioning. Keep that credential private. The [permission function](https://www.postgresql.org/docs/current/sql-createfunction.html#SQL-CREATEFUNCTION-SECURITY) trusts the caller to supply a verified principal and organization. A UUID alone proves nothing about identity. No application login receives privileges during installation. The test harness gives a separate checker access only to `studio.service_allowed`. It verifies that the checker cannot supply an arbitrary actor ID to `studio.allowed`, read grants, service keys or history, or create organizations. Only a trusted service may compute the digest from a high-entropy token. Never accept a digest from a client as proof of possession.
 
-Authentication, session revocation, enforcement on shared runs, evidence policy and application auditing remain open. See the [threat model](/agent-studio/reference/threat-model/) before planning a deployment.
+Server authentication, session revocation, enforcement on shared runs, evidence policy and application auditing remain open. See the [threat model](/agent-studio/reference/threat-model/) before planning a deployment.

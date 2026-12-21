@@ -36,29 +36,41 @@ def _outside(path, root):
         raise ValueError("Choose a private location outside the workspace")
 
 
-def _write_key(path, key):
+def sync_directory(directory):
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def write_private(path, data):
     # Link only the fully synced file. An existing destination is never replaced.
     with tempfile.NamedTemporaryFile(dir=path.parent) as f:
-        f.write(key.private_bytes_raw())
+        f.write(data)
         f.flush()
         os.fsync(f.fileno())
         os.link(f.name, path)
 
 
 def keygen(path):
-    _write_key(path, MLKEM1024PrivateKey.generate())
+    write_private(path, MLKEM1024PrivateKey.generate().private_bytes_raw())
+
+
+def read_private(file, limit):
+    fd = os.open(file, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as f:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+            raise ValueError("Use an owner-only regular key file (chmod 600)")
+        return f.read(limit)
 
 
 def _key(root, header):
     if path := os.environ.get("STUDIO_KEY_FILE"):
         file = Path(path)
         _outside(file, root)
-        fd = os.open(file, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-        with os.fdopen(fd, "rb") as f:
-            info = os.fstat(fd)
-            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
-                raise ValueError("Use an owner-only regular key file (chmod 600)")
-            return MLKEM1024PrivateKey.from_seed_bytes(f.read(65))
+        return MLKEM1024PrivateKey.from_seed_bytes(read_private(file, 65))
     if header is None:
         return MLKEM1024PrivateKey.generate()
     with suppress(Exception):  # Backends raise platform-specific errors containing key details.
@@ -189,7 +201,7 @@ def backup_key(root, output):
         with closing(db):
             if key is None:
                 raise ValueError("This workspace is unencrypted")
-            _write_key(output, key)
+            write_private(output, key.private_bytes_raw())
 
 
 def _verify(source, dest, files):

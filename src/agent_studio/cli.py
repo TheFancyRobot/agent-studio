@@ -14,6 +14,8 @@ import httpx
 import sqlcipher3
 from cryptography.exceptions import UnsupportedAlgorithm
 
+from . import team_keys
+
 CLIENT = "cli"
 
 
@@ -398,6 +400,7 @@ def main():
                 "--output", required=True, type=Path, help="New private key file outside workspace"
             )
     subs.add_parser("keygen").add_argument("path", type=Path)
+    team_keys.arguments(subs.add_parser("team-key", help="Manage service keys with psql"))
     subs.add_parser("mcp")
     for fn in commands:
         p = subs.add_parser(fn.__name__, help=fn.__doc__)
@@ -428,6 +431,8 @@ def main():
     cmd = args.pop("cmd")
     gate = args.pop("gate", False)
     try:
+        if cmd == "team-key":
+            return team_keys.execute(**args)
         if cmd == "init":
             from .workspace import init
 

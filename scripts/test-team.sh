@@ -38,4 +38,7 @@ BEGIN
     ASSERT NOT has_function_privilege('outsider','studio.service_allowed(bytea,text,text,text,text)', 'EXECUTE');
 END $$;
 SQL
+# Run the operator CLI against the same cluster, using the image's psql client.
+export STUDIO_TEST_CONTAINER="$container"
+.venv/bin/python -m pytest -q tests/test_team_keys.py -k postgres
 echo 'Team permission checks passed.'

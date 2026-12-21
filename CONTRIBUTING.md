@@ -111,4 +111,4 @@ With the voice extra installed, run `.venv/bin/python -m pytest tests/test_pcm.p
 
 ## Check team permissions
 
-With Docker running, execute `./scripts/test-team.sh` from the repository root. CI uses the same script. Expect `Team permission checks passed.` The script uses a disposable PostgreSQL 19.0 container with no network or host mounts. The [team permissions guide](docs/src/content/docs/reference/team-access.md) includes a grant and revocation exercise. Keep the local server on loopback.
+With Docker running and the CLI installed in `.venv`, execute `./scripts/test-team.sh` from the repository root. CI uses the same script. Expect `Team permission checks passed.` The script uses a disposable PostgreSQL 19.0 container with no network or host mounts. The CLI tests use the psql client inside the same container through a temporary test wrapper. The [team permissions guide](docs/src/content/docs/reference/team-access.md) includes a grant and revocation exercise. Keep the local server on loopback.
