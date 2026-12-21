@@ -2,6 +2,29 @@
 
 The current preview is for a single trusted workstation. The [quickstart](docs/src/content/docs/guides/quickstart.md) exercises the local evaluation path. Treat a fixture test as proof of the client contract only. A live integration needs a designated test account, observed evidence and a check for unintended side effects.
 
+## First release milestones
+
+The first usable workflow is **M1**. The local preview can run an evaluation and preserve the evidence across the web app, CLI, REST and MCP. **M0 still has open plugin requirements.** Subsequent work can demonstrate parts of a milestone while a dependency or an acceptance test remains open.
+
+A milestone is complete when its dependencies, deliverables, acceptance tests and documentation are verified. Update this table with each change that closes a gap. Link the test, reproducible guide or PR. Record whether evidence comes from a fixture, a real local service or an authorized live provider. A skipped test leaves its requirement open.
+
+| Milestone | Evidence in the project | Remaining acceptance work |
+| --- | --- | --- |
+| M0 · Independent foundation | Original [booking example](examples/pipecat/booking.py), ignored references, versioned YAML, [storage migration tests](tests/test_storage.py), [Pages](https://thefancyrobot.github.io/agent-studio/) and [target and inference SDK](src/agent_studio/sdk.py) | Separate discovery from activation. Define manifests, access declarations, compatibility and deprecation rules. Cover evaluation, judging, simulation, reporting and integrations. Repeat archive and secret checks when packaging changes. |
+| M1 · Local evaluation | [Local workflow](docs/src/content/docs/guides/quickstart.md), [automation](docs/src/content/docs/guides/automation.md), [real local model test](tests/test_inference.py) and [independent wheel smoke test](scripts/smoke.py) | **Workflow verified.** [Four-client demonstration](docs/src/content/docs/guides/local-verification.md) passed with loopback-only Studio clients, Pipecat and a local Ollama judge. Rechecked Echo, restart, duplicate requests and cancellation. Full sign-off depends on M0. |
+| M2 · Voice control | [Speech profiles](docs/src/content/docs/guides/speech-profiles.md), [microphone, recording and interruption tests](web/tests/microphone.spec.ts) and [tool substitution](tests/test_mocks.py) | Verify the slow-tool call end to end, including audible cutoffs, reconnection, duplicate segments, idle prompts, timeouts and cancellation. |
+| M3 · Local and deployed testing | [Vapi voice](docs/src/content/docs/guides/vapi.md), live assistant exchange and [contract tests](tests/test_vapi.py) | Complete a live squad exchange and handoff, two-organization isolation, equivalent Pipecat and Vapi runs, missing-tool evidence checks and authorized Retell and carrier probes. |
+| M4 · Author and rejudge | [Scenario editing](docs/src/content/docs/guides/write-a-test.md), simulations, thresholds, historical grading and [judge calibration](docs/src/content/docs/guides/calibration.md) | Complete reusable fixtures and rubrics, manual judgments, safe conversion of failures to tests, edit previews and suite-wide rejudging with no target replay. Verify concurrent edits and mixed results. |
+| M5 · Console and triage | [Evidence review](docs/src/content/docs/guides/connect.md), saved preferences and [change coverage](docs/src/content/docs/guides/changes.md) | Finish triage ownership, notes, disposition and linked metrics. Verify long transcripts, large libraries, accessibility and reconnect behavior. |
+| M6 · Integrations | [Inference presets](docs/src/content/docs/guides/inference.md), [speech profiles](docs/src/content/docs/guides/speech-profiles.md), [WebSocket](docs/src/content/docs/guides/websocket.md) and [Deepgram loopback coverage](tests/test_pcm.py) | Complete the provider matrix, both carriers, offline and unavailable-service tests, plugin templates and validation. Distinguish contract coverage from live results for each mode. |
+| M7 · Access and isolation | [Local safety boundaries](docs/src/content/docs/reference/threat-model.md) and encrypted workspace credentials | Build and verify team authentication, revocation, PostgreSQL storage, scoped roles and service accounts, audit and tenant isolation across every interface. |
+| M8 · Shared execution | Local execution and evidence only | Implement team workers, scheduling, evidence and retention policies. Verify idempotent publishing, disconnects, crash recovery without redial and denied uploads. |
+| M9 · Change verification | [Reference history, pins and comparisons](docs/src/content/docs/guides/changes.md) | Distinguish deployed versions, source revisions and local edits. Verify regression exports, coverage and mixed attempts across revisions, joint rejudging and shared review. |
+| M10 · GitHub automation | [Launch gates and counts-only Actions reporting](docs/src/content/docs/guides/verification.md) | Add revision-bound approvals and suite checks, policy-controlled publishing and idempotent triggers. Exercise denial, warnings, replay and stale checks in a test repository. |
+| M11 · Release qualification | [Build checks](.github/workflows/app.yml), [documentation checks](.github/workflows/docs.yml) and [contributor guidance](CONTRIBUTING.md) | Qualify clean local and team installations, upgrade, recovery, rollback, plugin lifecycle, licenses, generated references, versioned guides and both end-to-end demonstrations. |
+
+## Capability inventory
+
 | Area | Implemented in the preview | Remaining verification or implementation |
 | --- | --- | --- |
 | Foundation | SHA-256 Git, searchable Pages guides, versioned YAML, [target and inference plugins](docs/src/content/docs/reference/plugins.md), independent install test | Broader extension points for storage and reporters, compatibility tooling, UI extensions later |
