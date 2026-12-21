@@ -24,12 +24,13 @@ def test_invalid_result_setting(monkeypatch):
         ("tts", False, False),
         ("tts", True, False),
         ("text", True, False),
+        ("large", True, False),
         ("microphone", True, True),
         ("text", False, False),
     ],
 )
 async def test_pipecat(source, results, cancelled, monkeypatch):
-    audio = source != "text"
+    audio = source not in ("text", "large")
     pcm = bytes([5, 9]) * 3200
 
     async def speech(text):
@@ -64,6 +65,23 @@ async def test_pipecat(source, results, cancelled, monkeypatch):
                 assert (item["type"] == "raw-audio") == audio
                 if source == "microphone":
                     assert pcm[:80] in base64.b64decode(item["data"]["base64Audio"])
+                    for stamp, user, phrase in [
+                        ("1", "a", "Friday"),
+                        ("1", "a", "Friday"),
+                        ("1", "b", "Friday"),
+                        ("2", "b", "Friday"),
+                        ("2", "b", "Monday"),
+                        ("", "a", "Monday"),
+                        ("", "a", "Monday"),
+                    ]:
+                        await send_event(
+                            "user-input",
+                            input_type="transcription",
+                            timestamp=stamp,
+                            user_id=user,
+                            text=phrase,
+                            final=True,
+                        )
                 replied = True
                 for final in (None, "false", 1):
                     await send_event(
@@ -106,7 +124,11 @@ async def test_pipecat(source, results, cancelled, monkeypatch):
                     function_name="book",
                     tool_call_id="test",
                     cancelled=cancelled,
-                    result=False if source == "tts" else {"saved": True},
+                    result={"secret": "x" * 130000}
+                    if source == "large"
+                    else False
+                    if source == "tts"
+                    else {"saved": True},
                 )
                 await send_event(
                     "llm-function-call-stopped",
@@ -123,7 +145,7 @@ async def test_pipecat(source, results, cancelled, monkeypatch):
 
     async with serve(target, "127.0.0.1", 0) as server:
         url = f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}"
-        if source == "text":
+        if not audio:
             monkeypatch.setenv("STUDIO_PIPECAT_URL", url)
             if results:
                 monkeypatch.setenv("STUDIO_PIPECAT_RESULTS", "1")
@@ -139,6 +161,10 @@ async def test_pipecat(source, results, cancelled, monkeypatch):
                     {"pcm": base64.b64encode(pcm).decode()} if source == "microphone" else "Friday"
                 )
                 events = [event async for event in agent.turn(turn)]
+                if source == "microphone":
+                    finals = [e.text for e in events if e.kind == "recognition"]
+                    assert finals == ["Friday"] * 3 + ["Monday"] * 3
+                    events = [e for e in events if e.kind != "recognition"]
                 if source == "tts":
                     count = 4 if results else 3
                     assert events[:-count] in (
@@ -150,6 +176,9 @@ async def test_pipecat(source, results, cancelled, monkeypatch):
                 assert levels == [{"*": "full" if results else "arguments"}]
                 saved = [(e.name, e.data) for e in events if e.kind == "result"]
                 expected = {"value": False} if source == "tts" else {"saved": True}
+                if source == "large":
+                    expected = {}
+                    assert "size limit" in events[-2].text
                 assert saved == ([("book", expected)] if results and not cancelled else [])
                 assert events[-1].text == "Friday"
                 assert events[0].text == "Let me check."
@@ -265,7 +294,9 @@ async def test_greeting_during_synthesis_is_discarded(monkeypatch):
     assert [e.text async for e in bot.turn("Hello")] == ["Current answer"]
 
 
-@pytest.mark.parametrize("mode", ["reported", "unconfirmed", "missed", "restart", "late"])
+@pytest.mark.parametrize(
+    "mode", ["reported", "unconfirmed", "missed", "restart", "late", "slow_tts"]
+)
 async def test_interruption_evidence(mode, monkeypatch):
     from unittest.mock import AsyncMock
 
@@ -281,6 +312,11 @@ async def test_interruption_evidence(mode, monkeypatch):
     bot.client = AsyncMock()
     played = []
     missed = mode in ("missed", "restart")
+    slow = mode == "slow_tts"
+
+    async def delayed_speech():
+        await asyncio.sleep(1.1)
+        await emit("bot-started-speaking")
 
     if mode == "restart":
         append = bot.stream.append
@@ -302,12 +338,31 @@ async def test_interruption_evidence(mode, monkeypatch):
         if line == "first":
             await emit("bot-interrupted")
             await emit("bot-llm-started")
+            if slow:
+                await emit("bot-llm-text", text="First reply")
+                await emit("bot-llm-stopped")
+                await emit("bot-llm-started")
+                await emit("bot-llm-stopped")
+                return
+            if not missed:
+                await bot.stream.append(
+                    {"type": "function_call", "call_id": "a", "name": "book", "args": {}}
+                )
             await emit("bot-started-speaking")
             await emit("bot-llm-text", text="First reply")
             await emit("bot-llm-stopped")
             if missed:
                 await emit("bot-stopped-speaking")
         else:
+            if not missed and not slow:
+                await bot.stream.append(
+                    {
+                        "type": "function_call_stopped",
+                        "name": "book",
+                        "args": {"tool_call_id": "a"},
+                        "result": {"saved": True},
+                    }
+                )
             if mode == "reported":
                 await emit("bot-interrupted")
             await emit("bot-llm-started")
@@ -320,9 +375,14 @@ async def test_interruption_evidence(mode, monkeypatch):
     monkeypatch.setattr("agent_studio.providers.synthesize", AsyncMock(return_value="first"))
     monkeypatch.setattr("agent_studio.adapters.synthesize", AsyncMock(return_value="second"))
     pair = {"text": "first", "interrupt": "second", "after_ms": 0 if mode == "unconfirmed" else 10}
-    async with asyncio.timeout(5):
+    async with asyncio.timeout(5), asyncio.TaskGroup() as tasks:
+        if slow:
+            tasks.create_task(delayed_speech())
         events = [e.model_dump() async for e in bot.turn(pair)]
     assert played == ["first", "second"]
+    if not missed and not slow:
+        [completed] = [e for e in events if e["kind"] == "result"]
+        assert completed["turns_back"] == 1
     signals = [e for e in events if e["kind"] == "interruption"]
     assert signals[0]["data"]["status"] == ("missed" if missed else "sent")
     assert [e["text"] for e in events[events.index(signals[0]) :] if e["kind"] == "agent"] == [
@@ -402,3 +462,51 @@ async def test_live_worker_reserves_one_send_and_releases_it_on_close(monkeypatc
     assert not await worker.interrupt("first", {})
     await worker.close()
     assert worker.window is None
+
+
+@pytest.mark.parametrize("error,expected", [("timeout", TimeoutError), (True, ConnectionError)])
+async def test_voice_worker_failure_preserves_timeout_without_details(monkeypatch, error, expected):
+    from unittest.mock import AsyncMock
+
+    worker = VoiceProcess("ws://localhost")
+    monkeypatch.setattr(worker, "write", AsyncMock())
+    monkeypatch.setattr(worker, "read", AsyncMock(return_value={"error": error, "text": "private"}))
+    with pytest.raises(expected) as exc:
+        await anext(worker.turn("Friday"))
+    assert "private" not in str(exc.value)
+
+
+@pytest.mark.parametrize("completion", [{"result": {"sent": True}}, {}])
+@pytest.mark.parametrize("tool_only", [False, True])
+async def test_tool_can_finish_after_the_only_reply(completion, tool_only):
+    from unittest.mock import AsyncMock
+
+    pytest.importorskip("pipecat")
+    from pipecat.evals.events import EvalEventStream
+    from pipecat.evals.results import EvalTrace
+
+    bot = Pipecat("ws://localhost", results=True)
+    bot.stream = EvalEventStream(bot_audio=False, trace=EvalTrace())
+    bot.client = AsyncMock()
+
+    async def send(text):
+        await bot.stream.append({"type": "llm_response", "text": "I'll send a reminder."})
+        if tool_only:
+            await bot.stream.append({"type": "llm_started"})
+            await bot.stream.append({"type": "llm_response", "text": ""})
+        await bot.stream.append(
+            {"type": "function_call", "name": "send", "call_id": "1", "args": {}}
+        )
+        await bot.stream.append(
+            {
+                "type": "function_call_stopped",
+                "name": "send",
+                "args": {"tool_call_id": "1"},
+                **completion,
+            }
+        )
+
+    bot.client.send_text.side_effect = send
+    async with asyncio.timeout(3):
+        kinds = [event.kind async for event in bot.turn("Remind me")]
+    assert kinds == ["agent", "tool"] + (["result"] if completion else [])

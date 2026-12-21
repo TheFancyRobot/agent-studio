@@ -157,3 +157,22 @@ def test_mock_integer_limits_in_yaml_and_api(tmp_path):
             9007199254740991,
             -9007199254740991,
         ]
+
+
+@pytest.mark.parametrize(
+    ("fields", "message"),
+    [
+        ({"day": "Monday", "time": "11:00"}, "Monday at 11:00"),
+        ({}, "Friday at 10 AM"),
+        ({"time": None}, "couldn't confirm"),
+    ],
+)
+async def test_demo_confirms_the_saved_slot(fields, message):
+    from agent_studio.adapters import Demo
+
+    saved = {"saved": True, **fields}
+    bot = Demo(fixed=True, mocks={"reschedule": saved})
+    request, result, reply = [e async for e in bot.turn("Friday please")]
+    assert request.data == {"day": "Friday", "time": "10:00"}
+    assert result.data == saved
+    assert message in reply.text

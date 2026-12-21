@@ -373,3 +373,154 @@ async def test_failed_transcription_cannot_score_a_generated_reply(monkeypatch):
     assert (await anext(response)).kind == "generated"
     with pytest.raises(ConnectionError, match="^Pipecat reported a session error$"):
         await anext(response)
+
+
+@pytest.mark.skipif(
+    sys.platform != "darwin" or os.getenv("STUDIO_TEST_APPLE_SPEECH") != "1",
+    reason="Opt in on a Mac with en-US Dictation enabled",
+)
+async def test_interrupt_after_slow_tool(tmp_path, monkeypatch):
+    import base64
+    import json
+
+    from websockets.asyncio.server import serve
+
+    pytest.importorskip("pipecat")
+    monkeypatch.setenv("STUDIO_PIPECAT_RESULTS", "1")
+
+    async def audio(line):
+        with wave.open(await synthesize(line)) as f:
+            return base64.b64encode(f.readframes(f.getnframes())).decode()
+
+    intro = "Let me check the calendar for an available appointment."
+    confirmation = "I can confirm your appointment on Friday morning."
+    correction = "Your new appointment is on Monday afternoon."
+    intro_pcm, confirmation_pcm, correction_pcm, clip = [
+        await audio(line)
+        for line in [intro, confirmation, correction, "Actually please make it Monday instead."]
+    ]
+    speaking = asyncio.Event()
+    sockets = []
+
+    async def bot(ws):
+        sockets.append(ws)
+
+        async def emit(kind, **data):
+            await ws.send(json.dumps({"label": "rtvi-ai", "type": kind, "id": "1", "data": data}))
+
+        async def talk(line, samples):
+            await emit("bot-llm-started")
+            await emit("bot-llm-text", text=line)
+            await emit("bot-llm-stopped")
+            await emit("bot-started-speaking")
+            await emit("eval-bot-audio", audio=samples, sampleRate=16000)
+
+        state = 0
+        async for message in ws:
+            item = json.loads(message)
+            if item["type"] == "client-ready":
+                await emit("bot-ready", version="1.0.0", config=[])
+            elif item["type"] == "raw-audio" and any(base64.b64decode(item["data"]["base64Audio"])):
+                if state == 0:
+                    state = 1
+                    await talk(intro, intro_pcm)
+                    await emit("bot-stopped-speaking")
+                    await emit(
+                        "llm-function-call-in-progress",
+                        function_name="reschedule",
+                        arguments={"day": "Friday"},
+                        tool_call_id="probe",
+                    )
+                    await asyncio.sleep(4.8)
+                    await emit(
+                        "llm-function-call-stopped",
+                        function_name="reschedule",
+                        tool_call_id="probe",
+                        result={"day": "Friday"},
+                        cancelled=False,
+                    )
+                    await talk(
+                        confirmation + " Please also bring a passport and a payment card.",
+                        confirmation_pcm,
+                    )
+                    await emit(
+                        "llm-function-call-in-progress",
+                        function_name="notify",
+                        arguments={},
+                        tool_call_id="late",
+                    )
+                    speaking.set()
+                elif state == 1 and interrupting.is_set():
+                    state = 2
+                    await emit("bot-interrupted")
+                    await emit(
+                        "llm-function-call-stopped",
+                        function_name="notify",
+                        tool_call_id="late",
+                        result={"sent": True},
+                        cancelled=False,
+                    )
+                    await asyncio.sleep(0.9)
+                    await talk(correction, correction_pcm)
+                    await emit("bot-stopped-speaking")
+
+    interrupting = asyncio.Event()
+    async with serve(bot, "127.0.0.1", 0) as ws:
+        monkeypatch.setenv("STUDIO_PIPECAT_URL", f"ws://127.0.0.1:{ws.sockets[0].getsockname()[1]}")
+        init(tmp_path)
+        w = Workspace(tmp_path)
+        try:
+            (rid,) = w.launch(
+                "reschedule", "m2-spoken", "pipecat-speech", True, "spoken-retry", record=True
+            )
+
+            def events():
+                return w.snapshot(rid)["attempts"][0]["events"]
+
+            async def wait_for(test):
+                async with asyncio.timeout(25):
+                    while not test():
+                        r = w.snapshot(rid)
+                        if not r["busy"]:
+                            raise AssertionError((r.get("error"), r.get("execution")))
+                        await asyncio.sleep(0.08)
+
+            await wait_for(lambda: w.snapshot(rid).get("audio_turn") == 1)
+            w.send(rid, "Can you move the appointment to Friday morning?")
+            await asyncio.wait_for(speaking.wait(), 25)
+            await wait_for(
+                lambda: any(
+                    e["kind"] == "agent" and "friday" in e["text"].lower() for e in events()
+                )
+            )
+            live = w.snapshot(rid)["live"]
+            interrupting.set()
+            await w.send_audio(rid, live["turn"], clip, live["window"])
+            await wait_for(lambda: w.snapshot(rid).get("audio_turn") == 3)
+            w.send(rid, None)
+            await asyncio.wait_for(w.jobs[rid], 15)
+            r = w.get(rid)
+            assert (
+                len(sockets) == 1
+                and r["execution"] == "completed"
+                and r["attempts"][0]["recording"] == "available"
+            )
+            results = [e for e in events() if e["kind"] == "result"]
+            assert [(e["turn"], e["data"]) for e in results] == [
+                (1, {"day": "Friday"}),
+                (1, {"sent": True}),
+            ]
+            assert results[1]["id"] > next(e["id"] for e in events() if e["kind"] == "interruption")
+            assert any(e["kind"] == "generated" and "passport" in e["text"] for e in events())
+            assert all("passport" not in e["text"] for e in events() if e["kind"] == "agent")
+            assert [e["data"]["status"] for e in events() if e["kind"] == "interruption"] == [
+                "sent",
+                "reported",
+            ]
+            assert any(
+                e["kind"] == "agent" and e["turn"] == 2 and "monday" in e["text"].lower()
+                for e in events()
+            )
+            assert any(e["kind"] == "agent" and "check" in e["text"].lower() for e in events())
+        finally:
+            await w.stop()

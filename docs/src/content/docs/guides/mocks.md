@@ -28,6 +28,8 @@ Only the demo targets and [local plugins that explicitly support mocks](/agent-s
 3. Save and check the mock label before running. In the transcript, expand the tool call and result. Expect a Friday request, the rejected result and an agent reply explaining that it couldn't save the appointment.
 4. A previous check expecting a successful confirmation may fail. To test the rejection, add an **Agent says** check for `couldn't save`. Keep a separate success scenario for the original behavior.
 
+To test a different offer, use `{"reschedule": {"saved": true, "day": "Monday", "time": "11:00"}}`. The demo still requests Friday, but confirms Monday at 11:00. An omitted day or time defaults to the requested slot. A blank or non-text value leaves the time unconfirmed.
+
 Turn off the checkbox and save to remove the replacement. Inspect the target policy first. The normal factory of a plugin with external tools may perform real actions. For a baseline comparison, Studio flags changes in tool policy and mock data.
 
 ## Store fixtures in Git
