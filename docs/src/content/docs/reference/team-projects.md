@@ -35,7 +35,7 @@ The first two Studio commands should print version 1 and the same revision. Expe
 ## Recover a previous definition
 
 ```sh
-printf '\\n# Test version two\\n' >> "$private/example.yaml"
+printf '\n# Test version two\n' >> "$private/example.yaml"
 "$studio" team publish clinic booking sandbox --source "$private/example.yaml" --expected 1
 "$studio" team export clinic booking sandbox --version 1 --output "$private/recovered.yaml"
 cmp "$private/first.yaml" "$private/recovered.yaml"
