@@ -27,6 +27,7 @@ from .adapters import (
     speech_profiles,
 )
 from .evaluation import calibration, evaluate, now, score
+from .plugins import RolePlugin
 from .providers import Account, HostedTargetError, profile_names
 from .schema import Project, digest, parse
 from .sdk import MAX_EVENT_SIZE, Event
@@ -944,6 +945,10 @@ class Workspace:
                         break
                 elif turn <= len(s.turns):
                     text = s.turns[turn - 1]
+                elif isinstance(self.caller, RolePlugin):
+                    text = await self.caller.apply(s.persona, events)
+                    if text is None:
+                        break
                 else:
                     text = await self.caller.complete(
                         [

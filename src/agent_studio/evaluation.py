@@ -4,6 +4,7 @@ import json
 import math
 from datetime import UTC, datetime
 
+from .plugins import RolePlugin
 from .schema import digest
 from .sdk import Judgment
 
@@ -56,18 +57,21 @@ async def check(rule, attempt, tools_visible, judge):
         if not judge:
             return report("inconclusive", "No judge configured.")
         try:
-            result = Judgment.model_validate_json(
-                await judge.complete(
-                    [
-                        {"role": "system", "content": JUDGE_PROMPT},
-                        {
-                            "role": "user",
-                            "content": json.dumps({"criterion": rule.expect, "events": events}),
-                        },
-                    ],
-                    structured=True,
+            if isinstance(judge, RolePlugin):
+                result = await judge.apply(rule.expect, events)
+            else:
+                result = Judgment.model_validate_json(
+                    await judge.complete(
+                        [
+                            {"role": "system", "content": JUDGE_PROMPT},
+                            {
+                                "role": "user",
+                                "content": json.dumps({"criterion": rule.expect, "events": events}),
+                            },
+                        ],
+                        structured=True,
+                    )
                 )
-            )
             if not result.evidence or not set(result.evidence) <= {e["id"] for e in events}:
                 return report("inconclusive", "Judge supplied no valid citations.")
             return {**rule.model_dump(), **result.model_dump()}

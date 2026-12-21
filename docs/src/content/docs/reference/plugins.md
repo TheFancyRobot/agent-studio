@@ -1,6 +1,6 @@
 ---
 title: Install backend plugins
-description: Add target sessions and inference providers with the version 1 Python interface.
+description: Add targets, inference providers, judges and simulated callers with the version 1 Python interface.
 ---
 
 Use a **target adapter** for an entire agent session or an **inference plugin** for one model role. Plugins run in the same Python process and inherit all of its permissions, including access to provider credentials. Use only reviewed packages. Install in a dedicated environment and pin versions. An enabled plugin needs no frontend rebuild.
@@ -18,7 +18,7 @@ Choose **echo** as the target. Each reply repeats the caller's message. The sche
 
 ## Inspect a plugin before activation
 
-Install the reviewed wheel in the server environment. Start Studio without enabling it. Open **Preferences → Backend plugins → Check manifests**, or run `.venv/bin/agent-studio plugins` against the running server. REST clients can use `GET /api/plugins` and MCP clients can call `plugins`. Expand **echo** to check its version, SDK range, capabilities, requested access, dependencies and setting types. Expect **compatible** with SDK 1 and both target and inference capabilities.
+Install the reviewed wheel in the server environment. Start Studio without enabling it. Open **Preferences → Backend plugins → Check manifests**, or run `.venv/bin/agent-studio plugins` against the running server. REST clients can use `GET /api/plugins` and MCP clients can call `plugins`. Expand **echo** to check its version, SDK range, capabilities, requested access, dependencies and setting types. Expect **compatible** with SDK 1 and target, inference, judge and simulator capabilities.
 
 Discovery reads installed metadata without importing a plugin. A compatible declaration does not mean the plugin is enabled, tested or trustworthy. Access is self-reported. Studio does not restrict what installed Python code can do. Never include settings values, credentials or private data in a manifest. All clients can read it.
 
@@ -29,7 +29,52 @@ Discovery reads installed metadata without importing a plugin. A compatible decl
 
 If a plugin is missing, check the server environment for broken packages and duplicate installations. Studio skips unreadable entry point lists so other plugins remain usable. Install the wheel with a package manager. Loading a manifest directly from a ZIP archive is unsupported and reports **Invalid**.
 
-After fixing a package, restart Studio and check again. If a selected plugin prevents startup, remove its target or model selection first. Older SDK 1 plugins without a manifest still work but do not appear here. Disable them through their existing operator settings.
+After fixing a package, restart Studio and check again. If a selected plugin prevents startup, remove its target or model selection first. Older SDK 1 target and inference plugins without a manifest still work but do not appear here. Disable them through their existing operator settings.
+
+## Run a custom judge and simulated caller
+
+Install the example wheel above. With the existing server stopped, start a local workspace using a clean environment without other judge or caller settings.
+
+```sh
+STUDIO_PLUGINS=echo STUDIO_JUDGE_PLUGIN=echo STUDIO_CALLER_PLUGIN=echo \
+  .venv/bin/agent-studio serve ../booking-lab
+```
+
+Under **Project YAML**, add the following item to `scenarios`. Preview the change and save.
+
+```yaml
+- id: echo-review
+  name: Check a follow-up
+  target: echo
+  turns: [Hello]
+  persona: Friday morning
+  max_turns: 3
+  checks:
+    - name: Repeat the follow-up
+      kind: judge
+      expect: Friday morning
+```
+
+Run **Check a follow-up** or use `agent-studio run echo-review --wait`. Expect four events. After the scripted greeting the simulator sends its persona once, then stops. The example judge compares the last reply with the expected text and cites event 4. Change only `expect` and **Rejudge**. The new grade should fail with the same citation and no new turns.
+
+These are workspace-wide choices. The judge receives the criterion and a copy of the events in scope for each judge check. The simulator receives the persona and a copy of the attempt so far, including tool data. Use reviewed code and fictional examples. These copies protect the recorded data from accidental edits. Plugins still have full process access.
+
+To use just one role, set only its plugin variable. Remove the corresponding `STUDIO_JUDGE_` or `STUDIO_CALLER_` model URL, model, key and workspace key selection first. A conflict stops startup. Remove the plugin variable and restart to disable that role. Project and run details identify the plugin and version. Previously recorded grades remain readable.
+
+### Implement either role
+
+Register a no-argument factory in the same distribution as a [matching manifest](#declare-a-backend-plugin). Declare the relevant capabilities and evidence access. Use one or both of these entry point groups.
+
+```toml
+[project.entry-points."agent_studio.judges"]
+lab = "studio_lab:LabJudge"
+[project.entry-points."agent_studio.simulators"]
+lab = "studio_lab:LabCaller"
+```
+
+- Implement `async judge(criterion, events)` and return `agent_studio.sdk.Judgment`. Supply a nonempty reason and at least one event ID from the supplied scope. Invalid output, missing citations and provider errors yield an inconclusive check.
+- Implement `async next_turn(persona, events)`. Return a nonblank string of up to 8,000 characters or Python `None` to end the simulation. Invalid output or provider errors stop execution. Grading still uses the recorded evidence.
+- Keep per-run state out of the factory result. The server shares it across concurrent sessions. Both methods have a 90-second cooperative timeout. Use asynchronous I/O and let cancellation propagate. See the [working example](https://github.com/TheFancyRobot/agent-studio/blob/main/examples/echo/studio_echo/__init__.py).
 
 ## Declare a backend plugin
 
@@ -57,7 +102,7 @@ Include `studio_echo/agent-studio.json` in the wheel and its file list. Keep it 
 
 Use a unique ID starting with a lowercase letter followed by lowercase letters, digits, underscores or hyphens, up to 64 characters total. Give each setting a public name and a type of `string`, `integer`, `number`, `boolean` or `secret`. For example, `{"api_key": "secret"}` describes a setting without supplying it. List distribution names in `dependencies`. Put version constraints in package metadata. Choose requested access from `network`, `credentials`, `files`, `microphone` and `evidence`.
 
-The [public Python SDK](https://github.com/TheFancyRobot/agent-studio/blob/main/src/agent_studio/sdk.py) defines the following contracts. Only the first two have runtime entry points today. Declaring another capability makes it visible for inspection but does not run it.
+The [public Python SDK](https://github.com/TheFancyRobot/agent-studio/blob/main/src/agent_studio/sdk.py) defines the following contracts. Target, inference, judge and simulator have runtime entry points. Evaluator, reporter and integration declarations are available for inspection only.
 
 | Capability | SDK object | Task |
 | --- | --- | --- |
@@ -92,7 +137,7 @@ unset STUDIO_TARGET_KEY
 STUDIO_TARGET_URL=plugin:echo STUDIO_TARGET_MODEL=echo .venv/bin/agent-studio serve ../booking-lab
 ```
 
-Select **chat**. Expect the same echoed reply as above. This example only supports the target role. Remove the model settings and restart to disable it. The target allowlist and inference selections are independent. A scenario cannot name a Python package to load.
+Select **chat**. Expect the same echoed reply as above. The echo inference factory only supports the target role. Remove the model settings and restart to disable it. The target allowlist and inference selections are independent. A scenario cannot name a Python package to load.
 
 For your own provider, add an installed entry point and a synchronous factory. The name must start with a lowercase letter and may contain lowercase letters, digits, underscores and hyphens up to 64 characters.
 

@@ -1,6 +1,6 @@
 """Minimal independently installable target for the v1 session contract."""
 
-from agent_studio.sdk import Adapter, Event, Inference
+from agent_studio.sdk import Adapter, Event, Inference, Judgment
 
 
 class Echo:
@@ -28,3 +28,28 @@ def inference(*, role, model):
         return messages[-1]["content"]
 
     return Inference(complete, "0.1.0")
+
+
+class EchoJudge:
+    api = 1
+    version = "0.1.0"
+
+    async def judge(self, criterion, events):
+        for event in reversed(events):
+            if event["kind"] == "agent":
+                return Judgment(
+                    outcome="pass" if event["text"] == criterion else "fail",
+                    reason="Compared the last reply with the expected text.",
+                    evidence=[event["id"]],
+                )
+        return Judgment(outcome="inconclusive", reason="No reply.", evidence=[])
+
+
+class EchoCaller:
+    api = 1
+    version = "0.1.0"
+
+    async def next_turn(self, persona, events):
+        if sum(e["kind"] == "caller" for e in events) == 1:
+            return persona
+        return None

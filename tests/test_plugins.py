@@ -263,3 +263,87 @@ def test_unreadable_entries_do_not_unmask_shadowed_package(package, tmp_path, mo
     (info / "entry_points.txt").write_bytes(b"\xff")
     monkeypatch.syspath_prepend(str(first))
     assert not list(plugins.entry_points(group=plugins.GROUP, name="probe"))
+
+
+@pytest.mark.parametrize(
+    ("role", "group", "capability"),
+    [("JUDGE", "judges", "judge"), ("CALLER", "simulators", "simulator")],
+)
+def test_role_requires_an_explicit_matching_declaration(
+    package, tmp_path, monkeypatch, role, group, capability
+):
+    points = tmp_path / "studio_contract_test-1.2.0.dist-info" / "entry_points.txt"
+    factory = f"[agent_studio.{group}]\nprobe = studio_contract_test:role\n"
+    original = points.read_text()
+    points.write_text(factory)
+    monkeypatch.setenv(f"STUDIO_{role}_PLUGIN", "probe")
+    for setting in ["KEY", "MODEL", "KEY_SOURCE", "URL"]:
+        monkeypatch.delenv(f"STUDIO_{role}_" + setting, raising=False)
+    with pytest.raises(ValueError, match="Missing plugin manifest"):
+        configured_model(role)
+    package()
+    points.write_text(original + factory)
+    with pytest.raises(ValueError, match="does not match"):
+        configured_model(role)
+    package(capabilities=[capability], access=["evidence"])
+    for setting in ["KEY", "MODEL", "KEY_SOURCE", "URL"]:
+        monkeypatch.setenv(f"STUDIO_{role}_" + setting, "workspace")
+        with pytest.raises(ValueError, match="Choose either"):
+            configured_model(role)
+        monkeypatch.delenv(f"STUDIO_{role}_" + setting)
+    loaded = tmp_path / "studio_contract_test" / "loaded"
+    assert not loaded.exists()
+    with pytest.raises(ValueError, match="Cannot load") as exc:
+        configured_model(role)
+    assert "never expose" not in str(exc.value)
+    assert loaded.exists()
+
+
+async def test_judge_plugin_cannot_rewrite_evidence_or_cite_another_turn():
+    from agent_studio.evaluation import check
+    from agent_studio.schema import Check
+    from agent_studio.sdk import Judgment
+
+    async def judge(criterion, events):
+        assert criterion == "Confirm time"
+        assert [e["id"] for e in events] == [2]
+        events[0]["data"]["time"] = "rewritten"
+        return result
+
+    plugin = plugins.RolePlugin("probe", "judge", "1", judge)
+    rule = Check(kind="judge", name="Check", expect="Confirm time", turn=2)
+    original = {
+        "events": [
+            {"id": 1, "turn": 1, "kind": "caller"},
+            {"id": 2, "turn": 2, "kind": "agent", "data": {"time": "10"}},
+        ]
+    }
+    for result in [
+        Judgment(outcome="pass", reason="Other turn", evidence=[1]),
+        Judgment(outcome="pass", reason="Empty", evidence=[]),
+        Judgment.model_construct(outcome="pass", reason="Invalid", evidence=[True]),
+        {"outcome": "pass", "reason": "Not a judgment", "evidence": [2]},
+    ]:
+        decision = await check(rule, original, False, plugin)
+        assert decision["outcome"] == "inconclusive" and not decision["evidence"]
+    result = Judgment(outcome="pass", reason="At 10", evidence=[2])
+    assert (await check(rule, original, False, plugin))["outcome"] == "pass"
+    assert original["events"][1]["data"]["time"] == "10"
+
+
+async def test_simulator_validates_output_and_redacts_errors():
+    async def next_turn(persona, events):
+        events.clear()
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    plugin = plugins.RolePlugin("probe", "simulator", "1", next_turn)
+    events = [{"id": 1, "text": "Opening"}]
+    for result in ["", "  ", "x" * 8001, {"duration_ms": 1}, RuntimeError("secret")]:
+        with pytest.raises(ValueError, match="simulator plugin failed") as exc:
+            await plugin.apply("Persona", events)
+        assert "secret" not in str(exc.value)
+    for result in [None, "Friday"]:
+        assert await plugin.apply("Persona", events) == result
+    assert len(events) == 1

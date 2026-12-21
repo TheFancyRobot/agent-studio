@@ -16,7 +16,7 @@ async def main():
         assert (package / asset).is_file()
     [echo] = [row for row in discover() if row.get("manifest", {}).get("id") == "echo"]
     assert echo["status"] == "compatible"
-    assert echo["manifest"]["capabilities"] == ["target", "inference"]
+    assert echo["manifest"]["capabilities"] == ["target", "inference", "judge", "simulator"]
     with tempfile.TemporaryDirectory() as directory:
         key = Path(directory) / "key"
         keygen(key)
@@ -26,6 +26,10 @@ async def main():
         os.environ.pop("STUDIO_TARGET_KEY", None)
         os.environ["STUDIO_TARGET_URL"] = "plugin:echo"
         os.environ["STUDIO_TARGET_MODEL"] = "echo"
+        for role in ("JUDGE", "CALLER"):
+            for key in ("MODEL", "KEY", "KEY_SOURCE", "URL"):
+                os.environ.pop(f"STUDIO_{role}_{key}", None)
+            os.environ[f"STUDIO_{role}_PLUGIN"] = "echo"
         w = workspace.Workspace(root)
         try:
             for target in ("echo", "chat"):
@@ -35,6 +39,24 @@ async def main():
                 assert run["execution"] == "completed"
                 events = run["attempts"][0]["events"]
                 assert events[1]["text"] == events[0]["text"]
+            p = w.project()
+            scenario = p["definition"]["scenarios"][1]
+            scenario.update(
+                persona="Follow-up",
+                checks=[{"name": "Echo", "kind": "judge", "expect": "Follow-up"}],
+            )
+            w.save(p["revision"], None, p["definition"])
+            id = w.launch("confirm", "roles", "echo", False, None)[0]
+            await w.jobs[id]
+            original = w.get(id)
+            assert original["verdict"] == "pass"
+            assert original["caller"]["model"] == "simulator:echo"
+            assert original["grades"][0]["policy"]["judge"]["model"] == "judge:echo"
+            assert len(original["attempts"][0]["events"]) == 4
+            w.rejudge(id)
+            await w.jobs[id]
+            assert w.get(id)["attempts"] == original["attempts"]
+            assert w.get(id)["grades"][1]["verdict"] == "pass"
         finally:
             await w.stop()
 

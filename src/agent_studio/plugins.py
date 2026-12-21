@@ -1,15 +1,20 @@
 """Read installed declarations without importing plugin packages."""
 
+import asyncio
 import csv
 import json
 import re
 from collections import Counter
+from collections.abc import Callable
+from copy import deepcopy
+from dataclasses import dataclass
 from importlib import metadata
 from importlib.metadata import PackageNotFoundError, distribution
 from importlib.util import find_spec
+from inspect import iscoroutinefunction
 from pathlib import Path
 
-from .sdk import SDK_VERSION, Manifest
+from .sdk import SDK_VERSION, Judgment, Manifest
 
 GROUP = "agent_studio.manifests"
 INVALID_METADATA = (
@@ -134,3 +139,59 @@ def check_plugin(entry, name, capability) -> str | None:
     if (status := _status(manifest)) != "compatible":
         raise ValueError(f"Cannot load plugin {name}: {status}")
     return manifest.version
+
+
+@dataclass(frozen=True)
+class RolePlugin:
+    name: str
+    capability: str
+    version: str
+    invoke: Callable
+
+    def identity(self):
+        return {
+            "model": f"{self.capability}:{self.name}",
+            "plugin": self.name,
+            "version": self.version,
+        }
+
+    async def apply(self, prompt, events):
+        try:
+            async with asyncio.timeout(90):
+                result = await self.invoke(prompt, deepcopy(events))
+            if self.capability == "judge":
+                if type(result) is not Judgment:
+                    raise ValueError
+                return Judgment.model_validate(result.model_dump(warnings="error"))
+            if result is None:
+                return None
+            if type(result) is not str or not result.strip() or len(result) > 8000:
+                raise ValueError
+            return result.strip()
+        except Exception:  # noqa: BLE001 - plugin errors can contain private evidence
+            raise ValueError(f"{self.capability} plugin failed") from None
+
+
+def load_role(name, capability):
+    if not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", name):
+        raise ValueError(f"Invalid {capability} plugin name")
+    matches = entry_points(group=f"agent_studio.{capability}s", name=name)
+    if len(matches) != 1:
+        raise ValueError(f"Duplicate or unavailable {capability} plugin {name}")
+    (entry,) = matches
+    release = check_plugin(entry, name, capability)
+    if release is None:
+        raise ValueError(f"Missing plugin manifest for {name}")
+    try:
+        provider = entry.load()()
+        method = provider.judge if capability == "judge" else provider.next_turn
+        if (
+            type(provider.api) is not int
+            or provider.api != SDK_VERSION
+            or provider.version != release
+            or not iscoroutinefunction(method)
+        ):
+            raise ValueError
+    except Exception:  # noqa: BLE001 - withhold third-party errors
+        raise ValueError(f"Cannot load {capability} plugin {name}") from None
+    return RolePlugin(name, capability, release, method)
