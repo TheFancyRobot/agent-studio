@@ -9,19 +9,21 @@ Use a Git client with SHA-256 repository support, [uv](https://docs.astral.sh/uv
 
 ## Start a workspace
 
-New workspaces encrypt local history by default. Choose a unique passphrase of at least 12 characters when prompted by `init`. Enter it again at each `serve` startup. Nothing appears as you type. [Back up your key](/agent-studio/guides/encryption/#back-up-and-recover) separately. On a headless machine, [set up a private key file](/agent-studio/guides/encryption/#use-a-private-key-file) after `uv sync` and before `init`.
+From the checkout, start Studio with one command.
 
 ```sh
-git clone https://github.com/TheFancyRobot/agent-studio.git
-cd agent-studio
-npm ci --prefix web
-npm run build --prefix web
-uv sync --locked --extra voice
-.venv/bin/agent-studio init ../booking-lab
-.venv/bin/agent-studio serve ../booking-lab
+uv run --locked ags serve
 ```
 
-Open [the local console](http://127.0.0.1:8765/). The example uses a deterministic mock and needs no provider keys. The voice extra installs Pipecat. Omit `--extra voice` for the demo or HTTP adapters.
+The first start needs internet access for the locked Python and browser dependencies. Studio builds the browser app from the trusted checkout when assets are missing or outdated. Enter a new passphrase of at least 12 characters and confirm it. Nothing appears as you type. On later starts, enter the passphrase once to open the same workspace. [Back up your key](/agent-studio/guides/encryption/#back-up-and-recover) separately.
+
+Keep the terminal open and visit [the local console](http://127.0.0.1:8765/). The example uses a deterministic mock and needs no provider keys. For Pipecat voice support, start with `uv run --locked --extra voice ags serve`.
+
+### Choose a workspace
+
+With no path, `ags serve` opens the current directory if it contains `studio.yaml`. Otherwise it opens the default workspace at `~/.local/share/agent-studio/workspace`. If `XDG_DATA_HOME` is an absolute directory, Studio uses that location in place of `~/.local/share`. The directories at the data home, Agent Studio, and workspace levels must belong to you. Only your account may write to the first two or access the workspace. The Agent Studio directory and workspace must be actual directories. The server prints the path it opened.
+
+To choose a different path, use `uv run --locked ags serve ../booking-lab`. If that workspace is new, run `uv run --locked ags init ../booking-lab` once before serving it. On a headless machine, [configure a private key file](/agent-studio/guides/encryption/#use-a-private-key-file) before starting. Installed wheels with bundled browser assets do not need Node or npm at startup.
 
 ## Reproduce and fix the regression
 
@@ -42,11 +44,11 @@ If a workspace refresh fails, Studio shows a warning and retries the read automa
 
 ## Keep your evidence
 
-Commit `studio.yaml` to your project. Leave `.agent-studio/` private. It holds transcripts, tool data and any [call recordings](/agent-studio/guides/connect/#review-call-audio) you opt to save. [Back up your key separately or migrate an existing plaintext workspace](/agent-studio/guides/encryption/). Stop the server before backing up this directory. Run one server per workspace. To reopen, repeat only the serve command. Use **Preferences** for the starting view or theme.
+Commit `studio.yaml` to your project. Leave `.agent-studio/` private. It holds transcripts, tool data and any [call recordings](/agent-studio/guides/connect/#review-call-audio) you opt to save. [Back up your key separately or migrate an existing plaintext workspace](/agent-studio/guides/encryption/). Stop the server before backing up this directory. Run one server per workspace. To reopen, repeat only the serve command. Use **Settings → Preferences** for the starting view or theme.
 
 ## Troubleshooting
 
-- **Page not found**. Build the frontend before starting the server, then restart it. A source checkout excludes compiled assets.
+- **Browser build failed**. Install Node 26 with npm and verify the checkout can reach your package registry. Read the build error and retry. If you started with the original `agent-studio serve` command from source, use `ags serve` to prepare the browser app.
 - **Port in use**. Set `STUDIO_PORT=8766` in the environment of the server and every client. Visit the corresponding local port.
 - **Project already exists**. The initialization command refuses to overwrite a definition. Start the server with the existing directory.
 - **Invalid project**. Correct `studio.yaml` in your text editor. Check the [schema guide](/agent-studio/reference/definitions/) for required fields.

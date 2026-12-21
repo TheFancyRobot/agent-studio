@@ -65,7 +65,7 @@ def init(root, *, plaintext=False):
         rules = [".agent-studio/", ".agent-studio-staging/", ".env*"]
         missing = [rule for rule in rules if rule not in existing]
         with (
-            staged_history(root, plaintext=plaintext) as (stage, _),
+            staged_history(root, plaintext=plaintext) as (stage, created_key),
             tempfile.NamedTemporaryFile(dir=root) as draft,
         ):
             draft.write(Path(__file__).with_name("studio.yaml").read_bytes())
@@ -82,6 +82,7 @@ def init(root, *, plaintext=False):
                 if definition.exists() and definition.samefile(draft.name):
                     definition.unlink()
                 raise
+        return created_key
 
 
 def _read_audio(fd):
@@ -107,7 +108,7 @@ _CURRENT_GRADE = """CASE WHEN NOT json_extract(body,'$.busy')
 
 
 class Workspace:
-    def __init__(self, root):
+    def __init__(self, root, *, created_key=None):
         try:
             self.gate = GatePolicy.model_validate_json(os.getenv("STUDIO_GATE_POLICY", "{}"))
         except ValueError:
@@ -130,7 +131,7 @@ class Workspace:
         evaluator = os.getenv("STUDIO_EVALUATOR_PLUGIN")
         self.evaluator = load_role(evaluator, "evaluator") if evaluator else None
         with ExitStack() as stack:
-            self.db, self.encrypted = stack.enter_context(storage(root))
+            self.db, self.encrypted = stack.enter_context(storage(root, initial_key=created_key))
             self._schema()
             self.credentials_enabled = self.encrypted or bool(
                 self.db.execute(
