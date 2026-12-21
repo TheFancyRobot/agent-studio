@@ -29,6 +29,39 @@ test("recheck the reported version after the suite changes", async ({
   await expect(dialog.getByLabel("Deployment label")).toHaveValue("");
 });
 
+test("refresh deployment labels when an integration changes without editing YAML", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const scenarioVersion = page.getByText("Agent version (optional)", {
+    exact: true,
+  });
+  await scenarioVersion.press("Enter");
+  await page.getByLabel("Deployment label").fill("scenario-v1");
+  const suite = page.getByRole("button", { name: /^booking/ });
+  await suite.click();
+  const dialog = page.getByRole("dialog");
+  const suiteVersion = dialog.getByText("Agent version (optional)");
+  await suiteVersion.press("Enter");
+  await dialog.getByLabel("Deployment label").fill("suite-v1");
+  await page.route("**/api/project", async (route) => {
+    const response = await route.fetch();
+    const project = await response.json();
+    project.integration_revision = "f".repeat(64);
+    await route.fulfill({ response, json: project });
+  });
+  await expect(dialog.getByRole("alert")).toContainText("Integrations changed");
+  await expect(
+    dialog.getByRole("button", { name: "Run suite", exact: true }),
+  ).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await scenarioVersion.press("Enter");
+  await expect(page.getByLabel("Deployment label")).toHaveValue("");
+  await suite.click();
+  await suiteVersion.press("Enter");
+  await expect(dialog.getByLabel("Deployment label")).toHaveValue("");
+});
+
 for (const suite of [false, true]) {
   test(
     "report the agent version for a " + (suite ? "suite" : "scenario"),

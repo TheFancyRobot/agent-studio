@@ -629,7 +629,10 @@ function App() {
   const [target, choose] = useState("");
   const [speech, setSpeech] = useState<SpeechChoices>({});
   const [suiteSpeech, setSuiteSpeech] = useState<SpeechChoices>({});
-  const [suiteRevision, setSuiteRevision] = useState("");
+  const [suiteRevision, setSuiteRevision] = useState<{
+    definition: string;
+    integrations: string;
+  }>();
   const [change, ref] = useState("");
   const versionForm = useRef<HTMLFormElement>(null);
   const suiteVersionForm = useRef<HTMLFormElement>(null);
@@ -857,7 +860,11 @@ function App() {
     suiteSpeech,
     setSuiteSpeech,
   );
+  const suiteChanged =
+    suiteRevision?.definition !== p.revision ||
+    suiteRevision.integrations !== p.integration_revision;
   function launch(selection: string, suite = false) {
+    if (suite && suiteChanged) return;
     const form = (suite ? suiteVersionForm : versionForm).current;
     if (!form) return;
     if (!form.checkValidity()) {
@@ -1001,7 +1008,10 @@ function App() {
                     key={k}
                     onClick={() => {
                       setSuiteSpeech({});
-                      setSuiteRevision(p.revision);
+                      setSuiteRevision({
+                        definition: p.revision,
+                        integrations: p.integration_revision,
+                      });
                       modal("suite:" + k);
                     }}
                   >
@@ -1259,7 +1269,11 @@ function App() {
                         </label>
                       </div>
                       <VersionFields
-                        key={JSON.stringify([s.id, name])}
+                        key={JSON.stringify([
+                          s.id,
+                          name,
+                          p.integration_revision,
+                        ])}
                         ref={versionForm}
                       />
                       {(name === "websocket" || name === "deepgram") &&
@@ -2058,10 +2072,13 @@ function App() {
                 This suite was removed. Close this dialog to choose another.
               </p>
             )}
-            {suite && suiteRevision !== p.revision && (
+            {suite && suiteChanged && (
               <p role="alert">
-                The project changed. Reopen this suite and check the targets and
-                version before running.
+                {suiteRevision?.definition === p.revision
+                  ? "Integrations changed."
+                  : "The project changed."}{" "}
+                Reopen this suite and check the targets and version before
+                running.
               </p>
             )}
             {members.map((a) => {
@@ -2104,7 +2121,7 @@ function App() {
               className="btn btn-primary"
               disabled={
                 !suite ||
-                suiteRevision !== p.revision ||
+                suiteChanged ||
                 loading ||
                 batch.missing ||
                 incompatible.length > 0
