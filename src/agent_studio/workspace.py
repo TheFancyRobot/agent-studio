@@ -100,6 +100,10 @@ def _records(cursor):
     return [dict(zip(keys, row)) for row in cursor]
 
 
+_CURRENT_GRADE = """CASE WHEN NOT json_extract(body,'$.busy')
+    AND json_extract(body,'$.grading_error') IS NULL THEN json_extract(body,'$.verdict') END"""
+
+
 class Workspace:
     def __init__(self, root):
         try:
@@ -431,7 +435,7 @@ class Workspace:
             FROM tags
         """).fetchone()
         rows = self.db.execute(
-            """
+            f"""
             WITH summary AS (
                 SELECT rowid AS seq, change_ref(json_extract(body,'$.change')) AS ref,
                     json_extract(body,'$.target') AS target,
@@ -439,9 +443,7 @@ class Workspace:
                     coalesce(json_extract(body,'$.actor'), 'unknown') AS actor,
                     json_extract(body,'$.started') AS started,
                     json_extract(body,'$.execution') AS execution,
-                    CASE WHEN NOT json_extract(body,'$.busy')
-                        AND json_extract(body,'$.grading_error') IS NULL
-                        THEN json_extract(body,'$.verdict') END AS grade
+                    {_CURRENT_GRADE} AS grade
                 FROM runs
             )
             SELECT ref AS change, count(*) AS runs, count(DISTINCT target) AS targets,
@@ -469,20 +471,29 @@ class Workspace:
             "items": items,
         }
 
-    def history(self, offset=0, change=None):
+    def history(self, offset=0, change=None, metric=None):
         return _records(
             self.db.execute(
-                """SELECT id,json_extract(body,'$.scenario.id') AS scenario,
+                f"""SELECT id,json_extract(body,'$.scenario.id') AS scenario,
                 json_extract(body,'$.scenario.name') AS name,
                 json_extract(body,'$.started') AS started,
                 json_extract(body,'$.execution') AS execution,
                 json_extract(body,'$.verdict') AS verdict,
                 json_extract(body,'$.change') AS change, json_extract(body,'$.actor') AS actor,
                 json_extract(body,'$.target') AS target, json_extract(body,'$.busy') AS busy,
-                json_extract(body,'$.grading_error') AS grading_error
-            FROM runs WHERE ? IS NULL OR change_ref(json_extract(body,'$.change')) = ?
-            ORDER BY rowid DESC LIMIT 100 OFFSET ?""",
-                (change, change.strip() if change is not None else None, offset),
+                json_extract(body,'$.grading_error') AS grading_error,
+                json_extract(body,'$.triage[#-1].owner') AS owner,
+                json_extract(body,'$.triage[#-1].disposition') AS disposition
+            FROM runs WHERE (:ref IS NULL OR change_ref(json_extract(body,'$.change')) = :ref)
+                AND (:metric IS NULL OR :metric = CASE
+                    WHEN :metric IN ('error','cancelled') THEN json_extract(body,'$.execution')
+                    ELSE {_CURRENT_GRADE} END)
+            ORDER BY rowid DESC LIMIT 100 OFFSET :offset""",
+                {
+                    "ref": change.strip() if change is not None else None,
+                    "metric": metric,
+                    "offset": offset,
+                },
             )
         )
 
@@ -1167,6 +1178,26 @@ class Workspace:
                     text if len(text) <= 8000 and "\n" not in text and "\r" not in text else ""
                 )
         return {"id": "", "name": "", "target": "demo", "turns": turns or [""], "checks": checks}
+
+    def triage(self, id, revision, grade, disposition, note, owner, actor):
+        run = self.get(id)
+        entries = run.setdefault("triage", [])
+        if run["busy"]:
+            raise ValueError("Wait for execution and grading to finish.")
+        if revision != len(entries) or grade != len(run["grades"]):
+            raise ValueError("The run changed. Review the latest grade and triage notes.")
+        entries.append(
+            {
+                "at": now(),
+                "grade": grade,
+                "client": actor,
+                "owner": owner.strip(),
+                "disposition": disposition,
+                "note": note,
+            }
+        )
+        self.store(run)
+        return {"revision": len(entries)}
 
     def manual_grade(self, id, grade, attempt, check, outcome, reason, event, actor):
         run = self.get(id)

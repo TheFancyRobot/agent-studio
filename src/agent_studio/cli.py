@@ -103,11 +103,13 @@ def changes(offset: int = 0, search: str = ""):
     return call("GET", "changes?" + str(httpx.QueryParams(offset=offset, search=search)))
 
 
-def runs(offset: int = 0, change: str | None = None):
-    """List up to 100 newest sessions, optionally for one exact change (empty for untagged)."""
+def runs(offset: int = 0, change: str | None = None, metric: str | None = None):
+    """List up to 100 newest sessions. Filter by exact change (empty for untagged) or metric (pass, fail, inconclusive, error, cancelled), or both."""
     query = httpx.QueryParams(offset=offset)
     if change is not None:
         query = query.set("change", change)
+    if metric is not None:
+        query = query.set("metric", metric)
     return call("GET", "runs?" + str(query))
 
 
@@ -246,6 +248,19 @@ def failure_draft(id: str, grade: int, attempt: int, include_caller: bool = Fals
     )
 
 
+def triage(id: str, revision: int, grade: int, disposition: str, note: str, owner: str = ""):
+    """Append a run note. From show, count triage entries (default 0) and grades. Set investigating, confirmed, expected or resolved. Supply owner each time or omit to unassign. No change to grades or gates."""
+    return call(
+        "POST",
+        path(id) + "/triage",
+        revision=revision,
+        grade=grade,
+        disposition=disposition,
+        note=note,
+        owner=owner,
+    )
+
+
 def manual_grade(
     id: str, grade: int, attempt: int, check: str, outcome: str, reason: str, event: int = 0
 ):
@@ -315,6 +330,7 @@ commands = [
     rejudge_launch,
     failure_draft,
     manual_grade,
+    triage,
     calibrate,
     pin,
     compare,

@@ -140,7 +140,7 @@ Use JSON bodies and `Content-Type: application/json`, including `{}` for actions
 | POST /api/project/preview | preview | [Preview changes](/agent-studio/guides/write-a-test/#preview-changes-before-saving) using the same fields as save, without writing |
 | PUT /api/project | save | Current revision plus source YAML, or definition object via REST |
 | GET /api/changes | changes | [Workspace coverage and grouped outcomes](/agent-studio/guides/changes/), optional search and offset |
-| GET /api/runs | runs | Optional exact change and offset, up to 100 newest first |
+| GET /api/runs | runs | Optional exact change, [metric](/agent-studio/guides/changes/#open-the-runs-behind-a-count) and offset, up to 100 newest first |
 | POST /api/runs | run | selection, optional change, target override, manual, key, tts, stt, record and [project revision](/agent-studio/guides/mocks/#automate-safely) |
 | GET /api/runs/{id}/regressions | regressions | [Compare launches](/agent-studio/guides/regressions/) by scenario, optional baseline run ID |
 | GET /api/runs/{id}/verification | verification | Original launch decision, policy and counts |
@@ -154,6 +154,7 @@ Use JSON bodies and `Content-Type: application/json`, including `{}` for actions
 | POST /api/runs/{id}/attempts/{attempt}/refresh-call | refresh_call | [Fetch Vapi call details](/agent-studio/guides/vapi/#refresh-call-details) without initiating a new call. Attempts start at 1 |
 | POST /api/inference-keys | save_inference_key | [Import a model role or speech profile key](/agent-studio/guides/inference-keys/) |
 | POST /api/inference-keys/remove | remove_inference_key | Role, saved provider and revision |
+| POST /api/runs/{id}/triage | triage | Append a [run note and disposition](/agent-studio/guides/changes/#triage-a-run) with an optional owner |
 | POST /api/runs/{id}/manual-grade | manual_grade | Append a [manual judgment](/agent-studio/reference/verdicts/#review-a-manual-check) to the latest grade |
 | POST /api/runs/{id}/calibration | calibrate | [Set or remove a judge reference](/agent-studio/guides/calibration/) with grade, attempt, check, expected and previous |
 | POST /api/runs/{id}/failure-draft | failure_draft | [Draft a test](/agent-studio/guides/write-a-test/#create-a-test-from-a-failed-attempt) with one-based grade and attempt. Caller text is opt-in. |

@@ -67,6 +67,21 @@ async def test_coverage_over_all_history(tmp_path):
                 }
             ],
         }
+        for metric, expected in [
+            ("pass", "0"),
+            ("fail", "1"),
+            ("error", "1"),
+            ("inconclusive", "2"),
+            ("cancelled", "2"),
+        ]:
+            assert [row["id"] for row in w.history(change=REF, metric=metric)] == [expected]
+        assert w.history(change=REF, metric="fail", offset=1) == []
+        assert [row["id"] for row in w.history(metric="pass", offset=100)] == [
+            "new0",
+            "7",
+            "6",
+            "0",
+        ]
         assert [r["id"] for r in w.history(change="")] == ["6"]
         assert [r["id"] for r in w.history(4, REF)] == ["1", "0"]
         assert w.history(change=REF + "x") == []
@@ -90,10 +105,14 @@ async def test_change_filters_over_http_and_mcp(tmp_path, monkeypatch):
             client.post(
                 "/api/runs", json={"selection": "confirm", "change": change}
             ).raise_for_status()
+        assert client.get("/api/runs?metric=unknown").status_code == 422
+        assert cli.runs(metric="error", change=REF) == []
         assert len(cli.runs()) == 3
         assert len(cli.runs(change="")) == 1
         assert len(cli.changes(search=REF)["items"]) == 2
         async with Client(cli.mcp_server()) as agent:
+            filtered = await agent.call_tool("runs", {"change": REF, "metric": "cancelled"})
+            assert not filtered.is_error and not filtered.content
             response = await agent.call_tool("runs", {"change": REF})
             assert [json.loads(row.text)["change"] for row in response.content] == [REF]
             response = await agent.call_tool("changes", {"search": REF, "offset": 1})

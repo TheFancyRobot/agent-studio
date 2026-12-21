@@ -32,6 +32,12 @@ Open [the local console](http://127.0.0.1:8765/). The example uses a determinist
 
 To try an unscripted conversation, choose **Interactive** and **Start session**. Type a caller message, wait for a reply and choose **End** to evaluate. The demo only recognizes a few scheduling phrases. [Connect a real agent](/agent-studio/guides/connect/) for natural conversation.
 
+## Navigate recorded evidence
+
+Use **Search workspace** to narrow the scenario list by name or ID. Open a run and select a graded check with an evidence number. Press Enter to move keyboard focus to its first cited event. Studio highlights every citation for that check. Use **Back to check** on the first event to return to the judgment. On small screens, use **Toggle navigation** to reach search.
+
+If a workspace refresh fails, Studio shows a warning and retries the read automatically. The last visible results can be stale. The warning clears after a successful refresh. A separate action error stays visible until dismissed or you take another action. If a launch request lost its response, check **Recent runs** before starting another test. Automatic refresh never repeats the launch.
+
 ## Keep your evidence
 
 Commit `studio.yaml` to your project. Leave `.agent-studio/` private. It holds transcripts, tool data and any [call recordings](/agent-studio/guides/connect/#review-call-audio) you opt to save. [Back up your key separately or migrate an existing plaintext workspace](/agent-studio/guides/encryption/). Stop the server before backing up this directory. Run one server per workspace. To reopen, repeat only the serve command. Use **Preferences** for the starting view or theme.

@@ -37,8 +37,9 @@ for (const theme of ["light", "dark"] as const) {
       await input.press("Enter");
       const row = dialog.getByRole("button").filter({ hasText: "2/2 judged" });
       await expect(row).toHaveCount(1);
-      await expect(row).toContainText("1 failed");
-      await expect(row).toContainText("1 passed");
+      const group = dialog.getByRole("group", { name: change, exact: true });
+      await expect(group).toContainText("1 failed");
+      await expect(group).toContainText("1 passed");
       await expect(dialog).toContainText(change + "-other");
       await page.evaluate(() => document.fonts.ready);
       expect(
@@ -52,7 +53,18 @@ for (const theme of ["light", "dark"] as const) {
       ).toHaveCount(2);
       await button("All changes").press("Enter");
       await expect(input).toHaveValue(change);
-      await row.press("Enter");
+      await group.getByRole("button", { name: "1 failed" }).press("Enter");
+      const filter = dialog.getByRole("combobox", { name: "Run filter" });
+      await expect(filter).toHaveValue("fail");
+      const items = dialog
+        .getByRole("button")
+        .filter({ hasText: /completed/i });
+      await expect(items).toHaveCount(1);
+      await expect(items).toContainText("fail");
+      await filter.selectOption("pass");
+      await expect(items).toContainText("pass");
+      await filter.selectOption("");
+      await expect(items).toHaveCount(2);
       await dialog
         .getByRole("button")
         .filter({ hasText: /completed.*fail/i })

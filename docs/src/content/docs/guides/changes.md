@@ -18,11 +18,57 @@ A suite applies its reference to each scenario run. Each run counts once, even w
 
 To find regressions between two suites with the same selection, [compare their original launches](/agent-studio/guides/regressions/).
 
+## Triage a run
+
+Open a finished run and find **Run triage** beside the checks. Select the latest grading version, then **Add triage note**. Enter a team or owner label, choose a disposition and record the evidence behind your decision. For example, “Event 5 saved Thursday after the caller asked for Friday.” Choose **Save note**. Find the run again by searching for the owner or disposition in **Search workspace**. This search covers the 100 most recent runs.
+
+| Disposition | Use it when |
+| --- | --- |
+| Investigating | Someone needs to check the evidence. |
+| Confirmed | You verified a problem. |
+| Expected | The observed behavior was intentional. |
+| Resolved | A follow-up addressed the problem. Record the new run ID in the note. |
+
+Every save adds a dated entry. **Triage notes** shows the newest first, including the submitting interface and grading version. Clear the owner to unassign. Disposition applies to the run across grades. Marking a failure resolved leaves the original verdict and merge gate intact. To change a manual decision, [review the check](/agent-studio/reference/verdicts/#review-a-manual-check).
+
+If another client adds a note or grade, review it before saving. **Use latest values** reloads the owner and disposition while retaining your unsaved note. Navigating away discards a draft.
+
+Owners are labels. Studio sends no notification and verifies no identity. Anyone with access to the local service can read and add notes. Notes stay in the run record, including in full snapshots and local backups. Run lists expose the latest owner and disposition. Keep secrets and customer details out of all three fields.
+
+### Record triage through automation
+
+Use `agent-studio show RUN_ID` to read the current run. Set `revision` to the number of `triage` entries (zero when absent) and `grade` to the number of `grades` (zero if grading never finished). The following example assumes no notes and one grade.
+
+```sh
+agent-studio triage RUN_ID 0 1 confirmed "The agent saved Thursday instead of Friday." --owner "Booking team"
+```
+
+MCP exposes `triage` with `id` and the fields below. For REST, send this body to `POST /api/runs/{id}/triage`.
+
+```json
+{"revision":0,"grade":1,"disposition":"confirmed","note":"The agent saved Thursday instead of Friday.","owner":"Booking team"}
+```
+
+Supply the owner on every update. Omitting it clears the assignment. The owner allows 80 characters and the required note allows 8,000. The response gives the next `revision`. On a conflict, read the run again and reconcile the newer decision before retrying.
+
 ## Open a GitHub reference
 
 Use a full GitHub.com issue, pull request or commit URL as the reference. For example, `https://github.com/example/booking/pull/17` becomes a link when you open the run. You can also enter `example/booking#17` for an issue number. Use a full 40- or 64-character commit ID in a commit URL. Leave out query parameters and fragments.
 
 Studio recognizes these formats locally. It makes no API request and does not verify that the destination exists. Opening a link visits GitHub in a new tab. CLI and MCP `show` and the run API return the destination in `github_url`. The original label remains the grouping key. Bare numbers and other hosts remain plain text.
+
+## Open the runs behind a count
+
+Open **Changes** and choose a nonzero count such as **2 failed**. Studio shows only runs matching that change and outcome. Select a run to inspect its transcript, check citations and triage notes. Use **Run filter** to switch to other outcomes or **All runs** to include unfinished and unjudged sessions. Selecting the change name opens all runs for that reference. **All changes** returns to your search.
+
+For automation, use `agent-studio runs --change fix-17 --metric fail`, call MCP `runs` with `change` and `metric`, or request `GET /api/runs?change=fix-17&metric=fail`. Omit the change to filter the workspace. Choose one metric per request.
+
+| Metric | Runs included |
+| --- | --- |
+| `pass`, `fail`, `inconclusive` | Current verdict after grading finishes. Excludes active runs and interrupted grading. |
+| `error`, `cancelled` | Execution outcome, regardless of grading. |
+
+The filter applies before pagination. Each result includes the latest owner and disposition when assigned. Open the run to read its notes. The counts and drill-down load separately. A new run or rejudge between requests can change the totals.
 
 ## Read the counts
 

@@ -48,6 +48,7 @@ import {
   type Item,
   type Result,
 } from "./types";
+import { Triage } from "./Triage";
 import { Changes } from "./Changes";
 import { Accounts } from "./Accounts";
 import { Editor, Modal, passRate, Seg } from "./editor";
@@ -236,12 +237,20 @@ function Status({ v }: { v: string }) {
     </span>
   );
 }
+function jumpTo(id: string) {
+  const element = document.getElementById(id);
+  element?.focus({ preventScroll: true });
+  element?.scrollIntoView({ block: "center" });
+}
+
 function Entry({
   item,
   active,
+  fromCheck,
 }: {
   item: Omit<Item, "id"> & { id?: number };
   active: boolean;
+  fromCheck?: number;
 }) {
   const { kind, text, id, name, data, latency_ms } = item;
   const Icon =
@@ -253,7 +262,12 @@ function Entry({
           ? Wrench
           : CornerDownRight;
   return (
-    <article className="entry" id={id ? "event-" + id : undefined}>
+    <article
+      className="entry"
+      tabIndex={id ? -1 : undefined}
+      aria-label={id ? "Evidence event " + id : undefined}
+      id={id ? "event-" + id : undefined}
+    >
       <div className={"iconbox " + kind}>
         <Icon />
       </div>
@@ -302,7 +316,15 @@ function Entry({
             </pre>
           </details>
         )}
-        {text && <p>{text}</p>}
+        {text && <p className="whitespace-pre-wrap">{text}</p>}
+        {fromCheck !== undefined && (
+          <button
+            className="linkbtn mt-2"
+            onClick={() => jumpTo("check-" + fromCheck)}
+          >
+            Back to check
+          </button>
+        )}
       </div>
     </article>
   );
@@ -641,6 +663,7 @@ function App() {
     generation: number;
   }>();
   const [error, fail] = useState("");
+  const [refreshError, refreshFailed] = useState("");
   const [text, write] = useState("");
   const [loading, lock] = useState(false);
   const [attempt, selectAttempt] = useState(0);
@@ -738,6 +761,7 @@ function App() {
           generation !== navigation.current
         )
           return;
+        refreshFailed("");
         update(p);
         list(rows);
         // Discard snapshots older than a stream event or a completed mutation.
@@ -751,7 +775,7 @@ function App() {
         timer = window.setTimeout(poll, current?.busy ? 1200 : 1800);
       } catch (e) {
         if (active && generation === navigation.current) {
-          fail((e as Error).message);
+          refreshFailed((e as Error).message);
           timer = window.setTimeout(poll, 3500);
         }
       }
@@ -794,8 +818,12 @@ function App() {
   if (!project)
     return (
       <div className="p-8">
-        {error || "Opening workspace…"}
-        {error && (
+        <span role="status">
+          {refreshError
+            ? "Could not open workspace. Retrying… " + refreshError
+            : "Opening workspace…"}
+        </span>
+        {refreshError && id && (
           <button className="btn ml-3" onClick={() => show("")}>
             Open project
           </button>
@@ -1013,7 +1041,15 @@ function App() {
             {history
               .filter((r) =>
                 includes(
-                  [r.name, r.change, r.target, r.verdict, r.id].join(" "),
+                  [
+                    r.name,
+                    r.change,
+                    r.target,
+                    r.verdict,
+                    r.id,
+                    r.owner,
+                    r.disposition,
+                  ].join(" "),
                 ),
               )
               .map((r) => (
@@ -1044,12 +1080,23 @@ function App() {
                         {r.change || date(r.started)}
                       </small>
                     </div>
+                    {r.disposition && (
+                      <div className="truncate muted text-xs">
+                        {r.disposition} · {r.owner || "Unassigned"}
+                      </div>
+                    )}
                   </div>
                 </button>
               ))}
           </div>
         </nav>
         <main className="flex flex-col min-w-0 min-h-0">
+          {refreshError && (
+            <div role="status" className="p-3 bg-warning/10 wrap-anywhere">
+              Refresh failed. Results may be out of date. Retrying…{" "}
+              {refreshError}
+            </div>
+          )}
           {error && (
             <div role="alert" className="p-3 bg-error/10 text-error">
               {error} <button onClick={() => fail("")}>Dismiss</button>
@@ -1477,6 +1524,11 @@ function App() {
                             key={e.id}
                             item={e}
                             active={!!focus?.evidence.includes(e.id)}
+                            fromCheck={
+                              focus?.evidence[0] === e.id
+                                ? selectedCheck
+                                : undefined
+                            }
                           />
                         ))}
                         {run.partial_recognition?.attempt === attempt + 1 && (
@@ -1617,6 +1669,7 @@ function App() {
                       return (
                         <div key={i}>
                           <button
+                            id={"check-" + i}
                             disabled={!r}
                             className={
                               "cardline text-left p-3.5 w-full disabled:cursor-default enabled:hover:border-primary " +
@@ -1624,9 +1677,8 @@ function App() {
                             }
                             onClick={() => {
                               inspect(i);
-                              document
-                                .getElementById("event-" + r?.evidence[0])
-                                ?.scrollIntoView({ block: "center" });
+                              if (r?.evidence.length)
+                                jumpTo("event-" + r.evidence[0]);
                             }}
                           >
                             <div className="flex gap-2 items-center mb-2">
@@ -1750,6 +1802,15 @@ function App() {
                       <code>{(run?.revision ?? p.revision).slice(0, 8)}</code>
                     </p>
                   </div>
+                  {run && (
+                    <Triage
+                      key={"triage-" + run.id}
+                      run={run}
+                      version={version}
+                      loading={loading}
+                      save={(entry, done) => request("triage", entry, done)}
+                    />
+                  )}
                   {run?.launch && (
                     <Verification
                       key={run.id}
