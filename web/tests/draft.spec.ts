@@ -72,3 +72,18 @@ for (const theme of ["light", "dark"] as const)
       }
     },
   );
+
+test("Back dismisses a draft with private caller turns", async ({ page }) => {
+  const btn = (name: string) => page.getByRole("button", { name, exact: true });
+  await page.goto("/");
+  await btn("Run test").click();
+  await btn("Create test from failure").click();
+  await page.getByLabel("Include recorded caller text").check();
+  await btn("Create draft").click();
+  await expect(page.getByLabel("Turn 1", { exact: true })).not.toHaveValue("");
+  await page.goBack();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page.goForward();
+  await expect(btn("Create test from failure")).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+});

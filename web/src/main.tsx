@@ -500,9 +500,9 @@ function FailureDraft({
           Include recorded caller text
         </label>
         <p className="muted">
-          Caller text may contain private data. Replace it with fictional
-          details before saving to studio.yaml. Voice clips, agent replies and
-          tool results stay out of the draft.
+          Saved checks and caller text may contain private data. Replace it with
+          fictional details before saving to studio.yaml. Voice clips, agent
+          replies and tool results stay out of the draft.
         </p>
         {error && <p role="alert">{error}</p>}
         <div className="flex flex-wrap justify-end gap-2">
@@ -549,6 +549,7 @@ function App() {
   const serial = useRef(0);
   const runUpdates = useRef(0);
   const navigation = useRef(0);
+  const draftNavigation = useRef(0);
   const narrow = () => window.innerWidth <= 780;
   function reset() {
     inspect(undefined);
@@ -599,7 +600,10 @@ function App() {
     return () => media.removeEventListener("change", sync);
   }, [theme]);
   const restoreHistory = useEffectEvent(() => {
-    if (dialog === "failure") modal("");
+    if (dialog === "failure" || dialog === "draft") {
+      setTemplate(undefined);
+      modal("");
+    }
     if (location.hash) {
       setFollow(false);
       show(location.hash.slice(1));
@@ -1762,6 +1766,7 @@ function App() {
               { ...source, include_caller: include },
             );
             if (generation !== navigation.current) return;
+            draftNavigation.current = generation;
             setTemplate(draft);
             modal("draft");
           }}
@@ -1777,6 +1782,11 @@ function App() {
             modal("");
           }}
           saved={(v, key) => {
+            if (
+              dialog === "draft" &&
+              draftNavigation.current !== navigation.current
+            )
+              return;
             setTemplate(undefined);
             update(v);
             scenario(key);
