@@ -384,7 +384,10 @@ async def test_deepgram_closing_without_completion_does_not_grade_partial_audio(
 
 
 @pytest.mark.parametrize("gap", [0.0, 0.3])
-async def test_interrupted_deepgram_completion_does_not_end_new_reply(agent, monkeypatch, gap):
+@pytest.mark.parametrize("tail", [True, False])
+async def test_interrupted_deepgram_completion_does_not_end_new_reply(
+    agent, monkeypatch, gap, tail
+):
     from unittest.mock import AsyncMock
 
     async def bot(ws):
@@ -395,7 +398,8 @@ async def test_interrupted_deepgram_completion_does_not_end_new_reply(agent, mon
             if packet == b"aa" * 320:
                 await ws.send(b"xx" * 320)
             if packet == b"bb" * 320:
-                await ws.send(b"xx" * 320)
+                if tail:
+                    await ws.send(b"xx" * 320)
                 await ws.send('{"type":"AgentAudioDone"}')
                 await asyncio.sleep(gap)
                 await ws.send(b"yy" * 320)

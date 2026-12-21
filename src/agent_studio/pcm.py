@@ -81,7 +81,8 @@ class PcmSocket:
             self.segment.clear()
             self.started = None
             self.settling = False
-        else:
+            self.ambiguous = True
+        elif self.segment is not None and self.started:
             self.audio_done = True
         self.changed.set()
 
@@ -104,7 +105,7 @@ class PcmSocket:
                     raise ValueError("Invalid or excessive audio")
                 if self.recorder:
                     self.recorder.add_bot(packet, self.rate)
-                if self.audio_done:
+                if self.audio_done and self.segment is not None:
                     continue
                 if not is_silence(packet):
                     now = time.monotonic()
