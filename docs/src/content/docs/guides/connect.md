@@ -136,7 +136,7 @@ Enable **pipecat-speech** by configuring both synthesis and recognition. On a Ma
 
 For Wyoming, set `STUDIO_STT_URL` to the recognition server, for example `wyoming://127.0.0.1:10300`. Optionally set `STUDIO_STT_MODEL`. For [Wyoming Apple Speech](/agent-studio/guides/speech-profiles/#use-wyoming-apple-speech-on-a-mac), choose the language on the bridge.
 
-For HTTP, set `STUDIO_STT_URL` to the base URL of your compatible transcription service and `STUDIO_STT_MODEL` to its model name. Optionally supply `STUDIO_STT_KEY`. Studio posts WAV segments to `/audio/transcriptions`. To opt into [Deepgram recognition](https://developers.deepgram.com/docs/pre-recorded-audio), set the URL variable to `deepgram`, choose a model such as `nova-3` and provide the key. This sends recorded speech to Deepgram and can incur charges.
+For HTTP, set `STUDIO_STT_URL` to the base URL of your compatible transcription service and `STUDIO_STT_MODEL` to its model name. Optionally supply `STUDIO_STT_KEY`. Studio posts WAV segments to `/audio/transcriptions`. For [hosted recognition](/agent-studio/guides/speech-profiles/#transcribe-replies-with-a-hosted-service), choose Deepgram, ElevenLabs or OpenAI. Each receives audio and can incur charges.
 
 The bot must support bidirectional audio and forward its synthesized output through the eval transport. Studio labels the LLM draft **Generated reply** and the separately recognized speech **Agent · transcribed audio**. Agent text checks use the latter. Recognition errors can change a verdict. Missing audio does not fall back to the generated draft. Recognition and tool activity can extend a turn. Long pauses can still split an utterance.
 

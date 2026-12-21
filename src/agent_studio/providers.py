@@ -395,11 +395,37 @@ async def transcribe(audio, transport=None):
             )
             result.raise_for_status()
             return result.json()["results"]["channels"][0]["alternatives"][0]["transcript"]
+        files = {"file": ("turn.wav", audio, "audio/wav")}
+        if base in {"elevenlabs", "openai"}:
+            if not key:
+                raise ValueError("Missing recognition key")
+            if base == "elevenlabs":
+                url = "https://api.elevenlabs.io/v1/speech-to-text"
+                headers = {"xi-api-key": key}
+                fields = {"model_id": model, "tag_audio_events": "false"}
+            else:
+                url = "https://api.openai.com/v1/audio/transcriptions"
+                headers = {"Authorization": f"Bearer {key}"}
+                fields = {"model": model}
+            async with client.stream(
+                "POST",
+                url,
+                headers={**headers, "Accept-Encoding": "identity"},
+                data=fields,
+                files=files,
+            ) as result:
+                result.raise_for_status()
+                payload = await bounded_json(result, 1024 * 1024)
+                text = payload.get("text") if isinstance(payload, dict) else None
+                if not isinstance(text, str) or not text.strip():
+                    raise ValueError("Missing transcript")
+                text.encode("utf-8")
+                return text
         result = await client.post(
             base.rstrip("/") + "/audio/transcriptions",
             headers={"Authorization": f"Bearer {key}"} if key else {},
             data={"model": model},
-            files={"file": ("turn.wav", audio, "audio/wav")},
+            files=files,
         )
         result.raise_for_status()
         return result.json()["text"]
