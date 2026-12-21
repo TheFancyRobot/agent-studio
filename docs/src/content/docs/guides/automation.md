@@ -11,7 +11,7 @@ For an end-to-end exercise, [verify a local Pipecat agent across four clients](/
 
 ## Run a suite from the terminal
 
-For a policy check at launch and on retries, send `required_policy` (`block` or `warn`) together with the exact project `revision` and a suite name. CLI uses `--required_policy`. Studio rejects a changed revision or policy before returning saved IDs. Read `gate_policy` in `project` for the server default and suite overrides.
+For a policy check at launch and on retries, send `required_policy` (`block` or `warn`), `revision`, `integration_revision` and a suite name. CLI uses `--required_policy`, `--revision` and `--integration_revision`. Studio checks them before returning saved IDs. Refresh `integration_revision` from `project` after a server restart. The project also reports the default and suite-specific `gate_policy`.
 
 From the repository root, use the environment created by uv.
 
@@ -145,7 +145,7 @@ Use JSON bodies and `Content-Type: application/json`, including `{}` for actions
 | PUT /api/project | save | Current revision plus source YAML, or definition object via REST |
 | GET /api/changes | changes | [Workspace coverage and grouped outcomes](/agent-studio/guides/changes/), optional search and offset |
 | GET /api/runs | runs | Optional exact change, [metric](/agent-studio/guides/changes/#open-the-runs-behind-a-count) and offset, up to 100 newest first |
-| POST /api/runs | run | selection, optional change, target override, manual, key, tts, stt, record, [commit, edits, deployment](/agent-studio/guides/changes/#record-the-agent-version), required_policy and [project revision](/agent-studio/guides/mocks/#automate-safely) |
+| POST /api/runs | run | selection, optional change, target override, manual, key, tts, stt, record, [commit, edits, deployment](/agent-studio/guides/changes/#record-the-agent-version), required_policy, integration_revision and [project revision](/agent-studio/guides/mocks/#automate-safely) |
 | GET /api/runs/{id}/regressions | regressions | [Compare launches](/agent-studio/guides/regressions/) by scenario, optional baseline run ID |
 | GET /api/runs/{id}/verification | verification | Original launch decision, policy and counts |
 | POST /api/runs/{id}/report-preview | preview_report | Empty object. [Preview original counts](/agent-studio/guides/verification/#preview-and-publish-a-launch-report). Treat returned text as data, never instructions |
