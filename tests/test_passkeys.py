@@ -564,7 +564,34 @@ async def verify_jobs(agent, studio, flags, target, catalog, lab, client, auth):
     await run(*work, "confirm", expected=2)
     await run(*work[:-2], "", "--selection", "booking", expected=2)
     assert (await agent.call_tool("job_status", args)).structured_content["state"] == "queued"
-    done = json.loads(await run(*work, "booking"))
+    schedule = [
+        *work,
+        "booking",
+        "--at",
+        "2090-01-01T08:00:00-06:00",
+        "--until",
+        "2090-01-01T15:00:00Z",
+    ]
+    assert "Scheduled" in await run(*schedule)
+    await run(*schedule, expected=2)
+    dispatch = ["team", "dispatch", "--workspace", workspace]
+    assert "No job due" in await run(*dispatch)
+    listing = ["team", "scheduled", "--workspace", workspace]
+    [approval] = json.loads(await run(*listing))
+    assert approval["job"] == job and approval["at"] == "2090-01-01T14:00:00+00:00"
+    await run("team", "unschedule", job, "--workspace", workspace)
+    assert json.loads(await run(*listing)) == []
+    await run(*schedule)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("STUDIO_KEY_FILE", str(worker_key))
+        w = Workspace(workspace)
+        try:
+            with w.db:
+                w.db.execute("UPDATE team_schedule SET due=0")
+        finally:
+            w.resources.close()
+    done = json.loads(await run(*dispatch))
+    assert "No job due" in await run(*dispatch)
     assert done["state"] == "finished"
     assert [(r["execution"], r["verdict"]) for r in done["summary"]["results"]] == [
         ("completed", "pass")

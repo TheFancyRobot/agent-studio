@@ -88,3 +88,36 @@ def test_recovery_keeps_first_verdict_after_rejudge(tmp_path, monkeypatch):
         asyncio.run(run())
     finally:
         w.resources.close()
+
+
+def test_worker_schedule_rejects_ambiguous_or_expired_approval(tmp_path, monkeypatch):
+    from agent_studio import team_schedule
+
+    with pytest.raises(ValueError, match="UTC offset"):
+        team_schedule.timestamp("2030-01-01T09:00")
+    with pytest.raises(ValueError, match="whole seconds"):
+        team_schedule.timestamp("2030-01-01T09:00:00.25Z")
+    key = tmp_path / "secret"
+    storage.keygen(key)
+    monkeypatch.setenv("STUDIO_KEY_FILE", str(key))
+    path = tmp_path / "workspace"
+    init(path)
+    w = Workspace(path)
+    try:
+        spec = team_jobs.Submission(
+            version=1, revision=w.project()["revision"], selection="confirm"
+        )
+        args = (w, uuid4(), ("north", "demo", "dev"), spec, "demo")
+        with pytest.raises(ValueError, match="future start"):
+            team_schedule.schedule(*args, 0, 1)
+        team_schedule.schedule(*args, 4000000000, 4000000100)
+        with w.db:
+            w.db.execute("UPDATE team_schedule SET due=0,deadline=1")
+    finally:
+        w.resources.close()
+    monkeypatch.setattr(
+        team_jobs, "process", lambda *a, **kw: pytest.fail("expired job dispatched")
+    )
+    with pytest.raises(ValueError, match="Expired approval"):
+        team_schedule.execute("dispatch", path)
+    team_schedule.execute("dispatch", path)

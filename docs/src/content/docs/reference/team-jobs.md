@@ -65,6 +65,32 @@ job=00000000-0000-4000-8000-000000000000
 
 The command processes one job. Expect a JSON receipt containing `finished` and the two outcomes. No transcript, prompts, audio, provider configuration or tool arguments go to the team server. The worker keeps local evidence in its encrypted workspace. Protect the workspace key separately for ongoing use.
 
+## Schedule one worker approval
+
+For a future run, submit a fresh job. Use the same operator approval command with both a start time and an exclusive deadline. The example derives a window from the worker’s clock, opening in one minute and closing in eleven minutes. The scheduled job stays queued on the server. It can still be cancelled there.
+
+```sh
+at=$(.venv/bin/python -c 'from datetime import UTC, datetime, timedelta; print((datetime.now(UTC) + timedelta(minutes=1)).isoformat(timespec="seconds"))')
+until=$(.venv/bin/python -c 'from datetime import UTC, datetime, timedelta; print((datetime.now(UTC) + timedelta(minutes=11)).isoformat(timespec="seconds"))')
+"$studio" team work "$job" --workspace "$worker/workspace" \
+  --organization clinic --project booking --environment sandbox \
+  --selection booking --target demo-fixed --at "$at" --until "$until"
+"$studio" team scheduled --workspace "$worker/workspace"
+"$studio" team dispatch --workspace "$worker/workspace"
+```
+
+Check the approved job ID, selection, target, revision and UTC times in the list. Before the start, dispatch prints **No job due.** Run that last command again within the window. Expect a receipt for the first due job. Each invocation handles at most one approval. Dispatch does not install a background process. For unattended operation, invoke it periodically from the worker’s own scheduler with the same trusted environment and private files. Keep the machine’s clock accurate. Use whole seconds and an explicit UTC offset. The deadline limits starting work. An ongoing run may finish later.
+
+Approvals stay in the worker’s encrypted workspace. The approved target is a configured **name**. Changing its provider, destination, credentials or tools can change what happens. Remove the approval before any configuration changes. Keep unattended workers isolated from interactive workspaces.
+
+```sh
+"$studio" team unschedule "$job" --workspace "$worker/workspace"
+```
+
+This removes a pending local approval. It does not cancel the server job or stop a running worker. A second approval cannot replace an existing schedule in the same workspace. Another explicit manual approval can start a queued job sooner. Restrict access to worker accounts.
+
+Dispatch removes the approval before trying to start the job. It checks the server state, current grants, encrypted request, approved revision and local configuration again. An expired window, missing key, connection problem or mismatch can consume an approval without starting a run. Check the original job ID before scheduling again. Recover a running job using the procedure below. Never schedule a replacement simply because the worker disconnected.
+
 ## Submit from a service
 
 Use a current [service credential](/agent-studio/reference/team-access/#rotate-a-service-key-with-the-cli) in the client terminal. Pause the rotation exercise after issuing the first key and before revoking it, or substitute another active key file below. Keep the origin and key file under operator control. Replace the version and revision with the current catalog values. Generate **one** new job UUID for each deliberately new test.
@@ -123,4 +149,4 @@ This leaves job IDs, selections and status in place for safe retries. It does no
 - **Running after a crash** — Confirm the original worker stopped. Use the original worker login, encrypted workspace, ID, scope, selection and target. Append `--recover` to the original `team work` command. This reads staged runs and publishes their original outcomes without invoking a target. A later local regrade does not change that summary. An interrupted execution can be marked error with an inconclusive verdict. A missing local launch needs investigation. Never infer that a provider call did not occur.
 - **Result unconfirmed** — Query status. If finished, use the saved result. If still running, use recovery. Do not delete the workspace or queue row to retry.
 
-See the [worker trust boundary](/agent-studio/reference/threat-model/#team-workers) before using anything beyond the disposable exercise. This preview has no background scheduler, automatic job cleanup or shared transcript viewer.
+See the [worker trust boundary](/agent-studio/reference/threat-model/#team-workers) before using anything beyond the disposable exercise. This preview has no bundled background service, automatic job cleanup or shared transcript viewer.
