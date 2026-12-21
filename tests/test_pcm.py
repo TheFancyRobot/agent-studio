@@ -686,7 +686,12 @@ async def test_elevenlabs_grades_only_completed_current_audio(monkeypatch, mode)
         try:
             turn = session.turn("Confirm")
             if mode in {"error", "partial", "approval"}:
-                with pytest.raises(ConnectionError) as err:
+                expected = (
+                    "before completing"
+                    if mode == "partial"
+                    else "Unsupported tool or voice call error"
+                )
+                with pytest.raises(ConnectionError, match=expected) as err:
                     await asyncio.wait_for(anext(turn), 5)
                 assert "private" not in str(err.value)
             else:
