@@ -15,6 +15,12 @@ from inspect import iscoroutinefunction
 from pathlib import Path
 from zipfile import BadZipFile
 
+if __name__ == "__main__":
+    # The offline checker must not load Pydantic extensions while importing the SDK.
+    import os
+
+    os.environ["PYDANTIC_DISABLE_PLUGINS"] = "__all__"
+
 from .sdk import SDK_VERSION, Judgment, Manifest
 
 GROUP = "agent_studio.manifests"

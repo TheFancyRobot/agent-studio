@@ -38,7 +38,7 @@ uv pip install --python .venv/bin/python ../studio-scorecard
 .venv/bin/python -m agent_studio.plugins scorecard
 ```
 
-Expect `scorecard 0.1.0 compatible with SDK 1`. The check runs against the installed wheel without starting Studio or importing the factories. Exit status 1 means the requested plugin is absent or a declaration failed validation. Use this command in your plugin CI after installing Studio and your wheel in the same environment. Installing a package can itself run code. Use an isolated environment and review the source first.
+Expect `scorecard 0.1.0 compatible with SDK 1`. The check runs against the installed wheel without starting Studio or importing the factories. Exit status 1 means the requested plugin is absent or a declaration failed validation. Use this command in your plugin CI after installing Studio and your wheel in the same environment. Installing a package can itself run code. Use an isolated environment and review the source first. The standalone check disables Pydantic extensions for that process. It cannot isolate arbitrary Python startup code. A damaged environment can still prevent the server from starting. Reinstall in a clean environment if this happens.
 
 5. Verify the factory itself. Start Studio with `STUDIO_REPORTER_PLUGIN=scorecard .venv/bin/agent-studio serve ../booking-lab`. Run a demo suite and [preview the report](/agent-studio/guides/verification/#preview-and-publish-a-launch-report). Check both passing and failing results. Restart without the variable to disable your plugin. Reinstall after edits.
 

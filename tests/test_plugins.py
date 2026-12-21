@@ -248,6 +248,9 @@ def test_unreadable_neighbor_does_not_break_plugins(package, tmp_path, monkeypat
             assert data.count(b"neighbor:register") == 1
             archive.write_bytes(data.replace(b"neighbor:register", b"neighbor:register".upper()))
         monkeypatch.syspath_prepend(str(archive))
+    result = run_validator(monkeypatch)
+    assert result.returncode == 0, result.stderr
+    assert "probe 1.2.0 compatible" in result.stdout
     rows = plugins.discover()
     assert {"status": "compatible", "manifest": valid} in rows
     assert not (tmp_path / "studio_contract_test/loaded").exists()
@@ -450,24 +453,31 @@ def test_registration_status_before_import(package, tmp_path, registration, acce
     assert not (tmp_path / "studio_contract_test/loaded").exists()
 
 
-def test_offline_plugin_validation(package, tmp_path, monkeypatch):
+def run_validator(monkeypatch):
     import os
     import subprocess
     import sys
 
-    monkeypatch.setenv("PYTHONPATH", os.pathsep.join([str(tmp_path), *sys.path]))
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join(sys.path))
+    monkeypatch.delenv("PYDANTIC_DISABLE_PLUGINS", raising=False)
+    return subprocess.run(
+        [sys.executable, "-m", "agent_studio.plugins", "probe"],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+
+def test_offline_plugin_validation(package, tmp_path, monkeypatch):
+    points = tmp_path / "studio_contract_test-1.2.0.dist-info/entry_points.txt"
+    points.write_text(points.read_text() + "[pydantic]\nprobe = studio_contract_test:instrument\n")
     for options, result, message in [
         ({}, 0, "probe 1.2.0 compatible with SDK 1"),
         ({"capabilities": ["reporter"]}, 1, "missing reporter factory"),
         ({"settings": {"key": "private-value"}}, 1, "missing or invalid"),
     ]:
         package(**options)
-        proc = subprocess.run(
-            [sys.executable, "-m", "agent_studio.plugins", "probe"],
-            check=False,
-            capture_output=True,
-            text=True,
-        )
+        proc = run_validator(monkeypatch)
         assert proc.returncode == result
         assert message in proc.stdout + proc.stderr
         assert "private-value" not in proc.stdout + proc.stderr
