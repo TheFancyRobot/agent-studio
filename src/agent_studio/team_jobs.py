@@ -227,13 +227,12 @@ def process(
             if approved and approved[:2] != (spec.version, spec.revision):
                 raise ValueError("Scheduled approval no longer matches this job.")
 
-            def commit():
-                if approved and time.time() >= approved[2]:
-                    raise ValueError("Scheduled approval expired before dispatch.")
-                db.commit()
-
             key = "team/" + digest([*scope, job.hex, version, spec.revision])
-            summary = asyncio.run(execute(w, key, spec, target, recover, commit))
+            summary = asyncio.run(
+                execute(
+                    w, key, spec, target, recover, db.commit, approved[2:] if approved else None
+                )
+            )
         payload = seal(cipher, scope, job, version, summary) if share else None
         with connect("agent-studio-worker") as db:
             if not db.execute("SELECT studio.finish_job(%s,%s)", (job, payload)).fetchone()[0]:
@@ -243,7 +242,17 @@ def process(
     print(Receipt(id=job.hex, state="finished", version=version, summary=summary).model_dump_json())
 
 
-async def execute(w, key, spec, target, recover, commit):
+async def execute(w, key, spec, target, recover, commit, window=None):
+    def check_window():
+        if window and not window[0] <= time.time() < window[1]:
+            raise ValueError("Outside the approved window. Check job status before recovery.")
+
+    def before_dispatch():
+        # Once local evidence exists, retain a durable claim even if the commit runs late.
+        commit()
+        check_window()
+
+    check_window()
     if not target:
         raise ValueError("Choose an explicit worker target.")
     saved = w.db.execute("SELECT ids FROM requests WHERE key=?", (key,)).fetchone()
@@ -260,7 +269,7 @@ async def execute(w, key, spec, target, recover, commit):
             key,
             actor="team",
             revision=spec.revision,
-            before_dispatch=commit,
+            before_dispatch=before_dispatch,
         )
         await asyncio.gather(*(w.jobs[i] for i in ids), return_exceptions=True)
     results = []

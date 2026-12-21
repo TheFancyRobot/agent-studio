@@ -1,6 +1,7 @@
 """Local operator approvals for a dedicated encrypted worker."""
 
 import json
+import re
 import sys
 import time
 from datetime import UTC, datetime
@@ -19,10 +20,14 @@ def arguments(commands):
 
 
 def timestamp(value):
-    instant = datetime.fromisoformat(value)
-    if instant.utcoffset() is None or instant.microsecond:
+    if not re.fullmatch(
+        r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(Z|[+-][0-9]{2}:[0-5][0-9])", value
+    ):
         raise ValueError("Include a UTC offset and use whole seconds.")
-    return int(instant.timestamp())
+    try:
+        return int(datetime.fromisoformat(value).astimezone(UTC).timestamp())
+    except OverflowError:
+        raise ValueError("Unsupported schedule date.") from None
 
 
 def prepare(w):
@@ -89,13 +94,13 @@ def execute(operation, workspace, job=None):
         if operation != "dispatch":
             raise ValueError("Unknown schedule operation.")
         row = w.db.execute(
-            "SELECT job,deadline,approval FROM team_schedule WHERE due<=? ORDER BY due,job LIMIT 1",
+            "SELECT job,due,deadline,approval FROM team_schedule WHERE due<=? ORDER BY due,job LIMIT 1",
             (time.time(),),
         ).fetchone()
         if not row:
             print("No job due.")
             return
-        job_id, deadline, body = row
+        job_id, due, deadline, body = row
         # Consume before dispatch so a failure can never silently retry a paid action.
         with w.db:
             w.db.execute("DELETE FROM team_schedule WHERE job=?", (job_id,))
@@ -105,6 +110,8 @@ def execute(operation, workspace, job=None):
         version = approval.pop("version")
         revision = approval.pop("revision")
         print("Dispatching", job_id, file=sys.stderr, flush=True)
-        process(w, UUID(job_id), **approval, recover=False, approved=(version, revision, deadline))
+        process(
+            w, UUID(job_id), **approval, recover=False, approved=(version, revision, due, deadline)
+        )
     finally:
         w.resources.close()

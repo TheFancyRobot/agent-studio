@@ -93,8 +93,13 @@ def test_recovery_keeps_first_verdict_after_rejudge(tmp_path, monkeypatch):
 def test_worker_schedule_rejects_ambiguous_or_expired_approval(tmp_path, monkeypatch):
     from agent_studio import team_schedule
 
-    with pytest.raises(ValueError, match="UTC offset"):
-        team_schedule.timestamp("2030-01-01T09:00")
+    for value in (
+        "2030-01-01T09:00",
+        "2030-01-01T09:00:00+04:65",
+        "2030-01-01T09:00:00+01:00:00.5",
+    ):
+        with pytest.raises(ValueError, match="UTC offset"):
+            team_schedule.timestamp(value)
     with pytest.raises(ValueError, match="whole seconds"):
         team_schedule.timestamp("2030-01-01T09:00:00.25Z")
     key = tmp_path / "secret"
@@ -121,3 +126,40 @@ def test_worker_schedule_rejects_ambiguous_or_expired_approval(tmp_path, monkeyp
     with pytest.raises(ValueError, match="Expired approval"):
         team_schedule.execute("dispatch", path)
     team_schedule.execute("dispatch", path)
+
+
+def test_deadline_before_staging_and_during_claim_commit(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    key = tmp_path / "secret"
+    storage.keygen(key)
+    monkeypatch.setenv("STUDIO_KEY_FILE", str(key))
+    path = tmp_path / "workspace"
+    init(path)
+    w = Workspace(path)
+    try:
+        spec = team_jobs.Submission(
+            version=1, revision=w.project()["revision"], selection="confirm"
+        )
+        args = (w, "team/key", spec, "demo-fixed")
+        monkeypatch.setattr(w, "schedule", lambda *a: pytest.fail("late dispatch"))
+        clock = SimpleNamespace(time=lambda: 101)
+        monkeypatch.setattr(team_jobs, "time", clock)
+        commits = []
+
+        def slow_commit():
+            commits.append(True)
+            clock.time = lambda: 101
+
+        with pytest.raises(ValueError, match="approved window"):
+            asyncio.run(team_jobs.execute(*args, False, slow_commit, (90, 100)))
+        assert not commits and not w.db.execute("SELECT * FROM requests").fetchall()
+        clock.time = lambda: 99
+        with pytest.raises(ValueError, match="approved window"):
+            asyncio.run(team_jobs.execute(*args, False, slow_commit, (90, 100)))
+        assert commits == [True]
+        summary = asyncio.run(team_jobs.execute(*args, True, lambda: None))
+        assert summary.results[0].execution == "error"
+        assert summary.results[0].verdict == "inconclusive"
+    finally:
+        w.resources.close()
