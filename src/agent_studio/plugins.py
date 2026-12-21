@@ -9,16 +9,18 @@ from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import dataclass
 from importlib import metadata
-from importlib.metadata import PackageNotFoundError, distribution
+from importlib.metadata import distribution
 from importlib.util import find_spec
 from inspect import iscoroutinefunction
 from pathlib import Path
+from zipfile import BadZipFile
 
 from .sdk import SDK_VERSION, Judgment, Manifest
 
 GROUP = "agent_studio.manifests"
 INVALID_METADATA = (
     AttributeError,
+    BadZipFile,
     KeyError,
     ValueError,
     OSError,
@@ -92,7 +94,7 @@ def _status(manifest):
         try:
             if not distribution(dependency).metadata.get("Version"):
                 return "missing dependency"
-        except (PackageNotFoundError, OSError, ValueError):
+        except INVALID_METADATA:
             return "missing dependency"
     return "compatible"
 

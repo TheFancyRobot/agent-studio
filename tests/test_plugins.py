@@ -219,7 +219,7 @@ def test_factory_must_match_declaration(package, monkeypatch, version, api):
         configured_model("JUDGE")
 
 
-@pytest.mark.parametrize("source", ["invalid", "zip"])
+@pytest.mark.parametrize("source", ["invalid", "zip", "bad-crc"])
 def test_unreadable_neighbor_does_not_break_plugins(package, tmp_path, monkeypatch, source):
     from zipfile import ZipFile
 
@@ -242,6 +242,11 @@ def test_unreadable_neighbor_does_not_break_plugins(package, tmp_path, monkeypat
                 "[agent_studio.manifests]\nneighbor = neighbor\n"
                 "[agent_studio.targets]\nneighbor = neighbor:register\n",
             )
+        if source == "bad-crc":
+            # Alter only the stored entry point contents, leaving the ZIP index readable.
+            data = archive.read_bytes()
+            assert data.count(b"neighbor:register") == 1
+            archive.write_bytes(data.replace(b"neighbor:register", b"neighbor:register".upper()))
         monkeypatch.syspath_prepend(str(archive))
     rows = plugins.discover()
     assert {"status": "compatible", "manifest": valid} in rows
