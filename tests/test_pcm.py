@@ -431,3 +431,311 @@ async def test_interrupted_deepgram_completion_does_not_end_new_reply(
                 assert reply.kind == "interruption" and reply.data["status"] == "ambiguous"
         finally:
             await session.close()
+
+
+@pytest.mark.parametrize(
+    ("option", "bad"), [("ID", "agent?other=1"), ("GREETING", "yes"), ("KEY", "bad\nheader")]
+)
+def test_elevenlabs_configuration(monkeypatch, option, bad):
+    monkeypatch.setenv("STUDIO_ELEVENLABS_AGENT_ID", "agent_example")
+    monkeypatch.setenv("STUDIO_ELEVENLABS_AGENT_" + option, bad)
+    with pytest.raises(ValueError, match="ElevenLabs"):
+        adapters()
+
+
+async def test_elevenlabs_signed_address(monkeypatch):
+    import httpx
+
+    from agent_studio import elevenlabs
+
+    agent = "agent_example"
+    base = elevenlabs.ENDPOINT + "?agent_id=" + agent
+    assert await elevenlabs.address(agent, "") == base
+    calls = []
+
+    async def sign(self, url, **kwargs):
+        calls.append((url, kwargs))
+        return httpx.Response(200, json={"signed_url": signed}, request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(httpx.AsyncClient, "get", sign)
+    signed = base + "&conversation_signature=private"
+    assert await elevenlabs.address(agent, "secret") == signed
+    assert calls == [
+        (elevenlabs.SIGN, {"params": {"agent_id": agent}, "headers": {"xi-api-key": "secret"}})
+    ]
+    for signed in [
+        "wss://example.org/?agent_id=agent_example&token=private",
+        base.replace("example", "other") + "&token=private",
+        base + "&agent_id=other&token=private",
+        base + "&token=",
+        base + "&token=private#fragment",
+        base,
+    ]:
+        with pytest.raises(ConnectionError, match="authorization failed") as error:
+            await elevenlabs.address(agent, "secret")
+        assert "private" not in str(error.value)
+
+
+def metadata(rate="pcm_16000"):
+    return json.dumps(
+        {
+            "type": "conversation_initiation_metadata",
+            "conversation_initiation_metadata_event": {
+                "agent_output_audio_format": rate,
+                "user_input_audio_format": "pcm_16000",
+            },
+        }
+    )
+
+
+def audio_event(number, pcm):
+    return json.dumps(
+        {
+            "type": "audio",
+            "audio_event": {"event_id": number, "audio_base_64": base64.b64encode(pcm).decode()},
+        }
+    )
+
+
+@pytest.mark.parametrize("private", [True, False])
+async def test_elevenlabs_voice_worker(monkeypatch, private):
+    import httpx
+
+    from agent_studio import elevenlabs
+
+    observed = []
+
+    async def recognize(reader, writer):
+        headers = await reader.readuntil(b"\r\n\r\n")
+        count = int(headers.lower().split(b"content-length: ")[1].split(b"\r")[0])
+        data = await reader.readexactly(count)
+        phrase = (
+            "Welcome"
+            if b"gg" * 30 in data
+            else "Friday"
+            if b"cc" * 30 in data and b"bb" * 30 not in data
+            else "Unexpected"
+        )
+        writer.write(
+            b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n" + json.dumps({"text": phrase}).encode()
+        )
+        await writer.drain()
+        writer.close()
+
+    async def bot(ws):
+        observed.append(ws.request.path)
+        assert "Authorization" not in ws.request.headers and "xi-api-key" not in ws.request.headers
+        observed.append(json.loads(await ws.recv()))
+        await ws.send('{"type":"ping","ping_event":{"event_id":3}}')
+        observed.append(json.loads(await ws.recv()))
+        await ws.send(metadata())
+        await ws.send(audio_event(4, b"gg" * 1600))
+        async for packet in ws:
+            chunk = base64.b64decode(json.loads(packet)["user_audio_chunk"], validate=True)
+            if not any(chunk):
+                break
+            observed.append(len(chunk))
+        await ws.send(
+            '{"type":"agent_response","agent_response_event":{"agent_response":"Thursday"}}'
+        )
+        await ws.send('{"type":"interruption","interruption_event":{"event_id":5}}')
+        await ws.send(audio_event(5, b"bb" * 1600))
+        await ws.send(audio_event(6, b"cc" * 1600))
+        await ws.wait_closed()
+
+    async with (
+        serve(bot, "127.0.0.1", 0) as ws,
+        await asyncio.start_server(recognize, "127.0.0.1", 0) as http,
+    ):
+        monkeypatch.setattr(
+            elevenlabs, "ENDPOINT", f"ws://127.0.0.1:{ws.sockets[0].getsockname()[1]}/conversation"
+        )
+        monkeypatch.setenv("STUDIO_ELEVENLABS_AGENT_ID", "agent_example")
+        suffix = "&conversation_signature=temporary" if private else ""
+        expected = "/conversation?agent_id=agent_example" + suffix
+        if private:
+            monkeypatch.setenv("STUDIO_ELEVENLABS_AGENT_KEY", "agent-secret")
+
+            async def sign(self, url, **kwargs):
+                assert url == elevenlabs.SIGN and kwargs["headers"] == {
+                    "xi-api-key": "agent-secret"
+                }
+                return httpx.Response(
+                    200,
+                    json={"signed_url": elevenlabs.ENDPOINT + "?agent_id=agent_example" + suffix},
+                    request=httpx.Request("GET", url),
+                )
+
+            monkeypatch.setattr(httpx.AsyncClient, "get", sign)
+        monkeypatch.setenv("STUDIO_STT_URL", f"http://127.0.0.1:{http.sockets[0].getsockname()[1]}")
+        registry, speech = adapters()
+        target = registry["elevenlabs"]
+        assert target.tool_policy == "external" and not target.tools_visible
+        session = target.factory()
+        session.speech_env = speech["elevenlabs"]["stt"]["default"].environment("STT")
+        try:
+            async with asyncio.timeout(20):
+                await session.start()
+                assert session.greeting == "Welcome"
+                replies = [
+                    e async for e in session.turn({"pcm": base64.b64encode(b"ab" * 1600).decode()})
+                ]
+                assert [event.text for event in replies] == ["Friday"]
+                assert (
+                    observed
+                    == [
+                        expected,
+                        {"type": "conversation_initiation_client_data"},
+                        {"type": "pong", "event_id": 3},
+                    ]
+                    + [640] * 5
+                )
+        finally:
+            await session.close()
+
+
+@pytest.mark.parametrize(
+    "unexpected",
+    [
+        metadata("ulaw_8000"),
+        '{"type":"client_tool_call"}',
+        '{"type":"error"}',
+        audio_event(1, b"bb" * 320),
+    ],
+)
+async def test_elevenlabs_no_caller_audio_before_format_check(unexpected):
+    received = []
+
+    async def bot(ws):
+        received.append(await ws.recv())
+        await ws.send(unexpected)
+        async for packet in ws:
+            received.append(packet)
+
+    async with serve(bot, "127.0.0.1", 0) as ws:
+        session = pcm.PcmSocket(
+            f"ws://127.0.0.1:{ws.sockets[0].getsockname()[1]}", False, None, 16000, eleven=True
+        )
+        try:
+            with pytest.raises(ConnectionError):
+                await session.start()
+        finally:
+            await session.close()
+    assert len(received) == 1
+
+
+@pytest.mark.parametrize(
+    "mode", ["buffered", "transcribing", "error", "partial", "gap", "approval", "queue"]
+)
+async def test_elevenlabs_grades_only_completed_current_audio(monkeypatch, mode):
+    from unittest.mock import AsyncMock
+
+    transcribing = asyncio.Event()
+    released = asyncio.Event()
+
+    async def recognize(wav):
+        if b"cc" * 30 in wav:
+            if mode == "gap":
+                assert b"bb" * 30 in wav
+            else:
+                assert b"bb" * 30 not in wav
+            return "Replacement"
+        transcribing.set()
+        if mode == "transcribing":
+            await asyncio.wait_for(released.wait(), 3)
+        return "Stale fragment"
+
+    async def bot(ws):
+        await ws.recv()
+        await ws.send(metadata())
+        await ws.recv()
+        if mode == "queue":
+            await ws.send('{"type":"queue_status","queue_status_event":{"status":"waiting"}}')
+            await ws.send(audio_event(7, b"bb" * 1600))
+            return
+        fragment = json.loads(audio_event(7, b"bb" * 1600))
+        fragment["audio_event"]["is_final"] = mode == "transcribing"
+        await ws.send(json.dumps(fragment))
+        if mode == "partial":
+            return
+        if mode == "error":
+            await ws.send('{"type":"client_error","message":"private"}')
+            return
+        if mode == "approval":
+            await ws.send('{"type":"mcp_tool_call","mcp_tool_call":{"state":"awaiting_approval"}}')
+            return
+        if mode == "gap":
+            await asyncio.sleep(0.95)
+        else:
+            if mode == "transcribing":
+                await asyncio.wait_for(transcribing.wait(), 3)
+            await ws.send('{"type":"interruption","interruption_event":{"event_id":7}}')
+        final = json.loads(audio_event(7 if mode == "gap" else 8, b"cc" * 1600))
+        final["audio_event"]["is_final"] = True
+        await ws.send(json.dumps(final))
+        # Ensure the reader consumed both messages before releasing transcription.
+        await ws.send('{"type":"ping","ping_event":{"event_id":11}}')
+        async for raw in ws:
+            if json.loads(raw).get("type") == "pong":
+                released.set()
+                break
+
+    monkeypatch.setattr(pcm, "caller_audio", AsyncMock(return_value=b"ab" * 320))
+    monkeypatch.setattr(pcm, "transcribe", recognize)
+    async with serve(bot, "127.0.0.1", 0) as ws:
+        session = pcm.PcmSocket(
+            f"ws://127.0.0.1:{ws.sockets[0].getsockname()[1]}", False, None, 16000, eleven=True
+        )
+        await session.start()
+        try:
+            turn = session.turn("Confirm")
+            if mode == "queue":
+                with pytest.raises(ConnectionError, match="queue"):
+                    await asyncio.wait_for(anext(turn), 5)
+                assert not transcribing.is_set()
+            elif mode in {"error", "partial", "approval"}:
+                expected = (
+                    "before completing"
+                    if mode == "partial"
+                    else "Unsupported tool or voice call error"
+                )
+                with pytest.raises(ConnectionError, match=expected) as err:
+                    await asyncio.wait_for(anext(turn), 5)
+                assert "private" not in str(err.value)
+            else:
+                assert (await asyncio.wait_for(anext(turn), 5)).text == "Replacement"
+        finally:
+            await session.close()
+
+
+async def test_elevenlabs_interruption_closes_live_window(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    opened = asyncio.Event()
+
+    async def bot(ws):
+        await ws.recv()
+        await ws.send(metadata())
+        await ws.recv()
+        await ws.send(audio_event(7, b"bb" * 1600))
+        await opened.wait()
+        await ws.send('{"type":"interruption","interruption_event":{"event_id":7}}')
+        await ws.wait_closed()
+
+    monkeypatch.setattr(pcm, "caller_audio", AsyncMock(return_value=b"ab" * 320))
+    async with serve(bot, "127.0.0.1", 0) as ws:
+        session = pcm.PcmSocket(
+            f"ws://127.0.0.1:{ws.sockets[0].getsockname()[1]}", True, None, 16000, eleven=True
+        )
+        await session.start()
+        try:
+            turn = session.turn("Confirm")
+            window = await asyncio.wait_for(anext(turn), 3)
+            assert window["window"]
+            opened.set()
+            assert await asyncio.wait_for(anext(turn), 3) == {"window": None}
+            await session.interrupt(window)
+            assert session.clip is None
+        finally:
+            opened.set()
+            await session.close()

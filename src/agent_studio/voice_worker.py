@@ -53,6 +53,10 @@ class VoiceProcess:
             "agent_studio.voice_worker",
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
+            # Provider handshakes can include signed URLs or private session instructions.
+            stderr=asyncio.subprocess.DEVNULL
+            if getattr(self, "elevenlabs_agent", None) or getattr(self, "socket_settings", None)
+            else None,
             limit=1024 * 1024,
             env=env,
             pass_fds=(self.record_fd,) if self.record_fd is not None else (),
@@ -62,7 +66,8 @@ class VoiceProcess:
                 "url": self.url,
                 "pcm_rate": getattr(self, "rate", None),
                 "socket_key": getattr(self, "socket_key", ""),
-                "deepgram": getattr(self, "deepgram", None),
+                "socket_settings": getattr(self, "socket_settings", None),
+                "elevenlabs": bool(getattr(self, "elevenlabs_agent", None)),
                 "expect_greeting": getattr(self, "expect_greeting", False),
                 "audio": self.audio,
                 "results": self.results,
@@ -98,7 +103,9 @@ class VoiceProcess:
                     self.partial = ""
                 if event.kind == "interruption" and event.data.get("status") in ("sent", "missed"):
                     self.partial = ""
-                    if self.live and event.data["status"] == "sent":
+                    if self.live and (
+                        event.data["status"] == "sent" or "duration_ms" in event.data
+                    ):
                         self.set_window(None, sent=True)
                 yield event
         finally:
@@ -139,14 +146,25 @@ class VoiceProcess:
 
 
 class PcmCall(VoiceProcess):
-    def __init__(self, url, rate, expect_greeting=False, key="", deepgram=None):
+    def __init__(
+        self, url, rate, expect_greeting=False, key="", settings=None, *, elevenlabs_agent=None
+    ):
         super().__init__(url, audio=True, listen=True)
         self.rate = rate
-        self.socket_key = key
-        self.deepgram = deepgram
+        self.elevenlabs_agent = elevenlabs_agent
+        self.agent_key = key if elevenlabs_agent else ""
+        self.socket_key = "" if elevenlabs_agent else key
+        self.socket_settings = settings
         self.expect_greeting = expect_greeting
         self.greeting = None
         self.greeting_unavailable = False
+
+    async def start(self):
+        if self.elevenlabs_agent:
+            from .elevenlabs import address
+
+            self.url = await address(self.elevenlabs_agent, self.agent_key)
+        await super().start()
 
     async def wait_input(self, queue):
         # A remote hangup must also end an idle interactive session.
@@ -284,7 +302,8 @@ async def main():
     config = json.loads(await asyncio.to_thread(sys.stdin.readline))
     rate = config.pop("pcm_rate", None)
     key = config.pop("socket_key", "")
-    settings = config.pop("deepgram", None)
+    settings = config.pop("socket_settings", None)
+    elevenlabs = config.pop("elevenlabs", False)
     expect_greeting = config.pop("expect_greeting", False)
     if rate:
         from .pcm import PcmSocket
@@ -297,6 +316,7 @@ async def main():
             expect_greeting,
             key,
             settings,
+            eleven=elevenlabs,
         )
     else:
         session = Pipecat(**config)

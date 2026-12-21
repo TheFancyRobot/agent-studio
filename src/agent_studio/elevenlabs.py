@@ -1,0 +1,115 @@
+"""ElevenLabs agent audio. Only locally transcribed PCM is grading evidence."""
+
+import asyncio
+import base64
+import json
+from urllib.parse import parse_qs
+
+import httpx
+
+ENDPOINT = "wss://api.elevenlabs.io/v1/convai/conversation"
+SIGN = "https://api.elevenlabs.io/v1/convai/conversation/get-signed-url"
+
+
+async def address(agent, key):
+    if not key:
+        return f"{ENDPOINT}?agent_id={agent}"
+    try:
+        async with asyncio.timeout(10), httpx.AsyncClient(trust_env=False) as client:
+            response = await client.get(
+                SIGN, params={"agent_id": agent}, headers={"xi-api-key": key}
+            )
+            response.raise_for_status()
+            url = response.json()["signed_url"]
+        if (
+            not isinstance(url, str)
+            or not url.startswith(ENDPOINT + "?")
+            or "#" in url
+            or len(url) > 8192
+        ):
+            raise ValueError
+        params = parse_qs(url.split("?", 1)[1], keep_blank_values=True, strict_parsing=True)
+        signatures = params.get("conversation_signature", []) + params.get("token", [])
+        if params.get("agent_id") != [agent] or len(signatures) != 1 or not signatures[0].strip():
+            raise ValueError
+        return url
+    except (httpx.HTTPError, ValueError, TypeError, KeyError, RecursionError):
+        raise ConnectionError("ElevenLabs authorization failed") from None
+
+
+async def message(socket):
+    while True:
+        raw = await socket.recv()
+        if not isinstance(raw, str):
+            raise ConnectionError("Expected an ElevenLabs event")
+        data = json.loads(raw)
+        if data["type"] == "ping":
+            await socket.send(
+                json.dumps({"type": "pong", "event_id": data["ping_event"]["event_id"]})
+            )
+        elif data["type"] in {"client_error", "client_tool_call", "error"} or (
+            data["type"] == "mcp_tool_call"
+            and data["mcp_tool_call"]["state"] == "awaiting_approval"
+        ):
+            raise ConnectionError("Unsupported tool or voice call error")
+        else:
+            return data
+
+
+async def configure(socket):
+    async with asyncio.timeout(10):
+        await socket.send('{"type":"conversation_initiation_client_data"}')
+        data = await message(socket)
+        if data["type"] != "conversation_initiation_metadata":
+            raise ConnectionError("Missing ElevenLabs audio settings")
+        info = data["conversation_initiation_metadata_event"]
+        if (
+            info["user_input_audio_format"] != "pcm_16000"
+            or info["agent_output_audio_format"] != "pcm_16000"
+        ):
+            raise ConnectionError("Select 16 kHz PCM input and output for the ElevenLabs agent")
+
+
+async def packets(session):
+    from websockets.exceptions import ConnectionClosedOK
+
+    interrupted = -1
+    while True:
+        try:
+            data = await message(session.socket)
+        except ConnectionClosedOK:
+            return
+        # Queued calls may ignore the first caller turn and send ordinary audio while on hold.
+        if data["type"] == "queue_status" and data["queue_status_event"]["status"] != "admitted":
+            raise ConnectionError("ElevenLabs call queued. Retry after capacity is available.")
+        if data["type"] == "interruption":
+            cutoff = data["interruption_event"]["event_id"]
+            if type(cutoff) is not int:
+                raise ConnectionError("Invalid interruption event")
+            interrupted = max(interrupted, cutoff)
+            if session.eleven_first is not None and session.eleven_first <= interrupted:
+                # Invalidate buffered audio even if the recognizer is already reading it.
+                if session.window:
+                    session.window = session.clip = None
+                    session.close_window = True
+                session.segment = bytearray()
+                session.started = session.eleven_first = None
+                session.eleven_pending = session.audio_done = False
+                session.ambiguous = session.settling = False
+                session.changed.set()
+        elif data["type"] == "audio":
+            event = data["audio_event"]
+            number = event["event_id"]
+            if type(number) is not int or type(event.get("is_final", False)) is not bool:
+                raise ConnectionError("Invalid audio event")
+            if number <= interrupted:
+                continue
+            chunk = base64.b64decode(event["audio_base_64"], validate=True)
+            if session.segment is not None and not session.audio_done:
+                if session.eleven_first is None:
+                    session.eleven_first = number
+                if "is_final" in event:
+                    session.eleven_pending = not event["is_final"]
+            yield chunk
+            if event.get("is_final"):
+                session.finish_audio()
