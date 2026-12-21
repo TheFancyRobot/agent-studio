@@ -7,9 +7,12 @@ from io import BytesIO
 
 import httpx
 import pytest
+from fastapi.testclient import TestClient
 from websockets.asyncio.server import serve
 
+from agent_studio import cli
 from agent_studio.adapters import adapters
+from agent_studio.api import create_app
 from agent_studio.providers import HostedTargetError
 from agent_studio.voice_worker import VapiCall
 from agent_studio.workspace import Workspace, init
@@ -523,6 +526,10 @@ async def test_account_scoped_call_details(account, tmp_path, monkeypatch):
         "artifact": {
             "transcript": "private",
             "presignedUrl": "private",
+            "structuredOutputs": {
+                "confirmed": {"name": "Booked", "result": False, "internal": "private"},
+                "time": {"result": {"day": "Friday", "count": 0}},
+            },
             "assistantActivations": [
                 {"assistantId": "private-a"},
                 {"assistantId": "private-b"},
@@ -565,14 +572,29 @@ async def test_account_scoped_call_details(account, tmp_path, monkeypatch):
             "end_reason": "customer-ended-call",
             "assistant_sequence": [1, 2, 1],
         }
-        assert "private" not in json.dumps(studio.get(run["id"]))
+        before = studio.get(run["id"])
+        preview = await studio.refresh_call(run["id"], 2, outputs_only=True)
+        assert json.loads(preview["json"]) == {
+            "confirmed": {"name": "Booked", "result": False},
+            "time": {"result": {"day": "Friday", "count": 0}},
+        }
+        assert studio.get(run["id"]) == before
+        assert "private" not in json.dumps(before) and "Friday" not in json.dumps(before)
         for field in ["id", "squadId", "orgId"]:
             original = result[field]
             result[field] = "mismatch"
             with pytest.raises(ValueError, match="Cannot verify"):
                 await studio.refresh_call(run["id"], 2)
+            with pytest.raises(ValueError, match="Cannot verify"):
+                await studio.refresh_call(run["id"], 2, outputs_only=True)
             result[field] = original
-        assert len(reads) == 4
+        assert len(reads) == 8
+        for invalid in [None, {}, [], {"a": {}}, {"a": {"result": "private" * 5000}}]:
+            result["artifact"]["structuredOutputs"] = invalid
+            with pytest.raises(ValueError, match="structured outputs") as error:
+                await studio.refresh_call(run["id"], 2, outputs_only=True)
+            assert "private" not in str(error.value)
+        assert studio.get(run["id"]) == before
     finally:
         await studio.stop()
     studio = Workspace(tmp_path)
@@ -623,3 +645,24 @@ async def test_call_refresh_rechecks_storage_after_fetch(account, tmp_path, monk
             await studio.refresh_call(run["id"], 1)
     finally:
         await studio.stop()
+
+
+def test_call_outputs_client_uses_saved_attempt_only(account, tmp_path, monkeypatch):
+    init(tmp_path)
+    run_id = "c" * 32
+
+    async def read(self, id, attempt, *, outputs_only=False):
+        assert (id, attempt, outputs_only) == (run_id, 2, True)
+        return {"json": '{"confirmed":false}'}
+
+    monkeypatch.setattr(Workspace, "refresh_call", read)
+    with TestClient(create_app(tmp_path), base_url="http://127.0.0.1") as client:
+
+        def route(method, url, **kwargs):
+            assert method == "POST" and kwargs["json"] == {}
+            response = client.post(httpx.URL(url).path, json={})
+            assert response.headers["cache-control"] == "no-store"
+            return response
+
+        monkeypatch.setattr(httpx, "request", route)
+        assert cli.call_outputs(run_id, 2) == {"json": '{"confirmed":false}'}

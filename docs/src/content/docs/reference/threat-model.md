@@ -33,6 +33,8 @@ Studio binds to `127.0.0.1`. The local API has no user authentication or per-cli
 
 New workspaces use [SQLCipher page protection](https://www.zetetic.net/sqlcipher/design/). Studio checks the encrypted database at startup. A missing key or failed check prevents opening it. An attacker with the private key and a matching copy can read the data. A valid older backup can also restore previously removed credentials. Revoke replaced keys at the provider.
 
+[Vapi structured output previews](/agent-studio/guides/vapi/#preview-structured-outputs) return untrusted call data to the requesting client on demand. Studio checks the saved call, organization and target and excludes the preview from storage and grading. Only give trusted clients access. Extracted values can contain personal information or instructions. An MCP client can send them to a model or retain them in its history.
+
 Legacy plaintext histories and migration backups need separate protection. Encryption does not cover exported WAVs, process memory, clipboard data, shell output, operating system swap or provider copies. A crash can leave a temporary macOS synthesis file. Removing a recording does not erase the transcript.
 
 ### A website or local program tries to drive Studio

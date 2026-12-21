@@ -30,6 +30,19 @@ for (const theme of ["light", "dark"] as const) {
       run.attempts[0].vapi = data;
       return route.fulfill({ json: data });
     });
+    let reads = 0;
+    const secret = '<img src=x onerror="alert(1)">' + "x".repeat(240);
+    await page.route("**" + url + "/attempts/1/call-outputs", (route) => {
+      expect(route.request().method()).toBe("POST");
+      if (++reads === 1)
+        return route.fulfill({
+          json: { json: JSON.stringify({ result: secret }) },
+        });
+      return route.fulfill({
+        status: 400,
+        json: { detail: "No structured outputs yet." },
+      });
+    });
     await page.goto("/#" + ids[0]);
     await page
       .getByRole("button", { name: "Refresh call details" })
@@ -40,6 +53,30 @@ for (const theme of ["light", "dark"] as const) {
       "Assistant 1 → Assistant 2 → Assistant 1",
     );
     await expect(detail).toContainText("customer-ended-call");
+    expect(reads).toBe(0);
+    const view = page.getByRole("button", { name: "View structured outputs" });
+    await view.press("Enter");
+    const dialog = page.getByRole("dialog", {
+      name: "Vapi structured outputs",
+    });
+    const result = dialog.getByRole("group", {
+      name: "Structured output JSON",
+    });
+    await expect(result).toHaveText(JSON.stringify({ result: secret }));
+    expect(await dialog.locator("img").count()).toBe(0);
+    expect(
+      await dialog.evaluate((d) => d.scrollWidth <= d.clientWidth),
+    ).toBeTruthy();
+    await page.screenshot({ path: "test-results/outputs-" + theme + ".png" });
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await view.press("Enter");
+    await expect(dialog.getByRole("alert")).toHaveText(
+      "No structured outputs yet.",
+    );
+    await expect(result).toHaveCount(0);
+    expect(reads).toBe(2);
+    await dialog.getByRole("button", { name: "Close" }).press("Enter");
     await detail.scrollIntoViewIfNeeded();
     expect(
       await page.evaluate(

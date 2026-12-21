@@ -357,6 +357,10 @@ def create_app(root: Path):
     async def refresh_call(id: str, attempt: int):
         return await w.refresh_call(id, attempt)
 
+    @app.post("/api/runs/{id}/attempts/{attempt}/call-outputs")
+    async def call_outputs(id: str, attempt: int):
+        return await w.refresh_call(id, attempt, outputs_only=True)
+
     @app.post("/api/runs/{id}/cancel")
     async def cancel(id: str):
         if id not in w.jobs:

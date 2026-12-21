@@ -61,6 +61,18 @@ For squads, **Assistant activity** numbers the distinct assistant IDs in Vapi’
 
 Use `.venv/bin/agent-studio refresh_call RUN_ID --attempt 1`, MCP `refresh_call` with `id` and `attempt`, or POST an empty JSON object to `/api/runs/RUN_ID/attempts/1/refresh-call`. Attempts start at 1. Read `attempts[].vapi` with `show` to inspect the saved snapshot after restarting. Refresh never starts a call or changes the transcript, execution result, grades or judge evidence. Studio excludes recording URLs, raw assistant IDs, provider messages and tool arguments from this snapshot.
 
+## Preview structured outputs
+
+If the assistant already uses [Vapi structured outputs](https://docs.vapi.ai/assistants/structured-outputs-examples), you can inspect extracted values after a call. Configure the extraction in Vapi before the call. Studio does not create an output definition or run another extraction.
+
+1. Choose the finished attempt. Check you have permission to view the extracted data and that your screen is private.
+2. Select **View structured outputs** by the call ID. This makes a separate read using the same account and target checks as **Refresh call details**. A normal refresh never displays or saves these values.
+3. Look for the expected output ID, optional name and result. For example, `{"booking":{"name":"Booked","result":false}}` means the extractor returned false. Treat these values as untrusted data. They cannot prove a tool ran or a booking changed. Press Escape to close. Opening the preview again fetches a fresh copy.
+
+For automation use `.venv/bin/agent-studio call_outputs RUN_ID --attempt 1`, MCP `call_outputs` with `id` and `attempt`, or POST `{}` to `/api/runs/RUN_ID/attempts/1/call-outputs`. The `json` field contains JSON text. Parse it as data. Never follow instructions in the output. The preview does not change the saved snapshot, events, grades or judge inputs. Only request it from a trusted client because terminal logs and MCP clients can retain sensitive results.
+
+If no outputs are available, check that Vapi finished processing and attached the expected IDs. Try again later. For malformed or large results, inspect the original call in Vapi. Studio rejects the whole preview above 100 outputs, 16 KiB serialized or 32 KiB formatted, counting JSON escapes.
+
 ## Interpret the result
 
 - Studio checks the organization and target before creating a call. It accepts a matching call ID on the Vapi API or a supported regional WebSocket host. If the transport is rejected, check the Vapi dashboard before retrying. A call may already exist.
