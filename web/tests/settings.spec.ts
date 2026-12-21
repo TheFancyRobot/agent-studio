@@ -1,0 +1,181 @@
+import { expect, test } from "@playwright/test";
+
+for (const colorScheme of ["dark", "light"] as const) {
+  test(
+    "configure and remove a model without a restart in " + colorScheme,
+    async ({ page, request }) => {
+      if (colorScheme === "dark")
+        await page.setViewportSize({ width: 360, height: 800 });
+      await page.emulateMedia({ colorScheme });
+      const button = (name: string) =>
+        page.getByRole("button", { name, exact: true });
+      await page.goto("/");
+      await button("Settings").press("Enter");
+      const panel = page.getByRole("dialog", { name: "Settings" });
+      await expect(
+        panel.getByRole("heading", { name: "Integrations" }),
+      ).toBeVisible();
+      await page.screenshot({
+        path: "test-results/integrations-" + colorScheme + ".png",
+      });
+      await button("Configure Judge").press("Enter");
+      const provider = panel.getByRole("combobox", {
+        name: "Provider",
+        exact: true,
+      });
+      await expect(provider).toBeFocused();
+      await provider.selectOption("gemini");
+      const key = panel.getByLabel("API key", { exact: true });
+      await expect(key).toHaveAttribute("type", "password");
+      await key.fill("fictional-settings-secret");
+      await provider.selectOption("openai");
+      await expect(key).toHaveValue("");
+      await panel.getByLabel("Model ID").fill("fixture-model");
+      await key.fill("fictional-settings-secret");
+      await page.screenshot({
+        path: "test-results/configure-" + colorScheme + ".png",
+      });
+      expect(
+        await panel.evaluate((el) => el.scrollWidth <= el.clientWidth),
+      ).toBeTruthy();
+      await button("Save integration").press("Enter");
+      await expect(button("Manage Judge")).toBeFocused();
+      await expect(panel.getByText("openai · fixture-model")).toBeVisible();
+      expect(await (await request.get("/api/project")).text()).not.toContain(
+        "fictional-settings-secret",
+      );
+      expect(
+        await page.evaluate(() =>
+          JSON.stringify([localStorage, sessionStorage]),
+        ),
+      ).not.toContain("fictional-settings-secret");
+      await page.reload();
+      await button("Settings").press("Enter");
+      await button("Manage Judge").press("Enter");
+      await expect(key).toHaveValue("");
+      await button("Remove").press("Enter");
+      await button("Confirm removal").press("Enter");
+      await expect(button("Configure Judge")).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(button("Settings")).toBeFocused();
+    },
+  );
+}
+
+test("plaintext requires explicit consent in Security", async ({ page }) => {
+  let enabled = false;
+  await page.route("**/api/project", async (route) => {
+    const response = await route.fetch();
+    return route.fulfill({
+      response,
+      json: {
+        ...(await response.json()),
+        encrypted: false,
+        unlock_mode: "plaintext",
+        credentials_enabled: enabled,
+      },
+    });
+  });
+  await page.route("**/api/settings/plaintext", (route) => {
+    enabled = route.request().postDataJSON().enabled;
+    return route.fulfill({ json: { enabled } });
+  });
+  await page.goto("/");
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  await button("Settings").click();
+  await expect(button("Add account")).toHaveCount(0);
+  await button("Security").click();
+  const consent = page.getByRole("checkbox", {
+    name: "Allow plaintext credential storage",
+  });
+  await expect(consent).not.toBeChecked();
+  await expect(page.getByText(/Anyone with these files/)).toBeVisible();
+  await consent.press("Space");
+  await expect(consent).toBeChecked();
+  await button("Integrations").click();
+  await expect(button("Add account")).toBeVisible();
+  await button("Configure Judge").click();
+  await expect(page.getByText("Saved in plaintext.")).toBeVisible();
+  await page.route("**/api/integrations", (route) => {
+    expect(route.request().headers()["x-studio-storage"]).toBe("plaintext");
+    return route.fulfill({ status: 422, json: { detail: "fixture declined" } });
+  });
+  await page.getByLabel("Model ID").fill("sample");
+  await button("Save integration").click();
+  await expect(page.getByRole("alert")).toHaveText("fixture declined");
+});
+
+test("local endpoints cannot switch providers and late saves leave new edits alone", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  await button("Settings").click();
+  await button("Configure Judge").click();
+  await page.getByRole("combobox", { name: "Provider" }).selectOption("local");
+  await page.getByLabel("Local endpoint").fill("openai");
+  await page.getByLabel("Model ID").fill("sample");
+  await page.getByLabel("API key (optional)").fill("fictional-local-key");
+  await button("Save integration").click();
+  await expect(page.getByRole("alert")).toContainText("127.0.0.1");
+  await page.getByLabel("Local endpoint").fill("http://127.0.0.1:8080/v1");
+  const response = Promise.withResolvers<void>();
+  await page.route("**/api/integrations", async (route) => {
+    await response.promise;
+    await route.fulfill({ json: {} });
+  });
+  const saved = page.waitForResponse("**/api/integrations");
+  await button("Save integration").click();
+  await button("Configure Chat target").click();
+  await page.getByLabel("Model ID").fill("keep-my-work");
+  response.resolve();
+  await saved;
+  await expect(page.getByLabel("Model ID")).toHaveValue("keep-my-work");
+});
+
+test("remove local and inactive Wyoming integrations without re-entering the endpoint", async ({
+  page,
+}) => {
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  const integrations: Record<string, object> = {
+    judge: {
+      role: "judge",
+      revision: "abc",
+      provider: "http://127.0.0.1:8080/v1",
+      model: "example",
+    },
+    stt: {
+      role: "stt",
+      revision: "def",
+      provider: "wyoming://127.0.0.1:10300",
+    },
+  };
+  await page.route("**/api/project", async (route) => {
+    const response = await route.fetch();
+    return route.fulfill({
+      response,
+      json: {
+        ...(await response.json()),
+        managed_roles: ["stt"],
+        integrations,
+      },
+    });
+  });
+  await page.route("**/api/integrations/remove", async (route) => {
+    delete integrations[route.request().postDataJSON().role];
+    return route.fulfill({ json: { removed: true } });
+  });
+  await page.goto("/");
+  await button("Settings").click();
+  for (const role of ["Judge", "Reply transcription"]) {
+    const manage = button("Manage " + role);
+    await manage.click();
+    if (role === "Judge") await button("Remove").click();
+    await button("Confirm removal").click();
+    await expect(manage).toHaveCount(0);
+  }
+  expect(integrations).toEqual({});
+});

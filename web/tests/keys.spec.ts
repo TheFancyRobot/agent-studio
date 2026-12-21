@@ -7,8 +7,10 @@ for (const theme of ["Dark", "Light"]) {
     await page.goto("/");
     const button = (name: string) =>
       page.getByRole("button", { name, exact: true });
-    await button("Preferences").press("Enter");
+    await button("Settings").press("Enter");
+    await button("Preferences").click();
     await button(theme).click();
+    await button("Integrations").click();
     for (const title of [
       "Simulated caller inference key",
       "Caller voice · aura",
@@ -67,7 +69,7 @@ test("a missing caller key blocks launch before connecting", async ({
   const run = page.getByRole("button", { name: "Run test", exact: true });
   await expect(run).toBeDisabled();
   await expect(
-    page.getByText("Caller voice · aura needs a key. Add it in Preferences."),
+    page.getByText("Caller voice · aura needs a key. Add it in Settings."),
   ).toBeVisible();
   await voice.selectOption("default");
   await expect(run).toBeEnabled();
@@ -77,7 +79,7 @@ test("retry a failed project refresh without repeating a key change", async ({
   page,
 }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "Preferences" }).click();
+  await page.getByRole("button", { name: "Settings" }).click();
   const section = page.getByRole("region", {
     name: "Simulated caller inference key",
   });

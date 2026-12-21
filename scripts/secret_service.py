@@ -72,6 +72,7 @@ async def demo():
 def main():
     os.umask(0o077)
     os.environ.pop("STUDIO_KEY_FILE", None)
+    os.environ["STUDIO_KEY_STORE"] = "keyring"
     with tempfile.TemporaryDirectory() as home:
         os.chdir(home)
         os.environ["HOME"] = home

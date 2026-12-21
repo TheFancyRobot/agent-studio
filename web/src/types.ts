@@ -29,6 +29,21 @@ export type SpeechProfile = {
 export type SpeechRole = "tts" | "stt";
 export type Project = {
   encrypted: boolean;
+  credentials_enabled: boolean;
+  unlock_mode: "file" | "passphrase" | "keyring" | "plaintext";
+  managed_roles: string[];
+  integration_revision: string;
+  speech_issue: string | null;
+  integrations: Record<
+    string,
+    {
+      role: string;
+      provider: string;
+      model: string;
+      voice: string;
+      revision: string;
+    }
+  >;
   inference_keys: Record<
     string,
     {
@@ -173,11 +188,16 @@ export async function api<T>(
   url: string,
   body?: unknown,
   method = body ? "POST" : "GET",
+  plaintext = false,
 ): Promise<T> {
   const response = await fetch("/api/" + url, {
     method,
     body: body ? JSON.stringify(body) : undefined,
-    headers: { "Content-Type": "application/json", "X-Studio-Client": "web" },
+    headers: {
+      "Content-Type": "application/json",
+      "X-Studio-Client": "web",
+      ...(plaintext ? { "X-Studio-Storage": "plaintext" } : {}),
+    },
   });
   const data = await response.json();
   if (!response.ok)

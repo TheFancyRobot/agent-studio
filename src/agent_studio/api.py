@@ -14,6 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import Field, SecretStr, ValidationError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from .integrations import Integration, IntegrationRef
 from .plugins import discover
 from .providers import KEY_ROLE, Account, AccountRef
 from .schema import Name, Schema, Text
@@ -35,6 +36,7 @@ class RejudgeLaunch(Schema):
 
 
 class Launch(Schema):
+    integration_revision: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     revision: str | None = Field(default=None, max_length=128)
     selection: Name
     change: str = Field(default="", max_length=200)
@@ -82,6 +84,10 @@ class Calibration(Schema):
     check: Text
     expected: Reference
     previous: Reference = "unset"
+
+
+class PlaintextConsent(Schema):
+    enabled: bool
 
 
 class KeyRef(Schema):
@@ -177,6 +183,14 @@ def create_app(root: Path):
 
     async def account_body(request, model):
         # FastAPI's default validation responses can echo a rejected key or request.
+        if (
+            model in (Account, InferenceKey, Integration)
+            and not w.encrypted
+            and request.headers.get("x-studio-storage") != "plaintext"
+        ):
+            raise ValueError(
+                "Encrypt this workspace or explicitly allow plaintext storage in Settings."
+            )
         data = bytearray()
         async for chunk in request.stream():
             if len(data) + len(chunk) > 8192:
@@ -185,11 +199,25 @@ def create_app(root: Path):
         try:
             return model.model_validate_json(data)
         except ValidationError:
+            if model in (Integration, IntegrationRef):
+                raise ValueError("Check the integration, model, voice and key.") from None
             if model in (KeyRef, InferenceKey):
                 raise ValueError("Check the role, provider, revision and private key.") from None
             raise ValueError(
                 "Check the provider, profile name, private key and target IDs."
             ) from None
+
+    @app.post("/api/settings/plaintext")
+    async def plaintext(body: PlaintextConsent):
+        return w.plaintext_consent(body.enabled)
+
+    @app.post("/api/integrations")
+    async def integration(request: Request):
+        return w.change_integration(await account_body(request, Integration))
+
+    @app.post("/api/integrations/remove")
+    async def remove_integration(request: Request):
+        return w.change_integration(await account_body(request, IntegrationRef))
 
     @app.post("/api/accounts")
     async def save_account(request: Request):

@@ -21,7 +21,7 @@ Studio binds to `127.0.0.1`. The local API has no user authentication or per-cli
 | From | To | Data and authority |
 | --- | --- | --- |
 | Browser, CLI or stdio MCP client | Local HTTP service | Definitions, controls, submitted audio, explicit credential imports and evidence. The API can act on behalf of every enabled account. |
-| Local service | Workspace and key store | `studio.yaml` is ordinary text. Encrypted history holds transcripts, grades, references, saved provider keys and saved call audio. The private unlocking key lives separately. |
+| Local service | Workspace and key store | `studio.yaml` is ordinary text. Encrypted history holds transcripts, grades, references, saved provider keys and saved call audio. A passphrase protects the private seed in the header by default. Optional key files and OS-managed keys live separately. |
 | Service | Voice worker and speech services | The worker receives selected settings and audio. Typed caller text can go to synthesis. Reply audio can go to [hosted recognition](/agent-studio/guides/speech-profiles/#transcribe-replies-with-a-hosted-service) even when local recording is off. A local endpoint can forward data elsewhere. |
 | Service or voice worker | Deployed agent | Caller messages or audio and provider authentication. The deployment controls its own tools, call retention and downstream destinations. [Deepgram](/agent-studio/guides/deepgram/) also receives the full operator-supplied Settings file. Keep that file private. |
 | Service | Caller and judge models | The caller receives its persona and events. The judge receives a criterion and matching events. Rejudging can send historical data to a different provider. |
@@ -35,7 +35,9 @@ New workspaces use [SQLCipher page protection](https://www.zetetic.net/sqlcipher
 
 [Vapi structured output previews](/agent-studio/guides/vapi/#preview-structured-outputs) return untrusted call data to the requesting client on demand. Studio checks the saved call, organization and target and excludes the preview from storage and grading. Only give trusted clients access. Extracted values can contain personal information or instructions. An MCP client can send them to a model or retain them in its history.
 
-Legacy plaintext histories and migration backups need separate protection. Encryption does not cover exported WAVs, process memory, clipboard data, shell output, operating system swap or provider copies. A crash can leave a temporary macOS synthesis file. Removing a recording does not erase the transcript.
+[Startup passphrases](/agent-studio/guides/encryption/) protect local files while the service is stopped. They do not authenticate individual HTTP clients. Keep recovery keys outside the workspace. A copied header can be used for offline guessing. A previous header or recovery key can remain valid after a passphrase change.
+
+Unencrypted workspaces require [explicit consent](/agent-studio/guides/encryption/#plaintext-labs) to save credentials. Any local client can change that preference. An explicit plaintext request header prevents accidental imports from clients expecting encryption. It provides no access control. Plaintext histories and migration backups can contain readable, reusable keys. Treat the entire workspace directory as trusted input. Review model and speech destinations before running imported tests. Encryption does not cover exported WAVs, process memory, clipboard data, shell output, operating system swap or provider copies. A crash can leave a temporary macOS synthesis file. Removing a recording does not erase the transcript.
 
 ### A website or local program tries to drive Studio
 

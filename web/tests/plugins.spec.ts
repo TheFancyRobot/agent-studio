@@ -32,7 +32,8 @@ for (const theme of ["dark", "light"] as const) {
       });
     });
     await page.goto("/");
-    await page.getByRole("button", { name: "Preferences" }).press("Enter");
+    await page.getByRole("button", { name: "Settings" }).press("Enter");
+    await page.getByRole("button", { name: "Plugins", exact: true }).click();
     const section = page.getByRole("region", { name: "Backend plugins" });
     expect(reads).toBe(0);
     const button = section.getByRole("button", { name: "Check manifests" });

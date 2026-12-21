@@ -1,0 +1,233 @@
+import os
+import time
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from agent_studio import storage
+from agent_studio.api import create_app
+from agent_studio.workspace import Workspace, init
+
+SAVE = "/api/integrations"
+REMOVE = SAVE + "/remove"
+CONSENT = "/api/settings/plaintext"
+PLAIN = {"X-Studio-Storage": "plaintext"}
+KEY = "disposable-credential"
+TARGET = {"role": "target", "provider": "openai", "model": "sample", "key": KEY}
+
+
+@pytest.fixture(autouse=True)
+def clean(monkeypatch):
+    for name in tuple(os.environ):
+        if name.startswith("STUDIO_"):
+            monkeypatch.delenv(name)
+
+
+def server(root):
+    return TestClient(create_app(root), base_url="http://127.0.0.1")
+
+
+def test_settings_live_and_reopened(tmp_path, monkeypatch):
+    sent = []
+
+    async def reply(self, request):
+        sent.append((str(request.url), request.headers.get("authorization")))
+        return httpx.Response(
+            200, json={"choices": [{"message": {"content": "Thursday at 10 AM"}}]}
+        )
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", reply)
+    init(tmp_path)
+    with server(tmp_path) as client:
+        assert client.post(CONSENT, json={"enabled": True}).status_code == 422
+        saved = client.post(SAVE, json=TARGET)
+        assert saved.is_success and KEY not in saved.text
+        ref = {"role": "target", "revision": saved.json()["revision"]}
+        assert client.post(SAVE, json=TARGET).status_code == 422
+        assert not sent
+        rid = client.post("/api/runs", json={"selection": "confirm", "target": "chat"}).json()[
+            "ids"
+        ][0]
+        for _ in range(100):
+            run = client.get("/api/runs/" + rid)
+            if not run.json()["busy"]:
+                break
+            time.sleep(0.02)
+        assert sent == [("https://api.openai.com/v1/chat/completions", "Bearer " + KEY)]
+        assert KEY not in run.text
+        assert (
+            client.post(
+                SAVE, json={**ref, "provider": "ollama", "model": "foo", "key": KEY}
+            ).status_code
+            == 422
+        )
+        assert "chat" in client.get("/api/project").json()["targets"]
+        assert client.post(
+            SAVE, json={"role": "caller", "provider": "ollama", "model": "local"}
+        ).is_success
+        assert client.post(
+            SAVE, json={**TARGET, "role": "judge", "provider": "azure:fixture"}
+        ).is_success
+    assert all(
+        KEY.encode() not in file.read_bytes() for file in tmp_path.rglob("*") if file.is_file()
+    )
+    with server(tmp_path) as client:
+        p = client.get("/api/project")
+        assert KEY not in p.text and "chat" in p.json()["targets"]
+        assert p.json()["caller"]["host"] == "127.0.0.1"
+        assert p.json()["judge"]["host"] == "fixture.openai.azure.com"
+        rid = client.post("/api/runs", json={"selection": "confirm", "manual": True}).json()["ids"][
+            0
+        ]
+        assert "finish" in client.post(REMOVE, json=ref).text
+        client.post("/api/runs/" + rid + "/cancel", json={})
+    monkeypatch.setenv("STUDIO_TARGET_URL", "ollama")
+    monkeypatch.setenv("STUDIO_TARGET_MODEL", "operator")
+    with server(tmp_path) as client:
+        p = client.get("/api/project").json()
+        assert "target" in p["managed_roles"] and "operator" in p["targets"]["chat"]["version"]
+        assert client.post(SAVE, json=TARGET | ref).status_code == 422
+        assert client.post(REMOVE, json=ref).is_success
+        assert "operator" in client.get("/api/project").json()["targets"]["chat"]["version"]
+
+
+def test_plaintext_requires_opt_in_and_migrates(tmp_path, monkeypatch):
+    root = tmp_path / "lab"
+    init(root, plaintext=True)
+    db = root / ".agent-studio" / storage.DATABASE
+    with server(root) as c:
+        assert not c.get("/api/project").json()["credentials_enabled"]
+        assert c.post(SAVE, json=TARGET, headers=PLAIN).status_code == 422
+        assert c.post(CONSENT, json={"enabled": "yes"}).status_code == 422
+        assert c.post(CONSENT, json={"enabled": True}).is_success
+        assert c.post(SAVE, json=TARGET).status_code == 422
+        saved = c.post(SAVE, json=TARGET, headers=PLAIN)
+        assert saved.is_success and KEY not in saved.text
+        assert c.post(CONSENT, json={"enabled": False}).status_code == 422
+    assert KEY.encode() in db.read_bytes()
+    with server(root) as c:
+        assert "chat" in c.get("/api/project").json()["targets"]
+        assert c.post(
+            REMOVE, json={"role": "target", "revision": saved.json()["revision"]}
+        ).is_success
+        assert c.post(CONSENT, json={"enabled": False}).is_success
+        assert not c.get("/api/project").json()["credentials_enabled"]
+        assert KEY.encode() not in db.read_bytes()
+        assert c.post(CONSENT, json={"enabled": True}).is_success
+        assert c.post(SAVE, json=TARGET, headers=PLAIN).is_success
+    assert KEY.encode() in db.read_bytes()
+    monkeypatch.setenv("STUDIO_KEY_STORE", "passphrase")
+    monkeypatch.setattr(storage.getpass, "getpass", lambda _: "migration passphrase")
+    storage.encrypt(root, tmp_path / "old")
+    assert KEY.encode() not in db.read_bytes()
+    with server(root) as c:
+        p = c.get("/api/project")
+        assert p.json()["encrypted"] and "chat" in p.json()["targets"] and KEY not in p.text
+
+
+def test_bad_settings_never_echo_input(tmp_path):
+    init(tmp_path)
+    with server(tmp_path) as c:
+        for provider in (
+            "plugin:test",
+            "https://example.com",
+            "http://127.0.0.1:1@host/v1",
+            "http://127.0.0.1:8080/v1?" + KEY,
+            "wyoming://example.com:99",
+            "http://127.0.0.1:99999",
+        ):
+            for role in ("judge", "stt"):
+                r = c.post(SAVE, json={**TARGET, "role": role, "provider": provider})
+                assert r.status_code == 422 and KEY not in r.text
+        assert c.post(SAVE, json=TARGET | {"key": KEY * 600}).status_code == 413
+        assert c.get("/api/project").json()["integrations"] == {}
+
+
+async def test_speech_roles_feed_vapi_and_recover(tmp_path, monkeypatch):
+    pytest.importorskip("pipecat")
+    from agent_studio.integrations import Integration, IntegrationRef
+    from agent_studio.providers import Account
+
+    async def verify(self):
+        pass
+
+    monkeypatch.setattr(Account, "verify", verify)
+    init(tmp_path)
+    w = Workspace(tmp_path)
+    try:
+        w.change_integration(Integration(role="tts", provider="deepgram", model="aura", key=KEY))
+        stt = w.change_integration(
+            Integration(role="stt", provider="http://127.0.0.1:8080/v1", model="whisper")
+        )
+        await w.save_account(
+            Account(
+                provider="vapi",
+                name="qa",
+                key="example",
+                org_id="org",
+                assistant_id="agent",
+                voice=True,
+            )
+        )
+        assert w.speech["vapi-voice.qa"]["tts"]["default"].key.get_secret_value() == KEY
+        assert KEY not in str(w.project())
+        w.change_integration(IntegrationRef(role="stt", revision=stt["revision"]))
+        assert "vapi-voice.qa" not in w.registry and "vapi.qa" in w.registry
+        w.change_integration(Integration(role="stt", provider="wyoming://127.0.0.1:10300"))
+        assert "vapi-voice.qa" in w.registry
+    finally:
+        await w.stop()
+
+
+def test_browser_launch_rejects_stale_recipient_and_preserves_retries(tmp_path):
+    init(tmp_path)
+    with server(tmp_path) as c:
+        p = c.get("/api/project").json()
+        params = {
+            "selection": "reschedule",
+            "revision": p["revision"],
+            "integration_revision": p["integration_revision"],
+            "key": "original",
+        }
+        first = c.post("/api/runs", json=params)
+        assert first.is_success
+        rid = first.json()["ids"][0]
+        for _ in range(100):
+            if not c.get("/api/runs/" + rid).json()["busy"]:
+                break
+            time.sleep(0.02)
+        assert c.post(SAVE, json=TARGET).is_success
+        assert c.post("/api/runs", json=params).json() == first.json()
+        stale = c.post("/api/runs", json={**params, "key": "new", "target": "chat"})
+        assert stale.status_code == 422 and "Integrations changed" in stale.text
+
+
+def test_restored_apple_recognition_can_be_replaced(tmp_path, monkeypatch):
+    pytest.importorskip("pipecat")
+    from agent_studio import apple
+
+    monkeypatch.setenv("STUDIO_PIPECAT_URL", "ws://127.0.0.1:1234")
+    monkeypatch.setenv("STUDIO_TTS_URL", "apple")
+    monkeypatch.setattr(apple, "build", lambda: "test-helper")
+    init(tmp_path)
+    with server(tmp_path) as client:
+        saved = client.post(SAVE, json={"role": "stt", "provider": "apple"}).json()
+
+    def unavailable():
+        raise ValueError("missing tools")
+
+    monkeypatch.setattr(apple, "build", unavailable)
+    with server(tmp_path) as client:
+        assert client.get("/api/project").json()["speech_issue"]
+        r = client.post("/api/runs", json={"selection": "confirm", "target": "pipecat-speech"})
+        assert r.status_code == 422 and "Apple recognition unavailable" in r.text
+        fixed = client.post(
+            SAVE,
+            json={
+                "role": "stt",
+                "revision": saved["revision"],
+                "provider": "wyoming://127.0.0.1:10300",
+            },
+        )
+        assert fixed.is_success and not client.get("/api/project").json()["speech_issue"]

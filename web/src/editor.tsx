@@ -37,7 +37,9 @@ export function Modal({
   close,
   children,
   busy = false,
+  page = false,
 }: {
+  page?: boolean;
   busy?: boolean;
   title: string;
   close: () => void;
@@ -53,6 +55,7 @@ export function Modal({
   return (
     <dialog
       ref={ref}
+      className={page ? "settings-page" : undefined}
       aria-label={title}
       onCancel={(event) => {
         event.preventDefault();
@@ -64,10 +67,10 @@ export function Modal({
         <button
           className="btn btn-sm btn-ghost"
           disabled={busy}
-          aria-label="Close"
+          aria-label={page ? "Back to workspace" : "Close"}
           onClick={close}
         >
-          <X />
+          {page ? "Back to workspace" : <X />}
         </button>
       </div>
       {children}

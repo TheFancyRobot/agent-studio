@@ -19,7 +19,15 @@ Studio decrypts evidence while running. Local clients, processes with key access
 
 ## Choose where to keep the key
 
-By default Studio saves each new private key in the current user's **macOS Keychain** or **Linux Secret Service**. Unlock that store before `init`, `encrypt` or `serve`. A checkout with just a definition gets a new encrypted history on first serve. If the store is unavailable, Studio stops. It never automatically switches to plaintext.
+**Startup passphrase** is the default. At `init`, `encrypt` or first serve of a checkout with no history, enter a unique passphrase of at least 12 characters twice in the terminal. Use a password manager. Enter it once each time the server starts. Opening another tab, refreshing the page and running tests against the same server require no additional prompts. The server starts only after a successful unlock. A failed prompt never creates plaintext history.
+
+Open **Settings → Security** to see the storage mode. For an unattended service, use a [private file](#use-a-private-key-file). For optional macOS Keychain or Linux Secret Service, set `STUDIO_KEY_STORE=keyring` when creating or encrypting a workspace. Existing OS-managed workspaces keep using that store automatically. An explicit `STUDIO_KEY_FILE` takes precedence.
+
+### Change the passphrase or switch from a keychain
+
+Stop Studio, keep a [recovery key](#back-up-and-recover) separately and run `agent-studio set-passphrase ../booking-lab`. Unlock using the existing passphrase, OS store or original private key file, then enter the new passphrase twice. Unset `STUDIO_KEY_FILE` before restarting to test the new passphrase. This replaces the protected key header atomically and leaves the database intact. Older clients cannot open the new header.
+
+The underlying key stays the same. Existing recovery files, OS entries and older header copies can still unlock matching data. Changing the passphrase cannot revoke a compromised key. Keep older copies protected. If you lose both passphrase and recovery key, Studio cannot reset them.
 
 ### Linux desktops and servers
 
@@ -43,14 +51,20 @@ export STUDIO_KEY_FILE="$HOME/.studio-keys/booking.key"
 .venv/bin/agent-studio serve ../booking-lab
 ```
 
-`keygen` creates a private binary file with mode 600 and refuses to overwrite it. Keep a separate protected copy. Set the same **path** every time you start Studio. Use a different key per workspace and unset `STUDIO_KEY_FILE` to return to the OS store. The file must belong to you and must be a regular file without group or other access. A key stored beside a database in the same backup defeats their separation.
+`keygen` creates a private binary file with mode 600 and refuses to overwrite it. Keep a separate protected copy. Set the same **path** every time you start Studio. Use a different key per workspace and unset `STUDIO_KEY_FILE` to use the workspace’s own unlock method. The file must belong to you and must be a regular file without group or other access. A key stored beside a database in the same backup defeats their separation.
 
-For a disposable lab with fictional data only, `agent-studio init ../scratch --plaintext` explicitly opts out. This leaves all saved calls and history readable on disk.
+### Plaintext labs
+
+For a disposable lab with fictional data only, `agent-studio init ../scratch --plaintext` explicitly opts out. This leaves all saved calls and history readable on disk. Existing unencrypted workspaces also remain unencrypted. Saving credentials starts **off** in these workspaces.
+
+In **Settings → Security**, turn on **Allow plaintext credential storage** only if everyone with access to these files and backups may use your test keys. Return to **Integrations** to configure them. The choice persists for this workspace. Remove all saved keys, accounts and integrations before turning it off. Studio enables [SQLite secure deletion](https://www.sqlite.org/pragma.html#pragma_secure_delete) to clear removed rows in the current plaintext database. Filesystem copies, snapshots and backups can retain old keys. Revoke exposed keys with each provider. CLI and MCP credential imports require encryption. The local API additionally requires `X-Studio-Storage: plaintext` on each plaintext credential write.
+
+This switch cannot decrypt an encrypted workspace. Create a separate lab to try plaintext without weakening existing recordings. To protect a plaintext workspace, migrate it as described below.
 
 ## Encrypt an existing workspace
 
 1. Finish runs and stop all servers and older clients that can write the workspace. Keep your usual independent backup. Allow free space for a full encrypted copy.
-2. Unlock your key store or set up a key file as above. Skip `init` for an existing workspace.
+2. Choose a new passphrase or configure the optional OS store or private file. Skip `init` for an existing workspace.
 3. Choose a **new** backup directory outside the workspace and outside Git, on the same filesystem. Studio rejects paths that point back inside the workspace, including directory links. The backup will contain plaintext. Use a location on a protected volume.
 4. From the source checkout, run
 
@@ -65,7 +79,7 @@ In another terminal, check `project`, open an earlier run, check the pinned comp
 
 ## Back up and recover
 
-Stop Studio. Save the complete `.agent-studio/` directory, including both `history.sqlite` and `mlkem1024`, together with the matching project definition. Back up the key **separately**. For an OS-managed key, export it once to a new file in a private directory, then move that file to secure storage.
+Stop Studio. Save the complete `.agent-studio/` directory, including both `history.sqlite` and `mlkem1024`, together with the matching project definition. Back up the key **separately**. For a passphrase or OS-managed key, export it once to a new file in a private directory, then move that file to secure storage.
 
 ```sh
 mkdir -p -m 700 "$HOME/.studio-keys"
@@ -89,4 +103,4 @@ See the [threat model](/agent-studio/reference/threat-model/) for who can access
 
 ## How encryption works
 
-Studio uses [ML-KEM-1024](https://csrc.nist.gov/pubs/fips/203/final) to establish a fresh 256-bit database secret. The `mlkem1024` file holds the public encapsulation ciphertext. [SQLCipher](https://www.zetetic.net/sqlcipher/design/) encrypts database pages with AES-256 and authenticates them with HMAC-SHA512. Post-quantum protection applies to key establishment. It does not change provider connections or imply FIPS certification.
+Studio uses [ML-KEM-1024](https://csrc.nist.gov/pubs/fips/203/final) to establish a fresh 256-bit database secret. The `mlkem1024` file holds the public encapsulation ciphertext. In passphrase mode the header also carries the private seed protected by AES-256-GCM. Studio uses [Argon2id, RFC 9106 second recommended profile](https://www.rfc-editor.org/rfc/rfc9106.html#section-7.4) with 64 MiB, three passes, four lanes and a random 16-byte salt. A fresh 12-byte nonce and authenticated header bind the wrapped seed to this workspace. A copied header allows offline passphrase guesses. Choose a strong, unique passphrase. [SQLCipher](https://www.zetetic.net/sqlcipher/design/) encrypts database pages with AES-256 and authenticates them with HMAC-SHA512. Post-quantum protection applies to key establishment. It does not change provider connections or imply FIPS certification.

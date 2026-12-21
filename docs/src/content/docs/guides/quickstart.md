@@ -9,7 +9,7 @@ Use a Git client with SHA-256 repository support, [uv](https://docs.astral.sh/uv
 
 ## Start a workspace
 
-New workspaces encrypt local history by default. Unlock macOS Keychain or Linux Secret Service before initialization. On a headless machine, [set up a private key file](/agent-studio/guides/encryption/#use-a-private-key-file) after `uv sync` and before `init`.
+New workspaces encrypt local history by default. Choose a unique passphrase of at least 12 characters when prompted by `init`. Enter it again at each `serve` startup. Nothing appears as you type. [Back up your key](/agent-studio/guides/encryption/#back-up-and-recover) separately. On a headless machine, [set up a private key file](/agent-studio/guides/encryption/#use-a-private-key-file) after `uv sync` and before `init`.
 
 ```sh
 git clone https://github.com/TheFancyRobot/agent-studio.git
@@ -30,7 +30,7 @@ Open [the local console](http://127.0.0.1:8765/). The example uses a determinist
 3. Choose **Pin this run**. Select **Run again**, choose **demo-fixed**, add a change reference such as `fix-17` and choose **Run test**.
 4. Expect **Pass**. Compare with the pinned run. The caller turns and criteria stayed the same. The tool arguments changed.
 
-To try an unscripted conversation, choose **Interactive** and **Start session**. Type a caller message, wait for a reply and choose **End** to evaluate. The demo only recognizes a few scheduling phrases. [Connect a real agent](/agent-studio/guides/connect/) for natural conversation.
+To try an unscripted conversation, choose **Interactive** and **Start session**. Type a caller message, wait for a reply and choose **End** to evaluate. The demo only recognizes a few scheduling phrases. [Configure models and speech in Settings](/agent-studio/guides/settings/) or [connect a real agent](/agent-studio/guides/connect/) for natural conversation.
 
 ## Navigate recorded evidence
 

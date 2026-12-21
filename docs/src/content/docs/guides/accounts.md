@@ -15,18 +15,18 @@ Every local client with access to Studio can use configured targets and change a
 
 ## Add an account
 
-1. [Start Studio](/agent-studio/guides/quickstart/). Open **Preferences → Provider accounts**. If the workspace uses plaintext history, [encrypt it first](/agent-studio/guides/encryption/#encrypt-an-existing-workspace).
+1. [Start Studio](/agent-studio/guides/quickstart/). Open **Settings → Integrations → Provider accounts**. If the workspace uses plaintext history, [encrypt it first](/agent-studio/guides/encryption/#encrypt-an-existing-workspace).
 2. Select **Add account**. Choose the provider and a public profile name such as `qa`. Start with a lowercase letter and use up to 32 lowercase letters, digits or underscores. The name `default` is reserved. Use a different name for each environment.
-3. Enter the private API key and the IDs shown below. For [Vapi voice](/agent-studio/guides/vapi/), install the voice extra, configure [both speech roles](/agent-studio/guides/speech-profiles/) on the server and select **Enable voice calls**. Voice is off by default.
+3. Enter the private API key and the IDs shown below. For [Vapi voice](/agent-studio/guides/vapi/), install the voice extra, configure [both speech roles in Settings](/agent-studio/guides/settings/#connect-speech-and-an-agent) and select **Enable voice calls**. Voice is off by default.
 4. Select **Verify and save**. Studio checks each supplied target with a read-only provider request. It opens no chat or call. The verification time records the last successful save. It does not guarantee future access, voice compatibility or squad handoffs.
-5. Close Preferences. Choose the new target under **Test setup**. Review the agent and tool settings before running a scenario.
+5. Choose **Back to workspace**. Choose the new target under **Test setup**. Review the agent and tool settings before running a scenario.
 
 | Provider | Required IDs | Targets for profile `qa` |
 | --- | --- | --- |
 | Vapi | Organization and at least one assistant or squad | `vapi.qa`, `vapi-squad.qa`. With voice enabled, `vapi-voice.qa` and `vapi-squad-voice.qa` |
 | Retell | Chat agent | `retell.qa` |
 
-Studio creates targets only for IDs you supply. It stores keys and IDs in the encrypted workspace database. The workspace unlock key stays separate. The account list returns public labels, enabled targets and status. You cannot retrieve a saved key through Studio. Keep the originals in your secret manager.
+Studio creates targets only for IDs you supply. It stores keys and IDs in the workspace database using its [storage policy](/agent-studio/guides/encryption/). Encryption is the default. The account list returns public labels, enabled targets and status. You cannot retrieve a saved key through Studio. Keep the originals in your secret manager.
 
 ## Replace or remove
 

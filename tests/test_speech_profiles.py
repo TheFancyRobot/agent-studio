@@ -795,7 +795,7 @@ def test_missing_speech_key_recovery(tmp_path, monkeypatch, plaintext):
         detail = response.json()["detail"]
         assert "stt.cloud" in detail
         assert ("Encrypt" in detail) == plaintext
-        assert ("Preferences" in detail) != plaintext
+        assert ("Settings" in detail) != plaintext
         assert client.get("/api/runs").json() == []
 
 
