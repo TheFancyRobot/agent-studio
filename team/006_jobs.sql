@@ -26,6 +26,7 @@ CREATE TABLE studio.jobs (
     state text NOT NULL DEFAULT 'queued' CHECK (state IN ('queued','running','finished','cancelled')),
     spec bytea NOT NULL CHECK (octet_length(spec) BETWEEN 29 AND 2048),
     worker name,
+    share_days integer NOT NULL DEFAULT 0 CHECK (share_days BETWEEN 0 AND 3650),
     expires_at timestamptz,
     result bytea CHECK (octet_length(result) BETWEEN 29 AND 65536),
     FOREIGN KEY (org,project,environment,version) REFERENCES studio.project_versions,
@@ -132,10 +133,12 @@ BEGIN
             UPDATE studio.jobs SET state='cancelled' WHERE id=job;
             RETURN;
         END IF;
-        UPDATE studio.jobs SET state='running', worker=session_user WHERE id=job;
+        -- Recovery cannot authorize broader sharing than the original pickup.
+        task.share_days := COALESCE((SELECT p.days FROM studio.summary_policy p WHERE p.org=task.org),0);
+        UPDATE studio.jobs SET state='running', worker=session_user, share_days=task.share_days WHERE id=job;
     END IF;
     RETURN QUERY SELECT task.org::text,task.project::text,task.environment::text,task.version,task.spec,
-        EXISTS (SELECT FROM studio.summary_policy p WHERE p.org=task.org AND p.days>0);
+        task.share_days>0 AND EXISTS (SELECT FROM studio.summary_policy p WHERE p.org=task.org AND p.days>0);
 END $$;
 
 CREATE FUNCTION studio.finish_job(job uuid, summary bytea)
@@ -144,11 +147,11 @@ BEGIN ATOMIC
     WITH saved AS (
         UPDATE studio.jobs j SET state='finished', result=summary,
             expires_at=CASE WHEN summary IS NOT NULL
-                THEN statement_timestamp()+p.days*interval '24 hours' END
+                THEN statement_timestamp()+LEAST(j.share_days,p.days)*interval '24 hours' END
         FROM studio.workers w LEFT JOIN studio.summary_policy p ON p.org=w.org
         WHERE j.id=job AND j.worker=session_user AND w.login=session_user
           AND (j.org,j.project,j.environment)=(w.org,w.project,w.environment)
-          AND j.state='running' AND (summary IS NULL OR p.days>0) RETURNING j.id
+          AND j.state='running' AND (summary IS NULL OR (p.days>0 AND j.share_days>0)) RETURNING j.id
     )
     SELECT EXISTS (SELECT FROM saved);
 END;

@@ -620,7 +620,13 @@ async def verify_jobs(agent, studio, flags, target, catalog, lab, client, auth):
             "SELECT state,result,expires_at FROM studio.jobs WHERE id=%s", (private,)
         ).fetchone() == ("finished", None, None)
         db.execute("UPDATE studio.summary_policy SET days=7 WHERE org='north'")
+        db.execute("UPDATE studio.jobs SET state='running' WHERE id=%s", (private,))
         db.execute("UPDATE studio.jobs SET expires_at=now()-interval '1 hour' WHERE id=%s", (job,))
+    await run(*private_run, "confirm", "--recover")
+    with team.connect("agent-studio") as db:
+        assert db.execute(
+            "SELECT state,result,expires_at FROM studio.jobs WHERE id=%s", (private,)
+        ).fetchone() == ("finished", None, None)
     assert (await agent.call_tool("job_status", args)).structured_content.get("summary") is None
     with team.connect("agent-studio") as db:
         db.execute("UPDATE studio.jobs SET expires_at=now()+interval '1 hour' WHERE id=%s", (job,))

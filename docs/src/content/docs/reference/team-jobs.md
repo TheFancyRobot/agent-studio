@@ -96,7 +96,7 @@ For [team MCP](/agent-studio/reference/team-access/#check-a-service-over-https),
 
 ## Set an organization’s sharing policy
 
-New organizations share job status and queue metadata only with authorized readers. To share a summary of selection, revision, target and scenario outcomes, the schema owner sets a period of 1 to 3,650 days. This applies to every environment in the organization. The worker checks at pickup and the database checks again when saving. Each saved summary has a fixed expiry measured in 24-hour days from publication.
+New organizations share job status and queue metadata only with authorized readers. To share a summary of selection, revision, target and scenario outcomes, the schema owner sets a period of 1 to 3,650 days. This applies to every environment in the organization. The worker checks at pickup and the database checks again when saving. The shorter of the pickup and publication periods sets a fixed expiry measured in 24-hour days from publication. A job claimed with sharing off stays private even if you enable sharing before recovery.
 
 ```sql
 INSERT INTO studio.summary_policy VALUES ('clinic', 7)
