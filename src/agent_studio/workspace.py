@@ -332,6 +332,17 @@ class Workspace:
         self._apply_key(role, key)
         return dict(current)
 
+    def rejudge_revision(self, source):
+        return digest(
+            [
+                self.preview_session,
+                source,
+                self.judge.identity() if self.judge else None,
+                self.inference_keys.get("judge", {}).get("revision"),
+                self.evaluator.identity() if self.evaluator else None,
+            ]
+        )
+
     def project(self):
         source = self.path.read_text()
         return {
@@ -340,6 +351,7 @@ class Workspace:
             "inference_keys": self.inference_keys,
             "source": source,
             "revision": digest(source),
+            "rejudge_revision": self.rejudge_revision(source),
             "definition": parse(source).model_dump(exclude_none=True),
             "targets": {
                 name: {
@@ -1107,8 +1119,11 @@ class Workspace:
         for run in runs:
             self.schedule(run, self.grade(run, scenarios[run["scenario"]["id"]]))
 
-    def rejudge(self, id):
-        scenarios = parse(self.path.read_text()).resolved
+    def rejudge(self, id, revision=None):
+        source = self.path.read_text()
+        if revision is not None and revision != self.rejudge_revision(source):
+            raise ValueError("Grading settings changed. Refresh and review the current providers.")
+        scenarios = parse(source).resolved
         self._queue_grades([self.get(id)], scenarios)
         return {"id": id}
 

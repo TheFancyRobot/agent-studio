@@ -50,6 +50,7 @@ export type Project = {
   }[];
   revision: string;
   source: string;
+  rejudge_revision: string;
   definition: {
     project: string;
     fixtures: Record<string, string[]>;
@@ -71,7 +72,7 @@ export type Project = {
     }
   >;
   evaluator?: { model: string; version: string } | null;
-  judge?: { model: string };
+  judge?: { model: string; plugin?: string; version?: string; host?: string };
   caller?: { model: string };
   pins: Record<string, { id: string; grade: number }>;
 };

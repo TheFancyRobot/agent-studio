@@ -53,3 +53,53 @@ for (const colorScheme of ["light", "dark"] as const)
       }
     },
   );
+
+test("single rejudge confirms current recipients and guards the reviewed settings", async ({
+  page,
+  request,
+}) => {
+  const project = await (await request.get("/api/project")).json();
+  const { ids } = await (
+    await request.post("/api/runs", { data: { selection: "confirm" } })
+  ).json();
+  const path = "/api/runs/" + ids[0];
+  await expect
+    .poll(async () => (await (await request.get(path)).json()).busy)
+    .toBe(false);
+  project.evaluator = { model: "evaluator:current", version: "1.2.3" };
+  project.definition.scenarios[1].checks = [
+    { kind: "evaluator", name: "Current rule", expect: "1" },
+  ];
+  await page.route("**/api/project", (route) =>
+    route.fulfill({ json: project }),
+  );
+  let sends = 0;
+  await page.route("**/rejudge", (route) => {
+    sends++;
+    return route.fulfill({
+      status: 422,
+      json: { detail: "Grading settings changed." },
+    });
+  });
+  await page.goto("/#" + ids[0]);
+  const btn = page.getByRole("button", { name: "Rejudge", exact: true });
+  let shown = "";
+  page.once("dialog", (d) => {
+    shown = d.message();
+    return d.dismiss();
+  });
+  await btn.click();
+  expect(shown).toContain("evaluator:current · 1.2.3");
+  expect(shown).toContain("tool data");
+  expect(sends).toBe(0);
+  const pending = page.waitForRequest("**/rejudge");
+  page.once("dialog", (d) => d.accept());
+  await btn.click();
+  expect((await pending).postDataJSON()).toEqual({
+    revision: project.rejudge_revision,
+  });
+  await expect(page.getByRole("alert")).toContainText(
+    "Grading settings changed",
+  );
+  expect(sends).toBe(1);
+});

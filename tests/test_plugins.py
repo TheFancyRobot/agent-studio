@@ -387,11 +387,14 @@ async def test_evaluator_scope_history_and_rejudge_preview(tmp_path):
         await w.jobs[id]
         original = w.get(id)
         assert original["verdict"] == "inconclusive"
+        old_token = w.project()["rejudge_revision"]
         missing = w.launch_grades(id)
         assert missing["evaluator"] is None and missing["evaluator_checks"] == 1
         w.evaluator = plugins.RolePlugin("probe", "evaluator", "1", evaluate)
         with pytest.raises(ValueError, match="expired"):
             w.launch_grades(id, missing["revision"])
+        with pytest.raises(ValueError, match="Grading settings changed"):
+            w.rejudge(id, old_token)
         preview = w.launch_grades(id)
         assert preview["evaluator"] == w.project()["evaluator"] and not seen
         citation = 1
@@ -399,7 +402,7 @@ async def test_evaluator_scope_history_and_rejudge_preview(tmp_path):
         await w.jobs[id]
         assert w.get(id)["verdict"] == "inconclusive"
         citation = 4
-        w.rejudge(id)
+        w.rejudge(id, w.project()["rejudge_revision"])
         await w.jobs[id]
         result = w.get(id)
         assert result["verdict"] == "pass"

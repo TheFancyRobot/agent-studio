@@ -26,6 +26,10 @@ class Write(Schema):
     definition: dict | None = None
 
 
+class Rejudge(Schema):
+    revision: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+
+
 class RejudgeLaunch(Schema):
     revision: str = Field(pattern=r"^[0-9a-f]{64}$")
 
@@ -357,8 +361,8 @@ def create_app(root: Path):
         return w.launch_grades(id, body.revision)
 
     @app.post("/api/runs/{id}/rejudge", status_code=202)
-    async def rejudge(id: str):
-        return w.rejudge(id)
+    async def rejudge(id: str, body: Rejudge | None = None):
+        return w.rejudge(id, body.revision if body else None)
 
     @app.post("/api/runs/{id}/failure-draft")
     async def failure_draft(id: str, body: FailureDraft):

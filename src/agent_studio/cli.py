@@ -232,9 +232,9 @@ def rejudge_launch(id: str, revision: str):
     return call("POST", path(id) + "/rejudge-launch", revision=revision)
 
 
-def rejudge(id: str):
-    """Apply current criteria to recorded evidence without running the target again."""
-    return call("POST", path(id) + "/rejudge")
+def rejudge(id: str, revision: str | None = None):
+    """Regrade saved evidence using the current judge and evaluator. Pass rejudge_revision from project to reject changed settings. No target replay."""
+    return call("POST", path(id) + "/rejudge", revision=revision)
 
 
 def failure_draft(id: str, grade: int, attempt: int, include_caller: bool = False):

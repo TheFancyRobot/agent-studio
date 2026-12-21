@@ -1134,7 +1134,46 @@ function App() {
                           <button
                             className="btn"
                             disabled={!current || loading}
-                            onClick={() => request("rejudge")}
+                            onClick={() => {
+                              const recipients = [];
+                              if (
+                                p.evaluator &&
+                                current?.checks.some(
+                                  (c) => c.kind === "evaluator",
+                                )
+                              )
+                                recipients.push(
+                                  p.evaluator.model +
+                                    " · " +
+                                    p.evaluator.version,
+                                );
+                              if (
+                                p.judge &&
+                                current?.checks.some((c) => c.kind === "judge")
+                              )
+                                recipients.push(
+                                  [
+                                    p.judge.model,
+                                    p.judge.host,
+                                    p.judge.plugin,
+                                    p.judge.version,
+                                  ]
+                                    .filter(Boolean)
+                                    .join(" · "),
+                                );
+                              if (
+                                recipients.length &&
+                                !window.confirm(
+                                  "Rejudge using current settings? Saved messages and tool data may be shared with " +
+                                    recipients.join(" and ") +
+                                    ". Requests may incur charges.",
+                                )
+                              )
+                                return;
+                              request("rejudge", {
+                                revision: p.rejudge_revision,
+                              });
+                            }}
                           >
                             <RefreshCw />
                             Rejudge
