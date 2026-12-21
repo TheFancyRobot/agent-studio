@@ -97,10 +97,50 @@ def _status(manifest):
     return "compatible"
 
 
+def _check_factory(entry, declaration, manifest, capability):
+    name = manifest.id
+    try:
+        module, attr = entry.module, entry.attr
+    except (AttributeError, AssertionError, ValueError):
+        raise ValueError(f"Invalid {capability} registration for {name}") from None
+    if (
+        entry.dist.name != declaration.dist.name
+        or entry.dist.version != manifest.version
+        or entry.dist.locate_file("") != declaration.dist.locate_file("")
+        or module.partition(".")[0] != declaration.value
+        or not attr
+        or not all(part.isidentifier() for part in (module + "." + attr).split("."))
+        or capability not in manifest.capabilities
+    ):
+        raise ValueError(f"Plugin manifest does not match {name} for {capability}")
+    if capability in {"judge", "simulator", "evaluator"} and "evidence" not in manifest.access:
+        raise ValueError(f"{capability} plugin {name} must declare evidence access")
+
+
+def _registration_status(declaration, manifest, groups):
+    for capability in manifest.capabilities:
+        group = (
+            "agent_studio.inference" if capability == "inference" else f"agent_studio.{capability}s"
+        )
+        if group not in groups:
+            groups[group] = {}
+            for factory in entry_points(group=group):
+                groups[group].setdefault(factory.name, []).append(factory)
+        matches = groups[group].get(manifest.id, [])
+        if len(matches) != 1:
+            return f"{'duplicate' if matches else 'missing'} {capability} factory"
+        try:
+            _check_factory(matches[0], declaration, manifest, capability)
+        except INVALID_METADATA:
+            return f"invalid {capability} registration"
+    return "compatible"
+
+
 def discover():
     entries = sorted(entry_points(group=GROUP), key=lambda entry: entry.name)
     counts = Counter(entry.name for entry in entries)
     results = []
+    groups = {}
     for entry in entries:
         try:
             manifest = _read(entry)
@@ -108,6 +148,8 @@ def discover():
             results.append({"status": "invalid"})
             continue
         status = "duplicate" if counts[entry.name] > 1 else _status(manifest)
+        if status == "compatible":
+            status = _registration_status(entry, manifest, groups)
         results.append({"status": status, "manifest": manifest.model_dump()})
     return results
 
@@ -128,16 +170,7 @@ def check_plugin(entry, name, capability) -> str | None:
         manifest = _read(declaration)
     except INVALID_METADATA:
         raise ValueError(f"Invalid plugin manifest for {name}") from None
-    if (
-        entry.dist.name != declaration.dist.name
-        or entry.dist.version != manifest.version
-        or entry.dist.locate_file("") != declaration.dist.locate_file("")
-        or entry.value.partition(":")[0].strip().partition(".")[0] != declaration.value
-        or capability not in manifest.capabilities
-    ):
-        raise ValueError(f"Plugin manifest does not match {name} for {capability}")
-    if capability in {"judge", "simulator", "evaluator"} and "evidence" not in manifest.access:
-        raise ValueError(f"{capability} plugin {name} must declare evidence access")
+    _check_factory(entry, declaration, manifest, capability)
     if (status := _status(manifest)) != "compatible":
         raise ValueError(f"Cannot load plugin {name}: {status}")
     return manifest.version
@@ -206,3 +239,21 @@ def load_role(name, capability):
     except Exception:  # noqa: BLE001 - withhold third-party errors
         raise ValueError(f"Cannot load {capability} plugin {name}") from None
     return RolePlugin(name, capability, release, method)
+
+
+if __name__ == "__main__":
+    import argparse
+
+    parser = argparse.ArgumentParser(
+        description="Check an installed plugin without loading its factories."
+    )
+    parser.add_argument("id")
+    name = parser.parse_args().id
+    row = next((r for r in discover() if r.get("manifest", {}).get("id") == name), None)
+    if not row:
+        raise SystemExit(
+            "Plugin manifest missing or invalid. Check the ID, installed wheel and environment."
+        )
+    if row["status"] != "compatible":
+        raise SystemExit(row["status"])
+    print(f"{name} {row['manifest']['version']} compatible with SDK {SDK_VERSION}")

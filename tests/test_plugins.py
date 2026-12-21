@@ -127,7 +127,11 @@ def test_broken_declaration_is_isolated(package, tmp_path, monkeypatch, bad):
     info.mkdir()
     (info / "RECORD").write_text("independent/agent-studio.json,,\n")
     (info / "METADATA").write_text("Metadata-Version: 2.1\nName: independent\nVersion: 1.2.0\n")
-    (info / "entry_points.txt").write_text("[agent_studio.manifests]\nindependent = independent\n")
+    (info / "entry_points.txt").write_text(
+        "[agent_studio.manifests]\nindependent = independent\n"
+        "[agent_studio.targets]\nindependent = independent:target\n"
+        "[agent_studio.inference]\nindependent = independent:model\n"
+    )
     manifest = tmp_path / "studio_contract_test/agent-studio.json"
     dist = tmp_path / "studio_contract_test-1.2.0.dist-info"
     if bad == "duplicate":
@@ -415,3 +419,51 @@ async def test_evaluator_scope_history_and_rejudge_preview(tmp_path):
         assert grade["revision"] != original["grades"][0]["revision"]
     finally:
         await w.stop()
+
+
+@pytest.mark.parametrize(
+    ("registration", "access", "status"),
+    [
+        ("", ["evidence"], "missing evaluator factory"),
+        ("probe = wrong_package:build", ["evidence"], "invalid evaluator registration"),
+        ("probe = studio_contract_test", ["evidence"], "invalid evaluator registration"),
+        ("probe = studio_contract_test:", ["evidence"], "invalid evaluator registration"),
+        ("probe = studio_contract_test:build", [], "invalid evaluator registration"),
+        ("probe = studio_contract_test.lib:build [extra]", ["evidence"], "compatible"),
+        (
+            "probe = studio_contract_test:a\nprobe = studio_contract_test:b",
+            ["evidence"],
+            "duplicate evaluator factory",
+        ),
+    ],
+)
+def test_registration_status_before_import(package, tmp_path, registration, access, status):
+    manifest = package(capabilities=["target", "evaluator"], access=access)
+    points = tmp_path / "studio_contract_test-1.2.0.dist-info/entry_points.txt"
+    points.write_text(points.read_text() + "[agent_studio.evaluators]\n" + registration + "\n")
+    assert {"manifest": manifest, "status": status} in plugins.discover()
+    assert not (tmp_path / "studio_contract_test/loaded").exists()
+
+
+def test_offline_plugin_validation(package, tmp_path, monkeypatch):
+    import os
+    import subprocess
+    import sys
+
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join([str(tmp_path), *sys.path]))
+    for options, result, message in [
+        ({}, 0, "probe 1.2.0 compatible with SDK 1"),
+        ({"capabilities": ["reporter"]}, 1, "missing reporter factory"),
+        ({"settings": {"key": "private-value"}}, 1, "missing or invalid"),
+    ]:
+        package(**options)
+        proc = subprocess.run(
+            [sys.executable, "-m", "agent_studio.plugins", "probe"],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        assert proc.returncode == result
+        assert message in proc.stdout + proc.stderr
+        assert "private-value" not in proc.stdout + proc.stderr
+        assert not (tmp_path / "studio_contract_test/loaded").exists()

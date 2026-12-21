@@ -16,15 +16,43 @@ STUDIO_PLUGINS=echo .venv/bin/agent-studio serve ../booking-lab
 
 Choose **echo** as the target. Each reply repeats the caller's message. The scheduling scenario should not pass. For a passing test, add a single **Agent says** check for a phrase in the caller's first message. Restart without `STUDIO_PLUGINS` to disable the plugin. Running `uv sync` may remove manually installed packages.
 
+## Start a plugin from the example
+
+Copy the [Echo package](https://github.com/TheFancyRobot/agent-studio/tree/main/examples/echo) to a new directory outside the repository. It contains a working template for each of the seven [SDK roles](#declare-a-backend-plugin). Start with one. For example, to build a reporter called `scorecard` follow these steps.
+
+1. Rename the Python package folder from `studio_echo` to `studio_scorecard`. In the copy of `pyproject.toml`, change the distribution name to `studio-scorecard` and the wheel package list to `["studio_scorecard"]`. Keep the build system, Python requirement and version.
+2. Replace all entry point tables with these two.
+
+```toml
+[project.entry-points."agent_studio.manifests"]
+scorecard = "studio_scorecard"
+[project.entry-points."agent_studio.reporters"]
+scorecard = "studio_scorecard:EchoReporter"
+```
+
+3. In `studio_scorecard/agent-studio.json`, set `id` to `scorecard`, `capabilities` to `["reporter"]` and `access` to `[]`. Leave the version, SDK range and empty settings and dependencies unchanged. In `__init__.py`, keep just the `EchoReporter` class. Change the output format in its `render` method.
+4. From the Studio repository root with the server stopped, install your copy and validate it. Replace the example path with your package directory.
+
+```sh
+uv pip install --python .venv/bin/python ../studio-scorecard
+.venv/bin/python -m agent_studio.plugins scorecard
+```
+
+Expect `scorecard 0.1.0 compatible with SDK 1`. The check runs against the installed wheel without starting Studio or importing the factories. Exit status 1 means the requested plugin is absent or a declaration failed validation. Use this command in your plugin CI after installing Studio and your wheel in the same environment. Installing a package can itself run code. Use an isolated environment and review the source first.
+
+5. Verify the factory itself. Start Studio with `STUDIO_REPORTER_PLUGIN=scorecard .venv/bin/agent-studio serve ../booking-lab`. Run a demo suite and [preview the report](/agent-studio/guides/verification/#preview-and-publish-a-launch-report). Check both passing and failing results. Restart without the variable to disable your plugin. Reinstall after edits.
+
 ## Inspect a plugin before activation
 
 Install the reviewed wheel in the server environment. Start Studio without enabling it. Open **Preferences → Backend plugins → Check manifests**, or run `.venv/bin/agent-studio plugins` against the running server. REST clients can use `GET /api/plugins` and MCP clients can call `plugins`. Expand **echo** to check its version, SDK range, capabilities, requested access, dependencies and setting types. Expect **compatible** with SDK 1 and target, inference, judge, simulator, evaluator, reporter and integration capabilities.
 
-Discovery reads installed metadata without importing a plugin. A compatible declaration does not mean the plugin is enabled, tested or trustworthy. Access is self-reported. Studio does not restrict what installed Python code can do. Never include settings values, credentials or private data in a manifest. All clients can read it.
+Discovery reads installed metadata without importing a plugin. Compatibility checks the SDK range, declared dependencies, required evidence access and factory registrations for every listed capability. It cannot verify that a named Python object exists or behaves correctly. A compatible declaration does not mean the plugin is enabled, tested or trustworthy. Access is self-reported. Studio does not restrict what installed Python code can do. Never include settings values, credentials or private data in a manifest. All clients can read it.
 
 - **Duplicate** means multiple declarations use one ID. Remove the conflicting package.
 - **Incompatible** means SDK 1 falls outside the inclusive supported range. Install a compatible release.
 - **Missing dependency** means a named distribution is absent. Check the package's installation instructions and install reviewed dependencies yourself.
+- **Missing** or **duplicate** role factories mean the named capability has no matching entry point or more than one. Check the group name and plugin ID across installed distributions.
+- **Invalid** role registration means the factory does not match the declared distribution, package or object path, or a judge, evaluator or simulator lacks `evidence` access. Fix the package or its declaration and reinstall. The operator can still activate other valid roles independently.
 - **Invalid** means the declaration could not be verified. Check package contents, metadata and the schema below. Studio withholds invalid fields. Reinstall from a regular wheel if an editable installation omits the manifest from its file list.
 
 If a plugin is missing, check the server environment for broken packages and duplicate installations. Studio skips unreadable entry point lists so other plugins remain usable. Install the wheel with a package manager. Loading a manifest directly from a ZIP archive is unsupported and reports **Invalid**.

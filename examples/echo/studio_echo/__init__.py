@@ -1,4 +1,4 @@
-"""Minimal independently installable target for the v1 session contract."""
+"""SDK 1 starter implementations. Keep the roles your plugin needs."""
 
 from agent_studio.sdk import Adapter, Event, Inference, Judgment
 
