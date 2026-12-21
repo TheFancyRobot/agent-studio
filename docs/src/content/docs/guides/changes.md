@@ -16,6 +16,8 @@ A change reference groups related runs in this workspace. Use a stable label suc
 
 A suite applies its reference to each scenario run. Each run counts once, even with repeated attempts or multiple grading versions. Search is case-sensitive and literal. It can find both `fix-17` and `fix-170`. Selecting a row matches only that reference, ignoring surrounding whitespace. Use **Untagged runs** to inspect missing or whitespace-only references.
 
+To find regressions between two suites with the same selection, [compare their original launches](/agent-studio/guides/regressions/).
+
 ## Open a GitHub reference
 
 Use a full GitHub.com issue, pull request or commit URL as the reference. For example, `https://github.com/example/booking/pull/17` becomes a link when you open the run. You can also enter `example/booking#17` for an issue number. Use a full 40- or 64-character commit ID in a commit URL. Leave out query parameters and fragments.

@@ -144,6 +144,12 @@ def show(id: str):
     return call("GET", path(id))
 
 
+def regressions(id: str, baseline: str = ""):
+    """Compare original launch outcomes by scenario. Provide any run ID from another launch of the same selection, or omit baseline for the preceding launch."""
+    query = httpx.QueryParams({"baseline": baseline})
+    return call("GET", path(id) + "/regressions?" + str(query))
+
+
 def verification(id: str):
     """Check the original launch of this run, including every suite member. Returns counts and gate policy only."""
     return call("GET", path(id) + "/verification")
@@ -253,6 +259,7 @@ commands = [
     run,
     show,
     verification,
+    regressions,
     refresh_call,
     recording,
     delete_recording,

@@ -1,4 +1,5 @@
 import { Plugins } from "./Plugins";
+import { Regressions } from "./Regressions";
 import { VoiceTurn } from "./VoiceTurn";
 import type { Comparison } from "./types";
 import { useState, useEffect, useEffectEvent, useRef } from "react";
@@ -345,7 +346,16 @@ type Gate = {
   pending: number;
 };
 
-function Verification({ id, selection }: { id: string; selection: string }) {
+function Verification({
+  id,
+  selection,
+  open,
+}: {
+  id: string;
+  selection: string;
+  open: (id: string) => void;
+}) {
+  const [comparing, compare] = useState(false);
   const [gate, setGate] = useState<Gate>();
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -398,10 +408,29 @@ function Verification({ id, selection }: { id: string; selection: string }) {
           </p>
         </div>
       )}
-      {(!gate || gate.pending > 0) && (
-        <button disabled={loading} className="linkbtn" onClick={check}>
-          {gate ? "Refresh verification" : "Check merge gate"}
+      <div className="flex flex-wrap gap-x-4 gap-y-2">
+        {(!gate || gate.pending > 0) && (
+          <button disabled={loading} className="linkbtn" onClick={check}>
+            {gate ? "Refresh verification" : "Check merge gate"}
+          </button>
+        )}
+        <button className="linkbtn" onClick={() => compare(true)}>
+          Compare launches
         </button>
+      </div>
+      {comparing && (
+        <Modal
+          title={"Compare launches · " + selection}
+          close={() => compare(false)}
+        >
+          <Regressions
+            id={id}
+            open={(member) => {
+              compare(false);
+              open(member);
+            }}
+          />
+        </Modal>
       )}
     </section>
   );
@@ -1491,6 +1520,11 @@ function App() {
                       key={run.id}
                       id={run.id}
                       selection={run.launch.selection}
+                      open={(member) => {
+                        setFollow(false);
+                        show(member);
+                        selectEdition(0);
+                      }}
                     />
                   )}
                   {run && !run.busy && grade && (

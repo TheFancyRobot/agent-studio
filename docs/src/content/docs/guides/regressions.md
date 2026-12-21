@@ -1,0 +1,56 @@
+---
+title: Compare launches
+description: Find a regression across two suite launches, check what changed and open the evidence for either result.
+sidebar:
+  order: 7
+---
+
+Use this report to answer “Which scenarios started failing?” Studio reads saved runs locally. Opening a comparison makes no calls to your agent, speech providers or judge.
+
+## Reproduce a regression
+
+[Start the sample workspace](/agent-studio/guides/quickstart/). In a second terminal run the fixed implementation first, followed by the version with the booking bug.
+
+```sh
+.venv/bin/agent-studio run booking --target demo-fixed --change good --wait
+.venv/bin/agent-studio run booking --target demo --change candidate --wait
+```
+
+The second command exits with a failure as intended. Open either run from **candidate** in the web app. Under **Evaluation → Launch · booking**, select **Compare launches**. Expect one regression and one unchanged result.
+
+- **reschedule** passed on `demo-fixed` and failed on `demo`. Select the current result to inspect the incorrect day in the reschedule tool call. Open the baseline to see the correct argument.
+- **confirm** passed in both launches. Unchanged can also mean that both results failed.
+
+A launch includes every run created by one request. The report matches members by scenario ID, regardless of order. It shows original outcomes even after [rejudging](/agent-studio/guides/calibration/). Opening a result selects the first available grading version. Verify that grading completed during the original launch before treating that version as original evidence. If grading failed before saving a result, the first grade can come from a later rejudge. The report still shows the original incomplete outcome.
+
+## Choose a baseline
+
+Leave **Baseline run ID** blank for the preceding launch of the same scenario or suite in workspace insertion order. This includes unfinished launches and ignores change labels, pins and pass rates. To compare a specific release, paste the full ID of any member of that launch from the run URL after `#`. Select **Compare**. The header abbreviates the first member ID for each launch.
+
+The baseline must be a different launch with the same selection. If no earlier launch exists, run the selection again or supply another launch explicitly. Runs from before launch tracking remain available for individual inspection. Reusing a suite ID for an unrelated purpose can make the comparison misleading.
+
+## Interpret the rows
+
+| Status | What to check |
+| --- | --- |
+| Regressed or recovered | The original result went from passed to failed or the reverse. Inspect both targets and their evidence before assigning a cause. |
+| Unchanged | Both passed or both failed. Details and individual criteria may still differ. |
+| Added or removed | Only one launch includes the scenario ID. Renaming an ID has this effect too. |
+| Pending or incomplete | A member is still running or lacks a conclusive outcome. Choose **Compare** again after it finishes. A verified failure still takes precedence over execution errors. |
+| Interactive | At least one run used manual input. Review the actual caller turns. |
+| Setup changed | The script, checks, repetition settings, mock data, tool policy, caller model, speech profile or grading policy changed. Check those differences before blaming the target. |
+
+A different judge only affects comparison when a judge check was configured. Studio treats reordered mock data as a setup change because the evaluation engine can compare nested values as text.
+
+Target changes are expected. Display names and the selected target do not by themselves make the setup different. Matching labels cannot establish that two deployments ran the same software or that simulated callers used identical words. A regression count of zero can include missing coverage, incomplete results and known failures. Use the [merge gate](/agent-studio/guides/verification/) for release decisions.
+
+## Automate a comparison
+
+```sh
+.venv/bin/agent-studio regressions CURRENT_RUN_ID
+.venv/bin/agent-studio regressions CURRENT_RUN_ID --baseline BASELINE_RUN_ID
+```
+
+MCP exposes `regressions` with `id` and optional `baseline`. REST uses `GET /api/runs/{id}/regressions?baseline=BASELINE_RUN_ID`. Omit the query for the preceding launch. The result lists `selection`, first member IDs (`current` and `baseline`) and `rows`. Check each row’s `status` and use its `before.id` or `after.id` with `show`. An absent side is null. The command exits successfully when it reads the report, including when a scenario regressed.
+
+Reports include scenario IDs, run IDs and target names. Keep them private when these identifiers are sensitive. The [counts-only gate](/agent-studio/guides/verification/#report-to-github-actions) remains separate.

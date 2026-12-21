@@ -29,7 +29,7 @@ from .providers import Account, HostedTargetError, profile_names
 from .schema import Project, digest, parse
 from .sdk import Event
 from .storage import locked, staged_history, storage
-from .verification import GatePolicy, github_link, outcome, report
+from .verification import GatePolicy, github_link, launch_results, outcome, regressions, report
 from .voice_worker import PcmCall, VapiCall
 
 MAX_AUDIO_BYTES = 128 * 1024 * 1024
@@ -614,10 +614,39 @@ class Workspace:
             self.schedule(r, self.execute(r, s))
         return result
 
-    def verification(self, id):
+    def _membership(self, id):
         launch = self.get(id).get("launch")
         if not launch:
             raise ValueError("This run predates launch tracking. Start a new run.")
+        if id not in launch["ids"]:
+            raise ValueError("Inconsistent launch membership.")
+        return launch
+
+    def regression_report(self, id, baseline=""):
+        launch = self._membership(id)
+        first = launch["ids"][0]
+        if not baseline:
+            row = self.db.execute(
+                """SELECT id FROM runs WHERE rowid < (SELECT rowid FROM runs WHERE id=?)
+                AND json_extract(body,'$.launch.selection')=? ORDER BY rowid DESC LIMIT 1""",
+                (first, launch["selection"]),
+            ).fetchone()
+            if not row:
+                raise ValueError("No earlier launch for this selection. Choose a baseline run ID.")
+            baseline = row[0]
+        previous = self._membership(baseline)
+        if previous["selection"] != launch["selection"] or first in previous["ids"]:
+            raise ValueError("Choose a different launch of the same scenario or suite.")
+        rows = regressions(launch_results(previous, self.get), launch_results(launch, self.get))
+        return {
+            "selection": launch["selection"],
+            "baseline": previous["ids"][0],
+            "current": first,
+            "rows": rows,
+        }
+
+    def verification(self, id):
+        launch = self._membership(id)
         rows = self.db.execute(
             """SELECT json_extract(body,'$.original_outcome')
             FROM runs WHERE id IN (SELECT value FROM json_each(?))""",

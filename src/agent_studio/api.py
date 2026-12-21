@@ -176,6 +176,10 @@ def create_app(root: Path):
             actor = "api"
         return {"ids": w.launch(actor=actor, **body.model_dump())}
 
+    @app.get("/api/runs/{id}/regressions")
+    async def regressions(id: str, baseline: str = ""):
+        return w.regression_report(id, baseline)
+
     @app.get("/api/runs/{id}/verification")
     async def verification(id: str):
         return w.verification(id)
