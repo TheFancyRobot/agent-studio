@@ -595,3 +595,109 @@ async def test_calibration_per_attempt_survives_rejudging_and_restart(tmp_path):
         assert w.judge.complete.await_count == 4
     finally:
         await w.stop()
+
+
+def test_rejudge_launch_uses_saved_members_and_one_project_revision(client):
+    ids = client.post("/api/runs", json={"selection": "booking"}).json()["ids"]
+    original = [wait(client, i) for i in ids]
+    path = "/api/runs/" + ids[1]
+    gate = client.get(path + "/verification").json()
+    before = client.get(path + "/launch-grades").json()
+    project = client.get("/api/project").json()
+    definition = project["definition"]
+    definition["suites"]["booking"] = ["confirm"]
+    definition["scenarios"][0]["checks"] = definition["scenarios"][0]["checks"][:1]
+    definition["scenarios"][1]["checks"] = [
+        {"kind": "judge", "name": "Time", "expect": "States the time"}
+    ]
+    assert client.put(
+        "/api/project", json={"revision": project["revision"], "definition": definition}
+    ).is_success
+    submit = path + "/rejudge-launch"
+    assert client.post(submit, json={"revision": before["revision"]}).status_code == 422
+    preview = client.get(path + "/launch-grades").json()
+    assert [row["id"] for row in preview["rows"]] == ids
+    assert preview["judge_checks"] == 1 and preview["judge"] is None
+    assert "events" not in json.dumps(preview)
+    body = {"revision": preview["revision"]}
+    result = client.post(submit, json=body)
+    assert result.status_code == 202 and result.json()["ids"] == ids
+    for i, old in zip(ids, original):
+        new = wait(client, i)
+        assert new["attempts"] == old["attempts"]
+        assert new["grades"][:-1] == old["grades"]
+    assert client.post(submit, json=body).status_code == 422
+    rows = client.get(path + "/launch-grades").json()["rows"]
+    assert [(r["grade"], r["verdict"]) for r in rows] == [(2, "pass"), (2, "inconclusive")]
+    assert client.get(path + "/verification").json() == gate
+    assert gate["decision"] == "block"
+    assert len(client.get("/api/runs").json()) == 2
+
+
+async def test_launch_rejudge_preflight_and_interruption(tmp_path):
+    init(tmp_path)
+    w = Workspace(tmp_path)
+    try:
+        first, second = w.launch("booking", "", None, False, None)
+        await asyncio.gather(*w.jobs.values())
+        original = w.get(first)
+        definition = w.project()["definition"]
+        definition["suites"] = {}
+        removed = definition["scenarios"].pop()
+        w.save(w.project()["revision"], None, definition)
+        preview = w.launch_grades(first)
+        assert preview["rows"][1]["missing"]
+        with pytest.raises(ValueError, match="no longer exists"):
+            w.launch_grades(first, preview["revision"])
+        assert not w.jobs and w.get(first) == original
+        definition["scenarios"].append(removed)
+        w.save(w.project()["revision"], None, definition)
+        preview = w.launch_grades(first)
+        w.db.execute(f"""CREATE TEMP TRIGGER stop_write BEFORE UPDATE ON runs
+                         WHEN NEW.id='{second}' BEGIN SELECT RAISE(ABORT, 'write failed'); END""")
+        with pytest.raises(Exception, match="write failed"):
+            w.launch_grades(first, preview["revision"])
+        assert not w.jobs and w.get(first) == original
+        w.db.execute("DROP TRIGGER stop_write")
+        w.registry.clear()
+        w.launch_grades(first, preview["revision"])
+        with pytest.raises(ValueError, match="busy"):
+            w.launch_grades(second, w.launch_grades(second)["revision"])
+        w.jobs[first].cancel()
+        await asyncio.gather(*w.jobs.values(), return_exceptions=True)
+        cancelled, completed = w.launch_grades(first)["rows"]
+        assert cancelled["grade"] == 1 and "cancelled" in cancelled["grading_error"]
+        assert completed["grade"] == 2 and not completed["grading_error"]
+        assert w.get(first)["attempts"] == original["attempts"]
+        assert w.verification(second)["decision"] == "block"
+    finally:
+        await w.stop()
+
+
+async def test_launch_preview_binds_judge_and_only_sends_on_confirmation(tmp_path):
+    init(tmp_path)
+    w = Workspace(tmp_path)
+    try:
+        ids = w.launch("booking", "", None, False, None)
+        await asyncio.gather(*w.jobs.values())
+        project = w.project()
+        definition = project["definition"]
+        definition["scenarios"][1]["checks"] = [
+            {"kind": "judge", "name": "Time", "expect": "States time"}
+        ]
+        w.save(project["revision"], None, definition)
+        preview = w.launch_grades(ids[0])
+        w.judge = AsyncMock()
+        w.judge.identity = lambda: {"model": "fixture"}
+        w.judge.complete.return_value = '{"outcome":"pass","reason":"States time","evidence":[2]}'
+        with pytest.raises(ValueError, match="judge or grades changed"):
+            w.launch_grades(ids[0], preview["revision"])
+        preview = w.launch_grades(ids[0])
+        assert preview["judge"] == {"model": "fixture"} and preview["judge_checks"] == 1
+        w.judge.complete.assert_not_awaited()
+        w.launch_grades(ids[1], preview["revision"])
+        await asyncio.gather(*w.jobs.values())
+        w.judge.complete.assert_awaited_once()
+        assert w.get(ids[1])["grades"][1]["verdict"] == "pass"
+    finally:
+        await w.stop()

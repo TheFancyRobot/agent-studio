@@ -25,6 +25,10 @@ class Write(Schema):
     definition: dict | None = None
 
 
+class RejudgeLaunch(Schema):
+    revision: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
 class Launch(Schema):
     revision: str | None = Field(default=None, max_length=128)
     selection: Name
@@ -304,6 +308,14 @@ def create_app(root: Path):
             raise ValueError("No active job")
         w.jobs[id].cancel()
         return {"id": id}
+
+    @app.get("/api/runs/{id}/launch-grades")
+    async def launch_grades(id: str):
+        return w.launch_grades(id)
+
+    @app.post("/api/runs/{id}/rejudge-launch", status_code=202)
+    async def rejudge_launch(id: str, body: RejudgeLaunch):
+        return w.launch_grades(id, body.revision)
 
     @app.post("/api/runs/{id}/rejudge", status_code=202)
     async def rejudge(id: str):

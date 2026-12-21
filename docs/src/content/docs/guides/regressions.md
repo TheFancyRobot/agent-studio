@@ -23,6 +23,28 @@ The second command exits with a failure as intended. Open either run from **cand
 
 A launch includes every run created by one request. The report matches members by scenario ID, regardless of order. It shows original outcomes even after [rejudging](/agent-studio/guides/calibration/). Opening a result selects the first available grading version. Verify that grading completed during the original launch before treating that version as original evidence. If grading failed before saving a result, the first grade can come from a later rejudge. The report still shows the original incomplete outcome.
 
+## Rejudge a saved suite
+
+Open a run from the **candidate** launch above. In **Evaluation → Launch · booking**, choose **Rejudge launch**. The preview lists the latest grade for each original member. Expect **reschedule** to show **v1 · fail** and **confirm** to show **v1 · pass** on a fresh demo.
+
+1. Review the scenario IDs. Studio uses today's checks and pass thresholds for those IDs, even if you changed the suite list. It uses the original attempts and repetition count. Restore any missing scenario IDs first. For a single run, use **Rejudge**.
+2. Check the judge warning. A configured judge may receive saved messages and tool data and charge for requests. The estimate counts each judge check once per recorded attempt. Missing evidence can reduce the number of calls. Without a judge, those checks are inconclusive.
+3. Choose **Rejudge 2 runs**. With unchanged demo checks, expect **v2 · fail** and **v2 · pass**. Select a scenario to open its latest grade. Use **Grading version** to inspect an earlier one. Studio never calls the target, caller or tools during rejudging. The original gate stays blocked.
+
+Closing the dialog leaves accepted work running. Reopen it for the latest status. If you see **Grading interrupted**, open that member and retry with **Rejudge** to avoid charging for other members again. Earlier grades and pins remain available. If another client edits the project or grades, reopen the preview before submitting. A busy member, missing scenario or full queue prevents the entire batch from starting.
+
+### Automate suite rejudging
+
+Use any original member's run ID. Review the first command's output before passing its `revision` to the second command. This is a launch preview revision, separate from the project revision.
+
+```sh
+agent-studio launch_grades RUN_ID
+agent-studio rejudge_launch RUN_ID PREVIEW_REVISION
+agent-studio launch_grades RUN_ID
+```
+
+MCP exposes the same commands. REST uses `GET /api/runs/{id}/launch-grades` and `POST /api/runs/{id}/rejudge-launch` with `{"revision":"PREVIEW_REVISION"}`. A 202 returns the original run IDs. Read the preview again until no row is busy. Check each row's `grading_error` before using its latest verdict. A successful rejudge adds one grade to each member. These are live results and can change again after other grading requests.
+
 ## Choose a baseline
 
 Leave **Baseline run ID** blank for the preceding launch of the same scenario or suite in workspace insertion order. This includes unfinished launches and ignores change labels, pins and pass rates. To compare a specific release, paste the full ID of any member of that launch from the run URL after `#`. Select **Compare**. The header abbreviates the first member ID for each launch.

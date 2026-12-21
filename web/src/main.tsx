@@ -1,3 +1,4 @@
+import { LaunchGrades } from "./LaunchGrades";
 import { Plugins } from "./Plugins";
 import { Regressions } from "./Regressions";
 import { VoiceTurn } from "./VoiceTurn";
@@ -349,13 +350,16 @@ type Gate = {
 function Verification({
   id,
   selection,
+  multiple,
   open,
 }: {
   id: string;
   selection: string;
-  open: (id: string) => void;
+  multiple: boolean;
+  open: (id: string, edition: number) => void;
 }) {
   const [comparing, compare] = useState(false);
+  const [grading, rejudge] = useState(false);
   const [gate, setGate] = useState<Gate>();
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -417,7 +421,20 @@ function Verification({
         <button className="linkbtn" onClick={() => compare(true)}>
           Compare launches
         </button>
+        {multiple && (
+          <button className="linkbtn" onClick={() => rejudge(true)}>
+            Rejudge launch
+          </button>
+        )}
       </div>
+      {grading && (
+        <LaunchGrades
+          id={id}
+          selection={selection}
+          open={(member) => open(member, -1)}
+          close={() => rejudge(false)}
+        />
+      )}
       {comparing && (
         <Modal
           title={"Compare launches · " + selection}
@@ -427,7 +444,7 @@ function Verification({
             id={id}
             open={(member) => {
               compare(false);
-              open(member);
+              open(member, 0);
             }}
           />
         </Modal>
@@ -1515,10 +1532,11 @@ function App() {
                       key={run.id}
                       id={run.id}
                       selection={run.launch.selection}
-                      open={(member) => {
+                      multiple={run.launch.ids.length > 1}
+                      open={(member, version) => {
                         setFollow(false);
                         show(member);
-                        selectEdition(0);
+                        selectEdition(version);
                       }}
                     />
                   )}
