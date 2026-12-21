@@ -31,9 +31,9 @@ Coverage counts scenarios with directly comparable results (regressed, recovered
 
 **Mixed** means the original attempts had different verdicts. A scenario with one pass and one failure may still pass at a 50% threshold. A failed critical check always takes precedence. Open a result to inspect individual checks. Missing attempts were never graded. If Studio cannot establish which grade was original, the report says **Original grades unavailable**. This includes older incomplete runs, even after rejudging.
 
-**Project** shows the first eight characters of the saved `studio.yaml` revision. An edit anywhere in that file can change it, including a comment. It cannot identify a Git commit or prove what code was deployed.
+**Project** shows the first eight characters of the saved `studio.yaml` revision. An edit anywhere in that file can change it, including a comment. Look under **Reported version** for the [agent commit, local edits and deployment label](/agent-studio/guides/changes/#record-the-agent-version) supplied at launch. Open the run for the full commit. These labels cannot prove what code was deployed.
 
-The file is plain JSON, even in an encrypted workspace. It contains scenario IDs, run IDs, target names and project fingerprints. Store it privately. It omits change labels, provider configuration, conversation content, tool calls and recordings.
+The file is plain JSON, even in an encrypted workspace. It contains scenario IDs, run IDs, target names, project fingerprints and reported agent versions (`provenance`). Store it privately. It omits change references, provider configuration, conversation content, tool calls and recordings.
 
 ## Rejudge a saved suite
 

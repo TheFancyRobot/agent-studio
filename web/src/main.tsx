@@ -3,6 +3,7 @@ import { LaunchReport, GateSummary, type Gate } from "./LaunchReport";
 import { LaunchGrades } from "./LaunchGrades";
 import { Settings } from "./Settings";
 import { Regressions } from "./Regressions";
+import { AgentVersion, VersionFields } from "./Provenance";
 import { VoiceTurn } from "./VoiceTurn";
 import type { Comparison } from "./types";
 import { useState, useEffect, useEffectEvent, useRef } from "react";
@@ -624,6 +625,8 @@ function App() {
   const [speech, setSpeech] = useState<SpeechChoices>({});
   const [suiteSpeech, setSuiteSpeech] = useState<SpeechChoices>({});
   const [change, ref] = useState("");
+  const versionForm = useRef<HTMLFormElement>(null);
+  const suiteVersionForm = useRef<HTMLFormElement>(null);
   const [filter, search] = useState("");
   const [mobile, drawer] = useState(false);
   const [dialog, modal] = useState("");
@@ -849,6 +852,15 @@ function App() {
     setSuiteSpeech,
   );
   function launch(selection: string, suite = false) {
+    const form = (suite ? suiteVersionForm : versionForm).current;
+    if (!form) return;
+    if (!form.checkValidity()) {
+      form.closest("details")!.open = true;
+      form.reportValidity();
+      return;
+    }
+    const version = new FormData(form);
+    if (suite) modal("");
     void action(async () => {
       const generation = navigation.current;
       const { ids } = await api<{ ids: string[] }>("runs", {
@@ -856,6 +868,9 @@ function App() {
         revision: p.revision,
         integration_revision: p.integration_revision,
         change,
+        commit: version.get("commit") || null,
+        edits: version.get("edits") || null,
+        deployment: version.get("deployment") || null,
         target: suite ? null : name,
         ...(suite ? batch : setup).values,
         manual: !suite && mode === "Interactive",
@@ -1236,6 +1251,10 @@ function App() {
                           />
                         </label>
                       </div>
+                      <VersionFields
+                        key={JSON.stringify([s.id, name])}
+                        ref={versionForm}
+                      />
                       {(name === "websocket" || name === "deepgram") &&
                         adapter && (
                           <p className="muted mt-3">
@@ -1382,6 +1401,7 @@ function App() {
                           </>
                         )}
                       </div>
+                      <AgentVersion value={run.provenance} />
                       {(run.target === "websocket" ||
                         run.target === "deepgram") && (
                         <p className="muted mt-2">{run.adapter}</p>
@@ -2066,15 +2086,13 @@ function App() {
                 onChange={(e) => ref(e.target.value)}
               />
             </label>
+            <VersionFields ref={suiteVersionForm} />
             <button
               className="btn btn-primary"
               disabled={
                 !suite || loading || batch.missing || incompatible.length > 0
               }
-              onClick={() => {
-                modal("");
-                launch(dialog.slice(6), true);
-              }}
+              onClick={() => launch(dialog.slice(6), true)}
             >
               Run suite
             </button>

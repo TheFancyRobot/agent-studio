@@ -83,6 +83,29 @@ def wait(client, id):
     pytest.fail("Run did not finish")
 
 
+@pytest.mark.parametrize("length", [40, 64])
+def test_launch_provenance(client, length):
+    original = client.post("/api/runs", json={"selection": "booking"}).json()["ids"]
+    wait(client, original[0])
+    version = {"commit": "a" * length, "deployment": "test-2", "edits": "modified"}
+    payload = {"selection": "booking", "key": "once", **version}
+    ids = client.post("/api/runs", json=payload).json()["ids"]
+    for i in ids:
+        assert wait(client, i)["provenance"] == version
+    same = {**payload, "commit": "A" * length}
+    assert client.post("/api/runs", json=same).json()["ids"] == ids
+    for changed in [{"commit": "b" * length}, {"edits": "clean"}, {"deployment": "test-3"}]:
+        assert client.post("/api/runs", json={**payload, **changed}).status_code == 422
+    result = client.get(f"/api/runs/{ids[0]}/regressions").json()
+    for row in result["rows"]:
+        assert row["before"]["provenance"] is None
+        assert row["after"]["provenance"] == version
+    for invalid in [{"commit": "abc"}, {"edits": "maybe"}, {"deployment": "https://private"}]:
+        response = client.post("/api/runs", json={"selection": "booking", **invalid})
+        assert response.status_code == 422
+        assert "private" not in response.text
+
+
 def test_suite_and_rejudge(client):
     payload = {"selection": "booking", "change": "PR-17", "key": "try1"}
     ids = client.post("/api/runs", json=payload).json()["ids"]

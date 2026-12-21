@@ -125,8 +125,11 @@ def run(
     stt: str | None = None,
     record: bool = False,
     revision: str | None = None,
+    commit: str | None = None,
+    edits: str | None = None,
+    deployment: str | None = None,
 ):
-    """Start a scenario or suite. Pick tts/stt profiles from project. Only enable record to retain two-way speech locally. Use the project revision to guard tool settings and a unique key for safe retries. External tools can cause side effects."""
+    """Start a scenario or suite. Pick tts/stt profiles from project. Only enable record to retain two-way speech locally. Use the project revision to guard tool settings and a unique key for safe retries. Optional full Git commit, edits (clean or modified) and deployment label appear in exports. External tools can cause side effects."""
     return call(
         "POST",
         "runs",
@@ -139,6 +142,9 @@ def run(
         stt=stt,
         record=record,
         revision=revision,
+        commit=commit,
+        edits=edits,
+        deployment=deployment,
     )
 
 

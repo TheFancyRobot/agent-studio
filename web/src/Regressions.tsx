@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
-import { api } from "./types";
+import { api, type Run } from "./types";
+import { AgentVersion } from "./Provenance";
 
 type Member = {
   id: string;
   target: string;
   outcome: string;
   project_revision: string;
+  provenance: Run["provenance"];
   planned: number;
   attempts: string[] | null;
 };
@@ -124,8 +126,8 @@ export function Regressions({
               Export JSON
             </button>
             <p className="muted basis-full" id="export-details">
-              Downloads include IDs, target names and project revisions in plain
-              text.
+              Downloads include IDs, target names, agent versions and project
+              revisions in plain text.
             </p>
           </div>
           <ol className="space-y-2">
@@ -165,6 +167,7 @@ export function Regressions({
                             {member.target} · {member.outcome}
                           </button>
                           {attempts(member)}
+                          <AgentVersion value={member.provenance} short />
                           <div className="muted">
                             Project {member.project_revision.slice(0, 8)}
                           </div>

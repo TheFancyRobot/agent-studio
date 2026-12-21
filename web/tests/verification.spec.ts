@@ -1,6 +1,55 @@
 import { test, expect } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 
+for (const suite of [false, true]) {
+  test(
+    "report the agent version for a " + (suite ? "suite" : "scenario"),
+    async ({ page }) => {
+      if (!suite) {
+        await page.emulateMedia({ colorScheme: "dark" });
+        await page.setViewportSize({ width: 360, height: 800 });
+      }
+      await page.goto("/");
+      if (suite) await page.getByRole("button", { name: /^booking/ }).click();
+      const scope = suite ? page.getByRole("dialog") : page.locator("body");
+      const details = scope.getByText("Agent version (optional)", {
+        exact: true,
+      });
+      await details.press("Enter");
+      const commit = scope.getByLabel("Git commit");
+      await commit.fill("invalid");
+      const launch = scope.getByRole("button", {
+        name: suite ? "Run suite" : "Run test",
+        exact: true,
+      });
+      await details.press("Enter");
+      await launch.press("Enter");
+      await expect(commit).toBeFocused();
+      await commit.fill("a".repeat(64));
+      await scope.getByLabel("Local edits").selectOption("modified");
+      const deployment = scope.getByLabel("Deployment label");
+      await deployment.fill("wrong/value");
+      await launch.press("Enter");
+      await expect(deployment).toBeFocused();
+      await deployment.fill("stage-1");
+      await page.screenshot({
+        path: "test-results/version-" + suite + ".png",
+        fullPage: true,
+      });
+      await launch.press("Enter");
+      await expect(page.getByText("Git " + "a".repeat(64))).toBeVisible();
+      await expect(page.getByText("Deployment · stage-1")).toBeVisible();
+      await expect(page.getByText("Local edits · modified")).toBeVisible();
+      expect(
+        await page.evaluate(() => document.body.scrollWidth <= innerWidth),
+      ).toBe(true);
+      await page.getByRole("button", { name: "Run again" }).click();
+      await page.getByText("Agent version (optional)").press("Enter");
+      await expect(page.getByLabel("Git commit")).toHaveValue("");
+    },
+  );
+}
+
 for (const theme of ["light", "dark"] as const) {
   test("review a suite gate in " + theme, async ({ page, request }) => {
     await page.emulateMedia({ colorScheme: theme });

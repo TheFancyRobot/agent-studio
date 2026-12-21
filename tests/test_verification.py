@@ -188,6 +188,7 @@ async def test_launch_regressions_match_scenario_and_ignore_rejudging(tmp_path):
             "target": "demo-fixed",
             "outcome": "passed",
             "project_revision": spec["revision"],
+            "provenance": None,
             "planned": 1,
             "attempts": ["pass"],
         }
@@ -196,6 +197,7 @@ async def test_launch_regressions_match_scenario_and_ignore_rejudging(tmp_path):
             "target": "demo",
             "outcome": "failed",
             "project_revision": w.project()["revision"],
+            "provenance": None,
             "planned": 1,
             "attempts": ["fail"],
         }

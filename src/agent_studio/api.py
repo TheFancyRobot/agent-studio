@@ -40,6 +40,9 @@ class Launch(Schema):
     revision: str | None = Field(default=None, max_length=128)
     selection: Name
     change: str = Field(default="", max_length=200)
+    commit: str | None = Field(default=None, pattern=r"^[a-fA-F0-9]{40}([a-fA-F0-9]{24})?$")
+    edits: Literal["clean", "modified"] | None = None
+    deployment: Name | None = None
     target: Name | None = None
     tts: Name | None = None
     stt: Name | None = None

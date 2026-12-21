@@ -672,6 +672,9 @@ class Workspace:
         record=False,
         revision=None,
         *,
+        commit=None,
+        edits=None,
+        deployment=None,
         before_dispatch=None,
         integration_revision=None,
     ):
@@ -685,6 +688,13 @@ class Workspace:
             params.append(overrides)
         if record:
             params.append(True)
+        provenance = {
+            "commit": commit.lower() if commit else None,
+            "edits": edits,
+            "deployment": deployment,
+        }
+        if any(provenance.values()):
+            params.append(provenance)
         fingerprint = digest(params)
         if key:
             row = self.db.execute(
@@ -766,6 +776,7 @@ class Workspace:
                     "speech": speech,
                     "record": record,
                     "change": change,
+                    "provenance": provenance if any(provenance.values()) else None,
                     "actor": actor,
                     "mode": adapter.mode,
                     "adapter": adapter.version,

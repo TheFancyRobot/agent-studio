@@ -82,6 +82,7 @@ def launch_results(launch, get):
                 "target": run["target"],
                 "outcome": result,
                 "project_revision": run["revision"],
+                "provenance": run.get("provenance"),
                 "planned": run["scenario"]["repeats"],
                 "attempts": [a["verdict"] for a in grade["attempts"]] if grade else None,
             },
