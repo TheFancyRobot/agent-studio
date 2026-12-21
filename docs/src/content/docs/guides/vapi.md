@@ -42,6 +42,15 @@ This example uses [on-device English recognition on macOS](/agent-studio/guides/
 
 For automation use the same target name with REST or MCP `run`. For a saved scenario with ID `short`, the equivalent CLI command is `.venv/bin/agent-studio run short --target vapi-voice.qa --wait`. Inspect `attempts[].call_id` and the optional `greeting` or `greeting_unavailable` through `show`. Use a unique request key for each intentional launch and reuse it when retrying an uncertain submission.
 
+## Check a missing tool without a second call
+
+The voice connection carries audio. An agent saying it looked up a booking is not evidence of the tool call. Use an existing passing test from a fictional scenario to see the difference.
+
+1. Edit the same scenario and keep its ID. Keep the passing **Agent says** check. Add a required **Tool called** check named **Look up booking** with tool name `lookup`. Save.
+2. Open the saved run and choose **Rejudge**. This evaluates saved evidence without calling the assistant again. Any LLM judge checks still send evidence to the configured judge and may incur charges.
+3. Compare the two grading versions. The spoken check still passes. The tool check reports “No observable tool for lookup.” With no other failures, the new verdict is **Inconclusive**. The original grade and call ID remain unchanged.
+4. Restore your scenario before launching another test. To verify actual tool activity, check the deployed agent’s logs or run a [local target that exposes tool events](/agent-studio/guides/connect/#inspect-a-slow-tool-result).
+
 ## Refresh call details
 
 Open a finished run, choose the attempt and select **Refresh call details** beside its Vapi call ID. This works for failed and cancelled attempts too, if Studio saved the ID. Keep the original voice target configured with permission to read calls. Studio checks that the [Vapi call record](https://docs.vapi.ai/api-reference/calls/get) matches the saved call ID, organization and configured assistant or squad. It never accepts a caller-supplied URL or call ID.
