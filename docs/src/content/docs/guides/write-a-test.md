@@ -21,6 +21,18 @@ The caller asks to move a booking. The agent asks for a new date. The caller say
 
 Keep the last two checks separate. A booking saved on Thursday and confirmed as Thursday satisfies the confirmation check but fails the requested-day check.
 
+## Reuse caller turns and checks
+
+A **fixture** shares scripted caller turns. A **rubric** shares a set of checks. Use them independently or together. For example, compare two targets with the same question and grading criteria.
+
+1. In the sample project, open **Confirm an existing booking** and choose **Edit**. Under **Caller fixture**, choose **Create a shared fixture** and enter `status`. Under **Evaluation rubric**, choose **Create a shared rubric** and enter `date`. Preview and save.
+2. Choose **New scenario**. Give it a new name and ID. Select **demo-fixed**, then choose `status` and `date`. Review the linked text and checks. Preview the file to see the names in place of lists. Save and run the new scenario.
+3. To make a one-off exception, reopen the saved scenario and choose **Only this scenario**. Edit the local copy and preview before saving. While choosing between alternatives in an unsaved form, returning to this option restores the original local fields.
+
+To update every linked scenario, edit the shared lists in **Project YAML**. Check all uses of the ID before saving. Removing a turn leaves shared rubric turn numbers unchanged. Cancel the confirmation and detach the rubric first to adjust only this scenario. A check beyond the script can still apply to a simulated or interactive turn. The next run uses the updated lists. **Rejudge** applies the current rubric to the existing evidence. It never replays changed caller turns. Earlier grades and original launch gates stay intact.
+
+Keep shared content fictional. It lives in the same unencrypted file as other tests. See the [project file example](/agent-studio/reference/definitions/#shared-fixtures-and-rubrics) for automation.
+
 ## Preview changes before saving
 
 1. In **Edit**, change the first caller turn to `Can I book Friday?` and choose **Preview**. Studio validates the draft against the revision you opened. This leaves the file untouched and makes no agent or model calls.

@@ -1,9 +1,11 @@
 import hashlib
 import json
+from functools import cached_property
 from typing import Annotated, Literal
 
 import yaml
 from pydantic import (
+    AfterValidator,
     BaseModel,
     ConfigDict,
     Field,
@@ -55,12 +57,22 @@ class Interruption(Schema):
     after_ms: int = Field(ge=0, le=10000)
 
 
-class Scenario(Schema):
+def unique_checks(checks):
+    if len({c.name for c in checks}) != len(checks):
+        raise ValueError("Check names must be unique")
+    return checks
+
+
+Turns = Annotated[list[Text], Field(min_length=1, max_length=50)]
+Checks = Annotated[list[Check], Field(max_length=50), AfterValidator(unique_checks)]
+
+
+class ScenarioDefinition(Schema):
     id: Name
     name: Text
     target: Name
-    turns: list[Text] = Field(min_length=1, max_length=50)
-    checks: list[Check] = Field(max_length=50)
+    turns: Turns | Name
+    checks: Checks | Name
     mocks: dict[Name, dict[str, JsonValue]] | None = Field(
         default=None, min_length=1, max_length=50, exclude_if=lambda value: value is None
     )
@@ -86,8 +98,13 @@ class Scenario(Schema):
                 raise ValueError("Quote mock numbers outside the safe integer range as strings.")
         return value
 
+
+class Scenario(ScenarioDefinition):
+    turns: Turns
+    checks: Checks
+
     @model_validator(mode="after")
-    def unique_names(self):
+    def interruption_in_script(self):
         if self.interrupt and (
             self.interrupt.turn > len(self.turns)
             or (self.persona and self.interrupt.turn > self.max_turns)
@@ -95,21 +112,37 @@ class Scenario(Schema):
             raise ValueError(
                 "Choose an interrupting turn within the scripted caller turns and budget"
             )
-        if len({c.name for c in self.checks}) != len(self.checks):
-            raise ValueError("Check names must be unique")
         return self
 
 
 class Project(Schema):
     version: Literal[1]
     project: Text
-    scenarios: list[Scenario] = Field(min_length=1, max_length=100)
+    fixtures: dict[Name, Turns] = {}
+    rubrics: dict[Name, Annotated[Checks, Field(min_length=1)]] = {}
+    scenarios: list[ScenarioDefinition] = Field(min_length=1, max_length=100)
     suites: dict[Name, list[Name]] = {}
+
+    @cached_property
+    def resolved(self) -> dict[str, Scenario]:
+        result = {}
+        for spec in self.scenarios:
+            data = spec.model_dump(exclude_none=True)
+            if isinstance(spec.turns, str):
+                if spec.turns not in self.fixtures:
+                    raise ValueError(f"Unknown fixture {spec.turns} in {spec.id}")
+                data["turns"] = self.fixtures[spec.turns]
+            if isinstance(spec.checks, str):
+                if spec.checks not in self.rubrics:
+                    raise ValueError(f"Unknown rubric {spec.checks} in {spec.id}")
+                data["checks"] = self.rubrics[spec.checks]
+            result[spec.id] = Scenario.model_validate(data)
+        return result
 
     @model_validator(mode="after")
     def references(self):
-        ids = {s.id for s in self.scenarios}
-        if len(ids) != len(self.scenarios) or ids.intersection(self.suites):
+        ids = self.resolved.keys()
+        if len(ids) != len(self.scenarios) or ids & self.suites.keys():
             raise ValueError("Scenario and suite IDs must be unique")
         for members in self.suites.values():
             if not members or not set(members) <= ids or len(set(members)) != len(members):

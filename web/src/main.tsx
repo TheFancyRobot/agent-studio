@@ -803,7 +803,13 @@ function App() {
       </div>
     );
   const p = project;
-  const scenarios = p.definition.scenarios;
+  const scenarios = p.definition.scenarios.map((v) => ({
+    ...v,
+    turns:
+      typeof v.turns === "string" ? p.definition.fixtures[v.turns] : v.turns,
+    checks:
+      typeof v.checks === "string" ? p.definition.rubrics[v.checks] : v.checks,
+  }));
   const s =
     run?.scenario ?? scenarios.find((s) => s.id === selected) ?? scenarios[0];
   const current = scenarios.find((v) => v.id === s.id);

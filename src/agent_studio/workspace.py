@@ -562,7 +562,7 @@ class Workspace:
                 "The project changed. Refresh and check tool settings before launching."
             )
         project = parse(source)
-        choices = {s.id: s for s in project.scenarios}
+        choices = project.resolved
         ids = project.suites.get(selection, [selection])
         if not set(ids) <= choices.keys() or len(ids) + len(self.jobs) > 100:
             raise ValueError("Unknown scenario or queue full")
@@ -1089,14 +1089,14 @@ class Workspace:
             self.schedule(run, self.grade(run, scenarios[run["scenario"]["id"]]))
 
     def rejudge(self, id):
-        scenarios = {s.id: s for s in parse(self.path.read_text()).scenarios}
+        scenarios = parse(self.path.read_text()).resolved
         self._queue_grades([self.get(id)], scenarios)
         return {"id": id}
 
     def launch_grades(self, id, revision=None):
         launch = self._membership(id)
         source = self.path.read_text()
-        scenarios = {s.id: s for s in parse(source).scenarios}
+        scenarios = parse(source).resolved
         rows, runs, requests = [], [], []
         seen = set()
         judge_checks = 0
