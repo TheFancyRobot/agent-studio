@@ -9,31 +9,69 @@ for (const theme of ["Dark", "Light"]) {
       page.getByRole("button", { name, exact: true });
     await button("Preferences").press("Enter");
     await button(theme).click();
-    const key = page.getByLabel("New simulated caller API key");
-    for (const op of ["Add key", "Replace key"]) {
-      await button(op).press("Enter");
-      await expect(key).toBeFocused();
-      await expect(key).toHaveValue("");
-      await expect(key).toHaveAttribute("type", "password");
-      await key.fill("fictional-key-" + theme);
-      await key.scrollIntoViewIfNeeded();
-      const dialog = page.getByRole("dialog");
-      expect(
-        await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth),
-      ).toBe(true);
-      await page.screenshot({ path: "test-results/key-" + theme + ".png" });
-      await button("Save key").press("Enter");
-      await expect(key).toHaveCount(0);
-      await expect(page.getByText("Saved · Access not verified")).toBeVisible();
-      expect(await (await request.get("/api/project")).text()).not.toContain(
-        "fictional-key-",
-      );
+    for (const title of [
+      "Simulated caller inference key",
+      "Caller voice · aura",
+    ]) {
+      const section = page.getByRole("region", {
+        name: title,
+      });
+      const key = section.getByLabel(/New .*API key/);
+      for (const op of ["Add key", "Replace key"]) {
+        await section.getByRole("button", { name: op }).press("Enter");
+        await expect(key).toBeFocused();
+        await expect(key).toHaveValue("");
+        await expect(key).toHaveAttribute("type", "password");
+        await key.fill("fictional-key-" + theme);
+        await key.scrollIntoViewIfNeeded();
+        const dialog = page.getByRole("dialog");
+        expect(
+          await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth),
+        ).toBe(true);
+        await page.screenshot({
+          path: "test-results/key-" + title + theme + ".png",
+        });
+        await button("Save key").press("Enter");
+        await expect(key).toHaveCount(0);
+        await expect(
+          section.getByText("Saved · Access not verified"),
+        ).toBeVisible();
+        expect(await (await request.get("/api/project")).text()).not.toContain(
+          "fictional-key-",
+        );
+      }
+      await button("Remove key").click();
+      await button("Confirm removal").click();
+      await expect(section.getByText("No key saved")).toBeVisible();
     }
-    await button("Remove key").click();
-    await button("Confirm removal").click();
-    await expect(page.getByText("No key saved")).toBeVisible();
   });
 }
+
+test("a missing caller key blocks launch before connecting", async ({
+  page,
+  request,
+}) => {
+  test.skip(
+    !(await (await request.get("/api/project")).json()).targets.websocket,
+    "Requires voice extra",
+  );
+  await page.goto("/");
+  await page
+    .getByRole("combobox", { name: "Target", exact: true })
+    .selectOption("websocket");
+  const voice = page.getByRole("combobox", {
+    name: "Caller voice",
+    exact: true,
+  });
+  await voice.selectOption("aura");
+  const run = page.getByRole("button", { name: "Run test", exact: true });
+  await expect(run).toBeDisabled();
+  await expect(
+    page.getByText("Caller voice · aura needs a key. Add it in Preferences."),
+  ).toBeVisible();
+  await voice.selectOption("default");
+  await expect(run).toBeEnabled();
+});
 
 test("retry a failed project refresh without repeating a key change", async ({
   page,

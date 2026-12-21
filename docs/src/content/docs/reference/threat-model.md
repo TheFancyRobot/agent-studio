@@ -43,7 +43,7 @@ The service checks the Host header and browser origin, rejects cross-site reques
 
 Scenario files select registered targets. They cannot install Python packages or set server endpoints. A scenario can still select an enabled paid target or send instructions that trigger the deployed agent’s real tools. [Local tool substitution](/agent-studio/guides/mocks/) depends on a cooperating adapter. Cancellation cannot undo a dispatched transaction.
 
-[Saved inference keys](/agent-studio/guides/inference-keys/) require a server-selected role and matching hosted preset. Switching the configured provider leaves the previous key inactive. This binding does not limit which prompts a client sends. A credential sent to the wrong service by an operator, disclosed in a tool response or read by a plugin requires revocation. Saving a key does not verify the provider's access policy.
+[Saved inference keys](/agent-studio/guides/inference-keys/) require a server-selected role and matching hosted preset. Speech credentials also require a matching profile name and role. A missing speech key blocks launch. Switching the configured provider leaves the previous key inactive. This binding does not limit which prompts a client sends. A credential sent to the wrong service by an operator, disclosed in a tool response or read by a plugin requires revocation. Saving a key does not verify the provider's access policy.
 
 ### A transcript or plugin manipulates an evaluation
 

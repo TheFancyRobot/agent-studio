@@ -3,6 +3,7 @@ import base64
 import inspect
 import json
 import os
+import re
 import sys
 import time
 import wave
@@ -65,10 +66,12 @@ def remove_account(provider: str, name: str, revision: str):
 
 
 def save_inference_key(role: str, revision: str = ""):
-    """Import the client role's preset and key into an encrypted workspace. Use project for the current revision. Do not pass a secret as an argument."""
-    if role not in ("judge", "caller", "target"):
-        raise StudioInputError("Choose judge, caller or target.")
-    prefix = f"STUDIO_{role.upper()}_"
+    """Import a judge, caller, target, tts.<profile> or stt.<profile> preset and key from the client environment into an encrypted workspace. Use project for the current revision. Do not pass a secret as an argument."""
+    from .providers import KEY_ROLE
+
+    if not re.fullmatch(KEY_ROLE, role):
+        raise StudioInputError("Choose judge, caller, target, tts.<profile> or stt.<profile>.")
+    prefix = "STUDIO_" + role.removesuffix(".default").replace(".", "_").upper() + "_"
     provider, key = os.getenv(prefix + "URL"), os.getenv(prefix + "KEY")
     if not provider or not key:
         raise StudioInputError(f"Set {prefix}URL and {prefix}KEY in the client environment.")

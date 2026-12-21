@@ -98,6 +98,9 @@ class Hosted:
             await self.client.aclose()
 
 
+KEY_ROLE = r"^(judge|caller|target|(tts|stt)\.[a-z][a-z0-9_]{0,31})$"
+
+
 def profile_names(prefix):
     names = []
     for entry in os.getenv(prefix + "PROFILES", "").split(","):
@@ -226,7 +229,18 @@ class Account(AccountRef):
             ) from exc
 
 
-async def synthesize(text):
+def _caller_wav(pcm):
+    if not pcm or len(pcm) % 2 or len(pcm) > 60 * 16000 * 2:
+        raise ValueError("Expected up to 60 seconds of mono PCM16")
+    audio = BytesIO()
+    with wave.open(audio, "wb") as wav:
+        wav.setparams((1, 2, 16000, 0, "NONE", "none"))
+        wav.writeframes(pcm)
+    audio.seek(0)
+    return audio
+
+
+async def synthesize(text, transport=None):
     base = os.environ["STUDIO_TTS_URL"]
     if base.startswith("wyoming://"):
         from . import wyoming
@@ -252,29 +266,49 @@ async def synthesize(text):
                 raise ValueError("Speech synthesis failed")
             return BytesIO(path.read_bytes())
     else:
-        key = os.getenv("STUDIO_TTS_KEY")
-        async with httpx.AsyncClient(trust_env=False, timeout=45) as client:
-            res = await client.post(
-                base.rstrip("/") + "/audio/speech",
-                headers={"Authorization": f"Bearer {key}"} if key else {},
-                json={
-                    "model": os.environ["STUDIO_TTS_MODEL"],
-                    "voice": os.environ["STUDIO_TTS_VOICE"],
-                    "input": text,
-                    "response_format": "wav",
-                },
-            )
+        model = os.environ["STUDIO_TTS_MODEL"]
+        async with httpx.AsyncClient(trust_env=False, timeout=45, transport=transport) as client:
+            if base == "deepgram":
+                res = await client.post(
+                    "https://api.deepgram.com/v1/speak",
+                    headers={"Authorization": f"Token {os.environ['STUDIO_TTS_KEY']}"},
+                    params={
+                        "model": model,
+                        "encoding": "linear16",
+                        "container": "none",
+                        "sample_rate": 16000,
+                    },
+                    json={"text": text},
+                )
+            elif base == "elevenlabs":
+                voice = os.environ["STUDIO_TTS_VOICE"]
+                res = await client.post(
+                    f"https://api.elevenlabs.io/v1/text-to-speech/{voice}",
+                    headers={"xi-api-key": os.environ["STUDIO_TTS_KEY"]},
+                    params={"output_format": "pcm_16000"},
+                    json={"text": text, "model_id": model},
+                )
+            else:
+                key = os.getenv("STUDIO_TTS_KEY")
+                res = await client.post(
+                    base.rstrip("/") + "/audio/speech",
+                    headers={"Authorization": f"Bearer {key}"} if key else {},
+                    json={
+                        "model": model,
+                        "voice": os.environ["STUDIO_TTS_VOICE"],
+                        "input": text,
+                        "response_format": "wav",
+                    },
+                )
             res.raise_for_status()
+            if base in {"deepgram", "elevenlabs"}:
+                return _caller_wav(res.content)
             return BytesIO(res.content)
 
 
 async def speak(client, text, boundary):
     if isinstance(text, dict):
-        audio = BytesIO()
-        with wave.open(audio, "wb") as wav:
-            wav.setparams((1, 2, 16000, 0, "NONE", "none"))
-            wav.writeframes(base64.b64decode(text["pcm"], validate=True))
-        audio.seek(0)
+        audio = _caller_wav(base64.b64decode(text["pcm"], validate=True))
     else:
         audio = await synthesize(text)
     boundary()

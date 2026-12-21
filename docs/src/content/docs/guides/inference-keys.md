@@ -1,11 +1,11 @@
 ---
 title: Save an inference key
-description: Give the judge, simulated caller or chat target its own encrypted credential and rotate it without editing a scenario.
+description: Give a speech profile, judge, simulated caller or chat target its own encrypted credential and rotate it without editing a scenario.
 sidebar:
   order: 5
 ---
 
-Use this option for [Synthetic, Gemini, Azure OpenAI or Amazon Bedrock presets](/agent-studio/guides/inference/). Configure each role separately. Studio saves keys in the [encrypted workspace](/agent-studio/guides/encryption/). No account is required for local Ollama. Custom URLs, plugins and speech services keep their existing configuration.
+Use this option for [Synthetic, Gemini, Azure OpenAI or Amazon Bedrock presets](/agent-studio/guides/inference/). Configure each role separately. Studio saves keys in the [encrypted workspace](/agent-studio/guides/encryption/). No account is required for local Ollama. For Deepgram or ElevenLabs, [save a speech key](#save-a-speech-key). Custom URLs and plugins keep their existing configuration.
 
 ## Enable the judge
 
@@ -26,6 +26,27 @@ export STUDIO_JUDGE_MODEL=your-model-id
 :::caution[Use a trusted workstation]
 Everyone who can access this local server can run configured models and change stored keys. Limit access to the server, plugins, workspace backups and client environment. Keep credentials out of YAML, command arguments, model IDs, screenshots and chat. Use a test account with usage limits.
 :::
+
+## Save a speech key
+
+Use a separate credential for each [caller voice or reply transcription profile](/agent-studio/guides/speech-profiles/). Studio accepts Deepgram for either role and ElevenLabs for synthesis. Keys bind to the role, profile name and provider. Changing the model or voice on that provider keeps the key active. Custom URLs, Apple, Wyoming and the Deepgram Voice Agent connection itself do not use these keys.
+
+For example, with an encrypted workspace and an existing audio target, add an optional Deepgram voice called `aura`. Keep your local default voice configured. If you already have named profiles, append `aura` to their list.
+
+```sh
+export STUDIO_TTS_PROFILES=aura
+export STUDIO_TTS_AURA_URL=deepgram
+export STUDIO_TTS_AURA_MODEL=aura-2-thalia-en
+export STUDIO_TTS_AURA_KEY_SOURCE=workspace
+unset STUDIO_TTS_AURA_KEY STUDIO_TTS_AURA_VOICE
+.venv/bin/agent-studio serve ../booking-lab
+```
+
+1. Open **Preferences → Caller voice · aura**. Confirm the model and provider, then add the key. To configure reply transcription, use the `STUDIO_STT_` prefix with a recognition model such as `nova-3`.
+2. Select the profile on a test. A missing key blocks the entire launch before any call starts. Choose another profile or save a matching key. Saving never calls the provider. Running sends caller text or reply audio to the selected service and may incur charges.
+3. For automation, use `tts.aura` or `stt.aura` as the role. In a separate client environment, set `STUDIO_TTS_AURA_URL=deepgram` and inject `STUDIO_TTS_AURA_KEY`. Run `agent-studio save_inference_key tts.aura` or use the same MCP tool. Look up `inference_keys["tts.aura"]` for its revision.
+
+For the default profile, omit the profile segment in environment names, for example `STUDIO_STT_KEY_SOURCE=workspace`. Use `stt.default` or `tts.default` in commands. The selected worker receives only the keys for its speech profiles. Remove a retired profile’s key in Preferences and revoke it with the provider.
 
 ## Rotate or remove a key
 
@@ -52,4 +73,4 @@ agent-studio save_inference_key judge --revision CURRENT_REVISION
 agent-studio remove_inference_key judge gemini NEW_REVISION
 ```
 
-The MCP tools have the same names. For REST, submit JSON to `POST /api/inference-keys` with `role` (`judge`, `caller` or `target`), `provider` (the exact server preset), `key` and, when replacing, `revision`. Use `POST /api/inference-keys/remove` with `role`, the `saved_provider` value as `provider`, and `revision`. Suppress request logging in your client. No endpoint returns the secret.
+The MCP tools have the same names. For REST, submit JSON to `POST /api/inference-keys` with `role` (`judge`, `caller`, `target`, `tts.<profile>` or `stt.<profile>`), `provider` (the exact server preset), `key` and, when replacing, `revision`. Use `POST /api/inference-keys/remove` with `role`, the `saved_provider` value as `provider`, and `revision`. Suppress request logging in your client. No endpoint returns the secret.

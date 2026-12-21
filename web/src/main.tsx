@@ -212,6 +212,7 @@ function describeProfile(p: SpeechProfile) {
 }
 
 function speechSetup(
+  project: Project,
   targets: Project["targets"][string][],
   choices: SpeechChoices,
   set: (next: SpeechChoices) => void,
@@ -247,6 +248,22 @@ function speechSetup(
       </label>
     );
   });
+  for (const role of speechRoles) {
+    const name =
+      values[role] ??
+      targets.find((t) => t?.speech?.[role])?.speech?.[role]?.[0]?.name;
+    const key = project.inference_keys?.[role + "." + name];
+    if (!name || !key?.provider || key.active) continue;
+    missing = true;
+    fields.push(
+      <p key={role + "-key"} role="status">
+        {speechLabels[role]} · {name} needs a key.{" "}
+        {project.encrypted
+          ? "Add it in Preferences."
+          : "Encrypt the workspace before saving keys."}
+      </p>,
+    );
+  }
   if (values.stt) {
     values.record = choices.record ?? false;
     fields.push(
@@ -596,12 +613,13 @@ function App() {
       r.execution === "completed",
   );
   const suite = p.definition.suites[dialog.slice(6)];
-  const setup = speechSetup([adapter], speech, setSpeech);
+  const setup = speechSetup(p, [adapter], speech, setSpeech);
   const members = suite?.map((k) => scenarios.find((s) => s.id === k)!) ?? [];
   const incompatible = members.filter(
     (m) => !mocksSupported(m.mocks, p.targets[m.target]),
   );
   const batch = speechSetup(
+    p,
     members.map((s) => p.targets[s.target]),
     suiteSpeech,
     setSuiteSpeech,

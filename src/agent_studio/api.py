@@ -13,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import Field, SecretStr, ValidationError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from .providers import Account, AccountRef
+from .providers import KEY_ROLE, Account, AccountRef
 from .schema import Name, Schema, Text
 from .workspace import Workspace
 
@@ -48,7 +48,7 @@ class Calibration(Schema):
 
 
 class KeyRef(Schema):
-    role: Literal["judge", "caller", "target"]
+    role: str = Field(pattern=KEY_ROLE)
     provider: str = Field(min_length=1, max_length=128)
     revision: str = Field(default="", pattern=r"^([0-9a-f]{32})?$")
 

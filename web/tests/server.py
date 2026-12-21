@@ -114,6 +114,10 @@ with tempfile.TemporaryDirectory() as temp, serve(bot, "127.0.0.1", 0) as server
         STUDIO_CALLER_URL="gemini",
         STUDIO_CALLER_MODEL="fixture",
         STUDIO_CALLER_KEY_SOURCE="workspace",
+        STUDIO_TTS_PROFILES="aura",
+        STUDIO_TTS_AURA_URL="deepgram",
+        STUDIO_TTS_AURA_MODEL="aura-2-thalia-en",
+        STUDIO_TTS_AURA_KEY_SOURCE="workspace",
     )
     if find_spec("pipecat") is not None:
         threading.Thread(target=server.serve_forever, daemon=True).start()

@@ -317,12 +317,15 @@ function InferenceKey({
   const [error, fail] = useState("");
   const { active, revision, saved_provider, model, provider } = settings;
   const removing = action === "remove";
-  const title =
-    role === "judge"
+  const [kind, name] = role.split(".");
+  const title = name
+    ? (kind === "tts" ? "Caller voice" : "Reply transcription") + " · " + name
+    : role === "judge"
       ? "Judge"
       : role === "caller"
         ? "Simulated caller"
         : "Chat target";
+  const heading = name ? title : title + " inference key";
   const save = active ? "Replace key" : "Add key";
   async function submit(form: HTMLFormElement) {
     lock(true);
@@ -364,9 +367,9 @@ function InferenceKey({
   return (
     <section
       className="border-t border-base-300 space-y-2 pt-4 wrap-anywhere"
-      aria-label={title + " inference key"}
+      aria-label={heading}
     >
-      <h3>{title} inference key</h3>
+      <h3>{heading}</h3>
       {provider && (
         <p>
           {provider} · {model}
@@ -410,7 +413,9 @@ function InferenceKey({
           ) : (
             <>
               <label className="block">
-                New {title.toLowerCase()} API key
+                {name
+                  ? "New API key for " + name
+                  : "New " + title.toLowerCase() + " API key"}
                 <input
                   autoFocus
                   required

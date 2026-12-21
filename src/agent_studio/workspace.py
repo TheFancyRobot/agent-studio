@@ -16,7 +16,14 @@ import yaml
 from pydantic import SecretStr
 
 from . import apple
-from .adapters import adapters, add_voice, chat_adapter, configured_model, preset_model
+from .adapters import (
+    adapters,
+    add_voice,
+    chat_adapter,
+    configured_model,
+    preset_model,
+    speech_profiles,
+)
 from .evaluation import calibration, evaluate, now
 from .providers import Account, HostedTargetError, profile_names
 from .schema import Project, digest, parse
@@ -122,14 +129,15 @@ class Workspace:
                     if role == "target" and "chat" in self.registry:
                         raise ValueError("Workspace target conflicts with the chat plugin.")
                     endpoint = os.getenv(prefix + "URL", "")
-                    model = preset_model(role.upper(), endpoint)
-                    self.key_models[role] = model
-                    self.inference_keys[role] = {
-                        "provider": endpoint,
-                        "model": model.model,
-                        "revision": "",
-                        "active": False,
-                    }
+                    self._key_slot(role, endpoint, preset_model(role.upper(), endpoint))
+            for kind in ("TTS", "STT"):
+                if any(
+                    k.startswith(f"STUDIO_{kind}_") and k.endswith("_KEY_SOURCE")
+                    for k in os.environ
+                ):
+                    for profile in speech_profiles(kind).values():
+                        if profile.key_role:
+                            self._key_slot(profile.key_role, profile.url, profile)
             if self.encrypted:
                 self.db.execute(
                     "CREATE TABLE IF NOT EXISTS inference_keys(role TEXT PRIMARY KEY, provider TEXT, revision TEXT, secret TEXT)"
@@ -247,7 +255,20 @@ class Workspace:
         self.deactivate(ref.label)
         return {"removed": True}
 
+    def _key_slot(self, role, provider, model):
+        self.key_models[role] = model
+        self.inference_keys[role] = {
+            "provider": provider,
+            "model": model.model,
+            "revision": "",
+            "active": False,
+        }
+
     def _apply_key(self, role, key):
+        if "." in role:
+            self.key_models[role].key = key
+            self.inference_keys[role]["active"] = bool(key)
+            return
         model = self.key_models[role].model_copy(update={"key": key}) if key else None
         if role == "target":
             if model:
@@ -534,10 +555,20 @@ class Workspace:
             for role, value in overrides.items():
                 if value not in profiles.get(role, {}):
                     raise ValueError(f"Unknown {role.upper()} profile for {name}: {value}")
-            speech = {
-                role: options[overrides.get(role, next(iter(options)))].identity()
-                for role, options in profiles.items()
-            }
+            speech = {}
+            for role, options in profiles.items():
+                profile = options[overrides.get(role, next(iter(options)))]
+                if profile.key_role and not self.inference_keys.get(profile.key_role, {}).get(
+                    "active"
+                ):
+                    if not self.encrypted:
+                        raise ValueError(
+                            f"Encrypt this workspace before saving a key for {profile.key_role}."
+                        )
+                    raise ValueError(
+                        f"Save a key for {profile.key_role} in Preferences before launching."
+                    )
+                speech[role] = profile.identity()
             runs.append(
                 {
                     "id": uuid4().hex,
@@ -764,6 +795,8 @@ class Workspace:
             session = adapter.factory()
         for role, identity in run["speech"].items():
             profile = self.speech[run["target"]][role][identity["name"]]
+            if profile.key_role:
+                profile = self.key_models[profile.key_role]
             session.speech_env.update(profile.environment(role))
         attempt = {"execution": "running", "events": []}
         run["attempts"].append(attempt)
