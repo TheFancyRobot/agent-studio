@@ -25,7 +25,23 @@ for (const colorScheme of ["light", "dark"] as const)
       await section.screenshot({
         path: "test-results/triage-" + colorScheme + ".png",
       });
+      const delayed = Promise.withResolvers<void>();
+      await page.route(
+        "**/triage",
+        async (route) => {
+          await delayed.promise;
+          await route.continue();
+        },
+        { times: 1 },
+      );
       await btn("Save note").press("Enter");
+      try {
+        await expect(owner).toBeDisabled();
+        await expect(status).toBeDisabled();
+        await expect(note).toBeDisabled();
+      } finally {
+        delayed.resolve();
+      }
       await expect(section).toContainText("Booking team");
       await section.getByText("Triage notes (1)").press("Enter");
       await expect(section).toContainText("saved Thursday");

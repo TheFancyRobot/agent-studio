@@ -81,6 +81,7 @@ export function Triage({
           <label className="field">
             Owner (optional)
             <input
+              disabled={loading}
               className="input input-sm"
               value={draft.owner}
               onChange={(e) => edit({ ...draft, owner: e.target.value })}
@@ -91,6 +92,7 @@ export function Triage({
           <label className="field">
             Disposition
             <select
+              disabled={loading}
               className="select select-sm"
               value={draft.disposition}
               onChange={(e) => edit({ ...draft, disposition: e.target.value })}
@@ -104,6 +106,7 @@ export function Triage({
           <label className="field">
             Triage note
             <textarea
+              disabled={loading}
               name="note"
               className="textarea"
               required
@@ -122,6 +125,7 @@ export function Triage({
               </p>
               <button
                 type="button"
+                disabled={loading}
                 className="linkbtn"
                 onClick={() => edit(current)}
               >
