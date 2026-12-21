@@ -95,6 +95,7 @@ def test_settings_live_and_reopened(tmp_path, monkeypatch):
 def test_plaintext_requires_opt_in_and_migrates(tmp_path, monkeypatch):
     root = tmp_path / "lab"
     init(root, plaintext=True)
+    db = root / ".agent-studio" / storage.DATABASE
     with server(root) as c:
         assert not c.get("/api/project").json()["credentials_enabled"]
         assert c.post(SAVE, json=TARGET, headers=PLAIN).status_code == 422
@@ -104,6 +105,7 @@ def test_plaintext_requires_opt_in_and_migrates(tmp_path, monkeypatch):
         saved = c.post(SAVE, json=TARGET, headers=PLAIN)
         assert saved.is_success and KEY not in saved.text
         assert c.post(CONSENT, json={"enabled": False}).status_code == 422
+    assert KEY.encode() in db.read_bytes()
     with server(root) as c:
         assert "chat" in c.get("/api/project").json()["targets"]
         assert c.post(
@@ -111,9 +113,9 @@ def test_plaintext_requires_opt_in_and_migrates(tmp_path, monkeypatch):
         ).is_success
         assert c.post(CONSENT, json={"enabled": False}).is_success
         assert not c.get("/api/project").json()["credentials_enabled"]
+        assert KEY.encode() not in db.read_bytes()
         assert c.post(CONSENT, json={"enabled": True}).is_success
         assert c.post(SAVE, json=TARGET, headers=PLAIN).is_success
-    db = root / ".agent-studio" / storage.DATABASE
     assert KEY.encode() in db.read_bytes()
     monkeypatch.setenv("STUDIO_KEY_STORE", "passphrase")
     monkeypatch.setattr(storage.getpass, "getpass", lambda _: "migration passphrase")

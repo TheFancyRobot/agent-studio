@@ -192,6 +192,8 @@ def _connect(path, raw=None):
             if not db.execute("PRAGMA cipher_version").fetchone():
                 raise ValueError("SQLCipher required")
             db.set_key(raw)
+        else:
+            db.execute("PRAGMA secure_delete=ON")
         db.execute("SELECT count(*) FROM sqlite_master").fetchone()
         return db
     except Exception:
