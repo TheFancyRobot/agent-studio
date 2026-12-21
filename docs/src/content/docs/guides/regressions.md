@@ -45,8 +45,8 @@ Target changes are expected. Display names and the selected target do not by the
 ## Automate a comparison
 
 ```sh
-agent-studio regressions CURRENT_RUN_ID
-agent-studio regressions CURRENT_RUN_ID --baseline BASELINE_RUN_ID
+.venv/bin/agent-studio regressions CURRENT_RUN_ID
+.venv/bin/agent-studio regressions CURRENT_RUN_ID --baseline BASELINE_RUN_ID
 ```
 
 MCP exposes `regressions` with `id` and optional `baseline`. REST uses `GET /api/runs/{id}/regressions?baseline=BASELINE_RUN_ID`. Omit the query for the preceding launch. The result lists `selection`, first member IDs (`current` and `baseline`) and `rows`. Check each row’s `status` and use its `before.id` or `after.id` with `show`. An absent side is null. The command exits successfully when it reads the report, including when a scenario regressed.
