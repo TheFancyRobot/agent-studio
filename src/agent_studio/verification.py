@@ -58,7 +58,11 @@ def launch_results(launch, get):
         scenario = run["scenario"]["id"]
         if run.get("launch") != launch or scenario in entries:
             raise ValueError("Inconsistent launch membership.")
-        policy = run["grades"][0]["policy"] if run["grades"] else None
+        result = run.get("original_outcome", "pending")
+        # Older incomplete launches can have a later rejudge as their first grade.
+        graded = run.get("original_graded", result in {"passed", "failed"})
+        grade = run["grades"][0] if graded and run["grades"] else None
+        policy = grade["policy"] if grade else None
         if policy and not any(c["kind"] == "judge" for c in policy["checks"]):
             policy = {k: v for k, v in policy.items() if k not in {"judge", "prompt"}}
         setup = digest(
@@ -73,7 +77,15 @@ def launch_results(launch, get):
             ]
         )
         entries[scenario] = (
-            {"id": id, "target": run["target"], "outcome": run.get("original_outcome", "pending")},
+            {
+                "id": id,
+                "target": run["target"],
+                "outcome": result,
+                "project_revision": run["revision"],
+                "provenance": run.get("provenance"),
+                "planned": run["scenario"]["repeats"],
+                "attempts": [a["verdict"] for a in grade["attempts"]] if grade else None,
+            },
             setup,
             run["manual"],
         )

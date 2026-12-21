@@ -13,17 +13,20 @@ type Preview = {
     "id" | "scenario" | "busy" | "verdict" | "grading_error"
   > & {
     grade: number;
+    launch: string;
     missing: boolean;
   })[];
 };
 
 export function LaunchGrades({
   id,
+  baseline,
   selection,
   open,
   close,
 }: {
   id: string;
+  baseline: string;
   selection: string;
   open: (id: string) => void;
   close: () => void;
@@ -40,7 +43,11 @@ export function LaunchGrades({
     let timer: number;
     async function refresh() {
       try {
-        const data = await api<Preview>(path + "/launch-grades");
+        const data = await api<Preview>(
+          path +
+            "/launch-grades" +
+            (baseline ? "?baseline=" + encodeURIComponent(baseline) : ""),
+        );
         if (!active) return;
         show(data);
         if (data.rows.some((row) => row.busy))
@@ -54,12 +61,12 @@ export function LaunchGrades({
       active = false;
       clearTimeout(timer);
     };
-  }, [path, phase]);
+  }, [path, phase, baseline]);
 
   async function submit(revision: string) {
     setPhase("sending");
     try {
-      await api(path + "/rejudge-launch", { revision });
+      await api(path + "/rejudge-launch", { revision, baseline });
       show(undefined);
       setPhase("accepted");
     } catch (e) {
@@ -70,7 +77,13 @@ export function LaunchGrades({
   const provider = report?.judge?.plugin ?? report?.judge?.host;
   const missing = report?.rows.some((r) => r.missing);
   return (
-    <Modal title={"Rejudge launch · " + selection} close={close}>
+    <Modal
+      title={
+        (baseline ? "Rejudge both launches · " : "Rejudge launch · ") +
+        selection
+      }
+      close={close}
+    >
       <div className="p-5 space-y-4 wrap-anywhere">
         {error ? (
           <p role="alert">
@@ -147,6 +160,8 @@ export function LaunchGrades({
                       open(row.id);
                     }}
                   >
+                    {baseline &&
+                      `${row.launch === baseline ? "Baseline" : "Current"} ${row.launch.slice(0, 8)} · `}
                     {row.scenario}
                   </button>
                   <span

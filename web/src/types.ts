@@ -133,6 +133,11 @@ export type Grade = {
   verdict: string;
 };
 export type Run = Omit<Summary, "scenario"> & {
+  provenance?: {
+    commit: string | null;
+    deployment: string | null;
+    edits: "clean" | "modified" | null;
+  } | null;
   github_url?: string;
   launch?: { selection: string; ids: string[] };
   adapter: string;

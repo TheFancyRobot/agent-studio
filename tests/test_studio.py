@@ -83,6 +83,29 @@ def wait(client, id):
     pytest.fail("Run did not finish")
 
 
+@pytest.mark.parametrize("length", [40, 64])
+def test_launch_provenance(client, length):
+    original = client.post("/api/runs", json={"selection": "booking"}).json()["ids"]
+    wait(client, original[0])
+    version = {"commit": "a" * length, "deployment": "test-2", "edits": "modified"}
+    payload = {"selection": "booking", "key": "once", **version}
+    ids = client.post("/api/runs", json=payload).json()["ids"]
+    for i in ids:
+        assert wait(client, i)["provenance"] == version
+    same = {**payload, "commit": "A" * length}
+    assert client.post("/api/runs", json=same).json()["ids"] == ids
+    for changed in [{"commit": "b" * length}, {"edits": "clean"}, {"deployment": "test-3"}]:
+        assert client.post("/api/runs", json={**payload, **changed}).status_code == 422
+    result = client.get(f"/api/runs/{ids[0]}/regressions").json()
+    for row in result["rows"]:
+        assert row["before"]["provenance"] is None
+        assert row["after"]["provenance"] == version
+    for invalid in [{"commit": "abc"}, {"edits": "maybe"}, {"deployment": "https://private"}]:
+        response = client.post("/api/runs", json={"selection": "booking", **invalid})
+        assert response.status_code == 422
+        assert "private" not in response.text
+
+
 def test_suite_and_rejudge(client):
     payload = {"selection": "booking", "change": "PR-17", "key": "try1"}
     ids = client.post("/api/runs", json=payload).json()["ids"]
@@ -632,6 +655,36 @@ def test_rejudge_launch_uses_saved_members_and_one_project_revision(client):
     assert client.get(path + "/verification").json() == gate
     assert gate["decision"] == "block"
     assert len(client.get("/api/runs").json()) == 2
+
+
+def test_rejudge_both_launches_with_one_preview(client):
+    def launch(selection, target):
+        ids = client.post("/api/runs", json={"selection": selection, "target": target}).json()[
+            "ids"
+        ]
+        for id in ids:
+            wait(client, id)
+        return ids
+
+    before = launch("booking", "demo-fixed")
+    after = launch("booking", "demo")
+    other = launch("confirm", "demo")
+    path = "/api/runs/" + after[1]
+    report = client.get(path + "/regressions").json()
+    for baseline in [after[0], other[0]]:
+        assert client.get(path + "/launch-grades?baseline=" + baseline).status_code == 422
+    preview = client.get(path + "/launch-grades?baseline=" + before[0]).json()
+    assert [r["launch"] for r in preview["rows"]] == [before[0]] * 2 + [after[0]] * 2
+    submit = path + "/rejudge-launch"
+    body = {"revision": preview["revision"]}
+    assert client.post(submit, json=body).status_code == 422
+    body["baseline"] = before[1]
+    assert client.post(submit, json=body).json()["ids"] == before + after
+    for id in before + after:
+        assert len(wait(client, id)["grades"]) == 2
+    assert client.post(submit, json=body).status_code == 422
+    assert client.get(path + "/regressions").json() == report
+    assert len(client.get("/api/runs").json()) == 5
 
 
 async def test_launch_rejudge_preflight_and_interruption(tmp_path):

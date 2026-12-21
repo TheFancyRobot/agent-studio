@@ -3,6 +3,7 @@ import { LaunchReport, GateSummary, type Gate } from "./LaunchReport";
 import { LaunchGrades } from "./LaunchGrades";
 import { Settings } from "./Settings";
 import { Regressions } from "./Regressions";
+import { AgentVersion, VersionFields } from "./Provenance";
 import { VoiceTurn } from "./VoiceTurn";
 import type { Comparison } from "./types";
 import { useState, useEffect, useEffectEvent, useRef } from "react";
@@ -476,7 +477,7 @@ function Verification({
   open: (id: string, edition: number) => void;
 }) {
   const [comparing, compare] = useState(false);
-  const [grading, rejudge] = useState(false);
+  const [grading, rejudge] = useState<string>();
   const [gate, setGate] = useState<Gate>();
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -514,17 +515,18 @@ function Verification({
           Compare launches
         </button>
         {multiple && (
-          <button className="linkbtn" onClick={() => rejudge(true)}>
+          <button className="linkbtn" onClick={() => rejudge("")}>
             Rejudge launch
           </button>
         )}
       </div>
-      {grading && (
+      {grading !== undefined && (
         <LaunchGrades
           id={id}
+          baseline={grading}
           selection={selection}
           open={(member) => open(member, -1)}
-          close={() => rejudge(false)}
+          close={() => rejudge(undefined)}
         />
       )}
       {comparing && (
@@ -533,7 +535,12 @@ function Verification({
           close={() => compare(false)}
         >
           <Regressions
+            key={id}
             id={id}
+            preview={(baseline) => {
+              compare(false);
+              rejudge(baseline);
+            }}
             open={(member) => {
               compare(false);
               open(member, 0);
@@ -622,7 +629,13 @@ function App() {
   const [target, choose] = useState("");
   const [speech, setSpeech] = useState<SpeechChoices>({});
   const [suiteSpeech, setSuiteSpeech] = useState<SpeechChoices>({});
+  const [suiteRevision, setSuiteRevision] = useState<{
+    definition: string;
+    integrations: string;
+  }>();
   const [change, ref] = useState("");
+  const versionForm = useRef<HTMLFormElement>(null);
+  const suiteVersionForm = useRef<HTMLFormElement>(null);
   const [filter, search] = useState("");
   const [mobile, drawer] = useState(false);
   const [dialog, modal] = useState("");
@@ -847,7 +860,20 @@ function App() {
     suiteSpeech,
     setSuiteSpeech,
   );
+  const suiteChanged =
+    suiteRevision?.definition !== p.revision ||
+    suiteRevision.integrations !== p.integration_revision;
   function launch(selection: string, suite = false) {
+    if (suite && suiteChanged) return;
+    const form = (suite ? suiteVersionForm : versionForm).current;
+    if (!form) return;
+    if (!form.checkValidity()) {
+      form.closest("details")!.open = true;
+      form.reportValidity();
+      return;
+    }
+    const version = new FormData(form);
+    if (suite) modal("");
     void action(async () => {
       const generation = navigation.current;
       const { ids } = await api<{ ids: string[] }>("runs", {
@@ -855,6 +881,9 @@ function App() {
         revision: p.revision,
         integration_revision: p.integration_revision,
         change,
+        commit: version.get("commit") || null,
+        edits: version.get("edits") || null,
+        deployment: version.get("deployment") || null,
         target: suite ? null : name,
         ...(suite ? batch : setup).values,
         manual: !suite && mode === "Interactive",
@@ -979,6 +1008,10 @@ function App() {
                     key={k}
                     onClick={() => {
                       setSuiteSpeech({});
+                      setSuiteRevision({
+                        definition: p.revision,
+                        integrations: p.integration_revision,
+                      });
                       modal("suite:" + k);
                     }}
                   >
@@ -1235,6 +1268,14 @@ function App() {
                           />
                         </label>
                       </div>
+                      <VersionFields
+                        key={JSON.stringify([
+                          s.id,
+                          name,
+                          p.integration_revision,
+                        ])}
+                        ref={versionForm}
+                      />
                       {(name === "websocket" || name === "deepgram") &&
                         adapter && (
                           <p className="muted mt-3">
@@ -1381,6 +1422,7 @@ function App() {
                           </>
                         )}
                       </div>
+                      <AgentVersion value={run.provenance} />
                       {(run.target === "websocket" ||
                         run.target === "deepgram") && (
                         <p className="muted mt-2">{run.adapter}</p>
@@ -2030,6 +2072,15 @@ function App() {
                 This suite was removed. Close this dialog to choose another.
               </p>
             )}
+            {suite && suiteChanged && (
+              <p role="alert">
+                {suiteRevision?.definition === p.revision
+                  ? "Integrations changed."
+                  : "The project changed."}{" "}
+                Reopen this suite and check the targets and version before
+                running.
+              </p>
+            )}
             {members.map((a) => {
               return (
                 <p key={a.id}>
@@ -2065,15 +2116,17 @@ function App() {
                 onChange={(e) => ref(e.target.value)}
               />
             </label>
+            <VersionFields ref={suiteVersionForm} />
             <button
               className="btn btn-primary"
               disabled={
-                !suite || loading || batch.missing || incompatible.length > 0
+                !suite ||
+                suiteChanged ||
+                loading ||
+                batch.missing ||
+                incompatible.length > 0
               }
-              onClick={() => {
-                modal("");
-                launch(dialog.slice(6), true);
-              }}
+              onClick={() => launch(dialog.slice(6), true)}
             >
               Run suite
             </button>

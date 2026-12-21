@@ -18,6 +18,28 @@ A suite applies its reference to each scenario run. Each run counts once, even w
 
 To find regressions between two suites with the same selection, [compare their original launches](/agent-studio/guides/regressions/).
 
+## Record the agent version
+
+Keep the same change reference while comparing two builds. In **Test setup** or **Run suite**, expand **Agent version (optional)**. Fill in the details you know. Leave uncertain fields blank.
+
+| Field | What to record |
+| --- | --- |
+| Git commit | Full 40 or 64 character hexadecimal ID of the agent source. |
+| Local edits | Choose **Clean** for an unchanged checkout or **Modified** if local changes contributed to the test. Leave **Unknown** for an unverified build. |
+| Deployment label | A release or environment identifier such as `staging-42`. Start with an ASCII letter or digit and use up to 80 letters, digits, dots, underscores or hyphens. |
+
+Run the test. Look for **Reported version** beside the run details. Changing the target or its integration settings clears the fields. **Run again** starts with blank version fields so you can describe the new build. A suite applies one set of values to every member. Leave the deployment blank if it differs across members. If another client changes the project or its integrations while the suite dialog is open, reopen it to check the current targets and enter the version again.
+
+From the agent repository, first check `git status --short`. If there is no output and you know the deployment came from that commit, for example, run
+
+```sh
+agent-studio run booking --change fix-17 --commit "$(git rev-parse HEAD)" --edits clean --deployment staging-42
+```
+
+MCP `run` and REST `POST /api/runs` accept optional `commit`, `edits` (`clean` or `modified`) and `deployment` strings. Omit unknown values. Reusing a request key requires matching details. Read `provenance` in `show` or the launch comparison. Older runs may omit this field.
+
+These are statements supplied by the launcher. Studio never checks out code or queries the deployment to verify them. The project revision still identifies the test definition. Version labels do not affect verdicts or authorize a merge. Keep secrets and customer identifiers out of these fields. They appear in plain text in downloaded comparisons.
+
 ## Triage a run
 
 Open a finished run and find **Run triage** beside the checks. Select the latest grading version, then **Add triage note**. Enter a team or owner label, choose a disposition and record the evidence behind your decision. For example, “Event 5 saved Thursday after the caller asked for Friday.” Choose **Save note**. Find the run again by searching for the owner or disposition in **Search workspace**. This search covers the 100 most recent runs.

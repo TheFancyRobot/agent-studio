@@ -23,6 +23,18 @@ The second command exits with a failure as intended. Open either run from **cand
 
 A launch includes every run created by one request. The report matches members by scenario ID, regardless of order. It shows original outcomes even after [rejudging](/agent-studio/guides/calibration/). Opening a result selects the first available grading version. Verify that grading completed during the original launch before treating that version as original evidence. If grading failed before saving a result, the first grade can come from a later rejudge. The report still shows the original incomplete outcome.
 
+## Export a comparison
+
+Check the two launch IDs, then select **Export JSON**. The download contains the displayed comparison. If you edited the baseline or a run just finished, select **Compare** first. The sample above should show **1 regressed · 0 recovered · 2 of 2 comparable**.
+
+Coverage counts scenarios with directly comparable results (regressed, recovered or unchanged) against all distinct IDs in either launch. If you see **0 of 2 comparable**, inspect the row labels before drawing conclusions. Both scenarios might have changed setup, for example.
+
+**Mixed** means the original attempts had different verdicts. A scenario with one pass and one failure may still pass at a 50% threshold. A failed critical check always takes precedence. Open a result to inspect individual checks. Missing attempts were never graded. If Studio cannot establish which grade was original, the report says **Original grades unavailable**. This includes older incomplete runs, even after rejudging.
+
+**Project** shows the first eight characters of the saved `studio.yaml` revision. An edit anywhere in that file can change it, including a comment. Look under **Reported version** for the [agent commit, local edits and deployment label](/agent-studio/guides/changes/#record-the-agent-version) supplied at launch. Open the run for the full commit. These labels cannot prove what code was deployed.
+
+The file is plain JSON, even in an encrypted workspace. It contains scenario IDs, run IDs, target names, project fingerprints and reported agent versions (`provenance`). Store it privately. It omits change references, provider configuration, conversation content, tool calls and recordings.
+
 ## Rejudge a saved suite
 
 Open a run from the **candidate** launch above. In **Evaluation → Launch · booking**, choose **Rejudge launch**. The preview lists the latest grade for each original member. Expect **reschedule** to show **v1 · fail** and **confirm** to show **v1 · pass** on a fresh demo.
@@ -44,6 +56,22 @@ agent-studio launch_grades RUN_ID
 ```
 
 MCP exposes the same commands. REST uses `GET /api/runs/{id}/launch-grades` and `POST /api/runs/{id}/rejudge-launch` with `{"revision":"PREVIEW_REVISION"}`. A 202 returns the original run IDs. Read the preview again until no row is busy. Check each row's `grading_error` before using its latest verdict. A successful rejudge adds one grade to each member. These are live results and can change again after other grading requests.
+
+## Rejudge both launches together
+
+From the comparison, choose **Preview rejudging both launches**. Check the baseline and current IDs. Changing the baseline field hides the previous report until you apply the new value with **Compare**.
+
+The preview includes all original members on both sides, even scenarios present in only one launch. Review the combined estimate for the judge and evaluator. Saved evidence may leave the workspace and judge calls may incur charges. For the sample, choose **Rejudge 4 runs** to use the same current checks on both sets of attempts. Select a row to inspect its latest grade. The comparison and JSON export still show the original results.
+
+Studio checks both launches before queueing either one. It accepts up to 100 runs combined, subject to available queue capacity. Rejudge larger launches separately. If any member is missing, busy or changed, resolve the issue and reopen the preview. An interruption after acceptance can leave some grades complete. Inspect the individual rows before retrying.
+
+```sh
+agent-studio launch_grades CURRENT_RUN_ID --baseline BASELINE_RUN_ID
+agent-studio rejudge_launch CURRENT_RUN_ID PREVIEW_REVISION --baseline BASELINE_RUN_ID
+agent-studio launch_grades CURRENT_RUN_ID --baseline BASELINE_RUN_ID
+```
+
+MCP accepts `baseline` on both commands. For REST, add `?baseline=BASELINE_RUN_ID` to the preview and include `"baseline": "BASELINE_RUN_ID"` alongside `revision` in the submission. Each preview row identifies the first run of its launch in `launch`. A preview for one pair cannot authorize a different pair or a single launch.
 
 ## Choose a baseline
 
@@ -70,9 +98,9 @@ Target changes are expected. Display names and the selected target do not by the
 
 ```sh
 .venv/bin/agent-studio regressions CURRENT_RUN_ID
-.venv/bin/agent-studio regressions CURRENT_RUN_ID --baseline BASELINE_RUN_ID
+.venv/bin/agent-studio regressions CURRENT_RUN_ID --baseline BASELINE_RUN_ID > comparison.json
 ```
 
 MCP exposes `regressions` with `id` and optional `baseline`. REST uses `GET /api/runs/{id}/regressions?baseline=BASELINE_RUN_ID`. Omit the query for the preceding launch. The result lists `selection`, first member IDs (`current` and `baseline`) and `rows`. Check each row’s `status` and use its `before.id` or `after.id` with `show`. An absent side is null. The command exits successfully when it reads the report, including when a scenario regressed.
 
-Reports include scenario IDs, run IDs and target names. Keep them private when these identifiers are sensitive. The [counts-only gate](/agent-studio/guides/verification/#report-to-github-actions) remains separate.
+Read `coverage.comparable` alongside `coverage.total`. Each present member includes the full `project_revision`, the number of attempts `planned` and the original verdicts in `attempts`, in execution order. A null list means no verified original grade. An empty list means the grade covered zero attempts. The [counts-only gate](/agent-studio/guides/verification/#report-to-github-actions) remains separate.

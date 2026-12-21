@@ -33,6 +33,7 @@ class Rejudge(Schema):
 
 class RejudgeLaunch(Schema):
     revision: str = Field(pattern=r"^[0-9a-f]{64}$")
+    baseline: str = Field(default="", pattern="^([a-f0-9]{32})?$")
 
 
 class Launch(Schema):
@@ -40,6 +41,9 @@ class Launch(Schema):
     revision: str | None = Field(default=None, max_length=128)
     selection: Name
     change: str = Field(default="", max_length=200)
+    commit: str | None = Field(default=None, pattern=r"^[a-fA-F0-9]{40}([a-fA-F0-9]{24})?$")
+    edits: Literal["clean", "modified"] | None = None
+    deployment: Name | None = None
     target: Name | None = None
     tts: Name | None = None
     stt: Name | None = None
@@ -397,12 +401,12 @@ def create_app(root: Path):
         return {"id": id}
 
     @app.get("/api/runs/{id}/launch-grades")
-    async def launch_grades(id: str):
-        return w.launch_grades(id)
+    async def launch_grades(id: str, baseline: str = ""):
+        return w.launch_grades(id, baseline=baseline)
 
     @app.post("/api/runs/{id}/rejudge-launch", status_code=202)
     async def rejudge_launch(id: str, body: RejudgeLaunch):
-        return w.launch_grades(id, body.revision)
+        return w.launch_grades(id, body.revision, body.baseline)
 
     @app.post("/api/runs/{id}/rejudge", status_code=202)
     async def rejudge(id: str, body: Rejudge | None = None):
