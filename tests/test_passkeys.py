@@ -489,6 +489,7 @@ async def verify_jobs(agent, studio, flags, target, catalog, lab, client, auth):
         with pytest.raises(psycopg.errors.InsufficientPrivilege), team.connect(service) as db:
             db.execute("SELECT * FROM studio.jobs")
     with team.connect("agent-studio") as db:
+        db.execute("INSERT INTO studio.summary_policy VALUES ('north',7)")
         db.execute("INSERT INTO studio.workers VALUES ('worker','north','demo','dev')")
     job = uuid4().hex
     spec = {"selection": "booking", "version": 1, "revision": catalog["revision"]}
@@ -590,6 +591,45 @@ async def verify_jobs(agent, studio, flags, target, catalog, lab, client, auth):
             assert w.db.execute("SELECT count(*) FROM runs").fetchone() == (2,)
         finally:
             w.resources.close()
+    with team.connect("agent-studio") as db:
+        assert db.execute(
+            "SELECT expires_at>now()+interval '6 days' FROM studio.jobs WHERE id=%s", (job,)
+        ).fetchone() == (True,)
+        db.execute("UPDATE studio.summary_policy SET days=0 WHERE org='north'")
+    assert (await agent.call_tool("job_status", args)).structured_content.get("summary") is None
+    private = uuid4().hex
+    assert not (
+        await agent.call_tool(
+            "submit_job", {**args, **spec, "job": private, "selection": "confirm"}
+        )
+    ).is_error
+    with team.connect("agent-studio-worker") as db:
+        assert (
+            db.execute("SELECT * FROM studio.claim_job(%s,false)", (private,)).fetchone()[-1]
+            is False
+        )
+        assert db.execute(
+            "SELECT studio.finish_job(%s,%s)", (private, result_bytes)
+        ).fetchone() == (False,)
+        db.rollback()
+    private_run = [*work]
+    private_run[2] = private
+    assert json.loads(await run(*private_run, "confirm"))["state"] == "finished"
+    with team.connect("agent-studio") as db:
+        assert db.execute(
+            "SELECT state,result,expires_at FROM studio.jobs WHERE id=%s", (private,)
+        ).fetchone() == ("finished", None, None)
+        db.execute("UPDATE studio.summary_policy SET days=7 WHERE org='north'")
+        db.execute("UPDATE studio.jobs SET expires_at=now()-interval '1 hour' WHERE id=%s", (job,))
+    assert (await agent.call_tool("job_status", args)).structured_content.get("summary") is None
+    with team.connect("agent-studio") as db:
+        db.execute("UPDATE studio.jobs SET expires_at=now()+interval '1 hour' WHERE id=%s", (job,))
+    with team.connect("agent-studio") as db:
+        db.execute("""INSERT INTO studio.roles VALUES ('north','submitter','{project.read,run.start,run.cancel}');
+            UPDATE studio.grants SET role='submitter' WHERE org='north' AND principal='00000000-0000-0000-0000-000000000002'""")
+    restricted = (await agent.call_tool("recent_jobs", target)).structured_content
+    assert restricted == {"can_start": True, "can_cancel": True, "can_read": False, "jobs": []}
+    assert (await agent.call_tool("job_status", args)).is_error
     other = {**args, "job": uuid4().hex}
     assert not (await agent.call_tool("submit_job", {**other, **spec})).is_error
     assert (await agent.call_tool("cancel_job", other)).structured_content["state"] == "cancelled"

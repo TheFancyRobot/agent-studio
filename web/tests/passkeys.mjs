@@ -111,6 +111,14 @@ try {
     await cancel.click();
     await expect(queue.getByRole("status")).toContainText("Job cancelled");
     await expect(cancel).toHaveCount(0);
+    const hidden = queue
+      .locator("p")
+      .filter({ hasText: "confirm · v1 · finished" });
+    await hidden
+      .locator("..")
+      .getByRole("button", { name: /Check status/ })
+      .click();
+    await expect(queue.getByRole("status")).toContainText("No shared summary");
     const finished = queue
       .locator("p")
       .filter({ hasText: "booking · v1 · finished" });

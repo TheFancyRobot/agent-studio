@@ -18,13 +18,14 @@ Start with the [published booking catalog](/agent-studio/reference/team-projects
 \set runtime studio_runtime
 \set worker studio_worker
 \i team/006_jobs.sql
+INSERT INTO studio.summary_policy VALUES ('clinic', 7);
 INSERT INTO studio.workers VALUES ('studio_worker', 'clinic', 'booking', 'sandbox');
 INSERT INTO studio.grants VALUES
   ('clinic', '00000000-0000-0000-0000-000000000003', 'tester', 'booking', 'sandbox'),
   ('clinic', '00000000-0000-0000-0000-000000000001', 'tester', 'booking', 'sandbox');
 ```
 
-The two grants cover Alice and the service account in the permission exercise. Enable the service before testing it. Each worker database login handles one environment. The worker needs a private PostgreSQL service file with an `[agent-studio-worker]` entry for this login. Never put provisioning credentials in the worker or server files.
+This lab opts in to sharing summaries for seven days. Omit the summary policy row for status only. The two grants cover Alice and the service account in the permission exercise. Enable the service before testing it. Each worker database login handles one environment. The worker needs a private PostgreSQL service file with an `[agent-studio-worker]` entry for this login. Never put provisioning credentials in the worker or server files.
 
 Restart the [team server](/agent-studio/reference/team-projects/#show-the-published-catalog) with `--jobs` added to the command. This enables the queue for **every organization with a project key on this server**. Omit the flag to disable queue endpoints. Restarting does not clear saved jobs.
 
@@ -66,7 +67,7 @@ The command processes one job. Expect a JSON receipt containing `finished` and t
 
 ## Submit from a service
 
-Use a current [service credential](/agent-studio/reference/team-access/#rotate-a-service-key-with-the-cli) in the client terminal. Keep the origin and key file under operator control. Replace the version and revision with the current catalog values. Generate **one** new job UUID for each deliberately new test.
+Use a current [service credential](/agent-studio/reference/team-access/#rotate-a-service-key-with-the-cli) in the client terminal. Pause the rotation exercise after issuing the first key and before revoking it, or substitute another active key file below. Keep the origin and key file under operator control. Replace the version and revision with the current catalog values. Generate **one** new job UUID for each deliberately new test.
 
 ```sh
 studio=.venv/bin/agent-studio
@@ -92,6 +93,28 @@ For [team MCP](/agent-studio/reference/team-access/#check-a-service-over-https),
 | `submit_job` | `job`, `selection`, `version`, `revision` | `{job}/submit` with selection, version and revision as JSON |
 | `job_status` | `job` | `{job}/status` with `{}` |
 | `cancel_job` | `job` | `{job}/cancel` with `{}` |
+
+## Set an organization’s sharing policy
+
+New organizations share job status and queue metadata only with authorized readers. To share a summary of selection, revision, target and scenario outcomes, the schema owner sets a period of 1 to 3,650 days. This applies to every environment in the organization. The worker checks at pickup and the database checks again when saving. Each saved summary has a fixed expiry measured in 24-hour days from publication.
+
+```sql
+INSERT INTO studio.summary_policy VALUES ('clinic', 7)
+  ON CONFLICT (org) DO UPDATE SET days=excluded.days;
+```
+
+Use zero to disable sharing. This immediately hides saved summaries on subsequent reads. Re-enabling can reveal unexpired summaries again. Changing the period only affects future publications. An already downloaded summary cannot be recalled. The worker can still inspect its local results. If policy changes during a job and the upload is refused, use recovery under the current policy.
+
+An expired summary becomes unreadable through the server. To clear stored ciphertext, first check the affected rows as the schema owner. Confirm the organization and backup before running the update.
+
+```sql
+SELECT count(*) FROM studio.jobs
+ WHERE org='clinic' AND result IS NOT NULL AND expires_at<=now();
+UPDATE studio.jobs SET result=NULL
+ WHERE org='clinic' AND result IS NOT NULL AND expires_at<=now();
+```
+
+This leaves job IDs, selections and status in place for safe retries. It does not remove local worker history or backups. There is no background cleanup task.
 
 ## Recover without repeating a call
 

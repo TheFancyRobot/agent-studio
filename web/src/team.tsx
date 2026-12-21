@@ -233,6 +233,12 @@ function TeamQueue({ path, catalog }: { path: string; catalog: Catalog }) {
                 Job {receipt.state} ·{" "}
                 <code className="select-all">{receipt.id}</code>
               </p>
+              {receipt.state === "finished" && !receipt.summary && (
+                <p>
+                  No shared summary. Check your organization’s sharing and
+                  retention settings.
+                </p>
+              )}
               {receipt.summary && (
                 <>
                   <p>

@@ -2,6 +2,11 @@
 BEGIN;
 SET LOCAL search_path = pg_catalog, pg_temp;
 
+-- No policy row means status only. The operator opts in per organization.
+CREATE TABLE studio.summary_policy (
+    org studio.slug PRIMARY KEY REFERENCES studio.organizations,
+    days integer NOT NULL CHECK (days BETWEEN 0 AND 3650)
+);
 CREATE TABLE studio.workers (
     login name PRIMARY KEY,
     org studio.slug NOT NULL,
@@ -21,11 +26,12 @@ CREATE TABLE studio.jobs (
     state text NOT NULL DEFAULT 'queued' CHECK (state IN ('queued','running','finished','cancelled')),
     spec bytea NOT NULL CHECK (octet_length(spec) BETWEEN 29 AND 2048),
     worker name,
+    expires_at timestamptz,
     result bytea CHECK (octet_length(result) BETWEEN 29 AND 65536),
     FOREIGN KEY (org,project,environment,version) REFERENCES studio.project_versions,
     FOREIGN KEY (org,principal) REFERENCES studio.principals
 );
-REVOKE ALL ON studio.workers,studio.jobs FROM PUBLIC;
+REVOKE ALL ON studio.workers,studio.jobs,studio.summary_policy FROM PUBLIC;
 
 CREATE FUNCTION studio.submit_job(
     token bytea, service boolean, tenant text, proj text, env text,
@@ -70,7 +76,9 @@ BEGIN
         END IF;
     ELSIF studio.request_access(token,service,tenant,proj,env,'evidence.read',false)
       AND studio.request_access(token,service,tenant,proj,env,'project.read',false) THEN
-        RETURN QUERY SELECT j.state,j.version,j.result FROM studio.jobs j
+        RETURN QUERY SELECT j.state,j.version,
+            CASE WHEN j.expires_at > statement_timestamp() AND p.days > 0 THEN j.result END
+            FROM studio.jobs j LEFT JOIN studio.summary_policy p ON p.org=j.org
             WHERE (j.id,j.org,j.project,j.environment)=(job,tenant,proj,env);
     END IF;
 END $$;
@@ -103,7 +111,7 @@ END;
 
 -- A committed claim is never returned to the queue, even if a worker disappears.
 CREATE FUNCTION studio.claim_job(job uuid, recover boolean)
-RETURNS TABLE (org text,project text,environment text,version bigint,spec bytea)
+RETURNS TABLE (org text,project text,environment text,version bigint,spec bytea,share boolean)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
     task studio.jobs;
@@ -126,17 +134,21 @@ BEGIN
         END IF;
         UPDATE studio.jobs SET state='running', worker=session_user WHERE id=job;
     END IF;
-    RETURN QUERY SELECT task.org::text,task.project::text,task.environment::text,task.version,task.spec;
+    RETURN QUERY SELECT task.org::text,task.project::text,task.environment::text,task.version,task.spec,
+        EXISTS (SELECT FROM studio.summary_policy p WHERE p.org=task.org AND p.days>0);
 END $$;
 
 CREATE FUNCTION studio.finish_job(job uuid, summary bytea)
 RETURNS boolean LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp
 BEGIN ATOMIC
     WITH saved AS (
-        UPDATE studio.jobs j SET state='finished', result=summary FROM studio.workers w
+        UPDATE studio.jobs j SET state='finished', result=summary,
+            expires_at=CASE WHEN summary IS NOT NULL
+                THEN statement_timestamp()+p.days*interval '24 hours' END
+        FROM studio.workers w LEFT JOIN studio.summary_policy p ON p.org=w.org
         WHERE j.id=job AND j.worker=session_user AND w.login=session_user
           AND (j.org,j.project,j.environment)=(w.org,w.project,w.environment)
-          AND j.state='running' AND summary IS NOT NULL RETURNING j.id
+          AND j.state='running' AND (summary IS NULL OR p.days>0) RETURNING j.id
     )
     SELECT EXISTS (SELECT FROM saved);
 END;

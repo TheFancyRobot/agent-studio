@@ -160,7 +160,9 @@ def request(keys, token, service, scope, job, action, body):
         return None
     state, version, encrypted = row
     summary = (
-        unseal(cipher, scope, job, version, Summary, encrypted) if state == "finished" else None
+        unseal(cipher, scope, job, version, Summary, encrypted)
+        if state == "finished" and encrypted is not None
+        else None
     )
     return Receipt(id=job.hex, version=version, state=state, summary=summary)
 
@@ -184,7 +186,7 @@ def work(workspace, job, organization, project, environment, selection, target, 
                     # Persist automatic cancellation when a submitter lost access.
                     db.commit()
                     raise ValueError("No eligible job. Check its state and current grants.")
-                org, proj, env, version, encrypted = row
+                org, proj, env, version, encrypted, share = row
                 if (org, proj, env) != scope:
                     raise ValueError("Check the worker scope.")
                 spec = unseal(cipher, scope, job, version, Submission, encrypted)
@@ -192,7 +194,7 @@ def work(workspace, job, organization, project, environment, selection, target, 
                     raise ValueError("Check the approved selection and published version.")
                 key = "team/" + digest([*scope, job.hex, version, spec.revision])
                 summary = asyncio.run(execute(w, key, spec, target, recover, db.commit))
-            payload = seal(cipher, scope, job, version, summary)
+            payload = seal(cipher, scope, job, version, summary) if share else None
             with connect("agent-studio-worker") as db:
                 if not db.execute("SELECT studio.finish_job(%s,%s)", (job, payload)).fetchone()[0]:
                     raise ValueError("Result not accepted. Check the original job and worker.")
