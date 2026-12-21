@@ -739,3 +739,20 @@ def test_client_uses_speech_profile_variables(monkeypatch):
     assert cli.save_inference_key("tts.default")["key"] == "fixture"
     with pytest.raises(cli.StudioInputError):
         cli.save_inference_key("tts.cloud.other")
+
+
+@pytest.mark.parametrize("plaintext", [False, True])
+def test_missing_speech_key_recovery(tmp_path, monkeypatch, plaintext):
+    init(tmp_path, plaintext=plaintext)
+    monkeypatch.delenv("STUDIO_STT_CLOUD_KEY")
+    monkeypatch.setenv("STUDIO_STT_CLOUD_KEY_SOURCE", "workspace")
+    with TestClient(create_app(tmp_path), base_url="http://127.0.0.1") as client:
+        response = client.post(
+            "/api/runs", json={"selection": "confirm", "target": "pipecat-speech", "stt": "cloud"}
+        )
+        assert response.status_code == 422
+        detail = response.json()["detail"]
+        assert "stt.cloud" in detail
+        assert ("Encrypt" in detail) == plaintext
+        assert ("Preferences" in detail) != plaintext
+        assert client.get("/api/runs").json() == []

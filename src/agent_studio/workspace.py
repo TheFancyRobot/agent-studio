@@ -561,6 +561,10 @@ class Workspace:
                 if profile.key_role and not self.inference_keys.get(profile.key_role, {}).get(
                     "active"
                 ):
+                    if not self.encrypted:
+                        raise ValueError(
+                            f"Encrypt this workspace before saving a key for {profile.key_role}."
+                        )
                     raise ValueError(
                         f"Save a key for {profile.key_role} in Preferences before launching."
                     )
