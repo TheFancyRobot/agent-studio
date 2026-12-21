@@ -36,6 +36,14 @@ def _outside(path, root):
         raise ValueError("Choose a private location outside the workspace")
 
 
+def sync_directory(directory):
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 def write_private(path, data):
     # Link only the fully synced file. An existing destination is never replaced.
     with tempfile.NamedTemporaryFile(dir=path.parent) as f:

@@ -35,7 +35,7 @@ def test_private_service_key(tmp_path, monkeypatch, capsys):
     assert command("issue", "north", BOT, "--output", output) is None
     assert UUID(capsys.readouterr().out.strip())
     token = output.read_bytes()
-    assert len(token) == 68 and output.stat().st_mode & 0o077 == 0
+    assert len(token) == 101 and output.stat().st_mode & 0o077 == 0
     assert command("issue", "north", BOT, "--output", output) == 2
     assert output.read_bytes() == token
     for marker in (".git", "studio.yaml"):
@@ -110,3 +110,47 @@ exec docker exec -i -e "PGSERVICEFILE=/tmp/$TEST_ROLE.conf" "$STUDIO_TEST_CONTAI
     run("revoke", "north", key_id)
     assert run("check", "north", "demo", "dev", "run.start", "--file", old, expected=1) == "Denied"
     assert run("check", "north", "demo", "dev", "run.start", "--file", new) == "Allowed"
+
+
+def test_no_registration_before_directory_sync(tmp_path, monkeypatch, capsys):
+    import stat
+
+    from agent_studio import team_keys
+
+    output = tmp_path / "service"
+    sync = os.fsync
+
+    def fail_directory(fd):
+        if stat.S_ISDIR(os.fstat(fd).st_mode):
+            raise OSError("Directory unavailable")
+        sync(fd)
+
+    monkeypatch.setattr(os, "fsync", fail_directory)
+    monkeypatch.setattr(team_keys, "_query", lambda *a, **k: pytest.fail("premature insert"))
+    monkeypatch.setattr(
+        sys, "argv", ["agent-studio", "team-key", "issue", "north", BOT, "--output", str(output)]
+    )
+    assert cli.main() == 2
+    assert "Directory unavailable" in capsys.readouterr().err
+
+
+def test_recover_key_id_after_interruption(tmp_path, monkeypatch, capsys):
+    from agent_studio import team_keys
+
+    output = tmp_path / "service"
+    registered = []
+
+    def interrupt(query, **fields):
+        registered.append(str(fields["id"]))
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(team_keys, "_query", interrupt)
+    monkeypatch.setattr(
+        sys, "argv", ["agent-studio", "team-key", "issue", "north", BOT, "--output", str(output)]
+    )
+    with pytest.raises(KeyboardInterrupt):
+        cli.main()
+    monkeypatch.setattr(sys, "argv", ["agent-studio", "team-key", "id", "--file", str(output)])
+    assert cli.main() is None
+    assert capsys.readouterr().out.strip() == registered[0]
+    assert len(registered) == 1

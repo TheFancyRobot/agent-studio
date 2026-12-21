@@ -7,11 +7,14 @@ import subprocess
 from pathlib import Path
 from uuid import UUID, uuid4
 
-from .storage import read_private, write_private
+from .storage import read_private, sync_directory, write_private
 
 
 def arguments(parser):
     commands = parser.add_subparsers(required=True, dest="operation")
+    commands.add_parser("id", help="Read the key ID offline").add_argument(
+        "--file", type=Path, required=True
+    )
     for name in ("issue", "revoke", "check"):
         command = commands.add_parser(name)
         command.add_argument("organization")
@@ -44,7 +47,17 @@ def _query(sql, **fields):
     return result.stdout.strip()
 
 
-def execute(operation, organization, **args):
+def _token(file):
+    token = read_private(file, 102)
+    if not re.fullmatch(rb"ast_[0-9a-f]{32}_[0-9a-f]{64}", token):
+        raise ValueError("Expected a Studio service key file")
+    return token
+
+
+def execute(operation, organization=None, **args):
+    if operation == "id":
+        print(UUID(_token(args["file"]).split(b"_")[1].decode()))
+        return
     if not re.fullmatch("[a-z][a-z0-9_-]{0,62}", organization):
         raise ValueError("Invalid team organization")
     if operation == "revoke":
@@ -62,9 +75,7 @@ def execute(operation, organization, **args):
         for field in ("project", "environment", "permission"):
             if not re.fullmatch("[a-z][a-z0-9_.-]{0,62}", args[field]):
                 raise ValueError(f"Invalid {field}")
-        token = read_private(args["file"], 69)
-        if not re.fullmatch(rb"ast_[0-9a-f]{64}", token):
-            raise ValueError("Expected a Studio service key file")
+        token = _token(args["file"])
         result = _query(
             """SELECT studio.service_allowed(decode(:'fingerprint','hex'),
                :'org', :'project', :'environment', :'permission');""",
@@ -84,9 +95,10 @@ def execute(operation, organization, **args):
     output = args["output"]
     if any((p / ".git").exists() or (p / "studio.yaml").exists() for p in output.resolve().parents):
         raise ValueError("Choose a private location outside Git and Studio workspaces.")
-    token = ("ast_" + secrets.token_hex(32)).encode()
     key_id = uuid4()
+    token = f"ast_{key_id.hex}_{secrets.token_hex(32)}".encode()
     write_private(output, token)
+    sync_directory(output.parent)
     try:
         result = _query(
             """INSERT INTO studio.service_keys (id,org,principal,digest,expires_at)
