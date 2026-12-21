@@ -79,6 +79,8 @@ In another terminal, check `project`, open an earlier run, check the pinned comp
 
 ## Back up and recover
 
+When changing application versions, [rehearse the upgrade and rollback](/agent-studio/guides/upgrade/) with separate copies.
+
 Stop Studio. Save the complete `.agent-studio/` directory, including both `history.sqlite` and `mlkem1024`, together with the matching project definition. Back up the key **separately**. For a passphrase or OS-managed key, export it once to a new file in a private directory, then move that file to secure storage.
 
 ```sh

@@ -1,0 +1,51 @@
+---
+title: Upgrade a local workspace
+description: Rehearse an upgrade on a separate copy and keep a way back to your previous build.
+sidebar:
+  order: 20
+---
+
+Keep the old application and its workspace together until you have verified the replacement. These instructions cover a single-user local workspace. Team administrators need a separate PostgreSQL backup and migration plan. Stop team workers and dispatch timers before taking any copy.
+
+## Before you start
+
+1. Record the installed build or Git commit, enabled plugins and required provider settings. Keep the old installation available. Install the new build in a separate environment. See the [quickstart](/agent-studio/guides/quickstart/) for build steps.
+2. Record a known run ID, a pinned baseline, an expected evaluation result and, if relevant, a recording you can play. Wait for active runs, grading and publications to finish. Stop the server and any other writer.
+3. Back up the entire workspace on protected storage, including hidden files, `studio.yaml` and the complete `.agent-studio` directory. Preserve file permissions. A Git clone alone omits local evidence. For an encrypted workspace, [back up the recovery key](/agent-studio/guides/encryption/#back-up-and-recover) separately with the old build.
+4. Make a second, writable copy for the upgrade. Keep the original backup offline. Do not combine an application upgrade with a change of encryption settings.
+
+## Check the new build
+
+Use the new environment and the **writable copy**. Keep automated clients, schedulers and outbound integrations disconnected. A restored workspace can include saved credentials, queued approvals and earlier retry keys. Never start a new call to determine whether an old one completed.
+
+```sh
+export STUDIO_KEY_FILE="$HOME/.studio-keys/booking-recovery.key"
+export STUDIO_PORT=18767
+.venv/bin/agent-studio serve ../booking-upgrade
+```
+
+For a plaintext workspace, omit the key setting. Open `http://127.0.0.1:18767` in a new browser profile. Check the project name, encryption indicator, run history, baseline pin, grading versions and any saved recording. For CLI checks, use the same port in a second terminal. Keep the output private.
+
+```sh
+export STUDIO_PORT=18767
+.venv/bin/agent-studio show KNOWN_RUN_ID
+.venv/bin/agent-studio verification KNOWN_RUN_ID
+```
+
+Use a run with launch tracking for the second command. Compare its gate with the recorded decision. Stop and restart the new server and check again. Before reconnecting clients, verify the target configuration, plugin versions and any pending work with the operator. Designate one copy as the active workspace so old and new installations cannot both process the same work.
+
+## Roll back from the backup
+
+If a key fails, evidence is missing or the server stops during startup, stop the new build. Preserve the candidate copy for diagnosis. Restore the untouched backup into a **fresh directory** and open it with the old application and its matching key. Repeat the checks above. Do not point an old application at history written by a newer build.
+
+Rollback restores the snapshot time. New results, revocations and retry records created afterward can be absent. Review those differences before restoring access or resuming automation. A restored backup cannot reverse a provider call, a tool action or an external publication.
+
+## Rehearse with fictional data
+
+Contributors can run this check from the new source checkout with Python 3.11–3.14. Supply two trusted virtual environments containing separately installed Agent Studio wheels. Both builds must support encrypted workspaces, launch gates, retry keys and the bundled booking demo. Paths below are examples.
+
+```sh
+python3 scripts/check_upgrade.py ../old-env/bin/python ../new-env/bin/python
+```
+
+Expect `original passed`, `candidate passed` and `rollback passed`. The script creates its own temporary directory and key. It compares the saved runs, definition revision and pins, checks a retry, adds a passing launch, reopens the upgraded copy and restores the original snapshot with the previous build. A failure exits nonzero. It never opens your workspace. This exercise does not cover recordings, third-party providers or PostgreSQL.
