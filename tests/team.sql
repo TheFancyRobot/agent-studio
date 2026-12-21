@@ -68,3 +68,27 @@ END $$;
 
 GRANT USAGE ON SCHEMA studio TO checker;
 GRANT EXECUTE ON FUNCTION studio.allowed TO checker;
+
+DO $$
+BEGIN
+    ASSERT EXISTS (
+        SELECT FROM studio.access_history
+        WHERE login = 'provisioner' AND relation = 'principals' AND operation = 'UPDATE'
+          AND previous @> '{"org":"north","disabled":false}'
+          AND replacement @> '{"org":"north","disabled":true}'
+    );
+    ASSERT EXISTS (
+        SELECT FROM studio.access_history
+        WHERE relation = 'grants' AND operation = 'DELETE' AND replacement IS NULL
+          AND previous @> '{"org":"north","role":"reviewer","project":"demo"}'
+    );
+    ASSERT EXISTS (
+        SELECT FROM studio.access_history
+        WHERE relation = 'roles' AND operation = 'INSERT' AND previous IS NULL
+          AND replacement @> '{"org":"north","role":"ci","permissions":["run.start"]}'
+    );
+    ASSERT NOT EXISTS (
+        SELECT FROM studio.access_history
+        WHERE relation = 'grants' AND replacement @> '{"org":"south","role":"admin"}'
+    );
+END $$;

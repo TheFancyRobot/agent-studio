@@ -29,6 +29,7 @@ DO $$
 BEGIN
     ASSERT studio.allowed('00000000-0000-0000-0000-000000000002','north','demo','dev','run.start');
     ASSERT NOT has_function_privilege('studio.create_organization(studio.slug)', 'EXECUTE');
+    ASSERT NOT has_table_privilege('studio.access_history', 'SELECT,INSERT,UPDATE,DELETE');
     ASSERT NOT has_table_privilege('studio.grants', 'SELECT,INSERT,UPDATE,DELETE');
     ASSERT NOT has_schema_privilege('outsider', 'studio', 'USAGE');
     ASSERT NOT has_function_privilege('outsider','studio.allowed(uuid,text,text,text,text)', 'EXECUTE');

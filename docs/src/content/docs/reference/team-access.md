@@ -41,7 +41,23 @@ UPDATE studio.principals SET disabled = true
  WHERE org = 'clinic' AND id = '00000000-0000-0000-0000-000000000001';
 ```
 
-Disabling a principal retains the grants. Re-enabling restores them. Delete the specific grant to remove that access permanently. Drop the disposable database after testing. Reapplying the migration to an existing schema fails and leaves the existing tables intact.
+Disabling a principal retains the grants. Re-enabling restores them. Delete the specific grant to remove that access permanently.
+
+## Inspect permission changes
+
+As the schema owner, look for the account change you just made.
+
+```sql
+SELECT occurred_at, login, previous, replacement
+  FROM studio.access_history
+ WHERE relation = 'principals' AND operation = 'UPDATE'
+   AND replacement->>'org' = 'clinic'
+ ORDER BY id DESC;
+```
+
+Check that `disabled` changed from false to true. The operator-only history includes inserts, updates and deletes on principals, roles and grants. It records the database session login, which may be shared. It contains internal IDs and scope names. Protect this data and its backups. Changes rolled back with the transaction leave no entry. Reads, failed attempts and table truncation are outside this history. A privileged owner can alter it.
+
+Drop the disposable database after testing. Reapplying the migration to an existing schema fails and leaves the existing tables intact.
 
 ## Understand a decision
 
@@ -58,4 +74,4 @@ A grant with both project and environment omitted covers the organization, inclu
 
 The schema owner controls provisioning. Keep that credential private. The [permission function](https://www.postgresql.org/docs/current/sql-createfunction.html#SQL-CREATEFUNCTION-SECURITY) trusts the caller to supply a verified principal and organization. A UUID alone proves nothing about identity. No application login receives privileges during installation. The test harness gives a separate checker access only to the decision function. It verifies that the checker cannot read the grants table or create organizations.
 
-Authentication, session revocation, enforcement on shared runs, evidence policy and auditing remain open. See the [threat model](/agent-studio/reference/threat-model/) before planning a deployment.
+Authentication, session revocation, enforcement on shared runs, evidence policy and application auditing remain open. See the [threat model](/agent-studio/reference/threat-model/) before planning a deployment.

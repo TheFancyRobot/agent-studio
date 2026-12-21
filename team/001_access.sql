@@ -85,6 +85,39 @@ BEGIN ATOMIC
     );
 END;
 
+-- Provisioning history stays operator-only. Keep future credential fields out of it.
+CREATE TABLE studio.access_history (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    occurred_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    login name NOT NULL DEFAULT session_user,
+    relation name NOT NULL,
+    operation text NOT NULL,
+    previous jsonb,
+    replacement jsonb
+);
+
+CREATE FUNCTION studio.record_access_change() RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = pg_catalog, pg_temp
+AS $$
+DECLARE
+    fields text[] := ARRAY['org','id','kind','disabled','principal','role','permissions',
+                           'project','environment'];
+BEGIN
+    INSERT INTO studio.access_history (relation, operation, previous, replacement)
+    VALUES (TG_TABLE_NAME, TG_OP,
+        (SELECT jsonb_object_agg(key, value) FROM jsonb_each(to_jsonb(OLD)) WHERE key = ANY(fields)),
+        (SELECT jsonb_object_agg(key, value) FROM jsonb_each(to_jsonb(NEW)) WHERE key = ANY(fields)));
+    RETURN NULL;
+END $$;
+
+CREATE TRIGGER log_principal AFTER INSERT OR UPDATE OR DELETE ON studio.principals
+    FOR EACH ROW EXECUTE FUNCTION studio.record_access_change();
+CREATE TRIGGER log_grant AFTER INSERT OR UPDATE OR DELETE ON studio.grants
+    FOR EACH ROW EXECUTE FUNCTION studio.record_access_change();
+CREATE TRIGGER log_role AFTER INSERT OR UPDATE OR DELETE ON studio.roles
+    FOR EACH ROW EXECUTE FUNCTION studio.record_access_change();
+
 REVOKE ALL ON ALL TABLES IN SCHEMA studio FROM PUBLIC;
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA studio FROM PUBLIC;
 COMMIT;
