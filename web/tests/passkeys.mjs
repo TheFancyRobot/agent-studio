@@ -90,10 +90,36 @@ try {
     await expect(page.locator("dd")).toHaveText("reschedule, confirm");
     const queue = page.getByRole("region", { name: "Team queue" });
     const select = queue.getByLabel("Scenario or suite");
+    // Refresh the open panel, then simulate a new publication at submission.
+    await page.route(
+      "**/catalog/north/demo/dev",
+      async (route) => {
+        const latest = await route.fetch();
+        await route.fulfill({
+          response: latest,
+          json: { ...(await latest.json()), version: 0 },
+        });
+      },
+      { times: 1 },
+    );
+    await select.selectOption("confirm");
+    await button("Refresh queue").click();
+    await expect(page.getByText("Version 0 · Scenarios (2)")).toBeVisible();
+    await expect(select).toHaveValue("");
     await select.selectOption("reschedule");
+    await button("Queue test").click();
+    await expect(queue.getByRole("alert")).toContainText("Test was not queued");
+    await expect(page.getByText("Version 1 · Scenarios (2)")).toBeVisible();
+    await expect(select).toBeEnabled();
+    await expect(select).toHaveValue("");
+    await expect(button("Queue test")).toBeDisabled();
+
+    await select.selectOption("reschedule");
+    let original;
     await page.route(
       "**/jobs/**/submit",
       async (route) => {
+        original = [route.request().url(), route.request().postDataJSON()];
         const result = await route.fetch();
         expect(result.ok()).toBeTruthy();
         await route.abort();
@@ -104,6 +130,62 @@ try {
     await expect(queue.getByRole("alert")).toContainText(
       "Submission unconfirmed",
     );
+    // Keep an unconfirmed request pinned even if the catalog changes and recent jobs omit it.
+    await page.route(
+      "**/catalog/north/demo/dev",
+      async (route) => {
+        const latest = await route.fetch();
+        await route.fulfill({
+          response: latest,
+          json: {
+            ...(await latest.json()),
+            version: 2,
+            scenarios: ["confirm"],
+          },
+        });
+      },
+      { times: 1 },
+    );
+    await page.route(
+      "**/jobs/**/recent",
+      (route) =>
+        route.fulfill({
+          json: { can_read: true, can_start: true, can_cancel: true, jobs: [] },
+        }),
+      { times: 3 },
+    );
+    await button("Refresh queue").click();
+    await expect(page.getByText("Version 2 · Scenarios (1)")).toBeVisible();
+    await expect(
+      queue.getByText(/An operator reviews version 1/),
+    ).toBeVisible();
+    await expect(select).toBeDisabled();
+    await page.route(
+      "**/jobs/**/submit",
+      async (route) => {
+        expect([route.request().url(), route.request().postDataJSON()]).toEqual(
+          original,
+        );
+        await route.fulfill({
+          status: 404,
+          json: { detail: "Job unavailable." },
+        });
+      },
+      { times: 1 },
+    );
+    await button("Retry same request").click();
+    await expect(queue.getByRole("alert")).toContainText(
+      "Submission unconfirmed",
+    );
+    await expect(button("Retry same request")).toBeEnabled();
+    await expect(select).toBeDisabled();
+    const submittedId = original[0].split("/").at(-2);
+    await queue.getByText("Find a job by ID").click();
+    await queue.getByLabel("Job ID").fill(submittedId);
+    await button("Check by ID").click();
+    await expect(queue.getByRole("status")).toContainText("Job queued");
+    await expect(button("Retry same request")).toHaveCount(0);
+    await queue.getByText("Find a job by ID").click();
     await button("Refresh queue").click();
     const cancel = button(/^Cancel queued reschedule /);
     await expect(cancel).toHaveCount(1);

@@ -18,7 +18,13 @@ async function post(path: string, body: unknown = {}) {
     redirect: "error",
   });
   if (!response.ok)
-    throw new Error(response.status === 401 ? "denied" : "offline");
+    throw new Error(
+      response.status === 401
+        ? "denied"
+        : response.status === 404
+          ? "unavailable"
+          : "offline",
+    );
   return response.json();
 }
 
@@ -53,7 +59,15 @@ type Receipt = {
   };
 };
 
-function TeamQueue({ path, catalog }: { path: string; catalog: Catalog }) {
+function TeamQueue({
+  path,
+  catalog,
+  refreshCatalog,
+}: {
+  path: string;
+  catalog: Catalog;
+  refreshCatalog: () => Promise<Catalog>;
+}) {
   const [queue, setQueue] = useState<Queue>();
   const [selection, setSelection] = useState("");
   const [lookup, setLookup] = useState("");
@@ -62,7 +76,10 @@ function TeamQueue({ path, catalog }: { path: string; catalog: Catalog }) {
       lookup,
     );
   const confirmation = useRef<HTMLDivElement>(null);
-  const [pending, setPending] = useState("");
+  const [pending, setPending] = useState<{
+    id: string;
+    spec: { selection: string; version: number; revision: string };
+  }>();
   const [receipt, setReceipt] = useState<Receipt>();
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
@@ -74,38 +91,79 @@ function TeamQueue({ path, catalog }: { path: string; catalog: Catalog }) {
   async function act(
     action: "submit" | "status" | "cancel" | "recent",
     id = "",
+    refresh = false,
   ) {
     setBusy(true);
     setError("");
     setReceipt(undefined);
+    const request =
+      action === "submit"
+        ? (pending ?? {
+            id,
+            spec: {
+              selection,
+              version: catalog.version,
+              revision: catalog.revision,
+            },
+          })
+        : undefined;
     let confirmed = false;
+    let rejected = false;
     try {
       if (action !== "recent") {
-        if (action === "submit") setPending(id);
-        const { version, revision } = catalog;
-        const result = await post(
-          path + "/" + id + "/" + action,
-          action === "submit" ? { selection, version, revision } : {},
-        );
-        setReceipt(result);
-        confirmed = true;
-        if (action === "submit") {
-          setPending("");
-          setSelection("");
+        if (request) setPending(request);
+        try {
+          const result: Receipt = await post(
+            path + "/" + (request?.id ?? id) + "/" + action,
+            request?.spec ?? {},
+          );
+          setReceipt(result);
+          confirmed = true;
+          if (request || result.id === pending?.id) {
+            setPending(undefined);
+            setSelection("");
+          }
+        } catch (e) {
+          if (!request || !(e instanceof Error) || e.message !== "unavailable")
+            throw e;
+          // A rejection on retry says nothing about the original attempt.
+          rejected = !pending;
+          if (rejected) {
+            setPending(undefined);
+            setSelection("");
+          }
+          refresh = true;
         }
+      }
+      if (refresh) {
+        const latest = await refreshCatalog();
+        if (
+          !pending &&
+          (latest.version !== catalog.version ||
+            latest.revision !== catalog.revision)
+        )
+          setSelection("");
       }
       const list: Queue = await post(path + "/recent");
       setQueue(list);
-      if (list.jobs.some((j) => j.id === pending)) {
-        setPending("");
+      if (list.jobs.some((j) => j.id === pending?.id)) {
+        setPending(undefined);
         setSelection("");
+      } else if (request && !confirmed) {
+        setError(
+          rejected
+            ? "Test was not queued. Review the current catalog and your access, then choose a test."
+            : "Submission unconfirmed. Check the original job ID before creating another request.",
+        );
       }
     } catch {
       setQueue(undefined);
       setError(
-        action === "submit" && !confirmed
-          ? "Submission unconfirmed. Refresh the queue before retrying."
-          : "Can’t confirm job status. Check your connection and refresh access.",
+        rejected
+          ? "Test was not queued. Refresh the queue to load the current catalog."
+          : request && !confirmed
+            ? "Submission unconfirmed. Refresh the queue before retrying."
+            : "Can’t confirm job status. Check your connection and refresh access.",
       );
     } finally {
       setBusy(false);
@@ -124,14 +182,15 @@ function TeamQueue({ path, catalog }: { path: string; catalog: Catalog }) {
         <button
           className="btn btn-sm"
           disabled={busy}
-          onClick={() => act("recent")}
+          onClick={() => act("recent", "", true)}
         >
           Refresh queue
         </button>
       </div>
       {pending && (
         <p>
-          Request ID <code className="select-all">{pending}</code>
+          Request ID <code className="select-all">{pending.id}</code> ·{" "}
+          {pending.spec.selection} · v{pending.spec.version}
         </p>
       )}
       {queue?.can_start && (
@@ -141,7 +200,7 @@ function TeamQueue({ path, catalog }: { path: string; catalog: Catalog }) {
             e.preventDefault();
             void act(
               "submit",
-              pending || crypto.randomUUID().replaceAll("-", ""),
+              pending?.id ?? crypto.randomUUID().replaceAll("-", ""),
             );
           }}
         >
@@ -168,12 +227,13 @@ function TeamQueue({ path, catalog }: { path: string; catalog: Catalog }) {
             </select>
           </label>
           <p className="muted">
-            An operator reviews version {catalog.version} and chooses the target
+            An operator reviews version{" "}
+            {pending?.spec.version ?? catalog.version} and chooses the target
             before execution.
           </p>
           <button
             className="btn btn-primary btn-sm"
-            disabled={!selection || busy}
+            disabled={(!selection && !pending) || busy}
           >
             {pending ? "Retry same request" : "Queue test"}
           </button>
@@ -346,7 +406,15 @@ function ProjectDetails({ path, jobs }: { path: string; jobs: boolean }) {
         Revision <code className="select-all">{data.revision}</code>
       </p>
       {jobs && (
-        <TeamQueue path={path.replace("/catalog/", "/jobs/")} catalog={data} />
+        <TeamQueue
+          path={path.replace("/catalog/", "/jobs/")}
+          catalog={data}
+          refreshCatalog={async () => {
+            const latest: Catalog = await post(path);
+            setData(latest);
+            return latest;
+          }}
+        />
       )}
     </div>
   );
