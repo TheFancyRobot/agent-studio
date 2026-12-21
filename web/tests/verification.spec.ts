@@ -1,6 +1,34 @@
 import { test, expect } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 
+test("recheck the reported version after the suite changes", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const suite = page.getByRole("button", { name: /^booking/ });
+  await suite.click();
+  const dialog = page.getByRole("dialog");
+  const version = dialog.getByText("Agent version (optional)");
+  await version.click();
+  await dialog.getByLabel("Deployment label").fill("stage-1");
+  await version.click();
+  await page.route("**/api/project", async (route) => {
+    const response = await route.fetch();
+    const project = await response.json();
+    project.revision = "f".repeat(64);
+    project.definition.suites.booking = ["confirm"];
+    await route.fulfill({ response, json: project });
+  });
+  await expect(dialog.getByRole("alert")).toContainText("project changed");
+  await expect(
+    dialog.getByRole("button", { name: "Run suite", exact: true }),
+  ).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await suite.click();
+  await version.click();
+  await expect(dialog.getByLabel("Deployment label")).toHaveValue("");
+});
+
 for (const suite of [false, true]) {
   test(
     "report the agent version for a " + (suite ? "suite" : "scenario"),

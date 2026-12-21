@@ -28,7 +28,7 @@ Keep the same change reference while comparing two builds. In **Test setup** or 
 | Local edits | Choose **Clean** for an unchanged checkout or **Modified** if local changes contributed to the test. Leave **Unknown** for an unverified build. |
 | Deployment label | A release or environment identifier such as `staging-42`. Start with an ASCII letter or digit and use up to 80 letters, digits, dots, underscores or hyphens. |
 
-Run the test. Look for **Reported version** beside the run details. Changing the target in setup clears the fields. **Run again** starts with blank version fields so you can describe the new build. A suite applies one set of values to every member. Leave the deployment blank if it differs across members.
+Run the test. Look for **Reported version** beside the run details. Changing the target in setup clears the fields. **Run again** starts with blank version fields so you can describe the new build. A suite applies one set of values to every member. Leave the deployment blank if it differs across members. If another client changes the project while the suite dialog is open, reopen it to check the current targets and enter the version again.
 
 From the agent repository, first check `git status --short`. If there is no output and you know the deployment came from that commit, for example, run
 

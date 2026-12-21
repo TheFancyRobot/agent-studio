@@ -624,6 +624,7 @@ function App() {
   const [target, choose] = useState("");
   const [speech, setSpeech] = useState<SpeechChoices>({});
   const [suiteSpeech, setSuiteSpeech] = useState<SpeechChoices>({});
+  const [suiteRevision, setSuiteRevision] = useState("");
   const [change, ref] = useState("");
   const versionForm = useRef<HTMLFormElement>(null);
   const suiteVersionForm = useRef<HTMLFormElement>(null);
@@ -995,6 +996,7 @@ function App() {
                     key={k}
                     onClick={() => {
                       setSuiteSpeech({});
+                      setSuiteRevision(p.revision);
                       modal("suite:" + k);
                     }}
                   >
@@ -2051,6 +2053,12 @@ function App() {
                 This suite was removed. Close this dialog to choose another.
               </p>
             )}
+            {suite && suiteRevision !== p.revision && (
+              <p role="alert">
+                The project changed. Reopen this suite and check the targets and
+                version before running.
+              </p>
+            )}
             {members.map((a) => {
               return (
                 <p key={a.id}>
@@ -2090,7 +2098,11 @@ function App() {
             <button
               className="btn btn-primary"
               disabled={
-                !suite || loading || batch.missing || incompatible.length > 0
+                !suite ||
+                suiteRevision !== p.revision ||
+                loading ||
+                batch.missing ||
+                incompatible.length > 0
               }
               onClick={() => launch(dialog.slice(6), true)}
             >
