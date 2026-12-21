@@ -154,7 +154,7 @@ async def test_realtime_requires_completed_response(profile, monkeypatch, outcom
             await session.close()
 
 
-@pytest.mark.parametrize("race", [True, False])
+@pytest.mark.parametrize("race", ["early", "late", None])
 async def test_realtime_voice_worker_interruption(profile, monkeypatch, race):
     observed = []
 
@@ -166,15 +166,9 @@ async def test_realtime_voice_worker_interruption(profile, monkeypatch, race):
         observed.append(json.loads(await ws.recv()))
         await delta(ws, "first", b"xx")
         await finish(ws, "first", "completed" if race else "cancelled")
-        if race:
-            await emit(
-                ws,
-                "error",
-                error={
-                    "code": "response_cancel_not_active",
-                    "event_id": observed[0].get("event_id"),
-                },
-            )
+        error = {"code": "response_cancel_not_active", "event_id": observed[0]["event_id"]}
+        if race == "early":
+            await emit(ws, "error", error=error)
         await emit(
             ws,
             "conversation.item.truncated",
@@ -183,6 +177,8 @@ async def test_realtime_voice_worker_interruption(profile, monkeypatch, race):
             audio_end_ms=observed[1]["audio_end_ms"],
         )
         await input_turn(ws, "second")
+        if race == "late":
+            await emit(ws, "error", error=error)
         await delta(ws, "second", b"cc")
         await finish(ws, "second")
         await ws.wait_closed()
