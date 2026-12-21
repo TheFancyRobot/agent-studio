@@ -153,11 +153,20 @@ class VoiceProcess:
 
 class PcmCall(VoiceProcess):
     def __init__(
-        self, url, rate, expect_greeting=False, key="", settings=None, *, elevenlabs_agent=None
+        self,
+        url,
+        rate,
+        expect_greeting=False,
+        key="",
+        settings=None,
+        *,
+        elevenlabs_agent=None,
+        carrier=None,
     ):
         super().__init__(url, audio=True, listen=True)
         self.rate = rate
         self.elevenlabs_agent = elevenlabs_agent
+        self.carrier = carrier
         self.agent_key = key if elevenlabs_agent else ""
         self.socket_key = "" if elevenlabs_agent else key
         self.socket_settings = settings
@@ -166,6 +175,12 @@ class PcmCall(VoiceProcess):
         self.greeting_unavailable = False
 
     async def start(self):
+        if self.carrier:
+            await self.carrier.verify()
+            self.socket_settings = {
+                **self.socket_settings,
+                "carrier_attributes": self.carrier.attributes,
+            }
         if self.elevenlabs_agent:
             from .elevenlabs import address
 

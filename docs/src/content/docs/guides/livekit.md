@@ -57,10 +57,32 @@ Two synthetic participants have exchanged audio on a local LiveKit server. Hoste
 Use **livekit-sip** for a phone leg your own test infrastructure already connected to the room. Studio has no controls for dialing, answering, transferring or hanging up a carrier call. Configure a duration limit and a reliable hangup on the system controlling the call. **Leaving the room or cancelling the test may leave a billable call running.** Use a dedicated test number and obtain all necessary permissions before transmitting or recording audio.
 
 1. Prepare the private room, token and speech profiles above. Set `STUDIO_LIVEKIT_AGENT` to the exact SIP participant identity. Keep this room limited to the caller and the designated SIP participant.
-2. On the trusted server, verify the destination and find the [LiveKit SIP participant attributes](https://docs.livekit.io/reference/telephony/sip-participant/). Supply `sip.callID` as `STUDIO_LIVEKIT_SIP_CALL_ID` in the Studio process environment. Do not use a phone number, carrier SID or `sip.callIDFull`. Keep this setting outside the project. Start Studio with that value.
+2. On the trusted server, verify the destination and find the [LiveKit SIP participant attributes](https://docs.livekit.io/reference/telephony/sip-participant/). Supply `sip.callID` as `STUDIO_LIVEKIT_SIP_CALL_ID` in the Studio process environment. Do not use a phone number, carrier SID or `sip.callIDFull`. Keep this setting outside the project. To check the carrier too, [configure one carrier](#check-the-carrier-before-joining) before you start Studio.
 3. Check the call is active. Select **livekit-sip** for one scenario with a single attempt, or run `.venv/bin/agent-studio run confirm --target livekit-sip --wait`. Set the greeting option only if the far end will speak after Studio subscribes. Audio before joining cannot be recovered.
-4. Check the run mode is **telephony**. Verify hangup separately on the carrier side. Stop Studio and remove the call setting before returning to ordinary room tests.
+4. Check the run mode is **telephony**. Verify hangup separately on the carrier side. Stop Studio and remove the call and carrier settings before returning to ordinary room tests.
 
 The SIP setting replaces the normal **livekit** target. Studio requires the configured SIP participant to be present with the matching call ID and `active` status. A status or call ID change ends the attempt. Ordinary room mode rejects SIP participants. A second launch can send more audio to a still-active call after the first run ends. Keep the local server restricted to trusted clients.
 
-LiveKit controls these attributes. A matching attribute is insufficient evidence of a particular phone number, answered destination, human or transfer. Verify those facts in carrier records. Local tests used synthetic SIP attributes and real WebRTC media. Direct carrier integration and live phone verification remain open.
+LiveKit controls these attributes. A matching attribute is insufficient evidence of a particular phone number, answered destination, human or transfer. Verify those facts in carrier records. Local tests used synthetic SIP attributes and real WebRTC media. Direct dialing and live phone verification remain open.
+
+## Check the carrier before joining
+
+Add this optional check to **livekit-sip** to catch stale or mismatched test calls before sending audio. Use a dedicated account with permission to read the designated call. Inject the settings for exactly one carrier into the Studio server environment through your secret manager. Keep all identifiers and keys out of project files, terminal history and screenshots. Keep HTTP transport debug logging off. A carrier can echo sensitive identifiers in response headers even when Studio rejects a redirect.
+
+### Twilio
+
+- Supply `STUDIO_TWILIO_ACCOUNT_SID` and `STUDIO_TWILIO_CALL_SID` for the active call. Both must also match [LiveKit’s Twilio attributes](https://docs.livekit.io/reference/telephony/sip-participant/) on the SIP participant.
+- Supply `STUDIO_TWILIO_API_KEY_SID` and `STUDIO_TWILIO_API_KEY_SECRET` for a [Twilio API key](https://www.twilio.com/docs/usage/requests-to-twilio). Studio uses the standard US REST endpoint to [retrieve the call](https://www.twilio.com/docs/voice/api/call-resource) and requires status `in-progress`. Call records can lag.
+
+### Telnyx
+
+- Supply `STUDIO_TELNYX_API_KEY`, `STUDIO_TELNYX_CALL_CONTROL_ID` and `STUDIO_TELNYX_CALL_LEG_ID` for the same call leg. Protect the control ID like a token. Studio checks both IDs and requires `is_alive` from the [Telnyx call status API](https://github.com/team-telnyx/telnyx-node/blob/master/src/resources/calls/calls.ts).
+- Have trusted infrastructure set the SIP participant attribute `studio.telnyxCallLegId` to the verified leg ID before Studio joins. This is a custom attribute. Do not trust an external caller's unverified header or put the control ID into participant metadata. If your bridge cannot bind the leg, this check will not work.
+
+### Verify the configuration
+
+Restart Studio and run `.venv/bin/agent-studio project`. Look for **Twilio check** or **Telnyx check** in the version of **livekit-sip**. Listing targets makes no carrier request. Without carrier settings, Studio checks only the LiveKit call. Check the destination, billing limits and hangup plan independently before running the [single attempt](#test-an-active-sip-call).
+
+Studio makes one status request before joining. An unavailable carrier, a timeout after five seconds or an unexpected response stops execution before opening the room. Check access, the call status and both sets of IDs before retrying. If the participant’s required attributes are missing or change, Studio stops the audio test. The carrier check is a snapshot. It does not verify a transfer, poll for hangup or stop billing. Check the carrier dashboard after every test, even after an error.
+
+Local verification used simulated carrier responses and participant attributes with real WebRTC audio. Live carrier validation remains open.

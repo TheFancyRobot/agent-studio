@@ -299,10 +299,14 @@ async def test_close_attempts_disconnect_after_cleanup_failure():
         "lost call",
         "new call",
         "ordinary target",
+        "missing carrier",
+        "changed carrier",
     ],
 )
 async def test_sip_requires_pinned_active_call(case):
+    required = {"studio.telnyxCallLegId": "pinned"} if "carrier" in case else {}
     attributes = {
+        **(required if case != "missing carrier" else {}),
         "sip.callID": "other" if case == "wrong call" else "test-call",
         "sip.callStatus": case
         if case in {"ringing", "dialing", "automation", "hangup"}
@@ -321,6 +325,8 @@ async def test_sip_requires_pinned_active_call(case):
     async def changed(track, options):
         if case == "new call":
             attributes["sip.callID"] = "another"
+        elif case == "changed carrier":
+            attributes["studio.telnyxCallLegId"] = "another"
         else:
             attributes["sip.callStatus"] = "hangup"
         handlers["participant_attributes_changed"](attributes, peer)
@@ -328,7 +334,9 @@ async def test_sip_requires_pinned_active_call(case):
     local = SimpleNamespace(
         set_track_subscription_permissions=Mock(), publish_track=AsyncMock(side_effect=changed)
     )
-    session = LiveKitAudio("agent", 16000, None if case == "ordinary target" else "test-call")
+    session = LiveKitAudio(
+        "agent", 16000, None if case == "ordinary target" else "test-call", required
+    )
     session.room = SimpleNamespace(
         on=lambda event, fn: handlers.update({event: fn}),
         connect=AsyncMock(),
@@ -339,7 +347,7 @@ async def test_sip_requires_pinned_active_call(case):
     try:
         with pytest.raises(ConnectionError):
             await session.start("ws://localhost", "token")
-        if case in {"lost call", "new call"}:
+        if case in {"lost call", "new call", "changed carrier"}:
             local.publish_track.assert_awaited_once()
             with pytest.raises(ConnectionError):
                 await session.send(b"ab" * 160)
@@ -383,3 +391,155 @@ def test_token_must_not_evict_agent(settings, monkeypatch, claims):
     monkeypatch.setenv("STUDIO_LIVEKIT_TOKEN", f"mock.{payload}.token")
     with pytest.raises(ValueError, match="distinct participant identity"):
         adapters()
+
+
+@pytest.fixture(params=["Twilio", "Telnyx"])
+def carrier(settings, monkeypatch, request):
+    monkeypatch.setenv("STUDIO_LIVEKIT_SIP_CALL_ID", "studio-call")
+    if request.param == "Twilio":
+        account, call, key = "AC" + "a" * 32, "CA" + "b" * 32, "SK" + "c" * 32
+        config = {
+            "TWILIO_ACCOUNT_SID": account,
+            "TWILIO_CALL_SID": call,
+            "TWILIO_API_KEY_SID": key,
+            "TWILIO_API_KEY_SECRET": "private-key",
+        }
+        attrs = {"sip.twilio.accountSid": account, "sip.twilio.callSid": call}
+        body = {"account_sid": account, "sid": call, "status": "in-progress", "to": "omit-number"}
+        auth = "Basic " + base64.b64encode(f"{key}:private-key".encode()).decode()
+        url = f"https://api.twilio.com/2010-04-01/Accounts/{account}/Calls/{call}.json"
+    else:
+        leg = "67b21c4a-1212-4400-abcd-8ef2abab0101"
+        config = {
+            "TELNYX_CALL_LEG_ID": leg,
+            "TELNYX_CALL_CONTROL_ID": "v3:private-control",
+            "TELNYX_API_KEY": "private-key",
+        }
+        attrs = {"studio.telnyxCallLegId": leg}
+        body = {
+            "data": {
+                "call_control_id": "v3:private-control",
+                "call_leg_id": leg,
+                "is_alive": True,
+                "record_type": "call",
+            }
+        }
+        auth = "Bearer private-key"
+        url = "https://api.telnyx.com/v2/calls/v3:private-control"
+    for key, value in config.items():
+        monkeypatch.setenv("STUDIO_" + key, value)
+    return SimpleNamespace(
+        name=request.param, body=body, url=url, auth=auth, attrs=attrs, config=config
+    )
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "valid",
+        "inactive",
+        "wrong call",
+        "wrong account",
+        "redirect",
+        "unauthorized",
+        "outage",
+        "timeout",
+        "malformed",
+        "large",
+        "encoded",
+    ],
+)
+async def test_carrier_before_room(carrier, monkeypatch, case, caplog):
+    import httpx
+
+    from agent_studio.providers import HostedTargetError
+    from agent_studio.voice_worker import VoiceProcess
+
+    reads = []
+
+    async def respond(self, request):
+        assert request.method == "GET" and str(request.url) == carrier.url
+        assert request.headers["authorization"] == carrier.auth
+        reads.append(True)
+        if case == "timeout":
+            raise httpx.ReadTimeout("private-key")
+        if case == "redirect":
+            return httpx.Response(302, headers={"location": "https://other.invalid"})
+        if case == "outage":
+            return httpx.Response(503, text="private-key")
+        if case == "unauthorized":
+            return httpx.Response(401, text="private-key")
+        if case == "malformed":
+            return httpx.Response(200, content=b"private-key")
+        if case == "encoded":
+            return httpx.Response(
+                200, headers={"Content-Encoding": "br"}, stream=httpx.ByteStream(b"foo")
+            )
+        row = carrier.body.get("data", carrier.body)
+        if case == "large":
+            row["transcript"] = "a" * 70000
+        if case == "inactive":
+            row.update(status="completed", is_alive=1)
+        if case == "wrong call":
+            row.update(sid="other", call_leg_id="other")
+        if case == "wrong account":
+            row.update(account_sid="other", call_control_id="other")
+        return httpx.Response(200, json=carrier.body)
+
+    caplog.set_level("INFO")
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", respond)
+    start = AsyncMock()
+    monkeypatch.setattr(VoiceProcess, "start", start)
+    target = adapters()[0]["livekit-sip"]
+    assert carrier.name in target.version and not reads
+    session = target.factory()
+    if case == "valid":
+        await session.start()
+        start.assert_awaited_once()
+        assert session.socket_settings["carrier_attributes"] == carrier.attrs
+    else:
+        with pytest.raises(HostedTargetError, match=carrier.name):
+            await session.start()
+        start.assert_not_awaited()
+    assert len(reads) == 1
+    for private in ["private-key", "private-control", "omit-number"]:
+        assert private not in caplog.text + repr(session.socket_settings) + repr(target)
+
+
+@pytest.mark.parametrize("case", ["missing", "malformed", "mixed", "no sip"])
+def test_carrier_never_silently_disabled(carrier, case, monkeypatch):
+    key = "STUDIO_" + next(iter(carrier.config))
+    if case == "missing":
+        monkeypatch.delenv(key)
+    if case == "malformed":
+        monkeypatch.setenv(key, "../private-key")
+    if case == "mixed":
+        other = "TELNYX_API_KEY" if carrier.name == "Twilio" else "TWILIO_API_KEY_SECRET"
+        monkeypatch.setenv("STUDIO_" + other, "private-key")
+    if case == "no sip":
+        monkeypatch.delenv("STUDIO_LIVEKIT_SIP_CALL_ID")
+    with pytest.raises(ValueError, match="carrier") as error:
+        adapters()
+    assert "private-key" not in str(error.value)
+
+
+async def test_carrier_outage_keeps_grade_separate(carrier, tmp_path, monkeypatch):
+    import httpx
+
+    async def offline(self, request):
+        return httpx.Response(503, text="private-error")
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", offline)
+    init(tmp_path)
+    w = Workspace(tmp_path)
+    try:
+        (id,) = w.launch("confirm", "", "livekit-sip", False, None)
+        await w.jobs[id]
+        run = w.get(id)
+        assert run["execution"] == "error" and run["verdict"] == "inconclusive"
+        assert carrier.name in run["error"]
+        evidence = repr(w.project()) + repr(run)
+        for secret in [*carrier.config.values(), "private-error", "studio-call"]:
+            assert secret not in evidence
+    finally:
+        await w.stop()
