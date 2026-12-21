@@ -44,6 +44,12 @@ class Launch(Schema):
 Reference = Literal["pass", "fail", "inconclusive", "unset"]
 
 
+class FailureDraft(Schema):
+    grade: int = Field(ge=1)
+    attempt: int = Field(ge=1)
+    include_caller: bool = False
+
+
 class Calibration(Schema):
     grade: int = Field(ge=1)
     attempt: int = Field(ge=1)
@@ -324,6 +330,10 @@ def create_app(root: Path):
     @app.post("/api/runs/{id}/rejudge", status_code=202)
     async def rejudge(id: str):
         return w.rejudge(id)
+
+    @app.post("/api/runs/{id}/failure-draft")
+    async def failure_draft(id: str, body: FailureDraft):
+        return w.failure_draft(id, **body.model_dump())
 
     @app.post("/api/runs/{id}/calibration")
     async def calibrate(id: str, body: Calibration):

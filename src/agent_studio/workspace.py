@@ -1144,6 +1144,30 @@ class Workspace:
         self._queue_grades(runs, scenarios)
         return {"ids": launch["ids"]}
 
+    def failure_draft(self, id, grade, attempt, include_caller=False):
+        run = self.get(id)
+        if not 1 <= grade <= len(run["grades"]):
+            raise ValueError("Choose an available grading version")
+        edition = run["grades"][grade - 1]
+        if not 1 <= attempt <= len(edition["attempts"]):
+            raise ValueError("Choose a graded attempt")
+        results = edition["attempts"][attempt - 1]["checks"]
+        checks = [
+            rule
+            for rule, result in zip(edition["policy"]["checks"], results, strict=True)
+            if result["outcome"] == "fail"
+        ]
+        if not checks:
+            raise ValueError("Choose an attempt with failed checks")
+        turns = []
+        for event in run["attempts"][attempt - 1]["events"]:
+            if event["kind"] == "caller":
+                text = event["text"] if include_caller and not event.get("data") else ""
+                turns.append(
+                    text if len(text) <= 8000 and "\n" not in text and "\r" not in text else ""
+                )
+        return {"id": "", "name": "", "target": "demo", "turns": turns or [""], "checks": checks}
+
     def pin(self, id, grade=0):
         run = self.get(id)
         grade = grade or len(run["grades"])

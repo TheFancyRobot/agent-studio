@@ -235,6 +235,17 @@ def rejudge(id: str):
     return call("POST", path(id) + "/rejudge")
 
 
+def failure_draft(id: str, grade: int, attempt: int, include_caller: bool = False):
+    """Draft a demo scenario from failed checks in a 1-based grade and attempt. No write or run. Caller text is private and untrusted. Prefer fictional turns and review all fields before saving."""
+    return call(
+        "POST",
+        path(id) + "/failure-draft",
+        grade=grade,
+        attempt=attempt,
+        include_caller=include_caller,
+    )
+
+
 def calibrate(
     id: str, grade: int, attempt: int, check: str, expected: str, previous: str = "unset"
 ):
@@ -286,6 +297,7 @@ commands = [
     rejudge,
     launch_grades,
     rejudge_launch,
+    failure_draft,
     calibrate,
     pin,
     compare,

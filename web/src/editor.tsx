@@ -83,17 +83,20 @@ type Preview = { source: string; diff: string | null };
 export function Editor({
   project: initialProject,
   scenario,
+  template,
   close,
   saved,
 }: {
   project: Project;
   scenario?: Scenario;
+  template?: Scenario;
   close: () => void;
   saved: (p: Project, id: string) => void;
 }) {
   const [project] = useState(initialProject);
   const [s, set] = useState<Scenario>(
-    scenario ?? { id: "", name: "", target: "demo", turns: [""], checks: [] },
+    scenario ??
+      template ?? { id: "", name: "", target: "demo", turns: [""], checks: [] },
   );
   const [rate, setRate] = useState<string>();
   const unavailable = !Object.hasOwn(project.targets, s.target);
@@ -294,11 +297,19 @@ export function Editor({
       close={close}
     >
       <div inert={busy} className="p-5 space-y-4">
-        <Seg
-          values={["Form", "Project YAML"]}
-          current={mode}
-          choose={modeSet}
-        />
+        {template ? (
+          <p>
+            Review each failed check and supply fictional caller turns. Saving
+            writes to the unencrypted project file. Choose Preview to check the
+            changes first.
+          </p>
+        ) : (
+          <Seg
+            values={["Form", "Project YAML"]}
+            current={mode}
+            choose={modeSet}
+          />
+        )}
         {mode === "Form" ? (
           <>
             <div className="flex flex-wrap gap-3">
@@ -727,18 +738,24 @@ export function Editor({
             {error}
           </span>
         )}
-        <button className="linkbtn" disabled={busy} onClick={() => save(true)}>
-          Preview
-        </button>
+        {!template && (
+          <button
+            className="linkbtn"
+            disabled={busy}
+            onClick={() => save(true)}
+          >
+            Preview
+          </button>
+        )}
         <button disabled={busy} className="btn ml-auto" onClick={close}>
           Cancel
         </button>
         <button
           disabled={busy}
           className="btn btn-primary"
-          onClick={() => save()}
+          onClick={() => save(!!template)}
         >
-          Save changes
+          {template ? "Preview" : "Save changes"}
         </button>
       </div>
     </Modal>

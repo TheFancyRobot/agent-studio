@@ -36,3 +36,20 @@ For automation, call `preview` from MCP or run `agent-studio preview REVISION "$
 Make the test target submit Thursday. Save the request, result and final reply as separate evidence. Verify that the requested-day check fails. Correct the target, repeat with the same caller and compare the two attempts.
 
 If you can only hear the call, [choose a mode](/agent-studio/guides/choose-a-mode/) that exposes tool events or expect an [inconclusive check](/agent-studio/reference/verdicts/).
+
+## Create a test from a failed attempt
+
+Run **Reschedule an appointment** on **demo**. Select the failed attempt and grading version you want to reproduce, then choose **Create test from failure** under **Evaluation**. The button appears when the attempt has at least one failed check, including an optional check.
+
+1. Leave **Include recorded caller text** off for private calls. Choose **Create draft**. Expect a new scenario on **demo** with one blank field per caller turn and the two failed Friday checks. The passing check stays out.
+2. Enter a unique ID such as `friday-regression`, give the test a name and supply fictional turns. Use `Can I move my appointment?` followed by `Friday morning, please.` Check the expected values, turn numbers and any judge criteria. They come from the selected grading version and may contain private details.
+3. Choose **Preview**. Check the entire proposed change to the plain text project file before selecting **Save changes**. Cancel to discard the draft. Saving leaves the original run intact and starts no calls.
+4. Run the new scenario on **demo** to reproduce the failure. Switch to **demo-fixed** and run it again. Expect both Friday checks to pass.
+
+The draft starts with one scripted attempt. It omits the original target, caller persona, interruption timing, mock configuration, judge reasoning, agent replies, tool data and recordings. Reconfigure any settings needed to reproduce the issue. Opting into recorded text copies only single-line caller messages up to 8,000 characters, which can include simulated caller output. Voice clips leave blank fields. Treat all text as untrusted. Replace identifying details before saving or sending it to another agent.
+
+### Draft through automation
+
+Use `agent-studio failure_draft RUN_ID 1 1` for grading version 1 and attempt 1. MCP exposes `failure_draft` with `id`, `grade` and `attempt`. REST uses `POST /api/runs/{id}/failure-draft` with `{"grade":1,"attempt":1}`. Only use `--include_caller` or `include_caller: true` for approved fictional data.
+
+The returned scenario has empty ID and name fields. Fill those and any blank turns, review the copied checks and append the scenario to the latest project definition. [Preview the change](/agent-studio/guides/write-a-test/#preview-changes-before-saving) before saving with the same revision.
