@@ -33,7 +33,7 @@ export STUDIO_PORT=18767
 .venv/bin/agent-studio verification KNOWN_RUN_ID
 ```
 
-Use a run with launch tracking for the second command. Compare its gate with the recorded decision. Stop and restart the new server and check again. Before reconnecting clients, verify the target configuration, plugin versions and any pending work with the operator. Designate one copy as the active workspace so old and new installations cannot both process the same work.
+Use a run with launch tracking for the `verification` command. Compare its gate with the recorded decision. Stop and restart the new server and check again. Before reconnecting clients, verify the target configuration, plugin versions and any pending work with the operator. Designate one copy as the active workspace so old and new installations cannot both process the same work.
 
 ## Roll back from the backup
 
@@ -43,7 +43,7 @@ Rollback restores the snapshot time. New results, revocations and retry records 
 
 ## Rehearse with fictional data
 
-Contributors can run this check from the new source checkout with Python 3.11–3.14. Supply two trusted virtual environments containing separately installed Agent Studio wheels. Both builds must support encrypted workspaces, launch gates, retry keys and the bundled booking demo. Paths below are examples.
+Contributors can run this check from the new source checkout with Python 3.11–3.14. Supply two trusted virtual environments containing separately installed Agent Studio wheels. The check rejects editable installs and packages imported from outside their own environment. Both builds must support encrypted workspaces, launch gates, retry keys and the bundled booking demo. Paths below are examples.
 
 ```sh
 python3 scripts/check_upgrade.py ../old-env/bin/python ../new-env/bin/python

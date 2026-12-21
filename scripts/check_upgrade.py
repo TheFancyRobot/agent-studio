@@ -69,19 +69,43 @@ def main():
     args = parser.parse_args()
     previous = args.previous_python.absolute()
     candidate = args.candidate_python.absolute()
-    old_prefix, new_prefix = (
-        Path(
-            subprocess.check_output(
-                [python, "-I", "-c", "import sys; print(sys.prefix)"], text=True, timeout=10
-            ).strip()
+    env = {k: v for k, v in os.environ.items() if not k.startswith("STUDIO_")}
+    try:
+        old, new = (
+            json.loads(
+                subprocess.check_output(
+                    [
+                        python,
+                        "-I",
+                        "-c",
+                        """
+import json
+import sys
+from importlib.metadata import distribution
+from agent_studio import workspace
+
+metadata = distribution("agent-studio").read_text("direct_url.json")
+editable = json.loads(metadata or "{}").get("dir_info", {}).get("editable", False)
+print(json.dumps([sys.prefix, workspace.__file__, editable]))
+""",
+                    ],
+                    env=env,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    timeout=10,
+                )
+            )
+            for python in (previous, candidate)
         )
-        for python in (previous, candidate)
-    )
-    if old_prefix.samefile(new_prefix):
+    except (OSError, subprocess.SubprocessError, ValueError):
+        parser.error("Install a separate Agent Studio wheel in each virtual environment.")
+    if Path(old[0]).samefile(new[0]):
         parser.error("Use two different virtual environments.")
+    for prefix, module, editable in (old, new):
+        if editable or not Path(module).resolve().is_relative_to(Path(prefix).resolve()):
+            parser.error("Install a separate Agent Studio wheel in each virtual environment.")
     with TemporaryDirectory() as directory:
         lab = Path(directory)
-        env = {k: v for k, v in os.environ.items() if not k.startswith("STUDIO_")}
         for stage, python in [
             ("original", previous),
             ("candidate", candidate),
