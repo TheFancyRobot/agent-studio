@@ -753,3 +753,47 @@ async def test_repeated_cancellation_consumes_launch_preview(tmp_path):
         assert not w.jobs
     finally:
         await w.stop()
+
+
+def test_preview_shows_the_saved_form_yaml_without_writing(client):
+    project = client.get("/api/project").json()
+    project = client.put(
+        "/api/project",
+        json={"revision": project["revision"], "source": "# keep this\n" + project["source"]},
+    ).json()
+    project["definition"]["scenarios"][0]["name"] = "Change Friday"
+    body = {"revision": project["revision"], "definition": project["definition"]}
+    preview = client.post("/api/project/preview", json=body)
+    assert preview.is_success
+    changes = preview.json()
+    assert "-# keep this" in changes["diff"] and "+  name: Change Friday" in changes["diff"]
+    assert client.get("/api/project").json()["source"] == project["source"]
+    assert client.put("/api/project", json=body).json()["source"] == changes["source"]
+    assert client.post("/api/project/preview", json=body).status_code == 422
+
+
+def test_preview_yaml_and_concurrent_save(client):
+    project = client.get("/api/project").json()
+
+    def draft(source):
+        return client.post(
+            "/api/project/preview", json={"revision": project["revision"], "source": source}
+        )
+
+    original = project["source"]
+    assert draft(original).json() == {"source": original, "diff": ""}
+    assert draft("version: 2").status_code == 422
+    long = "# a\n" * 4001 + original
+    assert draft(long).json() == {"source": long, "diff": None}
+    proposed = draft(original + "\n# local").json()
+    assert proposed["source"].endswith("# local") and "+# local" in proposed["diff"]
+    assert client.put(
+        "/api/project", json={"revision": project["revision"], "source": original + "\n# remote"}
+    ).is_success
+    assert (
+        client.put(
+            "/api/project", json={"revision": project["revision"], "source": proposed["source"]}
+        ).status_code
+        == 422
+    )
+    assert client.get("/api/project").json()["source"].endswith("# remote")

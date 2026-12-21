@@ -88,6 +88,11 @@ def remove_inference_key(role: str, provider: str, revision: str):
     return call("POST", "inference-keys/remove", role=role, provider=provider, revision=revision)
 
 
+def preview(revision: str, source: str):
+    """Validate a proposed project and compare YAML against the current revision without writing."""
+    return call("POST", "project/preview", revision=revision, source=source)
+
+
 def save(revision: str, source: str):
     """Replace studio.yaml with validated YAML only if the revision matches."""
     return call("PUT", "project", revision=revision, source=source)
@@ -263,6 +268,7 @@ commands = [
     remove_account,
     save_inference_key,
     remove_inference_key,
+    preview,
     save,
     changes,
     runs,

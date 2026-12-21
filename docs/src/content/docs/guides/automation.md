@@ -137,6 +137,7 @@ Use JSON bodies and `Content-Type: application/json`, including `{}` for actions
 | GET /api/project | project | Definitions, revision, targets, saved account labels and pins |
 | POST /api/accounts | save_account | [Verify and import a profile](/agent-studio/guides/accounts/#automate-setup) from the client environment for CLI or MCP. REST supplies the credentials directly |
 | POST /api/accounts/remove | remove_account | Provider, name and account revision |
+| POST /api/project/preview | preview | [Preview changes](/agent-studio/guides/write-a-test/#preview-changes-before-saving) using the same fields as save, without writing |
 | PUT /api/project | save | Current revision plus source YAML, or definition object via REST |
 | GET /api/changes | changes | [Workspace coverage and grouped outcomes](/agent-studio/guides/changes/), optional search and offset |
 | GET /api/runs | runs | Optional exact change and offset, up to 100 newest first |

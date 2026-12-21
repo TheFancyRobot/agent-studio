@@ -36,7 +36,9 @@ export function Modal({
   title,
   close,
   children,
+  busy = false,
 }: {
+  busy?: boolean;
   title: string;
   close: () => void;
   children: ReactNode;
@@ -46,11 +48,19 @@ export function Modal({
     ref.current?.showModal();
   }, []);
   return (
-    <dialog ref={ref} aria-label={title} onCancel={close}>
+    <dialog
+      ref={ref}
+      aria-label={title}
+      onCancel={(event) => {
+        event.preventDefault();
+        if (!busy) close();
+      }}
+    >
       <div className="sticky top-0 z-10 bg-base-100 flex justify-between items-center px-5 py-3 border-b border-base-300">
         <h2 className="min-w-0 wrap-anywhere">{title}</h2>
         <button
           className="btn btn-sm btn-ghost"
+          disabled={busy}
           aria-label="Close"
           onClick={close}
         >
@@ -67,6 +77,8 @@ export function passRate(threshold: number) {
     maximumSignificantDigits: 17,
   });
 }
+
+type Preview = { source: string; diff: string | null };
 
 export function Editor({
   project: initialProject,
@@ -107,13 +119,15 @@ export function Editor({
   const [mode, modeSet] = useState("Form");
   const [error, fail] = useState("");
   const [busy, lock] = useState(false);
+  const [preview, review] = useState<Preview>();
   function update(i: number, changes: Partial<Check>) {
     set({
       ...s,
       checks: s.checks.map((c, j) => (j === i ? { ...c, ...changes } : c)),
     });
   }
-  async function save() {
+  async function save(previewOnly = false) {
+    fail("");
     if (mode === "Form" && s.interrupt) {
       const delay = s.interrupt.after_ms;
       if (!Number.isInteger(delay) || delay < 0 || delay > 10000) {
@@ -178,16 +192,19 @@ export function Editor({
       ? d.scenarios.map((v) => (v.id === scenario.id ? edited : v))
       : [...d.scenarios, edited];
     try {
-      const p = await api<Project>(
-        "project",
-        {
-          revision: project.revision,
-          ...(mode === "Form"
+      const payload = {
+        revision: project.revision,
+        ...(preview
+          ? { source: preview.source }
+          : mode === "Form"
             ? { definition: { ...d, scenarios } }
             : { source }),
-        },
-        "PUT",
-      );
+      };
+      if (previewOnly) {
+        review(await api<Preview>("project/preview", payload));
+        return;
+      }
+      const p = await api<Project>("project", payload, "PUT");
       saved(p, s.id);
     } catch (e) {
       fail((e as Error).message);
@@ -195,9 +212,88 @@ export function Editor({
       lock(false);
     }
   }
+  if (preview) {
+    const back = () => {
+      review(undefined);
+      fail("");
+    };
+    return (
+      <Modal busy={busy} key="preview" title="Preview changes" close={back}>
+        <div className="p-5 space-y-3">
+          {preview.diff === "" ? (
+            <p>No changes to studio.yaml.</p>
+          ) : preview.diff === null ? (
+            <>
+              <p>This project is large. Review the proposed file in full.</p>
+              <pre className="text-sm">{preview.source}</pre>
+            </>
+          ) : (
+            <>
+              <p>
+                {mode === "Form"
+                  ? "Saving the form reformats studio.yaml and removes comments."
+                  : "Review changes to studio.yaml."}{" "}
+                <strong>−</strong> Removed · <strong>+</strong> Added
+              </p>
+              <pre className="text-sm" aria-label="Proposed changes">
+                {preview.diff.split("\n").map((line, i) => {
+                  if (i < 2 || line.startsWith("@@")) {
+                    return (
+                      <span className="block muted" key={i}>
+                        {line}
+                      </span>
+                    );
+                  }
+                  return (
+                    <span
+                      key={i}
+                      className={
+                        "flex px-1 " +
+                        (line.startsWith("+")
+                          ? "bg-success/10"
+                          : line.startsWith("-")
+                            ? "bg-error/10"
+                            : "")
+                      }
+                    >
+                      <span className="w-5 shrink-0 font-bold">{line[0]}</span>
+                      <span className="min-w-0 whitespace-break-spaces">
+                        {line.slice(1)}
+                      </span>
+                    </span>
+                  );
+                })}
+              </pre>
+            </>
+          )}
+        </div>
+        <div className="sticky bottom-0 p-4 bg-base-100 border-t border-base-300 flex flex-wrap items-center gap-2">
+          {error && (
+            <span role="alert" className="text-error">
+              {error}
+            </span>
+          )}
+          <button className="btn ml-auto" disabled={busy} onClick={back}>
+            Back to edit
+          </button>
+          <button
+            className="btn btn-primary"
+            disabled={busy || preview.diff === ""}
+            onClick={() => save()}
+          >
+            Save changes
+          </button>
+        </div>
+      </Modal>
+    );
+  }
   return (
-    <Modal title={scenario ? "Edit scenario" : "New scenario"} close={close}>
-      <div className="p-5 space-y-4">
+    <Modal
+      busy={busy}
+      title={scenario ? "Edit scenario" : "New scenario"}
+      close={close}
+    >
+      <div inert={busy} className="p-5 space-y-4">
         <Seg
           values={["Form", "Project YAML"]}
           current={mode}
@@ -631,10 +727,17 @@ export function Editor({
             {error}
           </span>
         )}
-        <button className="btn ml-auto" onClick={close}>
+        <button className="linkbtn" disabled={busy} onClick={() => save(true)}>
+          Preview
+        </button>
+        <button disabled={busy} className="btn ml-auto" onClick={close}>
           Cancel
         </button>
-        <button disabled={busy} className="btn btn-primary" onClick={save}>
+        <button
+          disabled={busy}
+          className="btn btn-primary"
+          onClick={() => save()}
+        >
           Save changes
         </button>
       </div>

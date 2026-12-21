@@ -8,6 +8,7 @@ import tempfile
 import time
 from contextlib import ExitStack
 from copy import deepcopy
+from difflib import unified_diff
 from importlib.metadata import PackageNotFoundError
 from pathlib import Path
 from uuid import uuid4
@@ -354,7 +355,7 @@ class Workspace:
             },
         }
 
-    def save(self, revision, source, definition):
+    def _draft(self, revision, source, definition):
         if (source is None) == (definition is None):
             raise ValueError("Supply source or definition")
         if definition is not None:
@@ -366,8 +367,27 @@ class Workspace:
                 allow_unicode=True,
             )
         parse(source)
-        if digest(self.path.read_text()) != revision:
+        current = self.path.read_text()
+        if digest(current) != revision:
             raise ValueError("The file changed. Reload before saving.")
+        return current, source
+
+    def preview(self, revision, source, definition):
+        current, draft = self._draft(revision, source, definition)
+        # Bound sequence matching for large or highly repetitive project files.
+        diff = None
+        if current == draft:
+            diff = ""
+        elif current.count("\n") + draft.count("\n") <= 4000:
+            diff = "\n".join(
+                unified_diff(
+                    current.split("\n"), draft.split("\n"), "studio.yaml", "proposed", lineterm=""
+                )
+            )
+        return {"source": draft, "diff": diff}
+
+    def save(self, revision, source, definition):
+        _, source = self._draft(revision, source, definition)
         with tempfile.NamedTemporaryFile("w", dir=self.path.parent, delete=False) as f:
             f.write(source)
         os.replace(f.name, self.path)

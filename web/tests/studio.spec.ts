@@ -536,3 +536,92 @@ test("the editor keeps the saved target and fractional pass rate visible", async
     expect(result.ok()).toBeTruthy();
   }
 });
+
+for (const theme of ["light", "dark"] as const) {
+  test(
+    "preview edits and preserve the draft in " + theme,
+    async ({ page, request }) => {
+      await page.emulateMedia({ colorScheme: theme });
+      if (theme === "dark")
+        await page.setViewportSize({ width: 360, height: 740 });
+      const read = async () => (await request.get("/api/project")).json();
+      const original = await read();
+      const btn = (name: string) =>
+        page.getByRole("button", { name, exact: true });
+      try {
+        await page.goto("/");
+        await btn("Edit").press("Enter");
+        const turn = page.getByLabel("Turn 1", { exact: true });
+        await turn.fill("Can I book Friday?");
+        await btn("Preview").press("Enter");
+        const dialog = page.getByRole("dialog", { name: "Preview changes" });
+        await expect(dialog.getByLabel("Proposed changes")).toContainText(
+          "Can I book Friday?",
+        );
+        expect((await read()).revision).toBe(original.revision);
+        expect(
+          await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth),
+        ).toBe(true);
+        await dialog.screenshot({
+          path: "test-results/preview-" + theme + ".png",
+        });
+        await btn("Back to edit").press("Enter");
+        await expect(turn).toHaveValue("Can I book Friday?");
+        await btn("Project YAML").press("Enter");
+        const source = page.getByLabel("Project source");
+        await source.fill(original.source + "\n# draft from YAML");
+        await btn("Preview").press("Enter");
+        await expect(dialog).toContainText("+# draft from YAML");
+        await expect(dialog).not.toContainText("Can I book Friday?");
+        if (theme === "dark") {
+          expect(
+            (
+              await request.put("/api/project", {
+                data: {
+                  revision: original.revision,
+                  source: original.source + "\n# concurrent change",
+                },
+              })
+            ).ok(),
+          ).toBeTruthy();
+          const pending = Promise.withResolvers<void>();
+          await page.route("**/api/project", async (route) => {
+            if (route.request().method() === "PUT") await pending.promise;
+            await route.continue();
+          });
+          await btn("Save changes").press("Enter");
+          try {
+            await expect(btn("Back to edit")).toBeDisabled();
+            await page.keyboard.press("Escape");
+            await expect(dialog).toBeVisible();
+          } finally {
+            pending.resolve();
+          }
+          await expect(dialog.getByRole("alert")).toContainText("file changed");
+          await page.keyboard.press("Escape");
+          await expect(source).toHaveValue(
+            original.source + "\n# draft from YAML",
+          );
+          expect((await read()).source).toContain("# concurrent change");
+        } else {
+          await btn("Save changes").press("Enter");
+          await expect(dialog).toBeHidden();
+          expect((await read()).source).toBe(
+            original.source + "\n# draft from YAML",
+          );
+        }
+      } finally {
+        expect(
+          (
+            await request.put("/api/project", {
+              data: {
+                revision: (await read()).revision,
+                source: original.source,
+              },
+            })
+          ).ok(),
+        ).toBeTruthy();
+      }
+    },
+  );
+}
