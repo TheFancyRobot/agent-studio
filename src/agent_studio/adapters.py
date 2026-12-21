@@ -242,6 +242,7 @@ class Pipecat:
         # An LLM stop is only an inference boundary. A short quiet window
         # collects follow-ups, but never expires while a known tool is running.
         quiet_at = None
+        answered = False
         pending = {}
         interruptions = 0
         seen_calls = set()
@@ -311,6 +312,7 @@ class Pipecat:
                     await self.client.play(followup)
                 followup = None
                 interruptions += 1
+                answered = False
                 awaiting_report = overlap
                 quiet_at = None
                 deadline = time.monotonic() + 60
@@ -385,10 +387,15 @@ class Pipecat:
                     quiet_at = None
             elif kind == "user_transcription" and event.get("transcript"):
                 yield Event(kind="recognition", text=event["transcript"])
-            elif kind == "llm_response" and event["text"].strip():
+            elif kind == "llm_response" and not event["text"].strip():
+                # A tool-only inference can follow the only reply to this caller.
+                if answered:
+                    quiet_at = time.monotonic() + 0.8
+            elif kind == "llm_response":
                 if self.listen:
                     yield Event(kind="generated", text=event["text"])
                 else:
+                    answered = True
                     yield Event(kind="agent", text=event["text"])
                     # Allow speech to start after the model has finished generating.
                     quiet_at = time.monotonic() + (
@@ -400,6 +407,7 @@ class Pipecat:
                 and not event.get("stale")
                 and event["text"].strip()
             ):
+                answered = True
                 yield Event(kind="agent", text=event["text"], data={"source": "audio"})
                 quiet_at = time.monotonic() + 0.8
 

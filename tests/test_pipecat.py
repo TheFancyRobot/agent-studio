@@ -462,7 +462,8 @@ async def test_voice_worker_failure_preserves_timeout_without_details(monkeypatc
 
 
 @pytest.mark.parametrize("completion", [{"result": {"sent": True}}, {}])
-async def test_tool_can_finish_after_the_only_reply(completion):
+@pytest.mark.parametrize("tool_only", [False, True])
+async def test_tool_can_finish_after_the_only_reply(completion, tool_only):
     from unittest.mock import AsyncMock
 
     pytest.importorskip("pipecat")
@@ -475,6 +476,9 @@ async def test_tool_can_finish_after_the_only_reply(completion):
 
     async def send(text):
         await bot.stream.append({"type": "llm_response", "text": "I'll send a reminder."})
+        if tool_only:
+            await bot.stream.append({"type": "llm_started"})
+            await bot.stream.append({"type": "llm_response", "text": ""})
         await bot.stream.append(
             {"type": "function_call", "name": "send", "call_id": "1", "args": {}}
         )
