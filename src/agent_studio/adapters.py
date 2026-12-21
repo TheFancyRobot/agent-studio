@@ -140,17 +140,32 @@ class Model(BaseModel):
                 raise InferenceError(
                     f"Request to the {label.lower()} model failed. Check the service logs."
                 ) from None
-            return self._reply(response.json())
+            try:
+                return self._reply(response.json())
+            except (ValueError, TypeError, KeyError, IndexError, AttributeError, RecursionError):
+                raise InferenceError(
+                    f"Incomplete or invalid reply from the {label.lower()} model. "
+                    "Check the model and response format."
+                ) from None
 
     def _reply(self, data):
         if self.api == "anthropic":
-            if data.get("stop_reason") != "end_turn" or data.get("role") != "assistant":
+            if (
+                not isinstance(data, dict)
+                or data.get("stop_reason") != "end_turn"
+                or data.get("role") != "assistant"
+                or not isinstance(data.get("content"), list)
+            ):
                 raise ValueError("Incomplete completion")
             texts = []
             for block in data["content"]:
-                if block["type"] == "text":
+                if not isinstance(block, dict):
+                    raise TypeError("Invalid response block")
+                if block.get("type") == "text":
+                    if not isinstance(block.get("text"), str):
+                        raise TypeError("Invalid response text")
                     texts.append(block["text"])
-                elif block["type"] not in ("thinking", "redacted_thinking"):
+                elif block.get("type") not in ("thinking", "redacted_thinking"):
                     raise ValueError("Unsupported response block")
             reply = "\n".join(texts)
         else:

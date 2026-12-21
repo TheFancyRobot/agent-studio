@@ -6,6 +6,7 @@ import pytest
 import yaml
 
 from agent_studio.adapters import configured_model
+from agent_studio.evaluation import InferenceError
 from agent_studio.workspace import Workspace, init
 
 
@@ -501,3 +502,42 @@ async def test_hosted_incomplete_or_refused_turn(monkeypatch, provider, reason, 
     monkeypatch.setattr(httpx.AsyncClient, "send", send)
     with pytest.raises(ValueError):
         await configured_model("TARGET").complete([{"role": "user", "content": "Day?"}])
+
+
+@pytest.mark.parametrize("role", ["TARGET", "CALLER", "JUDGE"])
+@pytest.mark.parametrize(
+    "content",
+    [
+        None,
+        {},
+        ["private"],
+        [{"type": "text"}],
+        [{"type": "text", "text": 17}],
+        [{"type": "text", "text": "private"}, None],
+        [{"type": "thinking", "thinking": "private"}],
+        "invalid-json",
+        "invalid-envelope",
+    ],
+)
+async def test_malformed_anthropic_reply_preserves_role(monkeypatch, role, content):
+    monkeypatch.setenv(f"STUDIO_{role}_URL", "anthropic")
+    monkeypatch.setenv(f"STUDIO_{role}_MODEL", "fixture")
+    monkeypatch.setenv(f"STUDIO_{role}_KEY", "private-key")
+
+    async def send(self, request, **kwargs):
+        if content == "invalid-json":
+            return httpx.Response(200, request=request, text="private")
+        body = (
+            []
+            if content == "invalid-envelope"
+            else {"role": "assistant", "stop_reason": "end_turn", "content": content}
+        )
+        return httpx.Response(200, request=request, json=body)
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", send)
+    with pytest.raises(InferenceError) as error:
+        await configured_model(role).complete([{"role": "user", "content": "Day?"}])
+    assert (
+        str(error.value)
+        == f"Incomplete or invalid reply from the {role.lower()} model. Check the model and response format."
+    )

@@ -94,7 +94,7 @@ Check the role in the run error or judge result. Studio sends a request to the c
 | Simulated caller | Earlier replies can still satisfy checks even when the next caller turn failed. | Inspect the last complete exchange and the separate execution error. Start a new run to continue testing. |
 | Judge | The affected criterion is inconclusive. A separate failed criterion still takes precedence. | Fix access and [rejudge saved evidence](/agent-studio/guides/regressions/). This can incur judge charges but does not call the target again. |
 
-For a connection failure, check the endpoint from the machine running Studio. For a timeout, check whether the service processed the request before retrying. HTTP 401 or 403 calls for checking credentials and model access. For 429 check usage limits. For a 5xx response check service health. Studio omits the provider response body from these diagnostics. Keep secrets out of the test and any support report.
+For a connection failure, check the endpoint from the machine running Studio. For a timeout, check whether the service processed the request before retrying. HTTP 401 or 403 calls for checking credentials and model access. For 429 check usage limits. For a 5xx response check service health. For an invalid or incomplete reply, check that the named role uses a compatible model and response format. Check the provider for a refusal or output limit before retrying. Studio omits the provider response body from these diagnostics. Keep secrets out of the test and any support report.
 
 ## Troubleshoot a missing result
 
