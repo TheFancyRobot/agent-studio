@@ -52,7 +52,12 @@ export type Project = {
   source: string;
   definition: {
     project: string;
-    scenarios: Scenario[];
+    fixtures: Record<string, string[]>;
+    rubrics: Record<string, Check[]>;
+    scenarios: (Omit<Scenario, "turns" | "checks"> & {
+      turns: string[] | string;
+      checks: Check[] | string;
+    })[];
     suites: Record<string, string[]>;
   };
   targets: Record<

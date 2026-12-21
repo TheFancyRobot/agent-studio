@@ -42,15 +42,41 @@ scenarios:
 
 Expect three passes. Using **demo** instead should fail the critical check. Change `target` to an enabled ID from `agent-studio project`. Avoid putting secrets or private recordings in definitions. The parser rejects unknown keys, aliases and duplicate keys.
 
+## Shared fixtures and rubrics
+
+Use a fixture ID instead of a list in `turns` and a rubric ID instead of a list in `checks`. Here both targets receive the same question.
+
+```yaml
+version: 1
+project: Compare booking agents
+fixtures:
+  status:
+    - When is my next appointment?
+rubrics:
+  date:
+    - name: Confirm Thursday
+      kind: contains
+      expect: Thursday
+suites:
+  compare: [current, candidate]
+scenarios:
+  - {id: current, name: Current, target: demo, turns: status, checks: date}
+  - {id: candidate, name: Candidate, target: demo-fixed, turns: status, checks: date}
+```
+
+Each library has its own IDs using the scenario ID syntax. Fixtures contain 1–50 turns. Rubrics contain 1–50 checks with unique names. Targets, tool mocks, personas, interruptions, repetitions and thresholds stay on each scenario. Studio rejects missing names, invalid library entries and interruptions outside the resolved script. It never loads a file or URL from a reference.
+
+The API, CLI and MCP `project` command preserve IDs in `definition`. Use [preview and save](/agent-studio/guides/write-a-test/#preview-changes-before-saving) on the whole project, then run `agent-studio run compare --wait`. Run snapshots store expanded lists so you can inspect the exact turns and checks even after someone edits or removes an entry. The [visual editor](/agent-studio/guides/write-a-test/#reuse-caller-turns-and-checks) can create, link and detach entries.
+
 ## Scenario settings
 
 Use unique, stable IDs of up to 80 letters, digits, hyphens, periods or underscores beginning with a letter or digit. Suite names and scenario IDs share a namespace. A suite lists scenario IDs, each once. Use **Project YAML** for suites.
 
 - **target** is the default agent ID. If the editor shows **Unavailable**, that ID is missing from this workspace. You can keep the saved ID for another workspace or select an enabled target before running here. Saved mock responses stay read-only in the form while the target is unavailable. Select a compatible target to edit them.
-- **turns** holds 1–50 caller messages. Interactive mode replaces these with typed turns.
+- **turns** holds a fixture ID or 1–50 caller messages. Interactive mode replaces these with typed turns.
 - **persona** optionally gives instructions to a [caller model](/agent-studio/guides/connect/). Studio plays the scripted opening, then asks the caller for each next message until it returns `[END]` or reaches **max_turns** (default 6, maximum 50 including the opening). The model can end early. A long opening can consume the budget.
 - **repeats** starts 1–20 independent attempts. **threshold** is the minimum passing fraction in (0, 1]. In the form, enter **Required pass rate (%)** as a percentage above 0 and up to 100. For example, entering `50.1` saves `threshold: 0.501` and requires both of two attempts to pass. Studio rounds the required count up. Two passes satisfy 0.66 across three attempts. A critical failure always fails the set. Missing critical evidence leaves it inconclusive unless a verified failure already decides it.
-- **checks** is a list of up to 50 uniquely named rules. An empty list is unjudged. **turn** is one-based and optional. **required** defaults to true. An optional check cannot be critical.
+- **checks** is a rubric ID or a list of up to 50 uniquely named rules. An empty list is unjudged. **turn** is one-based and optional. **required** defaults to true. An optional check cannot be critical.
 
 ## Scripted interruptions
 

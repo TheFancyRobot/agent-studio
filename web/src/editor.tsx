@@ -78,6 +78,57 @@ export function passRate(threshold: number) {
   });
 }
 
+type Link = { source: string; name: string };
+
+function Library({
+  kind,
+  names,
+  link,
+  change,
+}: {
+  kind: "fixture" | "rubric";
+  names: string[];
+  link: Link;
+  change: (v: Link) => void;
+}) {
+  return (
+    <div className="space-y-2">
+      <label className="field">
+        {kind === "fixture" ? "Caller fixture" : "Evaluation rubric"}
+        <select
+          className="select"
+          value={link.source}
+          onChange={(e) => change({ ...link, source: e.target.value })}
+        >
+          <option value="">Only this scenario</option>
+          {names.map((name) => (
+            <option value={name} key={name}>
+              {name}
+            </option>
+          ))}
+          <option value="+">Create a shared {kind}…</option>
+        </select>
+      </label>
+      {link.source === "+" ? (
+        <label className="field">
+          New {kind} ID
+          <input
+            className="input"
+            maxLength={80}
+            value={link.name}
+            onChange={(e) => change({ ...link, name: e.target.value })}
+          />
+        </label>
+      ) : link.source ? (
+        <p className="muted text-sm">
+          Linked for future runs. Choose Only this scenario to restore local
+          fields.
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 type Preview = { source: string; diff: string | null };
 
 export function Editor({
@@ -98,6 +149,25 @@ export function Editor({
     scenario ??
       template ?? { id: "", name: "", target: "demo", turns: [""], checks: [] },
   );
+  const d = project.definition;
+  const original = scenario && d.scenarios.find((v) => v.id === scenario.id);
+  const [fixture, linkFixture] = useState({
+    source: typeof original?.turns === "string" ? original.turns : "",
+    name: "",
+  });
+  const [rubric, linkRubric] = useState({
+    source: typeof original?.checks === "string" ? original.checks : "",
+    name: "",
+  });
+  const linkedTurns =
+    fixture.source && fixture.source !== "+"
+      ? d.fixtures[fixture.source]
+      : undefined;
+  const linkedChecks =
+    rubric.source && rubric.source !== "+"
+      ? d.rubrics[rubric.source]
+      : undefined;
+  const turns = linkedTurns ?? s.turns;
   const [rate, setRate] = useState<string>();
   const unavailable = !Object.hasOwn(project.targets, s.target);
   const tools = project.targets[s.target]?.mock_tools ?? [];
@@ -188,9 +258,39 @@ export function Editor({
       fail("Enter a pass rate above 0% and up to 100%.");
       return;
     }
-    const edited = { ...s, mocks, threshold };
+    const fixtures = { ...d.fixtures };
+    const rubrics = { ...d.rubrics };
+    if (mode === "Form") {
+      for (const [kind, link, items] of [
+        ["fixture", fixture, fixtures],
+        ["rubric", rubric, rubrics],
+      ] as const) {
+        if (
+          link.source === "+" &&
+          (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}$/.test(link.name) ||
+            Object.hasOwn(items, link.name))
+        ) {
+          fail(
+            Object.hasOwn(items, link.name)
+              ? "Choose a new " + kind + " ID. This one is already in use."
+              : "Choose a new " +
+                  kind +
+                  " ID starting with a letter or number. Use letters, numbers, dots, dashes and underscores.",
+          );
+          return;
+        }
+      }
+      if (fixture.source === "+") fixtures[fixture.name] = s.turns;
+      if (rubric.source === "+") rubrics[rubric.name] = s.checks;
+    }
+    const edited = {
+      ...s,
+      mocks,
+      threshold,
+      turns: fixture.source === "+" ? fixture.name : fixture.source || s.turns,
+      checks: rubric.source === "+" ? rubric.name : rubric.source || s.checks,
+    };
     lock(true);
-    const d = project.definition;
     const scenarios = scenario
       ? d.scenarios.map((v) => (v.id === scenario.id ? edited : v))
       : [...d.scenarios, edited];
@@ -200,7 +300,7 @@ export function Editor({
         ...(preview
           ? { source: preview.source }
           : mode === "Form"
-            ? { definition: { ...d, scenarios } }
+            ? { definition: { ...d, fixtures, rubrics, scenarios } }
             : { source }),
       };
       if (previewOnly) {
@@ -400,57 +500,76 @@ export function Editor({
               </fieldset>
             )}
             <h3>Caller turns</h3>
-            {s.turns.map((line, i) => (
-              <div className="flex gap-2 items-center" key={i}>
-                <span className="muted">{i + 1}</span>
-                <input
-                  aria-label={"Turn " + (i + 1)}
-                  className="input w-full"
-                  value={line}
-                  onChange={(e) =>
-                    set({
-                      ...s,
-                      turns: s.turns.map((v, j) =>
-                        i === j ? e.target.value : v,
-                      ),
-                    })
-                  }
-                />
+            <Library
+              kind="fixture"
+              names={Object.keys(d.fixtures)}
+              link={fixture}
+              change={(value) => {
+                fail("");
+                linkFixture(value);
+              }}
+            />
+            {linkedTurns ? (
+              <ol className="list-decimal pl-5 space-y-2 wrap-anywhere">
+                {linkedTurns.map((text, i) => (
+                  <li key={i}>{text}</li>
+                ))}
+              </ol>
+            ) : (
+              <>
+                {s.turns.map((line, i) => (
+                  <div className="flex gap-2 items-center" key={i}>
+                    <span className="muted">{i + 1}</span>
+                    <input
+                      aria-label={"Turn " + (i + 1)}
+                      className="input w-full"
+                      value={line}
+                      onChange={(e) =>
+                        set({
+                          ...s,
+                          turns: s.turns.map((v, j) =>
+                            i === j ? e.target.value : v,
+                          ),
+                        })
+                      }
+                    />
+                    <button
+                      className="btn btn-ghost btn-sm"
+                      disabled={s.turns.length === 1}
+                      aria-label={"Remove turn " + (i + 1)}
+                      onClick={() => {
+                        const cut = s.interrupt;
+                        const turn =
+                          cut && i + 1 < cut.turn ? cut.turn - 1 : cut?.turn;
+                        set({
+                          ...s,
+                          turns: s.turns.filter((_, j) => i !== j),
+                          checks: s.checks.map((check) =>
+                            check.turn && check.turn > i + 1
+                              ? { ...check, turn: check.turn - 1 }
+                              : check,
+                          ),
+                          interrupt:
+                            cut && turn && turn > 1 && cut.turn !== i + 1
+                              ? { ...cut, turn }
+                              : undefined,
+                        });
+                      }}
+                    >
+                      <Trash2 />
+                    </button>
+                  </div>
+                ))}
                 <button
-                  className="btn btn-ghost btn-sm"
-                  disabled={s.turns.length === 1}
-                  aria-label={"Remove turn " + (i + 1)}
-                  onClick={() => {
-                    const cut = s.interrupt;
-                    const turn =
-                      cut && i + 1 < cut.turn ? cut.turn - 1 : cut?.turn;
-                    set({
-                      ...s,
-                      turns: s.turns.filter((_, j) => i !== j),
-                      checks: s.checks.map((check) =>
-                        check.turn && check.turn > i + 1
-                          ? { ...check, turn: check.turn - 1 }
-                          : check,
-                      ),
-                      interrupt:
-                        cut && turn && turn > 1 && cut.turn !== i + 1
-                          ? { ...cut, turn }
-                          : undefined,
-                    });
-                  }}
+                  className="linkbtn"
+                  onClick={() => set({ ...s, turns: [...s.turns, ""] })}
                 >
-                  <Trash2 />
+                  <Plus />
+                  Add turn
                 </button>
-              </div>
-            ))}
-            <button
-              className="linkbtn"
-              onClick={() => set({ ...s, turns: [...s.turns, ""] })}
-            >
-              <Plus />
-              Add turn
-            </button>
-            {s.turns.length > 1 &&
+              </>
+            )}
+            {(turns.length > 1 || s.interrupt) &&
               (project.targets[s.target]?.speech?.tts || s.interrupt) && (
                 <section className="cardline p-3 space-y-3">
                   <label className="flex items-center justify-between gap-3 font-medium">
@@ -487,7 +606,12 @@ export function Editor({
                               })
                             }
                           >
-                            {s.turns.slice(1).map((_, i) => (
+                            {s.interrupt.turn > turns.length && (
+                              <option disabled value={s.interrupt.turn}>
+                                Choose an available turn
+                              </option>
+                            )}
+                            {turns.slice(1).map((_, i) => (
                               <option key={i} value={i + 2}>
                                 Turn {i + 2}
                               </option>
@@ -539,157 +663,203 @@ export function Editor({
               />
             </label>
             <h3>Evaluation criteria</h3>
-            {s.checks.map((c, i) => (
-              <section key={i} className="cardline p-3 space-y-3">
-                <div className="flex items-end gap-2">
-                  <label className="field">
-                    Check name
-                    <input
-                      className="input"
-                      value={c.name}
-                      onChange={(e) => update(i, { name: e.target.value })}
-                    />
-                  </label>
-                  <button
-                    aria-label={"Delete check " + (i + 1)}
-                    className="btn btn-ghost"
-                    onClick={() =>
-                      set({ ...s, checks: s.checks.filter((_, j) => i !== j) })
-                    }
-                  >
-                    <Trash2 />
-                  </button>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  <label className="field">
-                    Rule
-                    <select
-                      className="select"
-                      value={c.kind}
-                      onChange={(e) =>
-                        update(i, {
-                          kind: e.target.value,
-                          expect:
-                            e.target.value === "interruption"
-                              ? "reported"
-                              : c.kind === "interruption"
-                                ? ""
-                                : c.expect,
-                          tool: undefined,
-                          field: undefined,
-                        })
-                      }
-                    >
-                      {Object.entries({
-                        contains: "Agent says",
-                        tool: "Tool called",
-                        argument: "Tool argument",
-                        result: "Tool result",
-                        latency: "Reply within (ms)",
-                        interruption: "Target reports interruption",
-                        judge: "LLM judge",
-                        manual: "Manual review",
-                      }).map(([v, t]) => (
-                        <option key={v} value={v}>
-                          {t}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label className="field">
-                    Turn
-                    <input
-                      type="number"
-                      min={1}
-                      className="input"
-                      placeholder="Any"
-                      value={c.turn ?? ""}
-                      onChange={(e) =>
-                        update(i, { turn: Number(e.target.value) || undefined })
-                      }
-                    />
-                  </label>
-                </div>
-                {["tool", "argument", "result"].includes(c.kind) && (
-                  <div className="flex gap-2">
-                    <label className="field">
-                      Tool name
-                      <input
-                        className="input"
-                        value={c.tool ?? ""}
-                        onChange={(e) =>
-                          update(i, {
-                            tool: e.target.value,
-                            ...(c.kind === "tool"
-                              ? { expect: e.target.value }
-                              : {}),
-                          })
-                        }
-                      />
-                    </label>
-                    {c.kind !== "tool" && (
+            <Library
+              kind="rubric"
+              names={Object.keys(d.rubrics)}
+              link={rubric}
+              change={(value) => {
+                fail("");
+                linkRubric(value);
+              }}
+            />
+            {linkedChecks ? (
+              <ul className="space-y-2 wrap-anywhere">
+                {linkedChecks.map((c) => (
+                  <li key={c.name} className="cardline p-3">
+                    <strong>{c.name}</strong>
+                    <p className="muted">
+                      {c.critical
+                        ? "Critical"
+                        : c.required === false
+                          ? "Optional"
+                          : "Required"}{" "}
+                      · {c.turn ? "Turn " + c.turn : "Any turn"} ·{" "}
+                      {[c.kind, c.tool, c.field].filter(Boolean).join(" · ")}
+                    </p>
+                    <p>{c.expect}</p>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <>
+                {s.checks.map((c, i) => (
+                  <section key={i} className="cardline p-3 space-y-3">
+                    <div className="flex items-end gap-2">
                       <label className="field">
-                        Field
+                        Check name
                         <input
                           className="input"
-                          value={c.field ?? ""}
-                          onChange={(e) => update(i, { field: e.target.value })}
+                          value={c.name}
+                          onChange={(e) => update(i, { name: e.target.value })}
+                        />
+                      </label>
+                      <button
+                        aria-label={"Delete check " + (i + 1)}
+                        className="btn btn-ghost"
+                        onClick={() =>
+                          set({
+                            ...s,
+                            checks: s.checks.filter((_, j) => i !== j),
+                          })
+                        }
+                      >
+                        <Trash2 />
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <label className="field">
+                        Rule
+                        <select
+                          className="select"
+                          value={c.kind}
+                          onChange={(e) =>
+                            update(i, {
+                              kind: e.target.value,
+                              expect:
+                                e.target.value === "interruption"
+                                  ? "reported"
+                                  : c.kind === "interruption"
+                                    ? ""
+                                    : c.expect,
+                              tool: undefined,
+                              field: undefined,
+                            })
+                          }
+                        >
+                          {Object.entries({
+                            contains: "Agent says",
+                            tool: "Tool called",
+                            argument: "Tool argument",
+                            result: "Tool result",
+                            latency: "Reply within (ms)",
+                            interruption: "Target reports interruption",
+                            judge: "LLM judge",
+                            manual: "Manual review",
+                          }).map(([v, t]) => (
+                            <option key={v} value={v}>
+                              {t}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="field">
+                        Turn
+                        <input
+                          type="number"
+                          min={1}
+                          className="input"
+                          placeholder="Any"
+                          value={c.turn ?? ""}
+                          onChange={(e) =>
+                            update(i, {
+                              turn: Number(e.target.value) || undefined,
+                            })
+                          }
+                        />
+                      </label>
+                    </div>
+                    {["tool", "argument", "result"].includes(c.kind) && (
+                      <div className="flex gap-2">
+                        <label className="field">
+                          Tool name
+                          <input
+                            className="input"
+                            value={c.tool ?? ""}
+                            onChange={(e) =>
+                              update(i, {
+                                tool: e.target.value,
+                                ...(c.kind === "tool"
+                                  ? { expect: e.target.value }
+                                  : {}),
+                              })
+                            }
+                          />
+                        </label>
+                        {c.kind !== "tool" && (
+                          <label className="field">
+                            Field
+                            <input
+                              className="input"
+                              value={c.field ?? ""}
+                              onChange={(e) =>
+                                update(i, { field: e.target.value })
+                              }
+                            />
+                          </label>
+                        )}
+                      </div>
+                    )}
+                    {c.kind !== "tool" && c.kind !== "interruption" && (
+                      <label className="field">
+                        {c.kind === "judge" || c.kind === "manual"
+                          ? "Grading instructions"
+                          : "Expected value"}
+                        <input
+                          className="input"
+                          value={c.expect}
+                          onChange={(e) =>
+                            update(i, { expect: e.target.value })
+                          }
                         />
                       </label>
                     )}
-                  </div>
-                )}
-                {c.kind !== "tool" && c.kind !== "interruption" && (
-                  <label className="field">
-                    {c.kind === "judge" || c.kind === "manual"
-                      ? "Grading instructions"
-                      : "Expected value"}
-                    <input
-                      className="input"
-                      value={c.expect}
-                      onChange={(e) => update(i, { expect: e.target.value })}
-                    />
-                  </label>
-                )}
-                <label className="mr-4">
-                  <input
-                    type="checkbox"
-                    className="checkbox checkbox-xs"
-                    checked={c.required !== false}
-                    onChange={(e) =>
-                      update(i, { required: e.target.checked, critical: false })
-                    }
-                  />{" "}
-                  Required
-                </label>
-                <label>
-                  <input
-                    className="checkbox checkbox-xs"
-                    type="checkbox"
-                    checked={!!c.critical}
-                    onChange={(e) =>
-                      update(i, { critical: e.target.checked, required: true })
-                    }
-                  />{" "}
-                  Critical
-                </label>
-              </section>
-            ))}
-            <button
-              className="linkbtn"
-              onClick={() =>
-                set({
-                  ...s,
-                  checks: [
-                    ...s.checks,
-                    { name: "", kind: "contains", expect: "" },
-                  ],
-                })
-              }
-            >
-              <Plus />
-              Add check
-            </button>
+                    <label className="mr-4">
+                      <input
+                        type="checkbox"
+                        className="checkbox checkbox-xs"
+                        checked={c.required !== false}
+                        onChange={(e) =>
+                          update(i, {
+                            required: e.target.checked,
+                            critical: false,
+                          })
+                        }
+                      />{" "}
+                      Required
+                    </label>
+                    <label>
+                      <input
+                        className="checkbox checkbox-xs"
+                        type="checkbox"
+                        checked={!!c.critical}
+                        onChange={(e) =>
+                          update(i, {
+                            critical: e.target.checked,
+                            required: true,
+                          })
+                        }
+                      />{" "}
+                      Critical
+                    </label>
+                  </section>
+                ))}
+                <button
+                  className="linkbtn"
+                  onClick={() =>
+                    set({
+                      ...s,
+                      checks: [
+                        ...s.checks,
+                        { name: "", kind: "contains", expect: "" },
+                      ],
+                    })
+                  }
+                >
+                  <Plus />
+                  Add check
+                </button>
+              </>
+            )}
             <div className="flex items-end gap-3">
               <label className="field">
                 Attempts
