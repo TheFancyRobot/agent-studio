@@ -318,6 +318,7 @@ def test_team_passkey_lifecycle():
             return result.stdout
 
         prune("north", "2999-01-01", "--apply", expected=2)
+        prune("north", "2001-01-01", "--a", expected=2)
         assert "Would delete 1" in prune("north", "2001-01-01")
         assert "Deleted 0" in prune("south", "2001-01-01", "--apply")
         assert "Deleted 1" in prune("north", "2001-01-01", "--apply")

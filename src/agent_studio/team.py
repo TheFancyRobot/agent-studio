@@ -31,7 +31,9 @@ def arguments(parser):
                 cmd.add_argument(field)
         if name == "check":
             cmd.add_argument("permission")
-    prune = commands.add_parser("prune-requests", help="Preview or delete old request decisions")
+    prune = commands.add_parser(
+        "prune-requests", allow_abbrev=False, help="Preview or delete old request decisions"
+    )
     prune.add_argument("organization")
     prune.add_argument("--before", type=date.fromisoformat, required=True, metavar="YYYY-MM-DD")
     prune.add_argument("--apply", action="store_true")
