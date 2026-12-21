@@ -105,3 +105,32 @@ test("plaintext requires explicit consent in Security", async ({ page }) => {
   await button("Save integration").click();
   await expect(page.getByRole("alert")).toHaveText("fixture declined");
 });
+
+test("local endpoints cannot switch providers and late saves leave new edits alone", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  await button("Settings").click();
+  await button("Configure Judge").click();
+  await page.getByRole("combobox", { name: "Provider" }).selectOption("local");
+  await page.getByLabel("Local endpoint").fill("openai");
+  await page.getByLabel("Model ID").fill("sample");
+  await page.getByLabel("API key (optional)").fill("fictional-local-key");
+  await button("Save integration").click();
+  await expect(page.getByRole("alert")).toContainText("127.0.0.1");
+  await page.getByLabel("Local endpoint").fill("http://127.0.0.1:8080/v1");
+  const response = Promise.withResolvers<void>();
+  await page.route("**/api/integrations", async (route) => {
+    await response.promise;
+    await route.fulfill({ json: {} });
+  });
+  const saved = page.waitForResponse("**/api/integrations");
+  await button("Save integration").click();
+  await button("Configure Chat target").click();
+  await page.getByLabel("Model ID").fill("keep-my-work");
+  response.resolve();
+  await saved;
+  await expect(page.getByLabel("Model ID")).toHaveValue("keep-my-work");
+});

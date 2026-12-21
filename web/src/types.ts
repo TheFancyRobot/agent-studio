@@ -32,6 +32,8 @@ export type Project = {
   credentials_enabled: boolean;
   unlock_mode: "file" | "passphrase" | "keyring" | "plaintext";
   managed_roles: string[];
+  integration_revision: string;
+  speech_issue: string | null;
   integrations: Record<
     string,
     {

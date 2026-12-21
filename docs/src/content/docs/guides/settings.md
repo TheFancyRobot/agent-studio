@@ -34,4 +34,6 @@ Use **Manage** to replace a role or confirm removal. Re-enter any key you want t
 
 New workspaces use a [startup passphrase](/agent-studio/guides/encryption/). Anyone who can reach the unlocked local service can change settings or run tests using its credentials. Never expose that service on a shared network. For a disposable unencrypted lab, review the [plaintext opt-in](/agent-studio/guides/encryption/#plaintext-labs) before saving anything sensitive.
 
-If settings changed in another tab, reload and review the current role before trying again. If the service is unreachable, check whether the save succeeded before resubmitting. To change the starting view or theme, open **Settings → Preferences**. Inspect backend extensions under **Settings → Plugins**.
+If a restored workspace reports **Apple recognition unavailable**, check the macOS Command Line Tools or replace **Reply transcription** with a compatible local service. Studio blocks affected launches until recognition is available.
+
+The browser includes the current `integration_revision` from `GET /api/project` when posting a run. API callers can include it to reject a new launch if the provider configuration changed. Identical retries with an existing request key still return the original IDs. If settings changed in another tab, reload and review the current role before trying again. If the service is unreachable, check whether the save succeeded before resubmitting. To change the starting view or theme, open **Settings → Preferences**. Inspect backend extensions under **Settings → Plugins**.

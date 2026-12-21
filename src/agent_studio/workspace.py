@@ -203,12 +203,18 @@ class Workspace:
             ):
                 account = Account.model_validate_json(body)
                 self.activate(account, checked, restoring=True)
+        self.speech_issue = None
         if any(
             profile.url == "apple"
             for roles in self.speech.values()
             for profile in roles.get("stt", {}).values()
         ):
-            self.apple_helper = apple.build()
+            try:
+                self.apple_helper = apple.build()
+            except ValueError:
+                if "stt" not in self.active:
+                    raise
+                self.speech_issue = "Apple recognition unavailable. Check macOS and Command Line Tools or change Reply transcription in Settings."
 
     def change_integration(self, setting):
         if not self.credentials_enabled:
@@ -431,6 +437,9 @@ class Workspace:
             ]
         )
 
+    def integration_revision(self):
+        return digest([self.preview_session, self.integrations, self.accounts, self.inference_keys])
+
     def project(self):
         source = self.path.read_text()
         return {
@@ -438,6 +447,8 @@ class Workspace:
             "unlock_mode": unlock_mode(self.directory),
             "credentials_enabled": self.credentials_enabled,
             "managed_roles": sorted(self.managed),
+            "integration_revision": self.integration_revision(),
+            "speech_issue": self.speech_issue,
             "integrations": self.integrations,
             "accounts": list(self.accounts.values()),
             "inference_keys": self.inference_keys,
@@ -661,11 +672,14 @@ class Workspace:
         revision=None,
         *,
         before_dispatch=None,
+        integration_revision=None,
     ):
         overrides = {k: v for k, v in {"tts": tts, "stt": stt}.items() if v is not None}
         params = [selection, change, target, manual]
         if revision is not None:
             params.append({"revision": revision})
+        if integration_revision is not None:
+            params.append({"integration_revision": integration_revision})
         if overrides:
             params.append(overrides)
         if record:
@@ -679,6 +693,8 @@ class Workspace:
                 if row[0] != fingerprint:
                     raise ValueError("Request key already used with different parameters")
                 return json.loads(row[1])
+        if integration_revision is not None and integration_revision != self.integration_revision():
+            raise ValueError("Integrations changed. Check provider settings before launching.")
         source = self.path.read_text()
         if revision is not None and revision != digest(source):
             raise ValueError(
@@ -728,6 +744,8 @@ class Workspace:
             speech = {}
             for role, options in profiles.items():
                 profile = options[overrides.get(role, next(iter(options)))]
+                if role == "stt" and profile.url == "apple" and self.speech_issue:
+                    raise ValueError(self.speech_issue)
                 if profile.key_role and not self.inference_keys.get(profile.key_role, {}).get(
                     "active"
                 ):

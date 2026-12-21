@@ -130,6 +130,14 @@ def _key(root, header):
     raise ValueError("Unlock the OS key store or set STUDIO_KEY_FILE to the original key backup")
 
 
+def _write_header(stream, data):
+    stream.write(data)
+    stream.flush()
+    os.fsync(stream.fileno())
+    if _header(Path(stream.name)) != data:
+        raise ValueError("Workspace key header verification failed")
+
+
 def _new_secret(root, folder):
     key = _key(root, None)
     secret, header = key.public_key().encapsulate()
@@ -152,10 +160,8 @@ def _new_secret(root, folder):
     if key.decapsulate(header) != secret:
         raise ValueError("Workspace key verification failed")
     with (folder / HEADER).open("xb") as f:
-        f.write(data)
-        f.flush()
-        os.fsync(f.fileno())
-    return "x'" + secret.hex() + "'", key
+        _write_header(f, data)
+    return "x'" + secret.hex() + "'", (key, data)
 
 
 @contextmanager
@@ -220,7 +226,12 @@ def _open(root, folder, created_key=None):
         if not header.is_file():
             raise ValueError("Invalid ML-KEM header")
         data = _header(header)
-        key = created_key or _key(root, data)
+        if created_key is None:
+            key = _key(root, data)
+        else:
+            key, expected = created_key
+            if data != expected:
+                raise ValueError("Workspace key header verification failed")
         raw = "x'" + key.decapsulate(data[-HEADER_SIZE:]).hex() + "'"
     try:
         return _connect(path, raw), key
@@ -280,9 +291,7 @@ def set_passphrase(root):
             data = _wrap(key, _header(path)[-HEADER_SIZE:])
             with tempfile.NamedTemporaryFile(dir=folder, delete=False) as tmp:
                 try:
-                    tmp.write(data)
-                    tmp.flush()
-                    os.fsync(tmp.fileno())
+                    _write_header(tmp, data)
                     os.replace(tmp.name, path)
                     sync_directory(folder)
                 finally:

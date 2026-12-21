@@ -176,3 +176,56 @@ async def test_speech_roles_feed_vapi_and_recover(tmp_path, monkeypatch):
         assert "vapi-voice.qa" in w.registry
     finally:
         await w.stop()
+
+
+def test_browser_launch_rejects_stale_recipient_and_preserves_retries(tmp_path):
+    init(tmp_path)
+    with server(tmp_path) as c:
+        p = c.get("/api/project").json()
+        params = {
+            "selection": "reschedule",
+            "revision": p["revision"],
+            "integration_revision": p["integration_revision"],
+            "key": "original",
+        }
+        first = c.post("/api/runs", json=params)
+        assert first.is_success
+        rid = first.json()["ids"][0]
+        for _ in range(100):
+            if not c.get("/api/runs/" + rid).json()["busy"]:
+                break
+            time.sleep(0.02)
+        assert c.post(SAVE, json=TARGET).is_success
+        assert c.post("/api/runs", json=params).json() == first.json()
+        stale = c.post("/api/runs", json={**params, "key": "new", "target": "chat"})
+        assert stale.status_code == 422 and "Integrations changed" in stale.text
+
+
+def test_restored_apple_recognition_can_be_replaced(tmp_path, monkeypatch):
+    pytest.importorskip("pipecat")
+    from agent_studio import apple
+
+    monkeypatch.setenv("STUDIO_PIPECAT_URL", "ws://127.0.0.1:1234")
+    monkeypatch.setenv("STUDIO_TTS_URL", "apple")
+    monkeypatch.setattr(apple, "build", lambda: "test-helper")
+    init(tmp_path)
+    with server(tmp_path) as client:
+        saved = client.post(SAVE, json={"role": "stt", "provider": "apple"}).json()
+
+    def unavailable():
+        raise ValueError("missing tools")
+
+    monkeypatch.setattr(apple, "build", unavailable)
+    with server(tmp_path) as client:
+        assert client.get("/api/project").json()["speech_issue"]
+        r = client.post("/api/runs", json={"selection": "confirm", "target": "pipecat-speech"})
+        assert r.status_code == 422 and "Apple recognition unavailable" in r.text
+        fixed = client.post(
+            SAVE,
+            json={
+                "role": "stt",
+                "revision": saved["revision"],
+                "provider": "wyoming://127.0.0.1:10300",
+            },
+        )
+        assert fixed.is_success and not client.get("/api/project").json()["speech_issue"]

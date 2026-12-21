@@ -9,6 +9,8 @@ from agent_studio import storage
 from agent_studio.api import create_app
 from agent_studio.workspace import Workspace, init
 
+DEFAULT_STORE = storage.DEFAULT_STORE
+
 
 @pytest.fixture
 def root(tmp_path, monkeypatch):
@@ -344,7 +346,7 @@ async def test_plain_recording_delete_survives_write_failure(root, key_store, mo
 
 
 def test_passphrase_unlock_recovery_and_replacement(root, monkeypatch, key_store):
-    monkeypatch.setenv("STUDIO_KEY_STORE", "passphrase")
+    monkeypatch.setattr(storage, "DEFAULT_STORE", DEFAULT_STORE)
     first, second = "fictional test phrase", "a different test phrase"
 
     def prompts(*answers):
@@ -410,3 +412,24 @@ def test_no_echo_fallback(root, monkeypatch):
     with pytest.raises(ValueError, match="interactive terminal"):
         init(root)
     assert not list(root.iterdir())
+
+
+def test_header_damage_before_publish_preserves_plaintext(root, monkeypatch):
+    init(root, plaintext=True)
+    monkeypatch.setenv("STUDIO_KEY_STORE", "passphrase")
+    monkeypatch.setattr(storage.getpass, "getpass", lambda _: "a migration phrase")
+    original = storage._write_header
+
+    def corrupt(stream, data):
+        original(stream, data)
+        changed = bytearray(data)
+        changed[len(storage.WRAPPED)] ^= 1
+        Path(stream.name).write_bytes(changed)
+
+    monkeypatch.setattr(storage, "_write_header", corrupt)
+    backup = root.parent / "original"
+    with pytest.raises(ValueError, match="header verification"):
+        storage.encrypt(root, backup)
+    assert not backup.exists()
+    with storage.storage(root) as (_, encrypted):
+        assert not encrypted

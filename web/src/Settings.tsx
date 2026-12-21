@@ -95,6 +95,11 @@ export function Settings({
                   )}
                 </p>
               )}
+              {project.speech_issue && (
+                <p role="alert" className="text-warning">
+                  {project.speech_issue}
+                </p>
+              )}
               {project.credentials_enabled && (
                 <>
                   <p className="muted">
@@ -309,6 +314,19 @@ function IntegrationForm({
     lock(true);
     fail("");
     const data = new FormData(form);
+    const endpoint = String(data.get("endpoint"));
+    if (
+      (local && !endpoint.startsWith("http://127.0.0.1:")) ||
+      (provider === "wyoming" && !endpoint.startsWith("wyoming://"))
+    ) {
+      fail(
+        local
+          ? "Use http://127.0.0.1:PORT with an optional /v1."
+          : "Enter a loopback wyoming:// address.",
+      );
+      lock(false);
+      return;
+    }
     const ref = { role, revision: saved?.revision ?? "" };
     try {
       if (removing) await api("integrations/remove", ref);
@@ -330,6 +348,7 @@ function IntegrationForm({
           !project.encrypted,
         );
       form.reset();
+      if (!form.isConnected) return;
       done(
         roles[role] +
           (removing ? " removed." : " saved. Access has not been verified."),

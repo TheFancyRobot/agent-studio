@@ -853,6 +853,7 @@ function App() {
       const { ids } = await api<{ ids: string[] }>("runs", {
         selection,
         revision: p.revision,
+        integration_revision: p.integration_revision,
         change,
         target: suite ? null : name,
         ...(suite ? batch : setup).values,
