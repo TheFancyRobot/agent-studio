@@ -481,7 +481,12 @@ test("the editor keeps the saved target and fractional pass rate visible", async
 }) => {
   const read = async () => await (await request.get("/api/project")).json();
   const project = await read();
-  const saved = { target: "old-provider", threshold: 0.501, repeats: 2 };
+  const saved = {
+    target: "constructor",
+    threshold: 0.501,
+    repeats: 2,
+    mocks: { reschedule: { saved: false } },
+  };
   Object.assign(project.definition.scenarios[0], saved);
   try {
     const response = await request.put("/api/project", {
@@ -491,13 +496,18 @@ test("the editor keeps the saved target and fractional pass rate visible", async
     await page.setViewportSize({ width: 360, height: 740 });
     await page.emulateMedia({ colorScheme: "dark" });
     await page.goto("/");
+    await expect(page.getByText(/Target unavailable/)).toBeVisible();
+    await expect(
+      page.getByRole("combobox", { name: "Target", exact: true }),
+    ).toHaveValue(saved.target);
     const edit = page.getByRole("button", { name: "Edit", exact: true });
     await edit.click();
     const target = page.getByLabel("Default target");
     const rate = page.getByLabel("Required pass rate");
     const save = page.getByRole("button", { name: "Save changes" });
     const dialog = page.getByRole("dialog");
-    await expect(target).toHaveValue("old-provider");
+    await expect(target).toHaveValue(saved.target);
+    await expect(page.getByLabel("Responses (JSON)")).not.toBeEditable();
     await expect(rate).toHaveValue("50.1");
     await save.click();
     await expect(dialog).toBeHidden();
@@ -510,13 +520,15 @@ test("the editor keeps the saved target and fractional pass rate visible", async
     expect(
       await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth),
     ).toBe(true);
-    await rate.fill("0.5");
+    await rate.fill("0.7");
     await save.press("Enter");
     await expect(dialog).toBeHidden();
     expect((await read()).definition.scenarios[0]).toMatchObject({
       target: "demo-fixed",
-      threshold: 0.005,
+      threshold: 0.007,
     });
+    await edit.click();
+    await expect(rate).toHaveValue("0.7");
   } finally {
     const result = await request.put("/api/project", {
       data: { revision: (await read()).revision, source: project.source },

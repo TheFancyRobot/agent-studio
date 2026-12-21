@@ -84,6 +84,7 @@ export function Editor({
     scenario ?? { id: "", name: "", target: "demo", turns: [""], checks: [] },
   );
   const [rate, setRate] = useState<string>();
+  const unavailable = !Object.hasOwn(project.targets, s.target);
   const tools = project.targets[s.target]?.mock_tools ?? [];
   const [mockError, setMockError] = useState("");
   const mockInput = useRef<HTMLTextAreaElement>(null);
@@ -123,7 +124,9 @@ export function Editor({
       }
     }
     let mocks: Scenario["mocks"];
-    if (mode === "Form" && useMocks) {
+    if (mode === "Form" && useMocks && unavailable) {
+      mocks = s.mocks;
+    } else if (mode === "Form" && useMocks) {
       try {
         mocks = JSON.parse(draft, (_, value) => {
           if (
@@ -158,8 +161,12 @@ export function Editor({
         return;
       }
     }
-    const threshold =
-      rate === undefined ? (s.threshold ?? 1) : Number(rate) / 100;
+    let threshold = s.threshold ?? 1;
+    if (rate !== undefined) {
+      // Shift before parsing so 0.7% round-trips as 0.007.
+      const [digits, exponent = "0"] = rate.split(/[eE]/);
+      threshold = Number(`${digits}e${Number(exponent) - 2}`);
+    }
     if (mode === "Form" && !(threshold > 0 && threshold <= 1)) {
       fail("Enter a pass rate above 0% and up to 100%.");
       return;
@@ -225,7 +232,7 @@ export function Editor({
                 value={s.target}
                 onChange={(e) => set({ ...s, target: e.target.value })}
               >
-                {!Object.hasOwn(project.targets, s.target) && (
+                {unavailable && (
                   <option disabled value={s.target}>
                     Unavailable · {s.target}
                   </option>
@@ -252,17 +259,20 @@ export function Editor({
                 {useMocks && (
                   <>
                     <p className="muted wrap-anywhere">
-                      {tools.length
-                        ? "Enter a fixed result for each tool. Include " +
-                          tools.join(", ") +
-                          ". Use fictional data only."
-                        : "This target does not support mocks. Your responses are preserved while editing."}
+                      {unavailable
+                        ? "Saved responses are read-only until you select an available target."
+                        : tools.length
+                          ? "Enter a fixed result for each tool. Include " +
+                            tools.join(", ") +
+                            ". Use fictional data only."
+                          : "This target does not support mocks. Your responses are preserved while editing."}
                     </p>
                     <label className="field">
                       Responses (JSON)
                       <textarea
                         className="textarea w-full font-mono min-h-44"
                         ref={mockInput}
+                        readOnly={unavailable}
                         aria-invalid={!!mockError}
                         aria-describedby={mockError ? "mock-error" : undefined}
                         spellCheck={false}

@@ -215,7 +215,7 @@ function describeProfile(p: SpeechProfile) {
 
 function speechSetup(
   project: Project,
-  targets: Project["targets"][string][],
+  targets: (Project["targets"][string] | undefined)[],
   choices: SpeechChoices,
   set: (next: SpeechChoices) => void,
 ) {
@@ -617,7 +617,7 @@ function App() {
     run?.scenario ?? scenarios.find((s) => s.id === selected) ?? scenarios[0];
   const current = scenarios.find((v) => v.id === s.id);
   const name = target || current?.target || s.target;
-  const adapter = p.targets[name];
+  const adapter = Object.hasOwn(p.targets, name) ? p.targets[name] : undefined;
   const missingMocks = !mocksSupported(s.mocks, adapter);
   const grade = run?.grades.at(edition);
   const threshold = grade?.policy.threshold ?? s.threshold ?? 1;
