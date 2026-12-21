@@ -5,7 +5,7 @@ sidebar:
   order: 5
 ---
 
-Use this option for [Synthetic, Gemini, Azure OpenAI or Amazon Bedrock presets](/agent-studio/guides/inference/). Configure each role separately. Studio saves keys in the [encrypted workspace](/agent-studio/guides/encryption/). No account is required for local Ollama. For Deepgram or ElevenLabs, [save a speech key](#save-a-speech-key). Custom URLs and plugins keep their existing configuration.
+Use this option for [OpenAI, Anthropic, Synthetic, Gemini, Azure OpenAI or Amazon Bedrock presets](/agent-studio/guides/inference/). Configure each role separately. Studio saves keys in the [encrypted workspace](/agent-studio/guides/encryption/). No account is required for local Ollama. For Deepgram or ElevenLabs, [save a speech key](#save-a-speech-key). Custom URLs and plugins keep their existing configuration.
 
 ## Enable the judge
 

@@ -56,34 +56,65 @@ class Demo:
                 )
 
 
+CLAUDE_VERSION = "2026-10-21"
+JUDGMENT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "outcome": {"type": "string", "enum": ["pass", "fail", "inconclusive"]},
+        "reason": {"type": "string"},
+        "evidence": {"type": "array", "items": {"type": "integer"}},
+    },
+    "required": ["outcome", "reason", "evidence"],
+    "additionalProperties": False,
+}
+
+
 class Model(BaseModel):
     role: Literal["TARGET", "CALLER", "JUDGE"] = Field(exclude=True)
     url: str
     model: str
     key: SecretStr = Field(default=SecretStr(""), exclude=True)
-    azure: bool = False
+    api: Literal["compatible", "azure", "openai", "anthropic"] = "compatible"
+
+    def options(self):
+        if self.api == "openai":
+            return {"max_completion_tokens": 512}
+        if self.api == "anthropic":
+            return {"max_tokens": 512}
+        return {"temperature": 0, "max_tokens": 512}
 
     def identity(self):
-        return {
-            "model": self.model,
-            "host": urlsplit(self.url).hostname,
-            "temperature": 0,
-            "max_tokens": 512,
-        }
+        identity = {"model": self.model, "host": urlsplit(self.url).hostname, **self.options()}
+        if self.api == "anthropic":
+            identity["anthropic_version"] = CLAUDE_VERSION
+        return identity
 
     async def complete(self, messages, structured=False):
-        payload = {"model": self.model, "messages": messages, "temperature": 0, "max_tokens": 512}
-        if structured:
-            payload["response_format"] = {"type": "json_object"}
+        payload = {"model": self.model, "messages": messages, **self.options()}
         key = self.key.get_secret_value()
         headers = {}
         if key:
-            headers = {"api-key": key} if self.azure else {"Authorization": f"Bearer {key}"}
+            headers = (
+                {"api-key": key} if self.api == "azure" else {"Authorization": f"Bearer {key}"}
+            )
+        route = "/chat/completions"
+        if self.api == "anthropic":
+            route = "/messages"
+            headers["anthropic-version"] = CLAUDE_VERSION
+            if messages[0]["role"] == "system":
+                payload["system"] = messages[0]["content"]
+                payload["messages"] = messages[1:]
+            if structured:
+                payload["output_config"] = {
+                    "format": {"type": "json_schema", "schema": JUDGMENT_SCHEMA}
+                }
+        elif structured:
+            payload["response_format"] = {"type": "json_object"}
         async with httpx.AsyncClient(timeout=90, trust_env=False) as client:
             label = self.role.title()
             try:
                 response = await client.post(
-                    self.url.rstrip("/") + "/chat/completions", json=payload, headers=headers
+                    self.url.rstrip("/") + route, json=payload, headers=headers
                 )
                 response.raise_for_status()
             except httpx.HTTPStatusError as exc:
@@ -109,13 +140,35 @@ class Model(BaseModel):
                 raise InferenceError(
                     f"Request to the {label.lower()} model failed. Check the service logs."
                 ) from None
-            choice = response.json()["choices"][0]
+            return self._reply(response.json())
+
+    def _reply(self, data):
+        if self.api == "anthropic":
+            if data.get("stop_reason") != "end_turn" or data.get("role") != "assistant":
+                raise ValueError("Incomplete completion")
+            texts = []
+            for block in data["content"]:
+                if block["type"] == "text":
+                    texts.append(block["text"])
+                elif block["type"] not in ("thinking", "redacted_thinking"):
+                    raise ValueError("Unsupported response block")
+            reply = "\n".join(texts)
+        else:
+            choice = data["choices"][0]
             if choice.get("finish_reason") in ("length", "content_filter"):
                 raise ValueError("Incomplete completion")
-            reply = choice["message"]["content"]
-            if not isinstance(reply, str) or not reply.strip():
-                raise ValueError("Empty completion")
-            return reply.strip()
+            message = choice["message"]
+            if self.api == "openai" and (
+                message.get("role") != "assistant"
+                or choice.get("finish_reason") != "stop"
+                or message.get("refusal")
+                or message.get("tool_calls")
+            ):
+                raise ValueError("Incomplete completion")
+            reply = message["content"]
+        if not isinstance(reply, str) or not reply.strip():
+            raise ValueError("Empty completion")
+        return reply.strip()
 
 
 @dataclass(frozen=True)
@@ -504,8 +557,13 @@ def preset_model(role, endpoint):
     model = os.getenv(prefix + "MODEL", "").strip()
     if not model:
         raise ValueError(f"Configure {prefix}MODEL for this provider")
-    azure = False
-    if endpoint == "synthetic":
+    api = "compatible"
+    if endpoint in {"openai", "anthropic"}:
+        api = endpoint
+        url = (
+            "https://api.openai.com/v1" if endpoint == "openai" else "https://api.anthropic.com/v1"
+        )
+    elif endpoint == "synthetic":
         url = "https://api.synthetic.new/openai/v1"
         if not model.startswith("hf:") or not model[3:].strip():
             raise ValueError(f"Use the full hf: model ID for {prefix}MODEL")
@@ -513,12 +571,12 @@ def preset_model(role, endpoint):
         url = "https://generativelanguage.googleapis.com/v1beta/openai"
     elif re.fullmatch(r"azure:[a-zA-Z0-9][a-zA-Z0-9-]{0,61}[a-zA-Z0-9]", endpoint):
         url = f"https://{endpoint.split(':')[1]}.openai.azure.com/openai/v1"
-        azure = True
+        api = "azure"
     elif re.fullmatch(r"bedrock:[a-z]{2}(?:-[a-z]+)+-[0-9]+", endpoint):
         url = f"https://bedrock-runtime.{endpoint.split(':')[1]}.amazonaws.com/openai/v1"
     else:
         raise ValueError(f"Choose a supported hosted preset for {prefix}URL")
-    return Model(role=role, url=url, model=model, azure=azure)
+    return Model(role=role, url=url, model=model, api=api)
 
 
 def validate_url(url, secure, local):
