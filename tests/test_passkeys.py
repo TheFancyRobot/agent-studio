@@ -203,14 +203,15 @@ def test_team_passkey_lifecycle():
             timeout=50,
         )
 
-        def history(org):
+        def history(org, principal=USER):
             return json.loads(
                 subprocess.run(
-                    [*studio, "history", org, USER], check=True, capture_output=True, text=True
+                    [*studio, "history", org, principal], check=True, capture_output=True, text=True
                 ).stdout
             )
 
         assert history("south") == []
+        assert history("north", USER[:-1] + "2") == []
         events = history("north")
         assert all(set(e) == {"id", "time", "login", "event"} for e in events)
         assert [e["event"] for e in reversed(events)] == [

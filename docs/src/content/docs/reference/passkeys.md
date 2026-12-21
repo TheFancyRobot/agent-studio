@@ -75,7 +75,7 @@ In the operator terminal, use the organization and principal ID from the invitat
 .venv/bin/agent-studio team history clinic "$person"
 ```
 
-Expect JSON containing up to 100 events in descending database ID order. After the exercise above, look for `invited`, `enrolled`, `signed_in` and `session_removed` in chronological order. Each entry includes its database ID, time, event and database login. A shared runtime login identifies the service. The organization and principal you supplied identify the affected account.
+Expect JSON containing up to 100 events in descending database ID order. After the exercise above, expect `session_removed`, `signed_in`, `enrolled` and `invited` in that display order. Each entry includes its database ID, time, event and database login. A shared runtime login identifies the service. The organization and principal you supplied identify the affected account.
 
 - A new code records another `invited` event. The history does not show whether anyone received it.
 - `session_removed` records deletion, including sign-out, session replacement, account suspension or cleanup of expired sessions at a later sign-in. Its timestamp need not match expiry.
