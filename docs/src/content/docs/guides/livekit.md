@@ -67,7 +67,7 @@ LiveKit controls these attributes. A matching attribute is insufficient evidence
 
 ## Check the carrier before joining
 
-Add this optional check to **livekit-sip** to catch stale or mismatched test calls before sending audio. Use a dedicated account with permission to read the designated call. Inject the settings for exactly one carrier into the Studio server environment through your secret manager. Keep all identifiers and keys out of project files, terminal history and screenshots.
+Add this optional check to **livekit-sip** to catch stale or mismatched test calls before sending audio. Use a dedicated account with permission to read the designated call. Inject the settings for exactly one carrier into the Studio server environment through your secret manager. Keep all identifiers and keys out of project files, terminal history and screenshots. Keep HTTP transport debug logging off. A carrier can echo sensitive identifiers in response headers even when Studio rejects a redirect.
 
 ### Twilio
 
