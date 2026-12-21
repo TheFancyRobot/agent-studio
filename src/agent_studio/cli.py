@@ -14,7 +14,7 @@ import httpx
 import sqlcipher3
 from cryptography.exceptions import UnsupportedAlgorithm
 
-from . import team_keys
+from . import team, team_keys
 
 CLIENT = "cli"
 
@@ -401,6 +401,7 @@ def main():
             )
     subs.add_parser("keygen").add_argument("path", type=Path)
     team_keys.arguments(subs.add_parser("team-key", help="Manage service keys with psql"))
+    team.arguments(subs.add_parser("team", help="Manage team sign-in (requires the team extra)"))
     subs.add_parser("mcp")
     for fn in commands:
         p = subs.add_parser(fn.__name__, help=fn.__doc__)
@@ -431,6 +432,8 @@ def main():
     cmd = args.pop("cmd")
     gate = args.pop("gate", False)
     try:
+        if cmd == "team":
+            return team.execute(**args)
         if cmd == "team-key":
             return team_keys.execute(**args)
         if cmd == "init":

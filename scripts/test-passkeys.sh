@@ -1,0 +1,43 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+umask 077
+lab=$(mktemp -d)
+image=postgres:19.0@sha256:f8f9045d6c44914ba11f543c384de341695e210d2af440c6b82a409de20a80c6
+export POSTGRES_PASSWORD="$(openssl rand -hex 32)"
+test -n "$POSTGRES_PASSWORD"
+container=$(docker run --rm -d -p 127.0.0.1::5432 --tmpfs /var/lib/postgresql \
+    -e POSTGRES_PASSWORD "$image")
+trap 'docker stop -t 2 "$container" >/dev/null; rm -rf "$lab"' EXIT
+unset POSTGRES_PASSWORD
+tries=0
+until docker exec "$container" sh -c 'test "$(cat /proc/1/comm)" = postgres && pg_isready -U postgres' >/dev/null; do
+    tries=$((tries+1))
+    if [ "$tries" -ge 60 ]; then echo "PostgreSQL did not start" >&2; exit 1; fi
+    sleep 1
+done
+port=$(docker port "$container" 5432/tcp | cut -d: -f2)
+owner=$(openssl rand -hex 32)
+runtime=$(openssl rand -hex 32)
+docker exec -i "$container" psql -Xq -v ON_ERROR_STOP=1 -U postgres <<SQL
+CREATE ROLE provisioner LOGIN PASSWORD '$owner';
+GRANT CREATE ON DATABASE postgres TO provisioner;
+CREATE ROLE runtime LOGIN PASSWORD '$runtime';
+SQL
+export PGSERVICEFILE="$lab/services"
+for service in agent-studio agent-studio-team; do
+    if [ "$service" = agent-studio ]; then user=provisioner; password=$owner
+    else user=runtime; password=$runtime; fi
+    cat >>"$PGSERVICEFILE" <<EOF
+[$service]
+host=127.0.0.1
+port=$port
+user=$user
+password=$password
+dbname=postgres
+EOF
+done
+for file in team/001_access.sql team/002_passkeys.sql team/runtime.sql; do
+    docker exec -i "$container" psql -Xq -v ON_ERROR_STOP=1 -v runtime=runtime -U provisioner -d postgres <"$file"
+done
+STUDIO_PASSKEY_LAB="$lab" .venv/bin/python -m pytest -q tests/test_passkeys.py

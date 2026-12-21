@@ -1,0 +1,100 @@
+"""Standalone team preview. Never mount a workstation app or load its workspace here."""
+
+import hashlib
+import re
+import secrets
+from pathlib import Path
+from uuid import UUID
+
+from .storage import sync_directory, write_private
+
+
+def arguments(parser):
+    commands = parser.add_subparsers(required=True, dest="operation")
+    serve = commands.add_parser("serve", help="Start the team sign-in server on loopback")
+    serve.add_argument("--origin", required=True)
+    serve.add_argument("--cert", required=True)
+    serve.add_argument("--key", required=True)
+    for name in ("invite", "reset"):
+        cmd = commands.add_parser(name)
+        cmd.add_argument("organization")
+        cmd.add_argument("principal", type=UUID)
+        if name == "invite":
+            cmd.add_argument("label")
+            cmd.add_argument("--output", type=Path, required=True)
+        else:
+            cmd.add_argument("--revoke-all", action="store_true", required=True)
+
+
+def digest(token):
+    return hashlib.sha256(token.encode()).digest()
+
+
+def connect(service="agent-studio-team"):
+    import psycopg
+
+    return psycopg.connect(service=service, connect_timeout=5, options="-c statement_timeout=5000")
+
+
+def execute(operation, **args):
+    try:
+        import psycopg
+        import webauthn  # noqa: F401
+    except ImportError:
+        raise ValueError("Install the team extra to manage passkeys.") from None
+    if operation == "serve":
+        from urllib.parse import urlsplit
+
+        import uvicorn
+
+        from .passkeys import create_app
+
+        uvicorn.run(
+            create_app(args["origin"]),
+            host="127.0.0.1",
+            port=urlsplit(args["origin"]).port or 443,
+            ssl_certfile=args["cert"],
+            ssl_keyfile=args["key"],
+            proxy_headers=False,
+            access_log=False,
+            limit_concurrency=64,
+        )
+        return
+    org, principal = args["organization"], args["principal"]
+    if not re.fullmatch("[a-z][a-z0-9_-]{0,62}", org):
+        raise ValueError("Invalid organization")
+    try:
+        with connect("agent-studio") as db:
+            if operation == "reset":
+                if not db.execute(
+                    "DELETE FROM studio.accounts WHERE org=%s AND principal=%s", (org, principal)
+                ).rowcount:
+                    raise ValueError("No matching account")
+                print("Revoking all passkeys, invitations and sessions for", org, principal)
+                return
+            output = args["output"]
+            if any(
+                (p / ".git").exists() or (p / "studio.yaml").exists()
+                for p in output.resolve().parents
+            ):
+                raise ValueError("Choose a private location outside Git and Studio workspaces.")
+            code = secrets.token_urlsafe(32)
+            result = db.execute(
+                """INSERT INTO studio.accounts (org,principal,label,invitation,expires_at)
+                SELECT org,id,%s,%s,clock_timestamp()+interval '15 minutes'
+                FROM studio.principals WHERE org=%s AND id=%s AND kind='user' AND NOT disabled
+                FOR SHARE
+                ON CONFLICT (org,principal) DO UPDATE
+                SET invitation=excluded.invitation, expires_at=excluded.expires_at
+                WHERE studio.accounts.label=excluded.label""",
+                (args["label"], digest(code), org, principal),
+            )
+            if not result.rowcount:
+                raise ValueError("Check the enabled user, organization and existing label.")
+            write_private(output, code.encode())
+            sync_directory(output.parent)
+    except psycopg.Error:
+        raise ValueError(
+            "Team operation unconfirmed. Check the database, label and account before retrying."
+        ) from None
+    print("Invitation saved for", org, principal, "and valid for 15 minutes.")

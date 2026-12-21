@@ -1,0 +1,93 @@
+import { chromium, expect } from "@playwright/test";
+import { readFileSync } from "node:fs";
+
+const [url, file] = process.argv.slice(2);
+const browser = await chromium.launch();
+try {
+  const page = await browser.newPage({
+    ignoreHTTPSErrors: true,
+    viewport: { width: 360, height: 760 },
+    colorScheme: "dark",
+  });
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("WebAuthn.enable");
+  await cdp.send("WebAuthn.addVirtualAuthenticator", {
+    options: {
+      protocol: "ctap2",
+      transport: "internal",
+      hasResidentKey: true,
+      hasUserVerification: true,
+      isUserVerified: true,
+      automaticPresenceSimulation: true,
+    },
+  });
+  await page.goto(url);
+  const button = (name) => page.getByRole("button", { name });
+  const login = button("Sign in with a passkey");
+  await expect(login).toBeEnabled();
+  await page.keyboard.press("Tab");
+  await expect(login).toBeFocused();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  const field = page.getByLabel("Invitation code");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "night");
+  await expect(page.locator("#hint")).toHaveCSS("color", "rgb(167, 184, 197)");
+  await field.fill("invalid");
+  await field.press("Enter");
+  await expect(page.getByRole("alert")).toContainText("invitation code");
+  await field.fill(readFileSync(file, "utf8"));
+  await field.press("Enter");
+  await expect(page.getByRole("status")).toContainText("Passkey saved");
+  // A changed assertion must not issue a session, even for a known key.
+  await page.route(
+    "**/finish",
+    async (route) => {
+      const body = route.request().postDataJSON();
+      body.response.signature = "AA";
+      await route.continue({ postData: JSON.stringify(body) });
+    },
+    { times: 1 },
+  );
+  await login.click();
+  await expect(page.getByRole("alert")).toContainText("verify this passkey");
+  expect(
+    (await page.context().cookies()).some(
+      (c) => c.name === "__Host-studio-team",
+    ),
+  ).toBe(false);
+  await login.click();
+  await expect(page.getByText("alice@north")).toBeVisible();
+  if (process.argv[4] === "empty") {
+    await expect(
+      page.getByText("Ask your operator to grant project access."),
+    ).toBeVisible();
+  } else {
+    await expect(page.getByRole("listitem")).toHaveText(["demo / dev"]);
+  }
+  const cookie = (await page.context().cookies()).find(
+    (c) => c.name === "__Host-studio-team",
+  );
+  expect(cookie).toMatchObject({
+    secure: true,
+    httpOnly: true,
+    sameSite: "Strict",
+    path: "/",
+  });
+  await page.reload();
+  await expect(page.getByText("alice@north")).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
+    360,
+  );
+  await button("Sign out").click();
+  await expect(login).toBeEnabled();
+  await page.context().addCookies([cookie]);
+  await page.reload();
+  await expect(login).toBeEnabled();
+  await page.emulateMedia({ colorScheme: "light" });
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "day");
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await login.click();
+  await expect(page.getByText("alice@north")).toBeVisible();
+} finally {
+  await browser.close();
+}

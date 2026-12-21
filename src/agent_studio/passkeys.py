@@ -1,0 +1,250 @@
+"""One-process WebAuthn ceremonies and PostgreSQL-backed team sessions."""
+
+import re
+import secrets
+import time
+from pathlib import Path
+from urllib.parse import urlsplit
+
+import psycopg
+from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
+from webauthn import (
+    generate_authentication_options,
+    generate_registration_options,
+    verify_authentication_response,
+    verify_registration_response,
+)
+from webauthn.helpers import (
+    options_to_json_dict,
+    parse_authentication_credential_json,
+    parse_client_data_json,
+    parse_registration_credential_json,
+)
+from webauthn.helpers.structs import (
+    AuthenticatorSelectionCriteria,
+    PublicKeyCredentialDescriptor,
+    ResidentKeyRequirement,
+    UserVerificationRequirement,
+)
+
+from .team import connect, digest
+
+SESSION = "__Host-studio-team"
+FLOW = "__Host-studio-flow"
+COOKIE = {"secure": True, "httponly": True, "samesite": "strict"}
+REQUIRED = UserVerificationRequirement.REQUIRED
+
+
+def denied():
+    return HTTPException(401, "Start again with a valid invitation or passkey.")
+
+
+def session(request):
+    return digest(request.cookies.get(SESSION, ""))
+
+
+def registration(code):
+    if not isinstance(code, str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}", code):
+        raise denied()
+    token = digest(code)
+    with connect() as db:
+        row = db.execute("SELECT * FROM studio.invited(%s)", (token,)).fetchone()
+        if not row:
+            raise denied()
+        handle, name = row
+        keys = db.execute("SELECT credential FROM studio.passkeys WHERE handle=%s", (handle,))
+        return token, handle, name, [PublicKeyCredentialDescriptor(id=k) for (k,) in keys]
+
+
+def finish(body, challenge, invitation, rp, origin, old_session):
+    try:
+        parse = (
+            parse_registration_credential_json
+            if invitation
+            else parse_authentication_credential_json
+        )
+        credential = parse(body)
+        data = parse_client_data_json(credential.response.client_data_json)
+        if data.cross_origin:
+            raise denied()
+        params = {
+            "credential": credential,
+            "expected_origin": origin,
+            "expected_rp_id": rp,
+            "expected_challenge": challenge,
+            "require_user_verification": True,
+        }
+        with connect() as db:
+            if invitation:
+                result = verify_registration_response(**params)
+                if credential.raw_id != result.credential_id:
+                    raise denied()
+                (enrolled,) = db.execute(
+                    "SELECT studio.enroll(%s,%s,%s,%s,%s)",
+                    (
+                        *invitation,
+                        result.credential_id,
+                        result.credential_public_key,
+                        result.sign_count,
+                    ),
+                ).fetchone()
+                if not enrolled:
+                    raise denied()
+                return None
+            row = db.execute(
+                "SELECT handle, public_key, counter FROM studio.passkeys WHERE credential=%s",
+                (credential.raw_id,),
+            ).fetchone()
+            if not row or credential.response.user_handle != row[0].bytes:
+                raise denied()
+            handle, key, count = row
+            assertion = verify_authentication_response(
+                **params, credential_public_key=key, credential_current_sign_count=count
+            )
+            token = secrets.token_urlsafe(32)
+            db.execute("SELECT studio.sign_out(%s)", (old_session,))
+            (started,) = db.execute(
+                "SELECT studio.start_session(%s,%s,%s,%s,%s)",
+                (handle, credential.raw_id, count, assertion.new_sign_count, digest(token)),
+            ).fetchone()
+            if not started:
+                raise denied()
+        return token
+    except psycopg.IntegrityError:
+        raise denied() from None
+    except psycopg.Error:
+        raise
+    except Exception:  # noqa: BLE001
+        # Parsing and verification errors can contain credential bytes. Never echo them.
+        raise denied() from None
+
+
+def create_app(origin):
+    url = urlsplit(origin)
+    rp = url.hostname
+    if (
+        not rp
+        or not re.fullmatch(r"[a-z0-9-]+(?:\.[a-z0-9-]+)*", rp)
+        or origin != f"https://{rp}" + (f":{url.port}" if url.port and url.port != 443 else "")
+    ):
+        raise ValueError("Use a canonical HTTPS origin with no path or trailing slash.")
+    app = FastAPI(openapi_url=None)
+    static = Path(__file__).with_name("static")
+    pending = {}
+
+    @app.middleware("http")
+    async def boundary(request, call_next):
+        headers = request.headers
+        if headers.getlist("host") != [url.netloc] or (
+            request.method != "GET"
+            and (
+                headers.getlist("origin") != [origin]
+                or headers.get("content-type") != "application/json"
+            )
+        ):
+            return Response(status_code=403)
+        response = await call_next(request)
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+        )
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        return response
+
+    @app.exception_handler(psycopg.Error)
+    async def unavailable(request, exc):
+        return JSONResponse({"detail": "Team database unavailable."}, status_code=503)
+
+    @app.get("/")
+    def home():
+        return FileResponse(static / "team.html")
+
+    @app.post("/session")
+    def current(request: Request):
+        with connect() as db:
+            rows = db.execute(
+                "SELECT * FROM studio.visible_scopes(%s)", (session(request),)
+            ).fetchall()
+        if not rows:
+            return None
+        org, label, *_ = rows[0]
+        return {"org": org, "label": label, "scopes": [(p, e) for _, _, p, e in rows if p]}
+
+    @app.post("/sign-out")
+    async def logout(request: Request, response: Response):
+        def revoke():
+            with connect() as db:
+                db.execute("SELECT studio.sign_out(%s)", (session(request),))
+
+        await run_in_threadpool(revoke)
+        pending.pop(request.cookies.get(FLOW), None)
+        response.delete_cookie(SESSION, **COOKIE)
+        response.delete_cookie(FLOW, **COOKIE)
+        return True
+
+    async def payload(request):
+        length = request.headers.get("content-length", "")
+        if not re.fullmatch("[0-9]{1,5}", length) or int(length) > 65536:
+            raise HTTPException(413)
+        try:
+            value = await request.json()
+        except (ValueError, RecursionError):
+            raise denied() from None
+        if not isinstance(value, dict):
+            raise denied()
+        return value
+
+    @app.post("/begin")
+    async def begin(request: Request, response: Response):
+        body = await payload(request)
+        invitation = None
+        if "code" in body:
+            token, handle, name, keys = await run_in_threadpool(registration, body["code"])
+            invitation = token, handle
+            options = generate_registration_options(
+                rp_id=rp,
+                rp_name="Agent Studio",
+                user_id=handle.bytes,
+                user_name=name,
+                exclude_credentials=keys,
+                timeout=120000,
+                authenticator_selection=AuthenticatorSelectionCriteria(
+                    resident_key=ResidentKeyRequirement.REQUIRED, user_verification=REQUIRED
+                ),
+            )
+        else:
+            options = generate_authentication_options(
+                rp_id=rp, user_verification=REQUIRED, timeout=120000
+            )
+        now = time.monotonic()
+        for key, (expires, *_) in list(pending.items()):
+            if expires <= now:
+                del pending[key]
+        pending.pop(request.cookies.get(FLOW), None)
+        if len(pending) >= 1024:
+            raise HTTPException(429)
+        flow = secrets.token_urlsafe(32)
+        pending[flow] = (now + 120, options.challenge, invitation)
+        response.set_cookie(FLOW, flow, max_age=120, **COOKIE)
+        return options_to_json_dict(options)
+
+    @app.post("/finish")
+    async def complete(request: Request, response: Response):
+        body = await payload(request)
+        flow = pending.pop(request.cookies.get(FLOW), None)
+        if not flow or flow[0] <= time.monotonic():
+            raise denied()
+        token = await run_in_threadpool(
+            finish, body, flow[1], flow[2], rp, origin, session(request)
+        )
+        response.delete_cookie(FLOW, **COOKIE)
+        if token:
+            response.set_cookie(SESSION, token, max_age=28800, **COOKIE)
+        return True
+
+    app.mount("/assets", StaticFiles(directory=static / "assets", check_dir=False))
+    return app

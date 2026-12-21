@@ -14,13 +14,15 @@ Maintainers review external workflows before authorizing them. Only trusted chan
 
 Always consult Mobbin when making frontend design decisions. Inspect the relevant interaction, section and component states. Record the references and what they informed. Check the layout with a keyboard, both themes, a narrow screen and realistic evidence. Build the application with Tailwind CSS and daisyUI.
 
-Use the setup commands in README.md. Run `uv sync --locked --extra voice --extra livekit` for the full test suite. A local base install skips the Pipecat microphone and interruption tests. CI requires both. The browser uses simulated audio and a loopback bot to exercise scripted timing, live sends and late clips, so no microphone or API keys are needed. Run these from the repository root before submitting changes.
+Use the setup commands in README.md. Run `uv sync --locked --extra voice --extra livekit --extra team` for the full test suite. A local base install skips the Pipecat microphone and interruption tests. CI requires both. The browser uses simulated audio and a loopback bot to exercise scripted timing, live sends and late clips, so no microphone or API keys are needed. Run these from the repository root before submitting changes.
 
 ```sh
 .venv/bin/ruff check src tests examples
 .venv/bin/ruff format --check src tests examples
 .venv/bin/python -m pytest -q
-(cd web && npx playwright install chromium --only-shell && npm test)
+(cd web && npm run build && npx playwright install chromium --only-shell && npm test)
+./scripts/test-team.sh
+./scripts/test-passkeys.sh
 (cd docs && npm ci && npm run check)
 ```
 
@@ -112,3 +114,8 @@ With the voice extra installed, run `.venv/bin/python -m pytest tests/test_pcm.p
 ## Check team permissions
 
 With Docker running and the CLI installed in `.venv`, execute `./scripts/test-team.sh` from the repository root. CI uses the same script. Expect `Team permission checks passed.` The script uses a disposable PostgreSQL 19.0 container with no network or host mounts. The CLI tests use the psql client inside the same container through a temporary test wrapper. The [team permissions guide](docs/src/content/docs/reference/team-access.md) includes a grant and revocation exercise. Keep the local server on loopback.
+
+
+## Check team sign-in
+
+Run `./scripts/test-passkeys.sh` after the web build with the team extra, Docker, Chromium and OpenSSL installed. The [passkey exercise](docs/src/content/docs/reference/passkeys.md) uses another disposable PostgreSQL cluster with random passwords and an ephemeral loopback port. It starts a temporary TLS server on port 18788 and a virtual authenticator in an isolated browser context. Expect two tests to pass. A missing team extra or skipped test leaves the exercise unverified.
