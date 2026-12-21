@@ -16,6 +16,8 @@ USER = "00000000-0000-0000-0000-000000000001"
 
 
 def test_ceremony_boundary(monkeypatch):
+    with pytest.raises(ValueError, match="TLS"):
+        team.execute("serve", origin=ORIGIN, cert="", key="")
     for origin in ["http://localhost", "https://user@localhost", ORIGIN + "/", ORIGIN + "?next"]:
         with pytest.raises(ValueError):
             passkeys.create_app(origin)
@@ -40,7 +42,9 @@ def test_ceremony_boundary(monkeypatch):
     )
     calls = []
     monkeypatch.setattr(passkeys, "finish", lambda *args: calls.append(args))
+    cookie = client.cookies.get(passkeys.FLOW)
     assert client.post("/finish", json={}).status_code == 200
+    client.cookies.set(passkeys.FLOW, cookie, domain="localhost.local", path="/")
     assert client.post("/finish", json={}).status_code == 401
     assert len(calls) == 1
     client.post("/begin", json={})
@@ -149,8 +153,11 @@ def test_team_passkey_lifecycle():
             assert db.execute("SELECT * FROM studio.visible_scopes(%s)", (token,)).fetchall() == [
                 ("north", "alice", None, None)
             ]
+            db.execute("SAVEPOINT before_expiry")
             db.execute("UPDATE studio.sessions SET expires_at=now()-interval '1 minute'")
             assert not db.execute("SELECT * FROM studio.visible_scopes(%s)", (token,)).fetchall()
+            db.execute("ROLLBACK TO before_expiry")
+            assert db.execute("SELECT * FROM studio.visible_scopes(%s)", (token,)).fetchall()
             db.execute("UPDATE studio.principals SET disabled=true WHERE org='north'")
             db.execute("UPDATE studio.principals SET disabled=false WHERE org='north'")
             assert not db.execute("SELECT * FROM studio.sessions").fetchall()

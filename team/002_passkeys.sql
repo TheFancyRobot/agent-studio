@@ -18,6 +18,7 @@ CREATE TABLE studio.passkeys (
     credential bytea PRIMARY KEY CHECK (octet_length(credential) BETWEEN 1 AND 1023),
     handle uuid NOT NULL REFERENCES studio.accounts ON DELETE CASCADE,
     public_key bytea NOT NULL,
+    backup_eligible boolean NOT NULL,
     counter bigint NOT NULL CHECK (counter BETWEEN 0 AND 4294967295)
 );
 CREATE TABLE studio.sessions (
@@ -44,7 +45,7 @@ CREATE TRIGGER end_sessions AFTER UPDATE OF disabled ON studio.principals
     FOR EACH ROW WHEN (NEW.disabled AND NEW.kind = 'user') EXECUTE FUNCTION studio.end_sessions();
 
 -- Runtime may consume an invitation, never issue one or choose the account for a new key.
-CREATE FUNCTION studio.enroll(token bytea, account uuid, key_id bytea, material bytea, count_ bigint)
+CREATE FUNCTION studio.enroll(token bytea, account uuid, key_id bytea, material bytea, eligible boolean, count_ bigint)
 RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
     UPDATE studio.accounts a SET invitation = NULL, expires_at = NULL
@@ -52,7 +53,7 @@ BEGIN
     WHERE a.handle = account AND a.invitation = token AND a.expires_at > clock_timestamp()
       AND (p.org,p.id) = (a.org,a.principal) AND NOT p.disabled;
     IF NOT FOUND THEN RETURN false; END IF;
-    INSERT INTO studio.passkeys VALUES (key_id, account, material, count_);
+    INSERT INTO studio.passkeys VALUES (key_id, account, material, eligible, count_);
     RETURN true;
 END $$;
 

@@ -18,7 +18,7 @@ async function post(path: string, body: unknown = {}) {
 
 function Team() {
   const heading = useRef<HTMLHeadingElement>(null);
-  const [session, setSession] = useState<Session | null>(null);
+  const [session, setSession] = useState<Session | null>();
   const [busy, setBusy] = useState(true);
   const [invite, setInvite] = useState(false);
   const [message, setMessage] = useState("");
@@ -37,7 +37,11 @@ function Team() {
     setError("");
     setMessage("");
     try {
-      if (action === "logout") await post("/sign-out");
+      if (action === "logout") {
+        await post("/sign-out");
+        setSession(null);
+        return;
+      }
       if (action === "login" || action === "register") {
         const options = await post("/begin", { code });
         const key =
@@ -51,6 +55,7 @@ function Team() {
                   PublicKeyCredential.parseRequestOptionsFromJSON(options),
               });
         if (!key) throw new Error("cancelled");
+        if (action === "login") setSession(undefined);
         await post("/finish", key);
         if (action === "register") {
           setInvite(false);
@@ -63,7 +68,9 @@ function Team() {
       if (!current && (action === "login" || (session && action === "refresh")))
         setMessage("Session ended. Sign in again.");
     } catch (e) {
-      if (action === "refresh") setSession(null);
+      if (action === "refresh" || action === "logout") setSession(undefined);
+      if (action === "login" && e instanceof Error && e.message === "denied")
+        setSession(null);
       setError(
         e instanceof DOMException ||
           (e instanceof Error && e.message === "cancelled")
@@ -94,7 +101,7 @@ function Team() {
           Agent Studio
         </div>
         <h1 ref={heading} tabIndex={-1}>
-          {session
+          {session !== null
             ? "Team access"
             : invite
               ? "Create a passkey"
@@ -111,28 +118,36 @@ function Team() {
               {error}
             </p>
           )}
-          {session ? (
+          {session !== null ? (
             <>
-              <p className="wrap-anywhere">
-                Signed in as{" "}
-                <strong>
-                  {session.label}@{session.org}
-                </strong>
-              </p>
-              <h2>Environments you can view</h2>
-              {session.scopes.length ? (
-                <ul className="divide-y divide-base-300">
-                  {session.scopes.map(([project, env]) => (
-                    <li
-                      className="py-2 font-mono wrap-anywhere"
-                      key={project + "/" + env}
-                    >
-                      {project} / {env}
-                    </li>
-                  ))}
-                </ul>
+              {session ? (
+                <>
+                  <p className="wrap-anywhere">
+                    Signed in as{" "}
+                    <strong>
+                      {session.label}@{session.org}
+                    </strong>
+                  </p>
+                  <h2>Environments you can view</h2>
+                  {session.scopes.length ? (
+                    <ul className="divide-y divide-base-300">
+                      {session.scopes.map(([project, env]) => (
+                        <li
+                          className="py-2 font-mono wrap-anywhere"
+                          key={project + "/" + env}
+                        >
+                          {project} / {env}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p>Ask your operator to grant project access.</p>
+                  )}
+                </>
               ) : (
-                <p>Ask your operator to grant project access.</p>
+                <p role="status">
+                  {busy ? "Checking your session…" : "Session status unknown."}
+                </p>
               )}
               <div className="flex flex-wrap gap-2">
                 <button
@@ -140,7 +155,7 @@ function Team() {
                   disabled={busy}
                   onClick={() => act("refresh")}
                 >
-                  Refresh access
+                  {session ? "Refresh access" : "Retry"}
                 </button>
                 <button
                   className="btn btn-ghost"

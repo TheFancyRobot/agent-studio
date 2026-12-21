@@ -49,12 +49,15 @@ def execute(operation, **args):
 
         from .passkeys import create_app
 
+        if not args["cert"].strip() or not args["key"].strip():
+            raise ValueError("Team sign-in requires a TLS certificate and private key.")
         uvicorn.run(
             create_app(args["origin"]),
             host="127.0.0.1",
             port=urlsplit(args["origin"]).port or 443,
             ssl_certfile=args["cert"],
             ssl_keyfile=args["key"],
+            workers=1,
             proxy_headers=False,
             access_log=False,
             limit_concurrency=64,

@@ -11,16 +11,19 @@ try {
   });
   const cdp = await page.context().newCDPSession(page);
   await cdp.send("WebAuthn.enable");
-  await cdp.send("WebAuthn.addVirtualAuthenticator", {
-    options: {
-      protocol: "ctap2",
-      transport: "internal",
-      hasResidentKey: true,
-      hasUserVerification: true,
-      isUserVerified: true,
-      automaticPresenceSimulation: true,
+  const { authenticatorId } = await cdp.send(
+    "WebAuthn.addVirtualAuthenticator",
+    {
+      options: {
+        protocol: "ctap2",
+        transport: "internal",
+        hasResidentKey: true,
+        hasUserVerification: true,
+        isUserVerified: true,
+        automaticPresenceSimulation: true,
+      },
     },
-  });
+  );
   await page.goto(url);
   const button = (name) => page.getByRole("button", { name });
   const login = button("Sign in with a passkey");
@@ -38,6 +41,19 @@ try {
   await field.fill(readFileSync(file, "utf8"));
   await field.press("Enter");
   await expect(page.getByRole("status")).toContainText("Passkey saved");
+  const {
+    credentials: [{ credentialId }],
+  } = await cdp.send("WebAuthn.getCredentials", { authenticatorId });
+  const eligibility = (backupEligibility) =>
+    cdp.send("WebAuthn.setCredentialProperties", {
+      authenticatorId,
+      credentialId,
+      backupEligibility,
+    });
+  await eligibility(true);
+  await login.click();
+  await expect(page.getByRole("alert")).toContainText("verify this passkey");
+  await eligibility(false);
   // A changed assertion must not issue a session, even for a known key.
   await page.route(
     "**/finish",
@@ -78,6 +94,10 @@ try {
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
     360,
   );
+  await page.route("**/session", (route) => route.abort(), { times: 1 });
+  await button("Refresh access").click();
+  await expect(button("Retry")).toBeVisible();
+  await expect(login).toHaveCount(0);
   await button("Sign out").click();
   await expect(login).toBeEnabled();
   await page.context().addCookies([cookie]);
@@ -86,7 +106,10 @@ try {
   await page.emulateMedia({ colorScheme: "light" });
   await expect(page.locator("html")).toHaveAttribute("data-theme", "day");
   await page.setViewportSize({ width: 1280, height: 800 });
+  await page.route("**/session", (route) => route.abort(), { times: 1 });
   await login.click();
+  await expect(button("Sign out")).toBeEnabled();
+  await button("Retry").click();
   await expect(page.getByText("alice@north")).toBeVisible();
 } finally {
   await browser.close();

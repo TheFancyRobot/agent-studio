@@ -62,7 +62,7 @@ The command confirms issuance without printing the code. Deliver the file privat
 2. After **Passkey saved**, choose **Sign in with a passkey**. Expect **Team access** with only `booking / sandbox`. Choose **Refresh access** after a grant changes. A user without project read permission sees no environments.
 3. Choose **Sign out**, then reload to confirm the session ended. Sign-in times out after eight hours. To add a backup, issue another invitation with the same label and enroll a different authenticator.
 
-If a prompt is cancelled, start again. Use one tab for enrollment. Starting a second request replaces the pending challenge. If the browser saved a key but Studio never confirmed it, try signing in first. Check the hostname and operator account before requesting another invitation.
+If Studio cannot confirm the session, choose **Retry** or **Sign out**. A lost connection alone does not end a session. If a prompt is cancelled, start again. Use one tab for enrollment. Starting a second request replaces the pending challenge. If the browser saved a key but Studio never confirmed it, try signing in first. Check the hostname and operator account before requesting another invitation.
 
 ## Recover a lost or exposed passkey
 

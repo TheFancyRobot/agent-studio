@@ -25,6 +25,7 @@ from webauthn.helpers import (
 )
 from webauthn.helpers.structs import (
     AuthenticatorSelectionCriteria,
+    CredentialDeviceType,
     PublicKeyCredentialDescriptor,
     ResidentKeyRequirement,
     UserVerificationRequirement,
@@ -83,11 +84,12 @@ def finish(body, challenge, invitation, rp, origin, old_session):
                 if credential.raw_id != result.credential_id:
                     raise denied()
                 (enrolled,) = db.execute(
-                    "SELECT studio.enroll(%s,%s,%s,%s,%s)",
+                    "SELECT studio.enroll(%s,%s,%s,%s,%s,%s)",
                     (
                         *invitation,
                         result.credential_id,
                         result.credential_public_key,
+                        result.credential_device_type == CredentialDeviceType.MULTI_DEVICE,
                         result.sign_count,
                     ),
                 ).fetchone()
@@ -95,23 +97,26 @@ def finish(body, challenge, invitation, rp, origin, old_session):
                     raise denied()
                 return None
             row = db.execute(
-                "SELECT handle, public_key, counter FROM studio.passkeys WHERE credential=%s",
+                "SELECT handle, public_key, counter, backup_eligible FROM studio.passkeys WHERE credential=%s",
                 (credential.raw_id,),
             ).fetchone()
             if not row or credential.response.user_handle != row[0].bytes:
                 raise denied()
-            handle, key, count = row
+            handle, key, count, eligible = row
             assertion = verify_authentication_response(
                 **params, credential_public_key=key, credential_current_sign_count=count
             )
+            if eligible != (assertion.credential_device_type == CredentialDeviceType.MULTI_DEVICE):
+                raise denied()
             token = secrets.token_urlsafe(32)
-            db.execute("SELECT studio.sign_out(%s)", (old_session,))
             (started,) = db.execute(
                 "SELECT studio.start_session(%s,%s,%s,%s,%s)",
                 (handle, credential.raw_id, count, assertion.new_sign_count, digest(token)),
             ).fetchone()
             if not started:
                 raise denied()
+            # Match the principal, credential, session lock order used by disable/reset.
+            db.execute("SELECT studio.sign_out(%s)", (old_session,))
         return token
     except psycopg.IntegrityError:
         raise denied() from None
