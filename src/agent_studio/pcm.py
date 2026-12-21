@@ -53,7 +53,8 @@ class PcmSocket:
         self.segment = self.started = None
         self.last_voice = 0
         self.settling = self.ambiguous = False
-        self.audio_done = False
+        self.audio_done = self.awaiting_old_end = False
+        self.overlap_until = None
         self.changed = asyncio.Event()
 
     async def start(self):
@@ -76,10 +77,13 @@ class PcmSocket:
         return None
 
     def finish_audio(self):
-        if self.settling and self.started is None:
-            self.settling = False
+        if self.awaiting_old_end:
+            # Deepgram has no turn IDs. Reserve the first marker even after a pause.
+            self.awaiting_old_end = self.settling = False
             self.ambiguous = True
-        elif self.segment is not None and self.started:
+            if self.started:
+                self.overlap_until = time.monotonic() + QUIET
+        elif self.segment is not None and self.started and self.overlap_until is None:
             self.audio_done = True
         self.changed.set()
 
@@ -102,15 +106,12 @@ class PcmSocket:
                     raise ValueError("Invalid or excessive audio")
                 if self.recorder:
                     self.recorder.add_bot(packet, self.rate)
-                silent = is_silence(packet)
                 if self.audio_done and self.segment is not None:
-                    if not self.settling or silent:
-                        continue
-                    # A new utterance followed the interrupted one's completion.
-                    self.segment.clear()
-                    self.started = None
-                    self.audio_done = self.settling = False
-                if not silent:
+                    continue
+                if not is_silence(packet):
+                    if self.overlap_until is not None:
+                        self.segment.clear()
+                        self.started = self.overlap_until = None
                     now = time.monotonic()
                     if self.settling or (self.ambiguous and self.started is None):
                         # PCM has no turn IDs. Keep possible overlap until a clear break.
@@ -155,6 +156,8 @@ class PcmSocket:
     async def send(self, pcm, *, interrupt=False):
         # The peer can answer before the caller's send coroutine resumes.
         self.started, self.segment = None, bytearray()
+        self.awaiting_old_end = interrupt and bool(self.settings)
+        self.overlap_until = None
         self.settling = interrupt
         self.ambiguous = self.audio_done = False
         for offset in range(0, len(pcm), self.frame):
@@ -206,12 +209,16 @@ class PcmSocket:
                 await self.send_audio(bytes(self.frame))
                 wake = now + 0.02
             if self.started:
+                if self.overlap_until is not None:
+                    if ended or now >= self.overlap_until:
+                        self.audio_done = True
+                        self.overlap_until = None
+                    else:
+                        wake = min(wake, self.overlap_until)
                 if self.settings and ended and not self.audio_done:
                     raise ConnectionError("Deepgram ended before completing the reply")
-                # A lone completion during overlap may belong to either utterance.
-                complete = self.audio_done and not self.settling
-                gap = QUIET if ended or complete else now - self.last_voice
-                speaking = gap < 0.15 and not self.ambiguous
+                gap = QUIET if ended or self.audio_done else now - self.last_voice
+                speaking = gap < 0.15 and not self.ambiguous and not self.awaiting_old_end
                 if self.live and not greeting and speaking and not self.window:
                     self.window = uuid4().hex
                     yield {"window": self.window}
@@ -287,7 +294,7 @@ class PcmSocket:
                     deadline = time.monotonic() + 60
                     silence_until = time.monotonic() + 1.2
                     continue
-                if not self.settings or self.audio_done:
+                if not self.settings:
                     wake = min(wake, self.last_voice + QUIET)
             try:
                 await asyncio.wait_for(self.changed.wait(), wake - time.monotonic())

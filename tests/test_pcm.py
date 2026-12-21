@@ -384,7 +384,7 @@ async def test_deepgram_closing_without_completion_does_not_grade_partial_audio(
 
 
 @pytest.mark.parametrize("gap", [0.0, 0.3])
-@pytest.mark.parametrize("tail", ["audio", "marker", "cancelled"])
+@pytest.mark.parametrize("tail", ["audio", "delayed", "marker", "cancelled"])
 async def test_interrupted_deepgram_completion_does_not_end_new_reply(
     agent, monkeypatch, gap, tail
 ):
@@ -398,7 +398,9 @@ async def test_interrupted_deepgram_completion_does_not_end_new_reply(
             if packet == b"aa" * 320:
                 await ws.send(b"xx" * 320)
             if packet == b"bb" * 320:
-                if tail == "audio":
+                if tail == "delayed":
+                    await asyncio.sleep(0.3)
+                if tail in ("audio", "delayed"):
                     await ws.send(b"xx" * 320)
                 if tail != "cancelled":
                     await ws.send('{"type":"AgentAudioDone"}')
@@ -423,7 +425,7 @@ async def test_interrupted_deepgram_completion_does_not_end_new_reply(
                 sent, reply = [event async for event in session.turn(pair)]
             assert sent.data["status"] == "sent"
             assert b"yy" * 320 in recognize.await_args.args[0]
-            if gap:
+            if gap and tail != "cancelled":
                 assert reply.kind == "agent" and b"xx" * 320 not in recognize.await_args.args[0]
             else:
                 assert reply.kind == "interruption" and reply.data["status"] == "ambiguous"
