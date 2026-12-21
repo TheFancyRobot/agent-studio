@@ -128,7 +128,12 @@ function ManualReview({
   check: Result;
   events: Item[];
   disabled: boolean;
-  onSave: (outcome: string, reason: string, event: number) => void;
+  onSave: (
+    outcome: string,
+    reason: string,
+    event: number,
+    accepted: () => void,
+  ) => void;
 }) {
   const [outcome, choose] = useState("");
   return (
@@ -140,11 +145,17 @@ function ManualReview({
         className="mt-2 space-y-2"
         onSubmit={(e) => {
           e.preventDefault();
-          const data = new FormData(e.currentTarget);
+          const form = e.currentTarget;
+          const data = new FormData(form);
           onSave(
             outcome,
             String(data.get("reason")).trim(),
             Number(data.get("event")),
+            () => {
+              choose("");
+              form.reset();
+              form.closest("details")?.removeAttribute("open");
+            },
           );
         }}
       >
@@ -155,6 +166,7 @@ function ManualReview({
         <label className="field">
           Decision
           <select
+            disabled={disabled}
             className="select select-sm"
             required
             value={outcome}
@@ -169,6 +181,7 @@ function ManualReview({
         <label className="field">
           Supporting event
           <select
+            disabled={disabled}
             className="select select-sm min-w-0"
             name="event"
             required={outcome !== "inconclusive"}
@@ -188,6 +201,7 @@ function ManualReview({
         <label className="field">
           Reason
           <textarea
+            disabled={disabled}
             required
             name="reason"
             maxLength={8000}
@@ -1659,24 +1673,23 @@ function App() {
                             version === run.grades.length &&
                             !run.grading_error && (
                               <ManualReview
-                                key={JSON.stringify([
-                                  run.id,
-                                  version,
-                                  attempt,
-                                  c.name,
-                                ])}
+                                key={JSON.stringify([run.id, attempt, r])}
                                 check={r}
                                 events={events}
                                 disabled={loading || run.busy}
-                                onSave={(outcome, reason, event) =>
-                                  request("manual-grade", {
-                                    grade: version,
-                                    attempt: attempt + 1,
-                                    check: c.name,
-                                    outcome,
-                                    reason,
-                                    event,
-                                  })
+                                onSave={(outcome, reason, event, accepted) =>
+                                  request(
+                                    "manual-grade",
+                                    {
+                                      grade: version,
+                                      attempt: attempt + 1,
+                                      check: c.name,
+                                      outcome,
+                                      reason,
+                                      event,
+                                    },
+                                    accepted,
+                                  )
                                 }
                               />
                             )}

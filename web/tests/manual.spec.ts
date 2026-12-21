@@ -78,3 +78,74 @@ for (const colorScheme of ["light", "dark"] as const)
       }
     },
   );
+
+test("saving one manual judgment preserves the other open draft", async ({
+  page,
+  request,
+}) => {
+  const read = async () => (await request.get("/api/project")).json();
+  const p = await read();
+  const scenario = p.definition.scenarios.find(
+    (s: { id: string }) => s.id === "confirm",
+  );
+  scenario.checks = ["Date", "Time"].map((name) => ({
+    kind: "manual",
+    name,
+    expect: "Verify " + name,
+  }));
+  try {
+    expect(
+      (
+        await request.put("/api/project", {
+          data: { revision: p.revision, definition: p.definition },
+        })
+      ).ok(),
+    ).toBeTruthy();
+    const { ids } = await (
+      await request.post("/api/runs", { data: { selection: "confirm" } })
+    ).json();
+    await page.goto("/#" + ids[0]);
+    const forms = page.locator("details").filter({
+      has: page.getByRole("button", {
+        name: "Save judgment",
+        includeHidden: true,
+      }),
+    });
+    const date = forms.nth(0);
+    const time = forms.nth(1);
+    for (const [i, form] of [date, time].entries()) {
+      await form.locator("summary").press("Enter");
+      await form.getByLabel("Decision").selectOption(i ? "fail" : "pass");
+      await form.getByLabel("Supporting event").selectOption("2");
+      await form
+        .getByLabel("Reason")
+        .fill(i ? "Missing time zone" : "Correct date");
+    }
+    const save = (form: typeof date) =>
+      form.getByRole("button", { name: "Save judgment" }).press("Enter");
+    await save(date);
+    const version = page.getByLabel("Grading version");
+    await expect(version).toHaveValue("1");
+    await expect(time.getByLabel("Reason")).toBeVisible();
+    await expect(time.getByLabel("Reason")).toHaveValue("Missing time zone");
+    await expect(time.getByLabel("Decision")).toHaveValue("fail");
+    await expect(time.getByLabel("Supporting event")).toHaveValue("2");
+    await expect(date.locator("textarea")).toHaveValue("");
+    await save(time);
+    await expect(version).toHaveValue("2");
+    await expect(
+      page.getByRole("button", { name: /Time Missing time zone/ }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: /Date Correct date/ }),
+    ).toBeVisible();
+  } finally {
+    expect(
+      (
+        await request.put("/api/project", {
+          data: { revision: (await read()).revision, source: p.source },
+        })
+      ).ok(),
+    ).toBeTruthy();
+  }
+});
