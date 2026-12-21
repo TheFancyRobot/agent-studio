@@ -27,7 +27,7 @@ reason (brief explanation), evidence (array of integer event ids supporting the 
 Use inconclusive when the evidence is insufficient."""
 
 
-async def check(rule, attempt, tools_visible, judge):
+async def check(rule, attempt, tools_visible, judge, evaluator=None):
     events = [e for e in attempt["events"] if not rule.turn or e["turn"] == rule.turn]
 
     def report(status, reason, refs=()):
@@ -53,11 +53,14 @@ async def check(rule, attempt, tools_visible, judge):
             elif status == "reported" and sent and signal["turn"] == sent["turn"]:
                 return report("pass", "Target reported an interruption.", [sent, signal])
         return report("inconclusive", "No verified interruption for this turn.", signals)
-    if rule.kind == "judge":
-        if not judge:
-            return report("inconclusive", "No judge configured.")
+    if rule.kind in {"judge", "evaluator"}:
+        label = rule.kind.capitalize()
+        if not (evaluator if rule.kind == "evaluator" else judge):
+            return report("inconclusive", f"No {rule.kind} configured.")
         try:
-            if isinstance(judge, RolePlugin):
+            if rule.kind == "evaluator":
+                result = await evaluator.apply(rule.model_dump(), events)
+            elif isinstance(judge, RolePlugin):
                 result = await judge.apply(rule.expect, events)
             else:
                 result = Judgment.model_validate_json(
@@ -73,11 +76,11 @@ async def check(rule, attempt, tools_visible, judge):
                     )
                 )
             if not result.evidence or not set(result.evidence) <= {e["id"] for e in events}:
-                return report("inconclusive", "Judge supplied no valid citations.")
+                return report("inconclusive", f"{label} supplied no valid citations.")
             return {**rule.model_dump(), **result.model_dump()}
         except Exception as exc:  # noqa: BLE001 - isolate provider failures
             return report(
-                "inconclusive", f"Judge unavailable or invalid response ({type(exc).__name__})."
+                "inconclusive", f"{label} unavailable or invalid response ({type(exc).__name__})."
             )
     if rule.kind == "latency":
         if not replies:
@@ -131,10 +134,12 @@ def score(attempts, count, policy):
     return "pass"
 
 
-async def evaluate(run, scenario, judge):
+async def evaluate(run, scenario, judge, evaluator=None):
     attempts = []
     for attempt in run["attempts"]:
-        checks = [await check(c, attempt, run["tools_visible"], judge) for c in scenario.checks]
+        checks = [
+            await check(c, attempt, run["tools_visible"], judge, evaluator) for c in scenario.checks
+        ]
         attempts.append({"checks": checks})
     policy = {
         "checks": [c.model_dump() for c in scenario.checks],
@@ -143,6 +148,8 @@ async def evaluate(run, scenario, judge):
         "engine": 1,
         "prompt": digest(JUDGE_PROMPT),
     }
+    if any(c.kind == "evaluator" for c in scenario.checks):
+        policy["evaluator"] = evaluator.identity() if evaluator else None
     overall = score(attempts, run["scenario"]["repeats"], policy)
     return {
         "at": now(),

@@ -70,6 +70,7 @@ export type Project = {
       speech: Partial<Record<SpeechRole, SpeechProfile[]>>;
     }
   >;
+  evaluator?: { model: string; version: string } | null;
   judge?: { model: string };
   caller?: { model: string };
   pins: Record<string, { id: string; grade: number }>;
@@ -107,7 +108,11 @@ export type Result = Check & {
 export type Grade = {
   revision: string;
   at: string;
-  policy: { judge?: { model: string }; threshold: number };
+  policy: {
+    evaluator?: { model: string; version: string } | null;
+    judge?: { model: string };
+    threshold: number;
+  };
   attempts: { checks: Result[]; verdict: string }[];
   verdict: string;
 };

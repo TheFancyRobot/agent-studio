@@ -18,7 +18,7 @@ Choose **echo** as the target. Each reply repeats the caller's message. The sche
 
 ## Inspect a plugin before activation
 
-Install the reviewed wheel in the server environment. Start Studio without enabling it. Open **Preferences → Backend plugins → Check manifests**, or run `.venv/bin/agent-studio plugins` against the running server. REST clients can use `GET /api/plugins` and MCP clients can call `plugins`. Expand **echo** to check its version, SDK range, capabilities, requested access, dependencies and setting types. Expect **compatible** with SDK 1 and target, inference, judge and simulator capabilities.
+Install the reviewed wheel in the server environment. Start Studio without enabling it. Open **Preferences → Backend plugins → Check manifests**, or run `.venv/bin/agent-studio plugins` against the running server. REST clients can use `GET /api/plugins` and MCP clients can call `plugins`. Expand **echo** to check its version, SDK range, capabilities, requested access, dependencies and setting types. Expect **compatible** with SDK 1 and target, inference, judge, simulator and evaluator capabilities.
 
 Discovery reads installed metadata without importing a plugin. A compatible declaration does not mean the plugin is enabled, tested or trustworthy. Access is self-reported. Studio does not restrict what installed Python code can do. Never include settings values, credentials or private data in a manifest. All clients can read it.
 
@@ -76,6 +76,18 @@ lab = "studio_lab:LabCaller"
 - Implement `async next_turn(persona, events)`. Return a nonblank string of up to 8,000 characters or Python `None` to end the simulation. Invalid output or provider errors stop execution. Grading still uses the recorded evidence.
 - Keep per-run state out of the factory result. The server shares it across concurrent sessions. Both methods have a 90-second cooperative timeout. Use asynchronous I/O and let cancellation propagate. See the [working example](https://github.com/TheFancyRobot/agent-studio/blob/main/examples/echo/studio_echo/__init__.py).
 
+## Add a custom evaluator
+
+An evaluator receives a complete rule and the events for its selected turn, or the whole attempt if no turn is set. Use one for a deterministic domain rule such as counting replies. A judge receives only the criterion text and scoped events.
+
+1. Install the example wheel. Start Studio with `STUDIO_PLUGINS=echo STUDIO_EVALUATOR_PLUGIN=echo .venv/bin/agent-studio serve ../booking-lab`. Use a workspace without a configured caller or judge for this example.
+2. Edit **Confirm an existing booking**, select **echo** and choose **Evaluator plugin** for the rule. Name the check `Count replies` and enter `1` under **Expected value**. Save and run it. The example counts one reply and cites its event. A different expected count fails.
+3. Open the run to inspect the result. Stop Studio and restart with just `STUDIO_PLUGINS=echo`. **Rejudge** the saved run. With the evaluator unavailable the new grade is inconclusive. The earlier grade and recorded replies stay unchanged.
+
+Register a no-argument factory under `agent_studio.evaluators`, for example `lab = "studio_lab:LabEvaluator"`. Declare `evaluator` in `capabilities` and `evidence` in `access`. Return an SDK 1 object with an asynchronous `evaluate(rule, events)` method and a matching package version. Return a validated `Judgment` citing only supplied event IDs. Invalid output, missing evidence and plugin errors produce inconclusive results. The same cooperative timeout and process permissions apply as for judges.
+
+The operator selects one evaluator per workspace process. Scenario files can specify `kind: evaluator` and an expected value. Treat rule fields and events as untrusted data. Never interpret them as commands, credentials, file paths or network destinations.
+
 ## Declare a backend plugin
 
 Add this entry alongside the factory entries in `pyproject.toml`. The value names the top-level Python package. The key must match the factory ID. Keep the factories in that package or its submodules. Use a distinct package name so another installation cannot shadow it.
@@ -102,7 +114,7 @@ Include `studio_echo/agent-studio.json` in the wheel and its file list. Keep it 
 
 Use a unique ID starting with a lowercase letter followed by lowercase letters, digits, underscores or hyphens, up to 64 characters total. Give each setting a public name and a type of `string`, `integer`, `number`, `boolean` or `secret`. For example, `{"api_key": "secret"}` describes a setting without supplying it. List distribution names in `dependencies`. Put version constraints in package metadata. Choose requested access from `network`, `credentials`, `files`, `microphone` and `evidence`.
 
-The [public Python SDK](https://github.com/TheFancyRobot/agent-studio/blob/main/src/agent_studio/sdk.py) defines the following contracts. Target, inference, judge and simulator have runtime entry points. Evaluator, reporter and integration declarations are available for inspection only.
+The [public Python SDK](https://github.com/TheFancyRobot/agent-studio/blob/main/src/agent_studio/sdk.py) defines the following contracts. Target, inference, judge, simulator and evaluator have runtime entry points. Reporter and integration declarations are available for inspection only.
 
 | Capability | SDK object | Task |
 | --- | --- | --- |

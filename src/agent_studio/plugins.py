@@ -136,7 +136,7 @@ def check_plugin(entry, name, capability) -> str | None:
         or capability not in manifest.capabilities
     ):
         raise ValueError(f"Plugin manifest does not match {name} for {capability}")
-    if capability in {"judge", "simulator"} and "evidence" not in manifest.access:
+    if capability in {"judge", "simulator", "evaluator"} and "evidence" not in manifest.access:
         raise ValueError(f"{capability} plugin {name} must declare evidence access")
     if (status := _status(manifest)) != "compatible":
         raise ValueError(f"Cannot load plugin {name}: {status}")
@@ -161,7 +161,7 @@ class RolePlugin:
         try:
             async with asyncio.timeout(90):
                 result = await self.invoke(prompt, deepcopy(events))
-            if self.capability == "judge":
+            if self.capability in {"judge", "evaluator"}:
                 if type(result) is not Judgment:
                     raise ValueError
                 return Judgment.model_validate(result.model_dump(warnings="error"))
@@ -186,7 +186,10 @@ def load_role(name, capability):
         raise ValueError(f"Missing plugin manifest for {name}")
     try:
         provider = entry.load()()
-        method = provider.judge if capability == "judge" else provider.next_turn
+        method = getattr(
+            provider,
+            {"judge": "judge", "simulator": "next_turn", "evaluator": "evaluate"}[capability],
+        )
         if (
             type(provider.api) is not int
             or provider.api != SDK_VERSION

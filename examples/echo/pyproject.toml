@@ -6,6 +6,8 @@ requires-python=">=3.11"
 echo="studio_echo:register"
 [project.entry-points."agent_studio.inference"]
 echo="studio_echo:inference"
+[project.entry-points."agent_studio.evaluators"]
+echo="studio_echo:EchoEvaluator"
 [project.entry-points."agent_studio.judges"]
 echo="studio_echo:EchoJudge"
 [project.entry-points."agent_studio.simulators"]

@@ -5,6 +5,8 @@ import { api, type Summary } from "./types";
 type Preview = {
   revision: string;
   judge: { model: string; host?: string; plugin?: string } | null;
+  evaluator_checks: number;
+  evaluator: { model: string; version: string } | null;
   judge_checks: number;
   rows: (Pick<
     Summary,
@@ -85,6 +87,20 @@ export function LaunchGrades({
                   idle. Earlier grades and the original merge gate stay
                   unchanged.
                 </p>
+                {report.evaluator_checks > 0 && (
+                  <p className="font-medium wrap-anywhere">
+                    {report.evaluator ? (
+                      <>
+                        Evaluator · {report.evaluator.model} ·{" "}
+                        {report.evaluator.version}. Up to{" "}
+                        {report.evaluator_checks} checks may share saved events
+                        and tool data with this plugin.
+                      </>
+                    ) : (
+                      "No evaluator configured. Plugin checks will be inconclusive."
+                    )}
+                  </p>
+                )}
                 {report.judge_checks > 0 && (
                   <p className="font-medium">
                     {report.judge ? (

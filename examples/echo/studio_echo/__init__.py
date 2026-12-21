@@ -53,3 +53,16 @@ class EchoCaller:
         if sum(e["kind"] == "caller" for e in events) == 1:
             return persona
         return None
+
+
+class EchoEvaluator:
+    api = 1
+    version = "0.1.0"
+
+    async def evaluate(self, rule, events):
+        replies = [e for e in events if e["kind"] == "agent"]
+        return Judgment(
+            outcome="pass" if str(len(replies)) == rule["expect"] else "fail",
+            reason=f"Counted {len(replies)} replies.",
+            evidence=[e["id"] for e in replies],
+        )

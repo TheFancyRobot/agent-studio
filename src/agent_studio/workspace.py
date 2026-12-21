@@ -27,7 +27,7 @@ from .adapters import (
     speech_profiles,
 )
 from .evaluation import calibration, evaluate, now, score
-from .plugins import RolePlugin
+from .plugins import RolePlugin, load_role
 from .providers import Account, HostedTargetError, profile_names
 from .schema import Project, digest, parse
 from .sdk import MAX_EVENT_SIZE, Event
@@ -123,6 +123,8 @@ class Workspace:
             for provider in ("vapi", "retell")
             for name in profile_names(f"STUDIO_{provider.upper()}_")
         }
+        evaluator = os.getenv("STUDIO_EVALUATOR_PLUGIN")
+        self.evaluator = load_role(evaluator, "evaluator") if evaluator else None
         self.judge = configured_model("JUDGE")
         self.caller = configured_model("CALLER")
         with ExitStack() as stack:
@@ -352,6 +354,7 @@ class Workspace:
                 }
                 for name, a in self.registry.items()
             },
+            "evaluator": self.evaluator.identity() if self.evaluator else None,
             "judge": self.judge.identity() if self.judge else None,
             "caller": self.caller.identity() if self.caller else None,
             "pins": {
@@ -1077,7 +1080,7 @@ class Workspace:
 
     async def grade(self, run, s):
         async with self.grading_slots:
-            result = await evaluate(run, s, self.judge)
+            result = await evaluate(run, s, self.judge, self.evaluator)
         run["grades"].append(result)
         run.update(verdict=result["verdict"], busy=False)
         run.pop("grading_error", None)
@@ -1115,7 +1118,7 @@ class Workspace:
         scenarios = parse(source).resolved
         rows, runs, requests = [], [], []
         seen = set()
-        judge_checks = 0
+        judge_checks = evaluator_checks = 0
         for member in launch["ids"]:
             run = self.get(member)
             name = run["scenario"]["id"]
@@ -1125,6 +1128,9 @@ class Workspace:
             requests.append(run.get("grading_request"))
             scenario = scenarios.get(name)
             if scenario:
+                evaluator_checks += len(run["attempts"]) * sum(
+                    c.kind == "evaluator" for c in scenario.checks
+                )
                 judge_checks += len(run["attempts"]) * sum(
                     c.kind == "judge" for c in scenario.checks
                 )
@@ -1141,6 +1147,7 @@ class Workspace:
             )
             if revision is not None:
                 runs.append(run)
+        evaluator = self.evaluator.identity() if self.evaluator and evaluator_checks else None
         judge = self.judge.identity() if self.judge and judge_checks else None
         # Judge labels intentionally omit endpoint paths and may survive a routing change.
         token = digest(
@@ -1149,12 +1156,20 @@ class Workspace:
                 requests,
                 source,
                 rows,
+                evaluator,
                 judge,
                 self.inference_keys.get("judge", {}).get("revision"),
             ]
         )
         if revision is None:
-            return {"rows": rows, "judge": judge, "judge_checks": judge_checks, "revision": token}
+            return {
+                "rows": rows,
+                "judge": judge,
+                "judge_checks": judge_checks,
+                "evaluator": evaluator,
+                "evaluator_checks": evaluator_checks,
+                "revision": token,
+            }
         if revision != token:
             raise ValueError("The preview expired. Review the launch again.")
         self._queue_grades(runs, scenarios)

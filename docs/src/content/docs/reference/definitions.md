@@ -116,6 +116,7 @@ Quote numeric or boolean expectations. Every rule takes a string in `expect`.
 | interruption | Use `expect: reported`. A send and a subsequent target report on the same turn pass. Missing confirmation is inconclusive |
 | latency | Maximum time in milliseconds from sending the turn to receiving a reply event, including synthesis when used |
 | manual | [Review saved evidence](/agent-studio/reference/verdicts/#review-a-manual-check) against the instructions in expect. Starts inconclusive. |
+| evaluator | The [configured evaluator plugin](/agent-studio/reference/plugins/#add-a-custom-evaluator) receives the rule, including expect, and scoped events. Missing evaluators are inconclusive. |
 | judge | The judge reads expect as a rubric and returns a verdict, reason and event references |
 
 A missing tool call can fail a complete run only if the adapter declares complete tool visibility. Otherwise the observation is inconclusive. A mismatched observed argument is a failure even when another argument is unavailable. See [verdicts](/agent-studio/reference/verdicts/).

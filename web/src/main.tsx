@@ -1789,6 +1789,13 @@ function App() {
                       {s.repeats ?? 1} attempt{(s.repeats ?? 1) > 1 ? "s" : ""}{" "}
                       · {passRate(threshold)} required
                     </p>
+                    {checks.some((c) => c.kind === "evaluator") && (
+                      <p>
+                        Evaluator ·{" "}
+                        {(grade ? grade.policy.evaluator : p.evaluator)
+                          ?.model || "Unavailable"}
+                      </p>
+                    )}
                     {checks.some((c) => c.kind === "judge") && (
                       <p>
                         Judge ·{" "}

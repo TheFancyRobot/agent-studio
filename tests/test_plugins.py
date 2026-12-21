@@ -350,3 +350,65 @@ async def test_simulator_validates_output_and_redacts_errors():
     for result in [None, "Friday"]:
         assert await plugin.apply("Persona", events) == result
     assert len(events) == 1
+
+
+def test_evaluator_must_declare_evidence(package, tmp_path):
+    package(capabilities=["evaluator"], access=[])
+    points = tmp_path / "studio_contract_test-1.2.0.dist-info" / "entry_points.txt"
+    points.write_text(
+        points.read_text() + "[agent_studio.evaluators]\nprobe = studio_contract_test:evaluator\n"
+    )
+    with pytest.raises(ValueError, match="must declare evidence"):
+        plugins.load_role("probe", "evaluator")
+    assert not (tmp_path / "studio_contract_test" / "loaded").exists()
+
+
+async def test_evaluator_scope_history_and_rejudge_preview(tmp_path):
+    from agent_studio.sdk import Judgment
+    from agent_studio.workspace import Workspace
+
+    seen = []
+
+    async def evaluate(rule, events):
+        seen.append([e["turn"] for e in events])
+        rule["expect"] = "rewritten"
+        events.clear()
+        return Judgment(outcome="pass", reason="Matches", evidence=[citation])
+
+    init(tmp_path)
+    w = Workspace(tmp_path)
+    try:
+        p = w.project()
+        p["definition"]["scenarios"][0]["checks"] = [
+            {"name": "Check", "kind": "evaluator", "expect": "Friday", "turn": 2}
+        ]
+        w.save(p["revision"], None, p["definition"])
+        (id,) = w.launch("reschedule", "", None, False, None)
+        await w.jobs[id]
+        original = w.get(id)
+        assert original["verdict"] == "inconclusive"
+        missing = w.launch_grades(id)
+        assert missing["evaluator"] is None and missing["evaluator_checks"] == 1
+        w.evaluator = plugins.RolePlugin("probe", "evaluator", "1", evaluate)
+        with pytest.raises(ValueError, match="expired"):
+            w.launch_grades(id, missing["revision"])
+        preview = w.launch_grades(id)
+        assert preview["evaluator"] == w.project()["evaluator"] and not seen
+        citation = 1
+        w.launch_grades(id, preview["revision"])
+        await w.jobs[id]
+        assert w.get(id)["verdict"] == "inconclusive"
+        citation = 4
+        w.rejudge(id)
+        await w.jobs[id]
+        result = w.get(id)
+        assert result["verdict"] == "pass"
+        assert all(set(turns) == {2} for turns in seen) and len(seen) == 2
+        assert result["attempts"] == original["attempts"]
+        assert result["grades"][0] == original["grades"][0]
+        grade = result["grades"][-1]
+        assert grade["policy"]["evaluator"]["plugin"] == "probe"
+        assert grade["policy"]["checks"][0]["expect"] == "Friday"
+        assert grade["revision"] != original["grades"][0]["revision"]
+    finally:
+        await w.stop()
