@@ -69,7 +69,15 @@ def main():
     args = parser.parse_args()
     previous = args.previous_python.absolute()
     candidate = args.candidate_python.absolute()
-    if previous == candidate:
+    old_prefix, new_prefix = (
+        Path(
+            subprocess.check_output(
+                [python, "-I", "-c", "import sys; print(sys.prefix)"], text=True, timeout=10
+            ).strip()
+        )
+        for python in (previous, candidate)
+    )
+    if old_prefix.samefile(new_prefix):
         parser.error("Use two different virtual environments.")
     with TemporaryDirectory() as directory:
         lab = Path(directory)

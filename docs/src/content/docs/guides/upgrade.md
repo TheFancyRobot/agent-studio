@@ -24,10 +24,11 @@ export STUDIO_PORT=18767
 .venv/bin/agent-studio serve ../booking-upgrade
 ```
 
-For a plaintext workspace, omit the key setting. Open `http://127.0.0.1:18767` in a new browser profile. Check the project name, encryption indicator, run history, baseline pin, grading versions and any saved recording. For CLI checks, use the same port in a second terminal. Keep the output private.
+For a plaintext workspace, omit the key setting. Open `http://127.0.0.1:18767` in a new browser profile. Check the project name, run history, baseline pin, grading versions and any saved recording. In a second terminal, use the same port and check the project's encryption status. Expect `True` for an encrypted workspace. Keep the output private.
 
 ```sh
 export STUDIO_PORT=18767
+.venv/bin/agent-studio project | .venv/bin/python -c 'import json,sys; print(json.load(sys.stdin)["encrypted"])'
 .venv/bin/agent-studio show KNOWN_RUN_ID
 .venv/bin/agent-studio verification KNOWN_RUN_ID
 ```
