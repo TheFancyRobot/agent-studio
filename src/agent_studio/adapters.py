@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import json
 import os
 import re
@@ -677,6 +678,14 @@ def adapters():
             raise ValueError("Check the LiveKit participant identity and greeting setting")
         if len(token) > 16384 or not re.fullmatch(r"[\w-]+\.[\w-]+\.[\w-]+", token, re.ASCII):
             raise ValueError("Set STUDIO_LIVEKIT_TOKEN to a room participant token")
+        # Detect duplicate caller identity before joining. Only LiveKit authenticates the token.
+        try:
+            claims = json.loads(base64.urlsafe_b64decode(token.split(".")[1] + "==="))
+            caller = claims.get("sub") if isinstance(claims, dict) else None
+        except (ValueError, RecursionError):
+            caller = None
+        if not isinstance(caller, str) or not caller.strip() or caller == agent:
+            raise ValueError("Use a LiveKit caller token with a distinct participant identity")
         try:
             version("livekit")
         except PackageNotFoundError:

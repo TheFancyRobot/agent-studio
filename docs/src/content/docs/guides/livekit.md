@@ -15,7 +15,7 @@ A test can send audio to a remote service, trigger the agent's tools and incur c
 
 1. Prepare a private room on your [local server](https://docs.livekit.io/transport/self-hosting/local/) or a trusted LiveKit deployment. Start your agent or configure its dispatch on the server. Find its **participant identity**, which can differ from the display name and dispatch name.
 2. Use your own backend to issue a [short-lived participant token](https://docs.livekit.io/home/get-started/authentication/) for Studio. Give it a **different identity**, permission to join only this room, subscribe to audio and publish microphone audio. Disable data publishing and omit administrative grants. Keep the API secret on your token issuer.
-3. Inject the token as `STUDIO_LIVEKIT_TOKEN` into the Studio server environment with your secret manager. Keep it out of Git, project files, URLs and shell history. Use a separate caller identity per Studio process.
+3. Inject the token as `STUDIO_LIVEKIT_TOKEN` into the Studio server environment with your secret manager. Keep it out of Git, project files, URLs and shell history. Use a separate caller identity per Studio process. Before connecting, Studio checks that the token names a caller distinct from the configured agent. Reusing another participant's identity can disconnect that participant. Only LiveKit authenticates the token.
 4. Install both extras and configure [caller synthesis and reply recognition](/agent-studio/guides/speech-profiles/). For example, on a Mac with a configured system voice and on-device recognition, replace the identity and server below with your own.
 
 ```sh
@@ -45,7 +45,7 @@ Two synthetic participants have exchanged audio on a local LiveKit server. Hoste
 
 ## Test an active SIP call
 
-Use **livekit-sip** for a phone leg your own test infrastructure already connected to the room. Studio cannot dial, answer, transfer or end a carrier call. Configure a duration limit and a reliable hangup on the system controlling the call. **Leaving the room or cancelling the test may leave a billable call running.** Use a dedicated test number and obtain all necessary permissions before transmitting or recording audio.
+Use **livekit-sip** for a phone leg your own test infrastructure already connected to the room. Studio has no controls for dialing, answering, transferring or hanging up a carrier call. Configure a duration limit and a reliable hangup on the system controlling the call. **Leaving the room or cancelling the test may leave a billable call running.** Use a dedicated test number and obtain all necessary permissions before transmitting or recording audio.
 
 1. Prepare the private room, token and speech profiles above. Set `STUDIO_LIVEKIT_AGENT` to the exact SIP participant identity. Keep this room limited to the caller and the designated SIP participant.
 2. On the trusted server, verify the destination and find the [LiveKit SIP participant attributes](https://docs.livekit.io/reference/telephony/sip-participant/). Supply `sip.callID` as `STUDIO_LIVEKIT_SIP_CALL_ID` in the Studio process environment. Do not use a phone number, carrier SID or `sip.callIDFull`. Keep this setting outside the project. Start Studio with that value.

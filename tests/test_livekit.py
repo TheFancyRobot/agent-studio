@@ -31,7 +31,7 @@ def settings(monkeypatch):
         "STT_MODEL": "listen",
         "LIVEKIT_URL": "ws://127.0.0.1:19780",
         "LIVEKIT_AGENT": "agent",
-        "LIVEKIT_TOKEN": "mock.participant.token",
+        "LIVEKIT_TOKEN": "mock.eyJzdWIiOiJjYWxsZXIifQ.token",
     }.items():
         monkeypatch.setenv("STUDIO_" + field, value)
 
@@ -167,7 +167,7 @@ async def test_one_participant_at_a_time(settings, monkeypatch, tmp_path):
 
     monkeypatch.setattr(w, "attempt", attempt)
     try:
-        assert "mock.participant.token" not in repr(w.project())
+        assert "mock.eyJzdWIiOiJjYWxsZXIifQ.token" not in repr(w.project())
         ids = w.launch("booking", "", "livekit", False, None)
         assert len(ids) == 2
         await asyncio.gather(*w.jobs.values())
@@ -175,7 +175,7 @@ async def test_one_participant_at_a_time(settings, monkeypatch, tmp_path):
             run = w.get(id)
             assert run["execution"] == "completed"
             assert run["tool_policy"] == "external" and not run["tools_visible"]
-            assert "mock.participant.token" not in repr(run)
+            assert "mock.eyJzdWIiOiJjYWxsZXIifQ.token" not in repr(run)
     finally:
         await w.stop()
 
@@ -373,3 +373,13 @@ async def test_sip_single_attempt_and_no_call_metadata(settings, monkeypatch, tm
         assert run["mode"] == "telephony" and "private-call" not in repr(run)
     finally:
         await w.stop()
+
+
+@pytest.mark.parametrize(
+    "claims", [b'{"sub":"agent"}', b"{}", b'{"sub":1}', b'{"sub":""}', b"null", b"not-json"]
+)
+def test_token_must_not_evict_agent(settings, monkeypatch, claims):
+    payload = base64.urlsafe_b64encode(claims).decode().rstrip("=")
+    monkeypatch.setenv("STUDIO_LIVEKIT_TOKEN", f"mock.{payload}.token")
+    with pytest.raises(ValueError, match="distinct participant identity"):
+        adapters()
