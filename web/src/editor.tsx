@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Plus, Trash2, X } from "lucide-react";
 import {
   api,
@@ -44,8 +44,11 @@ export function Modal({
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    ref.current?.showModal();
+  useLayoutEffect(() => {
+    const dialog = ref.current!;
+    dialog.showModal();
+    // Let the browser restore the opener before React removes the dialog.
+    return () => dialog.close();
   }, []);
   return (
     <dialog
@@ -338,7 +341,11 @@ export function Editor({
                   : "Review changes to studio.yaml."}{" "}
                 <strong>−</strong> Removed · <strong>+</strong> Added
               </p>
-              <pre className="text-sm" aria-label="Proposed changes">
+              <pre
+                className="text-sm"
+                role="group"
+                aria-label="Proposed changes"
+              >
                 {preview.diff.split("\n").map((line, i) => {
                   if (i < 2 || line.startsWith("@@")) {
                     return (

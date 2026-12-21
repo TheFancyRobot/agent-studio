@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { Run } from "./types";
 
 export function Triage({
@@ -21,6 +21,14 @@ export function Triage({
     disposition: latest?.disposition ?? "investigating",
   };
   const [draft, edit] = useState<typeof current>();
+  const add = useRef<HTMLButtonElement>(null);
+  const owner = useRef<HTMLInputElement>(null);
+  const wasEditing = useRef(false);
+  const editing = !!draft;
+  useLayoutEffect(() => {
+    if (wasEditing.current && !editing) add.current?.focus();
+    wasEditing.current = editing;
+  }, [editing]);
   const stale =
     draft &&
     (draft.revision !== current.revision || draft.grade !== current.grade);
@@ -81,6 +89,8 @@ export function Triage({
           <label className="field">
             Owner (optional)
             <input
+              autoFocus
+              ref={owner}
               disabled={loading}
               className="input input-sm"
               value={draft.owner}
@@ -127,7 +137,10 @@ export function Triage({
                 type="button"
                 disabled={loading}
                 className="linkbtn"
-                onClick={() => edit(current)}
+                onClick={() => {
+                  edit(current);
+                  owner.current?.focus();
+                }}
               >
                 Use latest values
               </button>
@@ -154,7 +167,11 @@ export function Triage({
       ) : (
         !run.busy &&
         !historical && (
-          <button className="btn btn-sm" onClick={() => edit(current)}>
+          <button
+            ref={add}
+            className="btn btn-sm"
+            onClick={() => edit(current)}
+          >
             Add triage note
           </button>
         )

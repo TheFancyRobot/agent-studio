@@ -73,7 +73,7 @@ for (const scheme of ["dark", "light"] as const)
     await expect(page.getByRole("button", { name: "Run test" })).toBeVisible();
     await page.keyboard.press("Tab");
     await expect(
-      page.getByRole("link", { name: "Documentation" }),
+      page.getByRole("link", { name: "Docs", exact: true }),
     ).toBeFocused();
     const ratios = await page.evaluate(() => {
       function lum(rgb: string) {
@@ -567,9 +567,9 @@ for (const theme of ["light", "dark"] as const) {
         await turn.fill("Can I book Friday?");
         await btn("Preview").press("Enter");
         const dialog = page.getByRole("dialog", { name: "Preview changes" });
-        await expect(dialog.getByLabel("Proposed changes")).toContainText(
-          "Can I book Friday?",
-        );
+        await expect(
+          dialog.getByRole("group", { name: "Proposed changes" }),
+        ).toContainText("Can I book Friday?");
         expect((await read()).revision).toBe(original.revision);
         expect(
           await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth),
