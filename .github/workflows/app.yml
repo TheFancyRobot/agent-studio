@@ -71,4 +71,12 @@ jobs:
           echo '### Agent Studio demo suite' >> "$GITHUB_STEP_SUMMARY"
           "$studio" github-check >> "$GITHUB_STEP_SUMMARY"
           "$studio" github-check > /dev/null
+          printf '\n# Change the approved definition in this disposable workspace.\n' >> "$lab/workspace/studio.yaml"
+          if "$studio" github-check > "$lab/stale-output" 2> "$lab/stale-error"; then
+            echo "The stale approval was accepted" >&2
+            exit 1
+          else
+            test "$?" -eq 2
+          fi
+          test ! -s "$lab/stale-output"
           "$studio" runs | .venv/bin/python -c 'import json,sys; assert len(json.load(sys.stdin)) == 2'
