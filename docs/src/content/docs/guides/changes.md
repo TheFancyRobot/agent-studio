@@ -57,6 +57,19 @@ Use a full GitHub.com issue, pull request or commit URL as the reference. For ex
 
 Studio recognizes these formats locally. It makes no API request and does not verify that the destination exists. Opening a link visits GitHub in a new tab. CLI and MCP `show` and the run API return the destination in `github_url`. The original label remains the grouping key. Bare numbers and other hosts remain plain text.
 
+## Open the runs behind a count
+
+Open **Changes** and choose a nonzero count such as **2 failed**. Studio shows only runs matching that change and outcome. Select a run to inspect its transcript, check citations and triage notes. Use **Run filter** to switch to other outcomes or **All runs** to include unfinished and unjudged sessions. Selecting the change name opens all runs for that reference. **All changes** returns to your search.
+
+For automation, use `agent-studio runs --change fix-17 --metric fail`, call MCP `runs` with `change` and `metric`, or request `GET /api/runs?change=fix-17&metric=fail`. Omit the change to filter the workspace. Choose one metric per request.
+
+| Metric | Runs included |
+| --- | --- |
+| `pass`, `fail`, `inconclusive` | Current verdict after grading finishes. Excludes active runs and interrupted grading. |
+| `error`, `cancelled` | Execution outcome, regardless of grading. |
+
+The filter applies before pagination. Each result includes the latest owner and disposition when assigned. Open the run to read its notes. The counts and drill-down load separately. A new run or rejudge between requests can change the totals.
+
 ## Read the counts
 
 The header covers the whole workspace, even during search. The percentage is the share of saved runs with a reference, rounded down. It does not measure test completeness. Client counts identify the launching interface (`web`, `cli`, `api` or `mcp`), not authenticated people.

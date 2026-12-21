@@ -100,6 +100,10 @@ def _records(cursor):
     return [dict(zip(keys, row)) for row in cursor]
 
 
+_CURRENT_GRADE = """CASE WHEN NOT json_extract(body,'$.busy')
+    AND json_extract(body,'$.grading_error') IS NULL THEN json_extract(body,'$.verdict') END"""
+
+
 class Workspace:
     def __init__(self, root):
         try:
@@ -431,7 +435,7 @@ class Workspace:
             FROM tags
         """).fetchone()
         rows = self.db.execute(
-            """
+            f"""
             WITH summary AS (
                 SELECT rowid AS seq, change_ref(json_extract(body,'$.change')) AS ref,
                     json_extract(body,'$.target') AS target,
@@ -439,9 +443,7 @@ class Workspace:
                     coalesce(json_extract(body,'$.actor'), 'unknown') AS actor,
                     json_extract(body,'$.started') AS started,
                     json_extract(body,'$.execution') AS execution,
-                    CASE WHEN NOT json_extract(body,'$.busy')
-                        AND json_extract(body,'$.grading_error') IS NULL
-                        THEN json_extract(body,'$.verdict') END AS grade
+                    {_CURRENT_GRADE} AS grade
                 FROM runs
             )
             SELECT ref AS change, count(*) AS runs, count(DISTINCT target) AS targets,
@@ -469,10 +471,10 @@ class Workspace:
             "items": items,
         }
 
-    def history(self, offset=0, change=None):
+    def history(self, offset=0, change=None, metric=None):
         return _records(
             self.db.execute(
-                """SELECT id,json_extract(body,'$.scenario.id') AS scenario,
+                f"""SELECT id,json_extract(body,'$.scenario.id') AS scenario,
                 json_extract(body,'$.scenario.name') AS name,
                 json_extract(body,'$.started') AS started,
                 json_extract(body,'$.execution') AS execution,
@@ -482,9 +484,16 @@ class Workspace:
                 json_extract(body,'$.grading_error') AS grading_error,
                 json_extract(body,'$.triage[#-1].owner') AS owner,
                 json_extract(body,'$.triage[#-1].disposition') AS disposition
-            FROM runs WHERE ? IS NULL OR change_ref(json_extract(body,'$.change')) = ?
-            ORDER BY rowid DESC LIMIT 100 OFFSET ?""",
-                (change, change.strip() if change is not None else None, offset),
+            FROM runs WHERE (:ref IS NULL OR change_ref(json_extract(body,'$.change')) = :ref)
+                AND (:metric IS NULL OR :metric = CASE
+                    WHEN :metric IN ('error','cancelled') THEN json_extract(body,'$.execution')
+                    ELSE {_CURRENT_GRADE} END)
+            ORDER BY rowid DESC LIMIT 100 OFFSET :offset""",
+                {
+                    "ref": change.strip() if change is not None else None,
+                    "metric": metric,
+                    "offset": offset,
+                },
             )
         )
 

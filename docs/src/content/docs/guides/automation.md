@@ -140,7 +140,7 @@ Use JSON bodies and `Content-Type: application/json`, including `{}` for actions
 | POST /api/project/preview | preview | [Preview changes](/agent-studio/guides/write-a-test/#preview-changes-before-saving) using the same fields as save, without writing |
 | PUT /api/project | save | Current revision plus source YAML, or definition object via REST |
 | GET /api/changes | changes | [Workspace coverage and grouped outcomes](/agent-studio/guides/changes/), optional search and offset |
-| GET /api/runs | runs | Optional exact change and offset, up to 100 newest first |
+| GET /api/runs | runs | Optional exact change, [metric](/agent-studio/guides/changes/#open-the-runs-behind-a-count) and offset, up to 100 newest first |
 | POST /api/runs | run | selection, optional change, target override, manual, key, tts, stt, record and [project revision](/agent-studio/guides/mocks/#automate-safely) |
 | GET /api/runs/{id}/regressions | regressions | [Compare launches](/agent-studio/guides/regressions/) by scenario, optional baseline run ID |
 | GET /api/runs/{id}/verification | verification | Original launch decision, policy and counts |

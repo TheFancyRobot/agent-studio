@@ -103,11 +103,13 @@ def changes(offset: int = 0, search: str = ""):
     return call("GET", "changes?" + str(httpx.QueryParams(offset=offset, search=search)))
 
 
-def runs(offset: int = 0, change: str | None = None):
-    """List up to 100 newest sessions, optionally for one exact change (empty for untagged)."""
+def runs(offset: int = 0, change: str | None = None, metric: str | None = None):
+    """List up to 100 newest sessions. Filter by exact change (empty for untagged) or metric (pass, fail, inconclusive, error, cancelled), or both."""
     query = httpx.QueryParams(offset=offset)
     if change is not None:
         query = query.set("change", change)
+    if metric is not None:
+        query = query.set("metric", metric)
     return call("GET", "runs?" + str(query))
 
 

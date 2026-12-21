@@ -204,8 +204,12 @@ def create_app(root: Path):
         return w.changes(offset, search)
 
     @app.get("/api/runs")
-    async def runs(offset: int = 0, change: str | None = None):
-        return w.history(offset, change)
+    async def runs(
+        offset: int = 0,
+        change: str | None = None,
+        metric: Literal["pass", "fail", "inconclusive", "error", "cancelled"] | None = None,
+    ):
+        return w.history(offset, change, metric)
 
     def client_name(request):
         actor = request.headers.get("x-studio-client")

@@ -23,11 +23,25 @@ type Coverage = {
   }[];
 };
 
+const metrics = [
+  ["fail", "failed", "Failed"],
+  ["inconclusive", "inconclusive", "Inconclusive"],
+  ["pass", "passed", "Passed"],
+  ["error", "errors", "Execution errors"],
+  ["cancelled", "cancelled", "Cancelled"],
+] as const;
+
 export function Changes({ open }: { open: (id: string) => void }) {
   const [search, setSearch] = useState("");
   const [offset, page] = useState(0);
   const [selected, select] = useState<string>();
   const [runOffset, runPage] = useState(0);
+  const [metric, filter] = useState("");
+  function show(change: string, value = "") {
+    runPage(0);
+    filter(value);
+    select(change);
+  }
   const [result, setResult] = useState<Coverage | Summary[]>();
   const [error, setError] = useState("");
   const [refresh, reload] = useState(0);
@@ -45,7 +59,10 @@ export function Changes({ open }: { open: (id: string) => void }) {
     setResult(undefined);
     const params = new URLSearchParams({ offset: String(start) });
     if (selected === undefined) params.set("search", search);
-    else params.set("change", selected);
+    else {
+      params.set("change", selected);
+      if (metric) params.set("metric", metric);
+    }
     api<Coverage | Summary[]>((listing ? "changes?" : "runs?") + params)
       .then((data) => {
         if (current) setResult(data);
@@ -56,7 +73,7 @@ export function Changes({ open }: { open: (id: string) => void }) {
     return () => {
       current = false;
     };
-  }, [start, search, selected, listing, refresh]);
+  }, [start, search, selected, listing, refresh, metric]);
   const runs = Array.isArray(result) ? result : undefined;
   const coverage = Array.isArray(result) ? undefined : result;
   const count = runs?.length ?? coverage?.items.length;
@@ -101,8 +118,25 @@ export function Changes({ open }: { open: (id: string) => void }) {
           <RefreshCw />
         </button>
       </div>
-      {!listing && (
-        <h3 className="wrap-anywhere">{selected || "Untagged runs"}</h3>
+      {selected !== undefined && (
+        <div className="flex items-center justify-between flex-wrap gap-2">
+          <h3 className="wrap-anywhere">{selected || "Untagged runs"}</h3>
+          <label className="field">
+            Run filter
+            <select
+              className="select select-sm"
+              value={metric}
+              onChange={(e) => show(selected, e.target.value)}
+            >
+              <option value="">All runs</option>
+              {metrics.map(([value, , label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
       )}
       {error && (
         <p role="alert" className="text-error">
@@ -129,13 +163,7 @@ export function Changes({ open }: { open: (id: string) => void }) {
             </div>
           </div>
           {coverage.tagged < coverage.total && (
-            <button
-              className="btn btn-sm"
-              onClick={() => {
-                runPage(0);
-                select("");
-              }}
-            >
+            <button className="btn btn-sm" onClick={() => show("")}>
               Untagged runs
             </button>
           )}
@@ -150,42 +178,51 @@ export function Changes({ open }: { open: (id: string) => void }) {
       )}
       <div className="divide-y divide-base-300">
         {coverage?.items.map((c) => (
-          <button
+          <div
             key={c.change}
-            className="row"
-            onClick={() => {
-              runPage(0);
-              select(c.change);
-            }}
+            role="group"
+            aria-label={c.change}
+            className="py-1"
           >
-            <span className="min-w-0 grow">
-              <strong>{c.change}</strong>
-              <span className="block muted">
-                {new Date(c.latest).toLocaleString()} · {c.actors.join(", ")} ·
-                Targets {c.targets} · Scenarios {c.scenarios}
-              </span>
-              <span className="flex gap-x-3 flex-wrap mt-1">
-                <span>
-                  {c.judged}/{c.runs} judged
-                </span>
-                <span className={c.failed ? "fail" : ""}>
-                  {c.failed} failed
-                </span>
-                <span className={c.inconclusive ? "inconclusive" : ""}>
-                  {c.inconclusive} inconclusive
-                </span>
-                <span className={c.passed ? "pass" : ""}>
-                  {c.passed} passed
-                </span>
-              </span>
-              {(c.errors > 0 || c.cancelled > 0) && (
+            <button className="row" onClick={() => show(c.change)}>
+              <span className="min-w-0 grow">
+                <strong>{c.change}</strong>
                 <span className="block muted">
-                  Execution errors {c.errors} · Cancelled {c.cancelled}
+                  {new Date(c.latest).toLocaleString()} · {c.actors.join(", ")}{" "}
+                  · Targets {c.targets} · Scenarios {c.scenarios}
                 </span>
-              )}
-            </span>
-            <ChevronRight />
-          </button>
+              </span>
+              <span className="shrink-0">
+                {c.judged}/{c.runs} judged
+              </span>
+              <ChevronRight />
+            </button>
+            <div className="flex gap-1 flex-wrap px-1 pb-1">
+              {metrics.map(([value, key, label]) => {
+                const count = c[key];
+                if (!count && (value === "error" || value === "cancelled"))
+                  return null;
+                return (
+                  <button
+                    key={value}
+                    disabled={!count}
+                    className={
+                      "btn btn-sm btn-ghost " +
+                      (count
+                        ? "underline underline-offset-4 " + value
+                        : "muted font-normal")
+                    }
+                    onClick={() => show(c.change, value)}
+                  >
+                    {count}{" "}
+                    {value === "error" && count === 1
+                      ? "execution error"
+                      : label.toLowerCase()}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         ))}
         {runs?.map((r) => (
           <button key={r.id} className="row" onClick={() => open(r.id)}>
@@ -202,6 +239,11 @@ export function Changes({ open }: { open: (id: string) => void }) {
                     ? "Grading interrupted"
                     : r.verdict}
               </span>
+              {r.disposition && (
+                <span className="block muted">
+                  {r.disposition} · {r.owner || "Unassigned"}
+                </span>
+              )}
             </span>
             <ChevronRight />
           </button>
