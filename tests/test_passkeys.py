@@ -12,7 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 pytest.importorskip("webauthn")
-from agent_studio import passkeys, team, team_client
+from agent_studio import passkeys, team, team_client, team_projects
 
 ORIGIN = "https://localhost:18788"
 USER = "00000000-0000-0000-0000-000000000001"
@@ -154,8 +154,34 @@ def test_team_passkey_lifecycle():
         check=True,
         capture_output=True,
     )
+    keys = []
+    source = Path("src/agent_studio/studio.yaml")
+    with team.connect("agent-studio") as db:
+        for org in ("north", "south"):
+            key = lab / (org + ".key")
+            team_projects.execute("project-key", output=key)
+            keys.append(f"{org}={key}")
+            for env in ["dev", "prod"] if org == "north" else ["dev"]:
+                team_projects.publish(
+                    db, team_projects.load_cipher(key), (org, "demo", env), source, 0
+                )
+    client = TestClient(
+        passkeys.create_app(ORIGIN, keys), base_url=ORIGIN, headers={"Origin": ORIGIN}
+    )
+    client.cookies.set(passkeys.FLOW, "test")
     server = subprocess.Popen(
-        [*studio, "serve", "--origin", ORIGIN, "--key", lab / "key", "--cert", lab / "cert"]
+        [
+            *studio,
+            "serve",
+            "--origin",
+            ORIGIN,
+            "--key",
+            lab / "key",
+            "--cert",
+            lab / "cert",
+            "--project-key",
+            keys[0],
+        ]
     )
     try:
         for _ in range(80):
@@ -177,7 +203,17 @@ def test_team_passkey_lifecycle():
             assert db.execute("SELECT * FROM studio.visible_scopes(%s)", (token,)).fetchall() == [
                 ("north", "alice", "demo", "dev")
             ]
+
+            def readable(org="north", env="dev"):
+                return db.execute(
+                    "SELECT version FROM studio.read_project(%s,false,%s,'demo',%s)",
+                    (token, org, env),
+                ).fetchone()
+
+            assert readable() == (1,)
+            assert not readable("south") and not readable(env="prod")
             db.execute("DELETE FROM studio.grants WHERE org='north'")
+            assert not readable()
             assert db.execute("SELECT * FROM studio.visible_scopes(%s)", (token,)).fetchall() == [
                 ("north", "alice", None, None)
             ]
@@ -288,7 +324,24 @@ async def verify_service_access(lab, studio, client):
     assert client.get(route.replace("north", "south"), headers=auth).json() is False
     assert client.get(route.replace("dev", "prod"), headers=auth).json() is False
     assert client.get(route.replace("run.start", "access.manage"), headers=auth).json() is False
+    catalog = "/v1/catalog/north/demo/dev"
+    assert client.get(catalog).status_code == 401
+    response = client.get(catalog, headers=auth)
+    assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
+    data = response.json()
+    assert set(data) == {"version", "revision", "scenarios", "suites"}
+    assert data["scenarios"] == ["reschedule", "confirm"]
+    assert data["suites"] == {"booking": ["reschedule", "confirm"]}
+    for path in (catalog.replace("north", "south"), catalog.replace("dev", "prod")):
+        assert client.get(path, headers=auth).status_code == 404
+    for keys in ([], [f"north={lab / 'south.key'}"]):
+        other = TestClient(passkeys.create_app(ORIGIN, keys), base_url=ORIGIN)
+        assert other.get(catalog, headers=auth).status_code == 404
     client.headers["Origin"] = ORIGIN
+    assert client.post("/catalog/north/demo/dev", json={}, headers=auth).status_code == 401
+    client.cookies.set(passkeys.SESSION, "test")
+    assert client.post("/catalog/north/demo/dev", json={}, headers=auth).status_code == 401
+    client.cookies.clear()
     cmd = [
         *studio,
         "check",
@@ -308,21 +361,30 @@ async def verify_service_access(lab, studio, client):
     )
     assert result.stdout.strip() == "Allowed" and token not in result.stderr
     server = team_client.mcp_server(ORIGIN, file, lab / "cert")
-    [tool] = await server.list_tools()
-    assert tool.name == "check_access"
+    assert {t.name for t in await server.list_tools()} == {"check_access", "project_catalog"}
+    read = [*studio, "catalog", "north", "demo", "dev", *cmd[7:]]
+    result = await asyncio.to_thread(
+        subprocess.run, read, capture_output=True, check=True, text=True
+    )
+    assert json.loads(result.stdout) == data and token not in result.stderr
     scope = {
         "organization": "north",
         "project": "demo",
         "environment": "dev",
         "permission": "run.start",
     }
+    target = {k: v for k, v in scope.items() if k != "permission"}
     async with Client(server) as agent:
+        result = await agent.call_tool("project_catalog", target)
+        assert not result.is_error and result.structured_content == data
         result = await agent.call_tool("check_access", scope)
         assert not result.is_error and result.content[0].text == "true"
         with team.connect("agent-studio") as db:
             db.execute("UPDATE studio.service_keys SET revoked_at=now()")
         result = await agent.call_tool("check_access", scope)
         assert not result.is_error and result.content[0].text == "false"
+        result = await agent.call_tool("project_catalog", target)
+        assert result.is_error and token not in str(result)
     result = await asyncio.to_thread(
         subprocess.run, cmd, capture_output=True, check=False, text=True
     )

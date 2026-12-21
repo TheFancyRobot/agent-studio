@@ -7,8 +7,9 @@ from pathlib import Path
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from pydantic import Field
 
-from .schema import digest, parse
+from .schema import Name, Schema, digest, parse
 from .storage import read_private, sync_directory, write_private
 from .team import connect, require_private_location
 
@@ -33,10 +34,54 @@ def project_cipher():
     path = os.getenv("STUDIO_TEAM_KEY_FILE")
     if not path:
         raise ValueError("Set STUDIO_TEAM_KEY_FILE to a private team project key.")
-    key = read_private(Path(path), 33)
+    return load_cipher(Path(path))
+
+
+def load_cipher(path):
+    key = read_private(path, 33)
     if len(key) != 32:
         raise ValueError("Expected a 32-byte team project key.")
     return AESGCM(key)
+
+
+def runtime_keys(entries):
+    keys = {}
+    for entry in entries:
+        org, _, path = entry.partition("=")
+        if not re.fullmatch("[a-z][a-z0-9_-]{0,62}", org) or not path or org in keys:
+            raise ValueError("Use one --project-key organization=path per organization.")
+        keys[org] = load_cipher(Path(path))
+    return keys
+
+
+class Catalog(Schema):
+    version: int = Field(gt=0)
+    revision: str = Field(pattern="^[a-f0-9]{64}$")
+    scenarios: list[Name] = Field(min_length=1, max_length=100)
+    suites: dict[Name, list[Name]]
+
+
+def catalog(keys, token, service, scope):
+    cipher = keys.get(scope[0])
+    if cipher is None:
+        return None
+    with connect() as db:
+        row = db.execute(
+            "SELECT * FROM studio.read_project(%s,%s,%s,%s,%s)", (token, service, *scope)
+        ).fetchone()
+    if not row:
+        return None
+    try:
+        text = editor_text(open_version(cipher, scope, row))
+        project = parse(text)
+        return Catalog(
+            version=row[0],
+            revision=digest(text),
+            scenarios=list(project.resolved),
+            suites=project.suites,
+        )
+    except Exception:  # noqa: BLE001 - never return source or key diagnostics to clients.
+        return None
 
 
 def binding(scope, version):

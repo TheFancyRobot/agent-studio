@@ -113,7 +113,7 @@ For an automated agent, launch the separate stdio MCP server with a trusted conf
 "$studio" team mcp --origin https://studio.test:8766 --file "$keys/old"
 ```
 
-Call its only tool, `check_access`, with `{"organization":"clinic","project":"booking","environment":"sandbox","permission":"run.start"}`. Expect `true`. The tool rereads the private file on every request. Finish the rotation exercise before removing the files. Restart the client with the replacement path when rotating. The local workspace MCP command remains separate.
+Call `check_access` with `{"organization":"clinic","project":"booking","environment":"sandbox","permission":"run.start"}`. Expect `true`. The tool rereads the private file on every request. Finish the rotation exercise before removing the files. Restart the client with the replacement path when rotating. The second tool, `project_catalog`, requires [catalog setup](/agent-studio/reference/team-projects/#show-the-published-catalog) and project read access. The local workspace MCP command remains separate.
 
 A custom HTTPS client can send `GET /v1/access/clinic/booking/sandbox/run.start` with one `Authorization: Bearer <service-key>` header. Read the actual key from protected storage. Send no cookies or Origin header. Disable redirect following and header logging. A successful check returns HTTP 200 and a JSON boolean. Malformed authentication returns 401. A database outage returns 503. Restrict the endpoint to trusted clients.
 

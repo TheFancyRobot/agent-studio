@@ -19,14 +19,17 @@ def arguments(parser):
     serve.add_argument("--origin", required=True)
     serve.add_argument("--cert", required=True)
     serve.add_argument("--key", required=True)
-    for name in ("check", "mcp"):
+    serve.add_argument("--project-key", action="append", default=[], metavar="ORG=PATH")
+    for name in ("check", "catalog", "mcp"):
         cmd = commands.add_parser(name)
         cmd.add_argument("--origin", required=True)
         cmd.add_argument("--file", type=Path, required=True)
         cmd.add_argument("--ca", type=Path)
-        if name == "check":
-            for field in ("organization", "project", "environment", "permission"):
+        if name != "mcp":
+            for field in ("organization", "project", "environment"):
                 cmd.add_argument(field)
+        if name == "check":
+            cmd.add_argument("permission")
     for name in ("invite", "reset", "history"):
         cmd = commands.add_parser(name)
         cmd.add_argument("organization")
@@ -54,11 +57,14 @@ def require_private_location(output):
 
 
 def execute(operation, **args):
-    if operation in ("check", "mcp"):
+    if operation in ("check", "catalog", "mcp"):
         from . import team_client
 
         if operation == "mcp":
             team_client.mcp_server(**args).run()
+            return
+        if operation == "catalog":
+            print(team_client.catalog(**args).model_dump_json())
             return
         allowed = team_client.check(**args)
         print("Allowed" if allowed else "Denied")
@@ -83,7 +89,7 @@ def execute(operation, **args):
         if not args["cert"].strip() or not args["key"].strip():
             raise ValueError("Team sign-in requires a TLS certificate and private key.")
         uvicorn.run(
-            create_app(args["origin"]),
+            create_app(args["origin"], args["project_key"]),
             host="127.0.0.1",
             port=urlsplit(args["origin"]).port or 443,
             ssl_certfile=args["cert"],

@@ -30,6 +30,7 @@ from webauthn.helpers.structs import (
     UserVerificationRequirement,
 )
 
+from . import team_projects
 from .team import connect, digest
 from .team_client import validate_origin
 
@@ -128,7 +129,8 @@ def finish(body, challenge, invitation, rp, origin, old_session):
         raise denied() from None
 
 
-def create_app(origin):
+def create_app(origin, project_keys=()):
+    keys = team_projects.runtime_keys(project_keys)
     url = validate_origin(origin)
     rp = url.hostname
     app = FastAPI(openapi_url=None)
@@ -163,8 +165,7 @@ def create_app(origin):
     def home():
         return FileResponse(static / "team.html")
 
-    @app.get("/v1/access/{org}/{project}/{environment}/{permission}")
-    def service_access(request: Request, org: str, project: str, environment: str, permission: str):
+    def service_token(request):
         headers = request.headers
         authorization = headers.getlist("authorization")
         match = re.fullmatch(
@@ -175,7 +176,27 @@ def create_app(origin):
             raise HTTPException(
                 401, "Use a Studio service key.", headers={"WWW-Authenticate": "Bearer"}
             )
-        fingerprint = digest(match.group(1))
+        return digest(match.group(1))
+
+    def read_catalog(token, service, scope):
+        result = team_projects.catalog(keys, token, service, scope)
+        if result is None:
+            raise HTTPException(404, "Project unavailable.")
+        return result
+
+    @app.get("/v1/catalog/{org}/{project}/{environment}")
+    def service_catalog(request: Request, org: str, project: str, environment: str):
+        return read_catalog(service_token(request), True, (org, project, environment))
+
+    @app.post("/catalog/{org}/{project}/{environment}")
+    def user_catalog(request: Request, org: str, project: str, environment: str):
+        if "authorization" in request.headers or SESSION not in request.cookies:
+            raise denied()
+        return read_catalog(session(request), False, (org, project, environment))
+
+    @app.get("/v1/access/{org}/{project}/{environment}/{permission}")
+    def service_access(request: Request, org: str, project: str, environment: str, permission: str):
+        fingerprint = service_token(request)
         with connect() as db:
             return db.execute(
                 "SELECT studio.service_allowed(%s,%s,%s,%s,%s)",
@@ -191,7 +212,12 @@ def create_app(origin):
         if not rows:
             return None
         org, label, *_ = rows[0]
-        return {"org": org, "label": label, "scopes": [(p, e) for _, _, p, e in rows if p]}
+        return {
+            "org": org,
+            "label": label,
+            "catalog": org in keys,
+            "scopes": [(p, e) for _, _, p, e in rows if p],
+        }
 
     @app.post("/sign-out")
     async def logout(request: Request, response: Response):

@@ -19,6 +19,9 @@ def test_project_binding_and_key_requirements(tmp_path, monkeypatch):
     monkeypatch.setenv("STUDIO_TEAM_KEY_FILE", str(key))
     team_projects.execute("project-key", output=key)
     assert key.stat().st_mode & 0o077 == 0
+    for entries in (["north"], ["../north=x"], [f"north={key}", f"north={key}"]):
+        with pytest.raises(ValueError, match="--project-key"):
+            team_projects.runtime_keys(entries)
     cipher = team_projects.project_cipher()
     scope = ("north", "demo", "dev")
     nonce = os.urandom(12)
@@ -94,11 +97,12 @@ def test_operator_project_history(monkeypatch):
         run(*save, "2", expected=2)
     with team.connect("agent-studio") as db:
         rows = db.execute(
-            "SELECT ciphertext FROM studio.project_versions ORDER BY version"
+            "SELECT ciphertext FROM studio.project_versions WHERE org='lab' ORDER BY version"
         ).fetchall()
         assert len(rows) == 2 and all(b"Appointment desk" not in row[0] for row in rows)
         db.execute(
-            "UPDATE studio.project_versions SET ciphertext=%s WHERE version=2", (rows[0][0],)
+            "UPDATE studio.project_versions SET ciphertext=%s WHERE org='lab' AND version=2",
+            (rows[0][0],),
         )
     run(*get, lab / "unverified", expected=2)
     assert not (lab / "unverified").exists()

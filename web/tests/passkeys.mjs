@@ -78,7 +78,30 @@ try {
       page.getByText("Ask your operator to grant project access."),
     ).toBeVisible();
   } else {
-    await expect(page.getByRole("listitem")).toHaveText(["demo / dev"]);
+    await expect(page.getByRole("listitem")).toHaveCount(1);
+    await page.keyboard.press("Tab");
+    const details = button("Details for demo / dev");
+    await expect(details).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("status")).toHaveText(
+      "Version 1 · Scenarios (2)",
+    );
+    await expect(page.locator("dt")).toHaveText("booking");
+    await expect(page.locator("dd")).toHaveText("reschedule, confirm");
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBe(360);
+    await page.keyboard.press("Enter");
+    await expect(page.locator("dd")).toHaveCount(0);
+    await page.route(
+      "**/catalog/**",
+      (route) => route.fulfill({ status: 404 }),
+      { times: 1 },
+    );
+    await details.click();
+    await expect(page.getByRole("alert")).toContainText("Project unavailable");
+    await button("Refresh access").click();
+    await expect(details).toHaveAttribute("aria-expanded", "false");
   }
   const cookie = (await page.context().cookies()).find(
     (c) => c.name === "__Host-studio-team",
@@ -111,6 +134,10 @@ try {
   await expect(button("Sign out")).toBeEnabled();
   await button("Retry").click();
   await expect(page.getByText("alice@north")).toBeVisible();
+  if (process.argv[4] !== "empty") {
+    await button("Details for demo / dev").click();
+    await expect(page.locator("code")).toHaveText(/^[a-f0-9]{64}$/);
+  }
 } finally {
   await browser.close();
 }
