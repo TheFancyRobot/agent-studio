@@ -416,9 +416,11 @@ async def transcribe(audio, transport=None):
             ) as result:
                 result.raise_for_status()
                 payload = await bounded_json(result, 1024 * 1024)
-                if not isinstance(payload, dict) or not isinstance(payload.get("text"), str):
+                text = payload.get("text") if isinstance(payload, dict) else None
+                if not isinstance(text, str) or not text.strip():
                     raise ValueError("Missing transcript")
-                return payload["text"]
+                text.encode("utf-8")
+                return text
         result = await client.post(
             base.rstrip("/") + "/audio/transcriptions",
             headers={"Authorization": f"Bearer {key}"} if key else {},

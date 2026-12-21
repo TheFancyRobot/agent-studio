@@ -832,9 +832,16 @@ async def test_hosted_recognition(monkeypatch, provider):
         return httpx.Response(200, json={"text": "Friday", "edited_transcript": "Monday"})
 
     assert await transcribe(b"RIFF", httpx.MockTransport(service)) == "Friday"
-    for data in ({"text": ["Friday"]}, {"text": "a" * 1048577}, {"edited_transcript": "Monday"}):
+    for data in (
+        {"text": " "},
+        {"text": ["Friday"]},
+        {"text": "a" * 1048577},
+        {"edited_transcript": "Monday"},
+    ):
         with pytest.raises(ValueError):
-            await transcribe(b"RIFF", httpx.MockTransport(lambda _: httpx.Response(200, json=data)))
+            await transcribe(
+                b"RIFF", httpx.MockTransport(lambda _, value=data: httpx.Response(200, json=value))
+            )
     with pytest.raises(SpeechRequestError, match="stt"):
         await transcribe(b"RIFF", httpx.MockTransport(lambda _: httpx.Response(429)))
     monkeypatch.delenv("STUDIO_STT_KEY")

@@ -85,7 +85,7 @@ The synthesis service receives caller text. The transcription service receives r
 
 ## Transcribe replies with a hosted service
 
-Choose a recognizer independently of the target, caller voice or judge. A hosted recognizer receives the bot’s audio even when **Record** is off. It may retain audio and transcripts and charge for each request. Use fictional data. Switching recognition services can change the verdict.
+Choose a recognizer independently of the target, caller voice or judge. A hosted recognizer receives the bot’s audio even when **Save call audio** is off. It may retain audio and transcripts and charge for each request. Use fictional data. Switching recognition services can change the verdict.
 
 | Profile URL | Example model | Service |
 | --- | --- | --- |
