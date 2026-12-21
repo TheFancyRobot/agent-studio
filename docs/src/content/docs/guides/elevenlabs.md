@@ -1,0 +1,46 @@
+---
+title: Test an ElevenLabs voice agent
+description: Send caller audio to a test agent, transcribe its spoken replies and verify results without using provider transcripts.
+sidebar:
+  order: 8
+---
+
+Use the **elevenlabs** target for a deployed [ElevenLabs agent](https://elevenlabs.io/docs/eleven-agents/libraries/web-sockets). To synthesize caller speech for a different target, use an [ElevenLabs speech profile](/agent-studio/guides/speech-profiles/#use-a-hosted-caller-voice).
+
+:::caution[Use a test agent]
+Opening a conversation can cost money, even if setup fails or no check passes. Each attempt opens a new conversation. Anyone with access to this Studio service can launch one. Configure spending limits, retention and safe tools at the provider. Studio cannot intercept the agent’s server-side actions. Disabling local recording does not change provider retention.
+:::
+
+## Prepare a single test
+
+Use an isolated agent with **16 kHz PCM** input and output. Enable audio and interruption events. Set the first message to match the greeting setting below. Studio checks the [session audio formats](https://elevenlabs.io/docs/eleven-agents/customization/events/client-events) before sending caller speech. It does not supply dynamic variables, configuration overrides or client tools.
+
+1. Install the voice extra with `uv sync --locked --extra voice` and configure [both speech profiles](/agent-studio/guides/speech-profiles/). Use a local recognizer to keep the reply audio on your machine after receiving it.
+2. On the **server**, set `STUDIO_ELEVENLABS_AGENT_ID` to the test agent ID. For a private agent, inject `STUDIO_ELEVENLABS_AGENT_KEY` with a secret manager. Studio requests a [signed URL](https://elevenlabs.io/docs/api-reference/conversations/get-signed-url) for each attempt. With no key it uses the public connection. The caller voice key is separate.
+3. Use `STUDIO_ELEVENLABS_AGENT_GREETING=1` (default) if the agent speaks first. Choose `0` if the caller should begin. Restart Studio.
+
+Example for a Mac with [on-device recognition](/agent-studio/guides/speech-profiles/#transcribe-replies-on-a-mac) configured. Replace the placeholder before starting.
+
+```sh
+export STUDIO_TTS_URL=apple
+export STUDIO_STT_URL=apple
+export STUDIO_ELEVENLABS_AGENT_ID=agent_example
+export STUDIO_ELEVENLABS_AGENT_GREETING=1
+.venv/bin/agent-studio serve ../booking-lab
+```
+
+Run `.venv/bin/agent-studio project` in another terminal. Expect **elevenlabs** in the audio targets. This check opens no conversation.
+
+## Run and inspect
+
+Choose a single scripted test with one attempt, select **elevenlabs**, check the speech profiles and run it once. From the CLI, `.venv/bin/agent-studio run confirm --target elevenlabs --wait` runs the sample appointment question. Use the same target in REST or MCP. Check the question and expected date first. An unrelated test agent can correctly fail this check.
+
+Studio separates the greeting from graded turns. It transcribes received audio with your selected recognizer and ignores provider transcripts and response text. A pause of about 800 ms can split a long answer. Use [local recording](/agent-studio/guides/connect/#review-call-audio) with fictional data to check what was heard. Audio marked as stale after an interruption is discarded. Checks requiring tool events can be inconclusive because the deployment controls its tools.
+
+## Troubleshoot a failed call
+
+- **Startup failed.** Check the ID and key permissions, the greeting setting and the audio formats. Both formats must be `pcm_16000`. The agent must start speaking within ten seconds when greeting is enabled. Only the standard `api.elevenlabs.io` endpoint is supported.
+- **Call ended during a turn.** Check provider errors, timeouts and client tool requests. A client tool request ends the session without executing the tool. Check provider activity and charges before deciding to run again.
+- **Wrong transcript.** Check the recording, speech language and recognizer. Rejudging reuses saved evidence. A fresh call incurs a new session.
+
+The automated checks use a local WebSocket agent, synthetic PCM and a simulated signing response. Live ElevenLabs verification remains open.

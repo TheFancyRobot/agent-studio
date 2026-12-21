@@ -669,6 +669,23 @@ def adapters():
         key = os.getenv("STUDIO_DEEPGRAM_AGENT_KEY", "")
         config, rate, greeting = deepgram.settings(filename, key)
         add_pcm(registry, speech, "deepgram", deepgram.ENDPOINT, rate, greeting, key, config)
+    if agent := os.getenv("STUDIO_ELEVENLABS_AGENT_ID"):
+        greeting = os.getenv("STUDIO_ELEVENLABS_AGENT_GREETING", "1")
+        key = os.getenv("STUDIO_ELEVENLABS_AGENT_KEY", "")
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", agent) or greeting not in {"0", "1"}:
+            raise ValueError("Check the ElevenLabs agent ID and greeting setting")
+        if key and not re.fullmatch(r"[!-~]{1,4096}", key):
+            raise ValueError("Invalid ElevenLabs agent key")
+        add_pcm(
+            registry,
+            speech,
+            "elevenlabs",
+            None,
+            16000,
+            greeting == "1",
+            key,
+            elevenlabs_agent=agent,
+        )
     registry.update(hosted())
     add_voice(registry, speech, profile_names("STUDIO_VAPI_VOICE_"))
     for name in filter(None, os.getenv("STUDIO_PLUGINS", "").split(",")):
@@ -692,7 +709,9 @@ def adapters():
     return registry, speech
 
 
-def add_pcm(registry, speech, name, url, rate, greeting, key, settings=None):
+def add_pcm(
+    registry, speech, name, url, rate, greeting, key, settings=None, *, elevenlabs_agent=None
+):
     from .voice_worker import PcmCall
 
     profiles = {"tts": speech_profiles("TTS"), "stt": speech_profiles("STT")}
@@ -704,7 +723,7 @@ def add_pcm(registry, speech, name, url, rate, greeting, key, settings=None):
         raise ValueError("Install the voice extra for WebSocket audio") from None
     speech[name] = profiles
     registry[name] = Adapter(
-        lambda: PcmCall(url, rate, greeting, key, settings),
+        lambda: PcmCall(url, rate, greeting, key, settings, elevenlabs_agent=elevenlabs_agent),
         f"PCM16 · {rate} Hz · {'agent' if greeting else 'caller'} first",
         mode="audio",
     )

@@ -11,7 +11,7 @@ from pipecat.audio.utils import create_file_resampler, is_silence, mix_channels,
 from pipecat.evals.client_transport import EvalClientRecorder
 from websockets.asyncio.client import connect
 
-from . import deepgram
+from . import deepgram, elevenlabs
 from .providers import synthesize, transcribe
 from .sdk import Event
 
@@ -40,11 +40,23 @@ async def caller_audio(text, output_rate):
 
 
 class PcmSocket:
-    def __init__(self, url, live, record_path, rate, expect_greeting=False, key="", settings=None):
+    def __init__(
+        self,
+        url,
+        live,
+        record_path,
+        rate,
+        expect_greeting=False,
+        key="",
+        settings=None,
+        *,
+        eleven=False,
+    ):
         self.rate = rate
         self.frame = rate * 2 // 50  # 20 ms of mono PCM16.
         self.key = key
         self.settings = settings
+        self.eleven = eleven
         self.url, self.live, self.record_path = url, live, record_path
         self.expect_greeting = expect_greeting
         self.recorder = EvalClientRecorder(self.rate) if record_path else None
@@ -66,10 +78,12 @@ class PcmSocket:
             compression=None,
             open_timeout=10,
             close_timeout=2,
-            max_size=64000,
+            max_size=256000 if self.eleven else 64000,
         )
         if self.settings:
             await deepgram.configure(self.socket, self.settings)
+        elif self.eleven:
+            await elevenlabs.configure(self.socket)
         self.reader = asyncio.create_task(self.receive())
         if self.expect_greeting:
             async for event in self.listen(greeting=True):
@@ -91,6 +105,8 @@ class PcmSocket:
         total = 0
         try:
             source = deepgram.packets(self) if self.settings else self.socket
+            if self.eleven:
+                source = elevenlabs.packets(self.socket)
             async for packet in source:
                 if isinstance(packet, str):
                     kind = json.loads(packet).get("type")
@@ -150,6 +166,8 @@ class PcmSocket:
             self.changed.set()
 
     async def send_audio(self, chunk):
+        if self.eleven:
+            chunk = json.dumps({"user_audio_chunk": base64.b64encode(chunk).decode()})
         await self.socket.send(chunk)
         self.last_sent = asyncio.get_running_loop().time()
 
