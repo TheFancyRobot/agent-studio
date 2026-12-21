@@ -40,6 +40,7 @@ import {
   api,
   mocksSupported,
   type Project,
+  type Scenario,
   type SpeechRole,
   type SpeechProfile,
   type Summary,
@@ -453,6 +454,70 @@ function Verification({
   );
 }
 
+function FailureDraft({
+  grade,
+  attempt,
+  close,
+  create,
+}: {
+  grade: number;
+  attempt: number;
+  close: () => void;
+  create: (
+    include: boolean,
+    source: { grade: number; attempt: number },
+  ) => Promise<void>;
+}) {
+  const [source] = useState({ grade, attempt });
+  const [include, setInclude] = useState(false);
+  const [error, fail] = useState("");
+  const [busy, lock] = useState(false);
+  async function start() {
+    lock(true);
+    try {
+      await create(include, source);
+    } catch (e) {
+      fail((e as Error).message);
+      lock(false);
+    }
+  }
+  return (
+    <Modal title="Create test from failure" busy={busy} close={close}>
+      <div className="p-5 space-y-4">
+        <p>
+          Copy failed checks from attempt {source.attempt}, grade v
+          {source.grade}. The new test starts on the demo target. Creating a
+          draft won’t save or run it.
+        </p>
+        <label className="flex gap-3 items-start">
+          <input
+            type="checkbox"
+            className="checkbox checkbox-primary checkbox-sm"
+            disabled={busy}
+            checked={include}
+            onChange={(e) => setInclude(e.target.checked)}
+          />
+          Include recorded caller text
+        </label>
+        <p className="muted">
+          Caller text may contain private data. Replace it with fictional
+          details before saving to studio.yaml. Voice clips, agent replies and
+          tool results stay out of the draft.
+        </p>
+        {error && <p role="alert">{error}</p>}
+        <div className="flex flex-wrap justify-end gap-2">
+          <button className="btn" disabled={busy} onClick={close}>
+            Cancel
+          </button>
+          <button className="btn btn-primary" disabled={busy} onClick={start}>
+            Create draft
+          </button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
 function App() {
   const [theme, setTheme] = useState(localStorage.theme ?? "System");
   const [home, setHome] = useState(localStorage.home ?? "Scenarios");
@@ -470,6 +535,7 @@ function App() {
   const [filter, search] = useState("");
   const [mobile, drawer] = useState(false);
   const [dialog, modal] = useState("");
+  const [template, setTemplate] = useState<Scenario>();
   const [error, fail] = useState("");
   const [text, write] = useState("");
   const [loading, lock] = useState(false);
@@ -533,6 +599,7 @@ function App() {
     return () => media.removeEventListener("change", sync);
   }, [theme]);
   const restoreHistory = useEffectEvent(() => {
+    if (dialog === "failure") modal("");
     if (location.hash) {
       setFollow(false);
       show(location.hash.slice(1));
@@ -1399,6 +1466,19 @@ function App() {
                       ))}
                     </select>
                   )}
+                  {run &&
+                    !run.busy &&
+                    gradePart?.checks.some((c) => c.outcome === "fail") && (
+                      <button
+                        className="linkbtn mb-3"
+                        onClick={() => {
+                          setFollow(false);
+                          modal("failure");
+                        }}
+                      >
+                        Create test from failure
+                      </button>
+                    )}
                   {!!calibration?.total && (
                     <p role="status" className="mb-3 text-sm">
                       {calibration.compared
@@ -1669,12 +1749,35 @@ function App() {
           </section>
         </Modal>
       )}
-      {(dialog === "edit" || dialog === "new") && (
+      {dialog === "failure" && run && (
+        <FailureDraft
+          key={run.id}
+          grade={version}
+          attempt={attempt + 1}
+          close={() => modal("")}
+          create={async (include, source) => {
+            const generation = navigation.current;
+            const draft = await api<Scenario>(
+              "runs/" + run.id + "/failure-draft",
+              { ...source, include_caller: include },
+            );
+            if (generation !== navigation.current) return;
+            setTemplate(draft);
+            modal("draft");
+          }}
+        />
+      )}
+      {(dialog === "edit" || dialog === "new" || dialog === "draft") && (
         <Editor
           project={p}
           scenario={dialog === "edit" ? s : undefined}
-          close={() => modal("")}
+          template={dialog === "draft" ? template : undefined}
+          close={() => {
+            setTemplate(undefined);
+            modal("");
+          }}
           saved={(v, key) => {
+            setTemplate(undefined);
             update(v);
             scenario(key);
             modal("");

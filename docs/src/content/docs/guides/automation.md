@@ -155,6 +155,7 @@ Use JSON bodies and `Content-Type: application/json`, including `{}` for actions
 | POST /api/inference-keys | save_inference_key | [Import a model role or speech profile key](/agent-studio/guides/inference-keys/) |
 | POST /api/inference-keys/remove | remove_inference_key | Role, saved provider and revision |
 | POST /api/runs/{id}/calibration | calibrate | [Set or remove a judge reference](/agent-studio/guides/calibration/) with grade, attempt, check, expected and previous |
+| POST /api/runs/{id}/failure-draft | failure_draft | [Draft a test](/agent-studio/guides/write-a-test/#create-a-test-from-a-failed-attempt) with one-based grade and attempt. Caller text is opt-in. |
 | POST /api/runs/{id}/rejudge | rejudge | Empty object |
 | GET /api/runs/{id}/launch-grades | launch_grades | Preview [suite rejudging](/agent-studio/guides/regressions/#rejudge-a-saved-suite) or inspect latest grades |
 | POST /api/runs/{id}/rejudge-launch | rejudge_launch | Supply the launch preview `revision`. Judge requests may incur charges. |

@@ -797,3 +797,58 @@ def test_preview_yaml_and_concurrent_save(client):
         == 422
     )
     assert client.get("/api/project").json()["source"].endswith("# remote")
+
+
+def test_failure_draft_is_unsaved_and_omits_observed_data(client):
+    p = client.get("/api/project").json()
+    ids = client.post("/api/runs", json={"selection": "booking"}).json()["ids"]
+    original, control = [wait(client, i) for i in ids]
+    path = "/api/runs/" + ids[0] + "/failure-draft"
+    body = {"grade": 1, "attempt": 1}
+    draft = client.post(path, json=body).json()
+    rules = original["grades"][0]["policy"]["checks"]
+    assert draft == {"id": "", "name": "", "target": "demo", "turns": ["", ""], "checks": rules[1:]}
+    assert (
+        client.post(path, json={**body, "include_caller": True}).json()["turns"]
+        == original["scenario"]["turns"]
+    )
+    assert client.post(path, json={**body, "include_caller": "false"}).status_code == 422
+    assert client.post(path, json={**body, "attempt": 2}).status_code == 422
+    assert client.post(path, json={**body, "grade": 0}).status_code == 422
+    assert (
+        client.post("/api/runs/" + control["id"] + "/failure-draft", json=body).status_code == 422
+    )
+    assert client.get("/api/project").json()["source"] == p["source"]
+    assert client.get("/api/runs/" + ids[0]).json() == original
+
+
+async def test_failure_draft_uses_selected_grade_and_skips_voice_clips(tmp_path):
+    init(tmp_path)
+    w = Workspace(tmp_path)
+    try:
+        (id,) = w.launch("reschedule", "", None, False, None)
+        await w.jobs[id]
+        run = w.get(id)
+        run["target"] = "external"
+        callers = [e for e in run["attempts"][0]["events"] if e["kind"] == "caller"]
+        callers[0].update(text="Voice input · 1.0 s", data={"source": "audio"})
+        callers[1]["text"] = "Private\nSecond line"
+        w.store(run)
+        project = w.project()
+        definition = project["definition"]
+        definition["scenarios"][0]["checks"] = [
+            {"kind": "contains", "name": "Updated", "expect": "Wednesday"}
+        ]
+        w.save(project["revision"], None, definition)
+        w.rejudge(id)
+        await w.jobs[id]
+        original = w.failure_draft(id, 1, 1, True)
+        updated = w.failure_draft(id, 2, 1, True)
+        assert original["target"] == "demo" and original["turns"] == ["", ""]
+        assert [c["name"] for c in original["checks"]] == [
+            "Book the requested day",
+            "Confirm the requested day",
+        ]
+        assert [c["name"] for c in updated["checks"]] == ["Updated"]
+    finally:
+        await w.stop()
