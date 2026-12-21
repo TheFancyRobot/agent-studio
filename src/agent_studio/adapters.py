@@ -5,6 +5,7 @@ import re
 import time
 from dataclasses import dataclass
 from importlib.metadata import PackageNotFoundError, version
+from typing import Literal
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -13,7 +14,7 @@ from pydantic import BaseModel, Field, SecretStr
 
 from .plugins import check_plugin, entry_points
 from .providers import hosted, profile_names, recognition_service, speak, synthesize
-from .sdk import SDK_VERSION, Adapter, Event, Inference
+from .sdk import MAX_EVENT_SIZE, SDK_VERSION, Adapter, Event, Inference
 
 
 class Demo:
@@ -40,7 +41,13 @@ class Demo:
             result = self.mocks["reschedule"] if self.mocks else {"saved": True, "day": day}
             yield Event(kind="result", name="reschedule", data=result)
             if result.get("saved") is True:
-                yield Event(kind="agent", text=f"You're all set for {day} at 10 AM.")
+                saved_day = result.get("day", day)
+                saved_time = result.get("time", "10 AM")
+                if all(isinstance(v, str) and v.strip() for v in (saved_day, saved_time)):
+                    reply = f"You're all set for {saved_day} at {saved_time}."
+                else:
+                    reply = "The appointment was saved, but I couldn't confirm the time."
+                yield Event(kind="agent", text=reply)
             else:
                 yield Event(
                     kind="agent", text="I couldn't save that appointment. Please try another time."
@@ -121,6 +128,11 @@ class Chat:
         yield Event(kind="agent", text=reply)
 
 
+class PipecatResult(Event):
+    kind: Literal["result"] = "result"
+    turns_back: int = Field(strict=True, ge=0, le=49)
+
+
 class Pipecat:
     def __init__(self, url, audio=False, listen=False, record_path=None, live=False, results=False):
         self.results = results
@@ -142,6 +154,12 @@ class Pipecat:
         results = self.results
 
         class StudioStream(EvalEventStream):
+            last_final = None
+
+            def input_sent(self):
+                self.last_final = None
+                super().input_sent()
+
             def rtvi_message_to_event(self, message):
                 match message:
                     case {"type": "user-input", "data": {"input_type": "transcription"} as data}:
@@ -149,6 +167,10 @@ class Pipecat:
                         if not isinstance(text, str) or not isinstance(final, bool):
                             return None
                         if final and text.strip():
+                            stamp = data.get("timestamp")
+                            if isinstance(stamp, str) and stamp.strip() and data == self.last_final:
+                                return None
+                            self.last_final = data
                             return super().rtvi_message_to_event(message)
                         if not audio:
                             return None
@@ -221,6 +243,7 @@ class Pipecat:
         # collects follow-ups, but never expires while a known tool is running.
         quiet_at = None
         pending = {}
+        interruptions = 0
         seen_calls = set()
         started = interrupt_at = dispatch = None
         responding = False
@@ -282,6 +305,7 @@ class Pipecat:
                     self.stream.input_sent()
                     await self.client.play(followup)
                 followup = None
+                interruptions += 1
                 awaiting_report = overlap
                 quiet_at = None
                 deadline = time.monotonic() + 60
@@ -323,7 +347,7 @@ class Pipecat:
                 if not isinstance(call_id, str) or not call_id or call_id in seen_calls:
                     continue
                 seen_calls.add(call_id)
-                pending[call_id] = event.get("name")
+                pending[call_id] = (event.get("name"), interruptions)
                 quiet_at = None
                 if event.get("name"):
                     yield Event(kind="tool", name=event["name"], data=event["args"])
@@ -332,17 +356,21 @@ class Pipecat:
                 if (
                     not isinstance(call_id, str)
                     or call_id not in pending
-                    or pending[call_id] != event.get("name")
+                    or pending[call_id][0] != event.get("name")
                 ):
                     continue
-                del pending[call_id]
-                if event.get("name") and "result" in event:
+                name, origin = pending.pop(call_id)
+                if name and "result" in event:
                     value = event["result"]
-                    yield Event(
-                        kind="result",
-                        name=event["name"],
+                    result = PipecatResult(
+                        name=name,
+                        turns_back=interruptions - origin,
                         data=value if isinstance(value, dict) else {"value": value},
                     )
+                    if len(json.dumps(result.model_dump(exclude={"turns_back"}))) > MAX_EVENT_SIZE:
+                        result.data = {}
+                        result.text = "Tool result exceeded the event size limit."
+                    yield result
             elif kind == "llm_started":
                 responding = True
                 awaiting_report = False

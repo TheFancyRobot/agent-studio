@@ -37,7 +37,7 @@ The judge needs JSON object mode. Missing models, invalid output and nonexistent
 
 ## Pipecat
 
-Install the voice extra. Start your bot with Pipecat’s FastAPI eval transport on a private endpoint. Set `STUDIO_PIPECAT_URL` to the exact WebSocket URL, for example `ws://127.0.0.1:8766`. Choose **pipecat**. The client negotiates a text session, requests tool arguments and collects reply segments. Before sending input it discards queued bot output. It waits for reported tool calls to finish and uses an 800 ms quiet interval following a reply to separate turns. Missing tool reports cannot prove a tool was skipped. A late greeting or an unreported pause longer than this interval can affect attribution. If a reported tool never sends its stop event, inspect the tool handler and the timeout.
+Install the voice extra. Start your bot with Pipecat’s FastAPI eval transport on a private endpoint. Set `STUDIO_PIPECAT_URL` to the exact WebSocket URL, for example `ws://127.0.0.1:8766`. Choose **pipecat**. The client negotiates a text session, requests tool arguments and collects reply segments. Before sending input it discards queued bot output. It waits for reported tool calls to finish and uses an 800 ms quiet interval following a reply to separate turns. Missing tool reports cannot prove a tool was skipped. A late greeting or an unreported pause longer than this interval can affect attribution. If a reported tool never sends its stop event, the turn can reach its 60-second response limit. For a **TimeoutError**, inspect the last tool event and look for a matching completion in the target logs. Other voice operations can also time out. A missing result does not prove the tool took no action. Check before retrying.
 
 For **pipecat-audio**, configure caller synthesis and enable audio input on the bot. The bot receives audio. The reply used for checks is generated text. This mode cannot establish what a caller heard.
 
@@ -67,6 +67,8 @@ By default Studio asks Pipecat for tool arguments only. An argument shows what t
 
 Studio preserves named, non-null results when the call ID and tool name match an in-progress call. A repeated completion cannot supply a second result. For a JSON object, use the top-level field name. For a string, number, boolean or array, use `value`. A cancelled call, absent result or bot that withholds results provides no evidence for that result check. Enabling capture does not replace tool handlers or undo their actions.
 
+If you interrupt while a tool runs, its result appears in arrival order but counts toward the turn that requested it. When a result event exceeds 128,000 characters in Studio's JSON representation, Studio keeps an empty result with a size warning and continues listening. A check that needs a missing field is **Inconclusive** unless another result already proves failure. Return fewer fields from the test bot to inspect the result.
+
 ### Use your microphone
 
 Try the same phrase twice to check how the bot handles a different pronunciation. Use a test bot with isolated tools and fictional details. It can act on anything you send.
@@ -87,6 +89,8 @@ Use **pipecat-audio** or **pipecat-speech** to check how the target interprets a
 1. Send a phrase such as “Book Friday afternoon.”
 2. Look for **Caller as recognized by target** with an **Interim** label. The same row can change from “Book five” to “Book Friday” as more speech arrives.
 3. Check the numbered recognition event for the final wording. If the target never confirms the words, the interim row disappears when the turn ends. Studio never saves or grades the interim text.
+
+For Pipecat, Studio ignores an exact repeat of the last final recognition message within a caller turn when the target provides a timestamp. A change to the timestamp, speaker or wording keeps both events. Without a timestamp, Studio keeps both because the caller may have repeated a word.
 
 If you see only the final result, try a longer sentence. Short updates can fall between snapshots. Check that the bot’s speech recognizer emits interim results and forwards them in RTVI `user-input` messages with `input_type` set to `transcription` and `final` set to `false`. The target controls this feature. Changing Studio’s reply transcription profile affects the agent’s audio only.
 

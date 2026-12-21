@@ -40,7 +40,7 @@ On a Mac with the voice extra, Command Line Tools, an English system voice and [
 STUDIO_TEST_APPLE_SPEECH=1 .venv/bin/python -m pytest -q tests/test_apple.py
 ```
 
-Allow **Agent Studio Speech** when prompted. The test uses a local WebSocket fixture with real macOS synthesis and recognition through the Pipecat worker. It expects the fictional bot to generate Thursday, say Friday and fail the Thursday check. No microphone, account or remote endpoint is needed. Without the opt-in, the suite tests the protocol and failure paths without requesting permission.
+Allow **Agent Studio Speech** when prompted. The test uses a local WebSocket fixture with real macOS synthesis and recognition through the Pipecat worker. It expects the fictional bot to generate Thursday, say Friday and fail the Thursday check. The slow booking test uses the same local speech stack. It waits through a 4.8-second tool delay, interrupts after the Friday confirmation, checks that only the draft mentions a passport and verifies the spoken correction to Monday. The fixture sends just the first sentence of the draft as audio. It tests an interruption between sentences. No microphone, account or remote endpoint is needed. Without the opt-in, the suite tests the protocol and failure paths without requesting permission.
 
 ## Test Wyoming Apple Speech recognition
 

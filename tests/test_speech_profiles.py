@@ -477,9 +477,13 @@ async def test_interruptions_keep_turn_numbers_across_attempts_and_rejudging(tmp
     async def respond(self, value):
         calls.append(value)
         if isinstance(value, dict):
+            from agent_studio.adapters import PipecatResult
+
+            yield Event(kind="tool", name="book", data={"day": "Friday"})
             yield Event(kind="generated", text="Old draft")
             yield Event(kind="interruption", data={"status": "sent"})
             yield Event(kind="interruption", data={"status": "reported"})
+            yield PipecatResult(name="book", data={"day": "Friday", "turns_back": 40}, turns_back=1)
             yield Event(kind="agent", text="Corrected")
         else:
             yield Event(kind="agent", text="Done")
@@ -502,6 +506,14 @@ async def test_interruptions_keep_turn_numbers_across_attempts_and_rejudging(tmp
                     "expect": "reported",
                 },
                 {"kind": "contains", "name": "Confirm", "turn": 3, "expect": "Corrected"},
+                {
+                    "kind": "result",
+                    "name": "Original booking",
+                    "turn": 2,
+                    "tool": "book",
+                    "field": "day",
+                    "expect": "Friday",
+                },
             ],
         )
         studio.save(project["revision"], None, project["definition"])
@@ -515,7 +527,9 @@ async def test_interruptions_keep_turn_numbers_across_attempts_and_rejudging(tmp
         run = studio.snapshot(run_id)
         assert run["execution"] == "completed" and run["verdict"] == "pass"
         for attempt in run["attempts"]:
-            assert [e["turn"] for e in attempt["events"]] == [1, 1, 2, 2, 3, 3, 3, 3, 4, 4]
+            assert [e["turn"] for e in attempt["events"]] == [1, 1, 2, 2, 2, 3, 3, 3, 2, 3, 4, 4]
+            assert "turns_back" not in attempt["events"][8]
+            assert attempt["events"][8]["data"]["turns_back"] == 40
         scenario["checks"][0]["turn"] = 2
         studio.save(studio.project()["revision"], None, project["definition"])
         studio.rejudge(run_id)

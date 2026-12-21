@@ -17,6 +17,7 @@ from pydantic import SecretStr
 
 from . import apple
 from .adapters import (
+    PipecatResult,
     adapters,
     add_voice,
     chat_adapter,
@@ -27,7 +28,7 @@ from .adapters import (
 from .evaluation import calibration, evaluate, now
 from .providers import Account, HostedTargetError, profile_names
 from .schema import Project, digest, parse
-from .sdk import Event
+from .sdk import MAX_EVENT_SIZE, Event
 from .storage import locked, staged_history, storage
 from .verification import GatePolicy, github_link, launch_results, outcome, regressions, report
 from .voice_worker import PcmCall, VapiCall
@@ -907,6 +908,7 @@ class Workspace:
                         "interrupt": s.turns[turn],
                         "after_ms": s.interrupt.after_ms,
                     }
+                first_turn = turn
                 async with asyncio.timeout(220 if pair else 100) as timeout:
                     async for event in session.turn(text):
                         data = Event.model_validate(event).model_dump()
@@ -923,12 +925,17 @@ class Workspace:
                             start = time.monotonic()
                             received = False
                             pair = False
-                        if len(json.dumps(data)) > 128000 or len(events) >= 500:
+                        event_turn = turn
+                        if isinstance(event, PipecatResult):
+                            event_turn -= data.pop("turns_back")
+                            if event_turn < first_turn:
+                                raise ValueError("Invalid tool result turn")
+                        if len(json.dumps(data)) > MAX_EVENT_SIZE or len(events) >= 500:
                             raise ValueError("Event limit reached")
                         if event.kind == "agent":
                             received = True
                             data["latency_ms"] = round((time.monotonic() - start) * 1000)
-                        events.append(dict(id=len(events) + 1, turn=turn, at=now(), **data))
+                        events.append(dict(id=len(events) + 1, turn=event_turn, at=now(), **data))
                         self.store(run)
                 if pair or not received:
                     raise ValueError("Missing agent response")

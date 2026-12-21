@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
 from .schema import Name, Schema, Text
 
 SDK_VERSION = 1
+MAX_EVENT_SIZE = 128000
 
 
 class Event(BaseModel):

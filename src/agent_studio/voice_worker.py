@@ -11,7 +11,7 @@ import os
 import re
 import sys
 
-from .adapters import Pipecat
+from .adapters import Pipecat, PipecatResult
 from .providers import VAPI_RATE, HostedTargetError
 from .sdk import Event
 
@@ -82,6 +82,8 @@ class VoiceProcess:
         await self.write(text)
         try:
             while (item := await self.read()) is not None:
+                if item.get("error") == "timeout":
+                    raise TimeoutError("Voice turn timed out")
                 if "error" in item:
                     raise ConnectionError("Voice process failed during a turn")
                 if "partial" in item:
@@ -90,7 +92,8 @@ class VoiceProcess:
                 if "window" in item:
                     self.set_window(item["window"])
                     continue
-                event = Event.model_validate(item)
+                model = PipecatResult if "turns_back" in item else Event
+                event = model.model_validate(item)
                 if event.kind == "recognition":
                     self.partial = ""
                 if event.kind == "interruption" and event.data.get("status") in ("sent", "missed"):
@@ -306,9 +309,12 @@ async def main():
                     flush=True,
                 )
             print("null", flush=True)
-        except Exception:
-            # Unblock the parent even if the command reader is waiting on stdin.
-            print('{"error":true}', flush=True)
+        except Exception as exc:
+            # Unblock the parent without forwarding provider messages.
+            print(
+                json.dumps({"error": "timeout" if isinstance(exc, TimeoutError) else True}),
+                flush=True,
+            )
             raise
 
     def disconnected(reader):
