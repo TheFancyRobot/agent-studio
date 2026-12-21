@@ -16,6 +16,14 @@ def arguments(parser):
     serve.add_argument("--origin", required=True)
     serve.add_argument("--cert", required=True)
     serve.add_argument("--key", required=True)
+    for name in ("check", "mcp"):
+        cmd = commands.add_parser(name)
+        cmd.add_argument("--origin", required=True)
+        cmd.add_argument("--file", type=Path, required=True)
+        cmd.add_argument("--ca", type=Path)
+        if name == "check":
+            for field in ("organization", "project", "environment", "permission"):
+                cmd.add_argument(field)
     for name in ("invite", "reset", "history"):
         cmd = commands.add_parser(name)
         cmd.add_argument("organization")
@@ -38,6 +46,16 @@ def connect(service="agent-studio-team"):
 
 
 def execute(operation, **args):
+    if operation in ("check", "mcp"):
+        from . import team_client
+
+        if operation == "mcp":
+            team_client.mcp_server(**args).run()
+            return
+        allowed = team_client.check(**args)
+        print("Allowed" if allowed else "Denied")
+        return 0 if allowed else 1
+
     try:
         import psycopg
         import webauthn  # noqa: F401

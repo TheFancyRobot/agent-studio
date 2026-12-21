@@ -154,3 +154,35 @@ def test_recover_key_id_after_interruption(tmp_path, monkeypatch, capsys):
     assert cli.main() is None
     assert capsys.readouterr().out.strip() == registered[0]
     assert len(registered) == 1
+
+
+def test_team_client_limits_destination_and_response(monkeypatch, tmp_path):
+    import httpx
+
+    from agent_studio import team_client
+
+    key = tmp_path / "service"
+    key.write_bytes(b"ast_" + b"a" * 32 + b"_" + b"b" * 64)
+    key.chmod(0o600)
+    calls = []
+
+    def redirect(url, **kwargs):
+        calls.append(url)
+        assert kwargs["trust_env"] is False and kwargs["follow_redirects"] is False
+        assert kwargs["headers"]["Authorization"] == "Bearer " + key.read_text()
+        return httpx.Response(302, headers={"Location": "https://untrusted.test/"}, json=True)
+
+    monkeypatch.setattr(httpx, "get", redirect)
+    args = (key, None, "north", "demo", "dev", "project.read")
+    for origin in ["http://studio.test", "https://other@studio.test", "https://studio.test/a"]:
+        with pytest.raises(ValueError):
+            team_client.check(origin, *args)
+    with pytest.raises(ValueError):
+        team_client.check("https://studio.test", *args[:-1], "../")
+    assert not calls
+    with pytest.raises(ValueError, match="unavailable"):
+        team_client.check("https://studio.test", *args)
+    assert calls == ["https://studio.test/v1/access/north/demo/dev/project.read"]
+    monkeypatch.setattr(httpx, "get", lambda *a, **kw: httpx.Response(200, json="true"))
+    with pytest.raises(ValueError, match="unavailable"):
+        team_client.check("https://studio.test", *args)

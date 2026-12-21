@@ -92,6 +92,31 @@ Expect **Allowed** (exit 0) for the replacement. Exit 2 means invalid input or a
 - If registration fails after the file is created, keep the reported ID. If interrupted, recover the ID offline with `"$studio" team-key id --file "$keys/old"` for the original key or use the replacement file. This reads the ID without displaying the secret or confirming registration. Check the service account, connection and database permissions. Confirm the registration state in `studio.service_keys` by organization and ID, revoke any registered key, then remove the file. Retry with a new path. A timeout can leave the commit status uncertain.
 - The command sends the SHA-256 digest to the configured database through the client’s standard input. Restrict access to the database, connection configuration, SQL logs, error logs and backups. They can contain this sensitive digest. Never send credentials through an untrusted database service.
 
+## Check a service over HTTPS
+
+Use the separate [team sign-in server](/agent-studio/reference/passkeys/#prepare-a-test-team). If upgrading from the first passkey preview, run `GRANT EXECUTE ON FUNCTION studio.service_allowed TO studio_runtime;` as schema owner in the test database. New installs already get the grant from `team/runtime.sql`. Keep operator credentials out of the service client.
+
+In the [rotation exercise](#rotate-a-service-key-with-the-cli), pause after issuing the first key and before revoking it. Adjust the hostname and port to match your trusted team server. Use a certificate trusted by the client, or append `--ca /private/path/to/test-ca.pem` for a private trust root. Never send the key to a server supplied by an agent or scenario.
+
+```sh
+"$studio" team check clinic booking sandbox run.start \
+  --origin https://studio.test:8766 --file "$keys/old"
+"$studio" team check clinic booking prod run.start \
+  --origin https://studio.test:8766 --file "$keys/old"
+```
+
+Expect **Allowed** (exit 0) for sandbox and **Denied** (exit 1) for prod. This checks the permission at the time of the request. It cannot launch a run. A revoked or expired key returns **Denied** even for sandbox. Exit 2 means the check was unavailable or invalid. Confirm the origin, certificate, runtime grant and key file permissions. Never treat an error as authorization.
+
+For an automated agent, launch the separate stdio MCP server with a trusted configuration.
+
+```sh
+"$studio" team mcp --origin https://studio.test:8766 --file "$keys/old"
+```
+
+Call its only tool, `check_access`, with `{"organization":"clinic","project":"booking","environment":"sandbox","permission":"run.start"}`. Expect `true`. The tool rereads the private file on every request. Finish the rotation exercise before removing the files. Restart the client with the replacement path when rotating. The local workspace MCP command remains separate.
+
+A custom HTTPS client can send `GET /v1/access/clinic/booking/sandbox/run.start` with one `Authorization: Bearer <service-key>` header. Read the actual key from protected storage. Send no cookies or Origin header. Disable redirect following and header logging. A successful check returns HTTP 200 and a JSON boolean. Malformed authentication returns 401. A database outage returns 503. Restrict the endpoint to trusted clients.
+
 ## Inspect permission changes
 
 As the schema owner, look for the account change you just made.

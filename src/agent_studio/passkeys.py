@@ -4,7 +4,6 @@ import re
 import secrets
 import time
 from pathlib import Path
-from urllib.parse import urlsplit
 
 import psycopg
 from fastapi import FastAPI, HTTPException, Request, Response
@@ -32,6 +31,7 @@ from webauthn.helpers.structs import (
 )
 
 from .team import connect, digest
+from .team_client import validate_origin
 
 FLOW_LIMIT = 512
 SESSION = "__Host-studio-team"
@@ -129,14 +129,8 @@ def finish(body, challenge, invitation, rp, origin, old_session):
 
 
 def create_app(origin):
-    url = urlsplit(origin)
+    url = validate_origin(origin)
     rp = url.hostname
-    if (
-        not rp
-        or not re.fullmatch(r"[a-z0-9-]+(?:\.[a-z0-9-]+)*", rp)
-        or origin != f"https://{rp}" + (f":{url.port}" if url.port and url.port != 443 else "")
-    ):
-        raise ValueError("Use a canonical HTTPS origin with no path or trailing slash.")
     app = FastAPI(openapi_url=None)
     static = Path(__file__).with_name("static")
     pending = {}
@@ -168,6 +162,24 @@ def create_app(origin):
     @app.get("/")
     def home():
         return FileResponse(static / "team.html")
+
+    @app.get("/v1/access/{org}/{project}/{environment}/{permission}")
+    def service_access(request: Request, org: str, project: str, environment: str, permission: str):
+        headers = request.headers
+        authorization = headers.getlist("authorization")
+        if (
+            "cookie" in headers
+            or "origin" in headers
+            or len(authorization) != 1
+            or not re.fullmatch("Bearer ast_[0-9a-f]{32}_[0-9a-f]{64}", authorization[0])
+        ):
+            raise HTTPException(401, "Use a Studio service key.")
+        fingerprint = digest(authorization[0].removeprefix("Bearer "))
+        with connect() as db:
+            return db.execute(
+                "SELECT studio.service_allowed(%s,%s,%s,%s,%s)",
+                (fingerprint, org, project, environment, permission),
+            ).fetchone()[0]
 
     @app.post("/session")
     def current(request: Request):
