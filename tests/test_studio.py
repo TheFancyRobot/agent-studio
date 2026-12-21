@@ -866,6 +866,10 @@ def test_manual_grade_validates_decision_and_client(client):
     wait(client, id)
     path = "/api/runs/" + id + "/manual-grade"
     body = {"grade": 1, "attempt": 1, "check": "Time", "outcome": "pass", "reason": "At 10 AM"}
+    private = "private review " * 600
+    rejected = client.post(path, json=body | {"reason": private, "event": 2})
+    assert rejected.status_code == 422 and "private review" not in rejected.text
+    assert rejected.json()["detail"][0]["loc"] == ["body", "reason"]
     for invalid in [{}, {"event": True}, {"event": 2, "reason": "  "}, {"outcome": "maybe"}]:
         assert client.post(path, json=body | invalid).status_code == 422
     assert client.post(

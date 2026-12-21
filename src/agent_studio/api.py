@@ -8,6 +8,7 @@ from typing import Annotated, Literal
 
 import yaml
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import Field, SecretStr, ValidationError
@@ -118,6 +119,12 @@ def create_app(root: Path):
         res.headers["X-Content-Type-Options"] = "nosniff"
         res.headers["Cache-Control"] = "no-store"
         return res
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_request(request, exc):
+        # CLI and MCP may log these responses. Never echo submitted values.
+        errors = [{k: e[k] for k in ("loc", "msg", "type")} for e in exc.errors()]
+        return JSONResponse({"detail": errors}, 422)
 
     @app.exception_handler(yaml.YAMLError)
     @app.exception_handler(ValueError)
