@@ -260,3 +260,83 @@ async def test_inference_plugin_rejects_invalid_output(monkeypatch):
     with pytest.raises(ValueError, match="plugin failed"):
         await configured_model("CALLER").complete(original)
     assert original[0]["content"] == "Test"
+
+
+@pytest.mark.parametrize(
+    ("role", "failure", "message"),
+    [
+        ("target", "offline", "Cannot reach the target model"),
+        ("target", 401, "Target model returned HTTP 401. Check credentials"),
+        ("target", 400, "Target model returned HTTP 400. Check the endpoint"),
+        ("caller", "timeout", "Caller model timed out"),
+        ("caller", 503, "Caller model returned HTTP 503. Check service availability"),
+        ("judge", 429, "Judge model returned HTTP 429. Check quota"),
+        ("judge", 403, "Judge model returned HTTP 403. Check credentials"),
+    ],
+)
+async def test_role_outage_and_recovery(tmp_path, monkeypatch, role, failure, message):
+    calls = []
+    for name in ("target", "caller", "judge"):
+        monkeypatch.setenv(f"STUDIO_{name.upper()}_URL", "http://127.0.0.1:9000/private-path")
+        monkeypatch.setenv(f"STUDIO_{name.upper()}_MODEL", name)
+        monkeypatch.setenv(f"STUDIO_{name.upper()}_KEY", "private-token")
+
+    async def respond(self, request, **kwargs):
+        name = json.loads(request.content)["model"]
+        calls.append((str(request.url), name))
+        if name == role and failure:
+            if failure == "offline":
+                raise httpx.ConnectError("private-response", request=request)
+            if failure == "timeout":
+                raise httpx.ReadTimeout("private-response", request=request)
+            return httpx.Response(failure, request=request, text="private-response")
+        text = {
+            "caller": "What time?",
+            "target": "Friday at noon.",
+            "judge": json.dumps({"outcome": "pass", "evidence": [2], "reason": "Friday"}),
+        }[name]
+        return httpx.Response(
+            200, request=request, json={"choices": [{"message": {"content": text}}]}
+        )
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", respond)
+    init(tmp_path)
+    path = tmp_path / "studio.yaml"
+    project = yaml.safe_load(path.read_text())
+    item = project["scenarios"][0]
+    item.update(
+        target="chat",
+        turns=["Which day?"],
+        checks=[{"name": "Day", "kind": "contains", "expect": "Friday"}],
+    )
+    if role == "caller":
+        item.update(persona="Ask for a time.", max_turns=2)
+    if role == "judge":
+        item["checks"][0]["kind"] = "judge"
+    path.write_text(yaml.safe_dump(project))
+    w = Workspace(tmp_path)
+    try:
+        (id,) = w.launch(item["id"], "", None, False, None)
+        await w.jobs[id]
+        run = w.get(id)
+        assert "private-" not in json.dumps(run)
+        assert run["execution"] == ("completed" if role == "judge" else "error")
+        assert run["verdict"] == ("pass" if role == "caller" else "inconclusive")
+        expected = ["target"] + ([role] if role != "target" else [])
+        assert calls == [
+            ("http://127.0.0.1:9000/private-path/chat/completions", name) for name in expected
+        ]
+        if role == "judge":
+            assert message in run["grades"][0]["attempts"][0]["checks"][0]["reason"]
+            failure = None
+            calls.clear()
+            w.rejudge(id)
+            await w.jobs[id]
+            updated = w.get(id)
+            assert updated["grades"][:-1] == run["grades"] and updated["verdict"] == "pass"
+            assert updated["attempts"] == run["attempts"]
+            assert [name for _, name in calls] == ["judge"]
+        else:
+            assert message in run["error"]
+    finally:
+        await w.stop()

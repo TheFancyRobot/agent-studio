@@ -9,6 +9,10 @@ from .schema import digest
 from .sdk import Judgment
 
 
+class InferenceError(ValueError):
+    """A model failure safe to display without provider response data."""
+
+
 def now():
     return datetime.now(UTC).isoformat()
 
@@ -78,6 +82,8 @@ async def check(rule, attempt, tools_visible, judge, evaluator=None):
             if not result.evidence or not set(result.evidence) <= {e["id"] for e in events}:
                 return report("inconclusive", f"{label} supplied no valid citations.")
             return {**rule.model_dump(), **result.model_dump()}
+        except InferenceError as exc:
+            return report("inconclusive", str(exc))
         except Exception as exc:  # noqa: BLE001 - isolate provider failures
             return report(
                 "inconclusive", f"{label} unavailable or invalid response ({type(exc).__name__})."

@@ -64,6 +64,18 @@ Replace the Azure resource or AWS region with your own. The Bedrock preset uses 
 
 The hosted configurations were tested against HTTP fixtures. Verify deployment access and model support for temperature zero and `max_tokens` before relying on them. Judging additionally requires JSON object output. A test may incur charges and send [conversation evidence](/agent-studio/guides/connect/#local-inference) off the machine.
 
+## Recover from a model outage
+
+Check the role in the run error or judge result. Studio sends a request to the configured model for that role. It does not switch to another provider or retry a failed HTTP request. A later check or another attempt can still issue its own request.
+
+| Affected role | What you can trust | What to do next |
+| --- | --- | --- |
+| Target | A submitted caller line does not prove the agent answered. | Check execution and the last recorded event. Confirm any tool effects before starting another run. |
+| Simulated caller | Earlier replies can still satisfy checks even when the next caller turn failed. | Inspect the last complete exchange and the separate execution error. Start a new run to continue testing. |
+| Judge | The affected criterion is inconclusive. A separate failed criterion still takes precedence. | Fix access and [rejudge saved evidence](/agent-studio/guides/regressions/). This can incur judge charges but does not call the target again. |
+
+For a connection failure, check the endpoint from the machine running Studio. For a timeout, check whether the service processed the request before retrying. HTTP 401 or 403 calls for checking credentials and model access. For 429 check usage limits. For a 5xx response check service health. Studio omits the provider response body from these diagnostics. Keep secrets out of the test and any support report.
+
 ## Troubleshoot a missing result
 
 - **Startup stops.** Check the model name, endpoint and key for each configured role. Remove unused role variables and restart.

@@ -13,6 +13,7 @@ from uuid import uuid4
 import httpx
 from pydantic import BaseModel, Field, SecretStr
 
+from .evaluation import InferenceError
 from .plugins import check_plugin, entry_points, load_role
 from .providers import hosted, profile_names, recognition_service, speak, synthesize
 from .sdk import MAX_EVENT_SIZE, SDK_VERSION, Adapter, Event, Inference
@@ -56,6 +57,7 @@ class Demo:
 
 
 class Model(BaseModel):
+    role: Literal["TARGET", "CALLER", "JUDGE"] = Field(exclude=True)
     url: str
     model: str
     key: SecretStr = Field(default=SecretStr(""), exclude=True)
@@ -78,10 +80,31 @@ class Model(BaseModel):
         if key:
             headers = {"api-key": key} if self.azure else {"Authorization": f"Bearer {key}"}
         async with httpx.AsyncClient(timeout=90, trust_env=False) as client:
-            response = await client.post(
-                self.url.rstrip("/") + "/chat/completions", json=payload, headers=headers
-            )
-            response.raise_for_status()
+            label = self.role.title()
+            try:
+                response = await client.post(
+                    self.url.rstrip("/") + "/chat/completions", json=payload, headers=headers
+                )
+                response.raise_for_status()
+            except httpx.HTTPStatusError as exc:
+                status = exc.response.status_code
+                if status in (401, 403):
+                    hint = "Check credentials and model access."
+                elif status == 429:
+                    hint = "Check quota and rate limits before retrying."
+                elif status >= 500:
+                    hint = "Check service availability before retrying."
+                else:
+                    hint = "Check the endpoint and model settings."
+                raise InferenceError(f"{label} model returned HTTP {status}. {hint}") from None
+            except httpx.TimeoutException:
+                raise InferenceError(
+                    f"{label} model timed out. Check the service before retrying."
+                ) from None
+            except httpx.RequestError:
+                raise InferenceError(
+                    f"Cannot reach the {label.lower()} model. Check the endpoint and service."
+                ) from None
             choice = response.json()["choices"][0]
             if choice.get("finish_reason") in ("length", "content_filter"):
                 raise ValueError("Incomplete completion")
@@ -462,10 +485,10 @@ def configured_model(role):
     if endpoint == "ollama":
         if key:
             raise ValueError(f"Unset {prefix}KEY or use an explicit authenticated endpoint")
-        return Model(url="http://127.0.0.1:11434/v1", model=model)
+        return Model(role=role, url="http://127.0.0.1:11434/v1", model=model)
     if urlsplit(endpoint).scheme in {"https", "http"}:
         validate_url(endpoint, "https", "http")
-        return Model(url=endpoint, model=model, key=SecretStr(key))
+        return Model(role=role, url=endpoint, model=model, key=SecretStr(key))
     provider = preset_model(role, endpoint)
     if not key.strip():
         raise ValueError(f"Configure {prefix}KEY for this provider")
@@ -491,7 +514,7 @@ def preset_model(role, endpoint):
         url = f"https://bedrock-runtime.{endpoint.split(':')[1]}.amazonaws.com/openai/v1"
     else:
         raise ValueError(f"Choose a supported hosted preset for {prefix}URL")
-    return Model(url=url, model=model, azure=azure)
+    return Model(role=role, url=url, model=model, azure=azure)
 
 
 def validate_url(url, secure, local):

@@ -26,7 +26,7 @@ from .adapters import (
     preset_model,
     speech_profiles,
 )
-from .evaluation import calibration, evaluate, now, score
+from .evaluation import InferenceError, calibration, evaluate, now, score
 from .plugins import RolePlugin, load_role
 from .providers import Account, HostedTargetError, profile_names
 from .schema import Project, digest, parse
@@ -1155,7 +1155,7 @@ class Workspace:
                 run["execution"] = "completed"
         except asyncio.CancelledError:
             run["execution"] = "cancelled"
-        except (apple.AppleSpeechError, HostedTargetError) as exc:
+        except (apple.AppleSpeechError, HostedTargetError, InferenceError) as exc:
             run.update(execution="error", error=str(exc))
         except Exception as exc:  # noqa: BLE001 - isolate provider failures
             run.update(
