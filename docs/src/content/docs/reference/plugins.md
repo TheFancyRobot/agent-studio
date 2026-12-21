@@ -31,14 +31,14 @@ After fixing a package, restart Studio and check again. If a selected plugin pre
 
 ## Declare a backend plugin
 
-Add this entry alongside the factory entries in `pyproject.toml`. The value names the top-level Python package. The key must match the factory ID.
+Add this entry alongside the factory entries in `pyproject.toml`. The value names the top-level Python package. The key must match the factory ID. Keep the factories in that package or its submodules. Use a distinct package name so another installation cannot shadow it.
 
 ```toml
 [project.entry-points."agent_studio.manifests"]
 echo = "studio_echo"
 ```
 
-Include `studio_echo/agent-studio.json` in the wheel and its file list. Keep it at or below 64 KiB and match the installed distribution version.
+Include `studio_echo/agent-studio.json` in the wheel and its file list. Keep it at or below 64 KiB and match the installed distribution version. Duplicate JSON keys invalidate the entire declaration.
 
 ```json
 {
@@ -67,7 +67,7 @@ The [public Python SDK](https://github.com/TheFancyRobot/agent-studio/blob/main/
 | reporter | Reporter | Render results as text |
 | integration | Integration | Publish a report with a request ID |
 
-Studio checks declared compatibility and capability before importing a selected factory. Factories must still return the correct SDK object and API version. Keep the plugin release version separate from the SDK version. A breaking contract change requires a new SDK version. Studio will announce deprecations and publish migration instructions before removing support. Keep original run evidence readable after disabling or upgrading a plugin.
+Studio checks declared compatibility and capability before importing a selected factory. Return the correct SDK object with integer API version 1. For a declared plugin, set the returned object’s `version` to the same release as the manifest. This keeps the run history consistent with the inspected package. Keep the plugin release version separate from the SDK version. A breaking contract change requires a new SDK version. Studio will announce deprecations and publish migration instructions before removing support. Keep original run evidence readable after disabling or upgrading a plugin.
 
 ## Build an adapter
 

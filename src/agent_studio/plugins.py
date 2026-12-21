@@ -1,12 +1,23 @@
 """Read installed declarations without importing plugin packages."""
 
+import csv
+import json
 import re
 from collections import Counter
-from importlib.metadata import PackageNotFoundError, entry_points, version
+from importlib.metadata import PackageNotFoundError, distribution, entry_points
+from importlib.util import find_spec
 
 from .sdk import SDK_VERSION, Manifest
 
 GROUP = "agent_studio.manifests"
+INVALID_METADATA = (ValueError, OSError, RecursionError, TypeError, ImportError, csv.Error)
+
+
+def _unique_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError
+    return fields
 
 
 def _read(entry):
@@ -18,12 +29,17 @@ def _read(entry):
     path = entry.dist.locate_file(relative)
     if not path.is_file() or path.is_symlink() or path.parent.is_symlink():
         raise ValueError
+    # Only resolve a top-level name. Looking up a submodule would import its parent.
+    spec = find_spec(entry.value)
+    locations = spec.submodule_search_locations if spec else None
+    if not locations or len(locations) != 1 or not path.parent.samefile(locations[0]):
+        raise ValueError
     with path.open("rb") as stream:
         raw = stream.read(65537)
     if len(raw) > 65536:
         raise ValueError
-    manifest = Manifest.model_validate_json(raw)
-    if manifest.id != entry.name or manifest.version != entry.dist.version:
+    manifest = Manifest.model_validate(json.loads(raw, object_pairs_hook=_unique_fields))
+    if manifest.id != entry.name or manifest.version != entry.dist.metadata.get("Version"):
         raise ValueError
     return manifest
 
@@ -33,8 +49,9 @@ def _status(manifest):
         return "incompatible"
     for dependency in manifest.dependencies:
         try:
-            version(dependency)
-        except PackageNotFoundError:
+            if not distribution(dependency).metadata.get("Version"):
+                return "missing dependency"
+        except (PackageNotFoundError, OSError, ValueError):
             return "missing dependency"
     return "compatible"
 
@@ -46,7 +63,7 @@ def discover():
     for entry in entries:
         try:
             manifest = _read(entry)
-        except (ValueError, OSError, RecursionError):
+        except INVALID_METADATA:
             results.append({"status": "invalid"})
             continue
         status = "duplicate" if counts[entry.name] > 1 else _status(manifest)
@@ -54,7 +71,8 @@ def discover():
     return results
 
 
-def check_plugin(entry, name, capability):
+def check_plugin(entry, name, capability) -> str | None:
+    """Return the declared release, or None for a legacy factory."""
     declarations = list(entry_points(group=GROUP, name=name))
     if not declarations:
         # Older SDK 1 packages expose only target or inference entry points.
@@ -67,14 +85,16 @@ def check_plugin(entry, name, capability):
     declaration = declarations[0]
     try:
         manifest = _read(declaration)
-    except (ValueError, OSError, RecursionError):
+    except INVALID_METADATA:
         raise ValueError(f"Invalid plugin manifest for {name}") from None
     if (
         entry.dist.name != declaration.dist.name
         or entry.dist.version != manifest.version
         or entry.dist.locate_file("") != declaration.dist.locate_file("")
+        or entry.value.partition(":")[0].strip().partition(".")[0] != declaration.value
         or capability not in manifest.capabilities
     ):
         raise ValueError(f"Plugin manifest does not match {name} for {capability}")
     if (status := _status(manifest)) != "compatible":
         raise ValueError(f"Cannot load plugin {name}: {status}")
+    return manifest.version

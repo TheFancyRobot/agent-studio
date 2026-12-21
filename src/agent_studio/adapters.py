@@ -365,14 +365,16 @@ def configured_model(role):
         matches = list(entry_points(group="agent_studio.inference", name=name))
         if len(matches) != 1:
             raise ValueError(f"Duplicate or unavailable inference plugin {name}")
-        check_plugin(matches[0], name, "inference")
+        release = check_plugin(matches[0], name, "inference")
         try:
             provider = matches[0].load()(role=role, model=model)
         except Exception:  # noqa: BLE001 - withhold third-party errors that may contain secrets
             raise ValueError(f"Cannot load inference plugin {name}") from None
         if (
             not isinstance(provider, Inference)
+            or type(provider.api) is not int
             or provider.api != SDK_VERSION
+            or (release is not None and provider.version != release)
             or not callable(provider.complete)
             or not isinstance(provider.version, str)
             or not re.fullmatch(r"[A-Za-z0-9._+-]{1,64}", provider.version)
@@ -586,12 +588,18 @@ def adapters():
         matches = list(entry_points(group="agent_studio.targets", name=name))
         if len(matches) != 1 or name in registry:
             raise ValueError(f"Duplicate or unavailable plugin {name}")
-        check_plugin(matches[0], name, "target")
+        release = check_plugin(matches[0], name, "target")
         try:
             adapter = matches[0].load()()
         except Exception:  # noqa: BLE001 - exclude secrets from plugin error messages
             raise ValueError(f"Cannot load target plugin {name}") from None
-        if not isinstance(adapter, Adapter) or adapter.api != SDK_VERSION:
+        if (
+            not isinstance(adapter, Adapter)
+            or type(adapter.api) is not int
+            or adapter.api != SDK_VERSION
+            or (release is not None and adapter.version != release)
+            or not callable(adapter.factory)
+        ):
             raise ValueError(f"Incompatible plugin {name}")
         registry[name] = adapter
     return registry, speech

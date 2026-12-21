@@ -113,3 +113,103 @@ def test_duplicate_or_wrong_capability(package, monkeypatch):
     assert any(r["status"] == "duplicate" for r in plugins.discover())
     with pytest.raises(ValueError, match="Duplicate plugin manifest"):
         adapters()
+
+
+@pytest.mark.parametrize("bad", ["duplicate", "nested", "record", "metadata", "oversized", "link"])
+def test_broken_declaration_is_isolated(package, tmp_path, monkeypatch, bad):
+    valid = package()
+    good = tmp_path / "independent"
+    good.mkdir()
+    valid["id"] = "independent"
+    (good / "__init__.py").touch()
+    (good / "agent-studio.json").write_text(json.dumps(valid))
+    info = tmp_path / "independent-1.2.0.dist-info"
+    info.mkdir()
+    (info / "RECORD").write_text("independent/agent-studio.json,,\n")
+    (info / "METADATA").write_text("Metadata-Version: 2.1\nName: independent\nVersion: 1.2.0\n")
+    (info / "entry_points.txt").write_text("[agent_studio.manifests]\nindependent = independent\n")
+    manifest = tmp_path / "studio_contract_test/agent-studio.json"
+    dist = tmp_path / "studio_contract_test-1.2.0.dist-info"
+    if bad == "duplicate":
+        manifest.write_text('{"access": [],' + manifest.read_text()[1:])
+    elif bad == "nested":
+        manifest.write_text(
+            manifest.read_text().replace(
+                '{"provider_key":', '{"provider_key":"string","provider_key":'
+            )
+        )
+    elif bad == "record":
+        (dist / "RECORD").write_text("studio_contract_test/agent-studio.json,,,unexpected\n")
+    elif bad == "metadata":
+        (dist / "METADATA").write_text("Metadata-Version: 2.1\nName: studio-contract-test\n")
+    elif bad == "oversized":
+        manifest.write_text(manifest.read_text().ljust(65537))
+    else:
+        other = manifest.rename(tmp_path / "external.json")
+        manifest.symlink_to(other)
+
+    rows = plugins.discover()
+    assert {"status": "compatible", "manifest": valid} in rows
+    assert {"status": "invalid"} in rows
+    monkeypatch.setenv("STUDIO_PLUGINS", "probe")
+    with pytest.raises(ValueError, match="Invalid plugin manifest"):
+        adapters()
+    assert not (tmp_path / "studio_contract_test/loaded").exists()
+
+
+def test_shadowed_factory_is_not_activated(package, tmp_path, monkeypatch):
+    package()
+    folder = tmp_path / "shadow/studio_contract_test"
+    folder.mkdir(parents=True)
+    (folder / "__init__.py").write_text(
+        "from pathlib import Path\nPath(__file__).with_name('loaded').touch()\n"
+        "raise RuntimeError('wrong package')"
+    )
+    monkeypatch.syspath_prepend(str(folder.parent))
+    monkeypatch.setenv("STUDIO_PLUGINS", "probe")
+    with pytest.raises(ValueError, match="manifest"):
+        adapters()
+    assert not (folder / "loaded").exists()
+
+
+def test_misplaced_entry_point_is_not_activated(package, tmp_path, monkeypatch):
+    package()
+    points = tmp_path / "studio_contract_test-1.2.0.dist-info/entry_points.txt"
+    points.write_text(
+        points.read_text().replace("studio_contract_test:target", "other_package:target")
+    )
+    monkeypatch.setenv("STUDIO_PLUGINS", "probe")
+    with pytest.raises(ValueError, match="manifest"):
+        adapters()
+
+
+def test_legacy_package_still_activates(package, tmp_path, monkeypatch):
+    points = tmp_path / "studio_contract_test-1.2.0.dist-info/entry_points.txt"
+    points.write_text("[agent_studio.targets]\nprobe = studio_contract_test:target\n")
+    monkeypatch.setenv("STUDIO_PLUGINS", "probe")
+    with pytest.raises(ValueError, match="Cannot load target plugin"):
+        adapters()
+    assert (tmp_path / "studio_contract_test/loaded").exists()
+
+
+@pytest.mark.parametrize("version,api", [("2.0.0", 1), ("1.2.0", True)])
+def test_factory_must_match_declaration(package, monkeypatch, version, api):
+    from importlib.metadata import EntryPoint
+
+    from agent_studio.sdk import Adapter, Inference
+
+    package()
+
+    def load(entry):
+        if entry.group == "agent_studio.targets":
+            return lambda: Adapter(object, version, api=api)
+        return lambda **kwargs: Inference(object, version, api=api)
+
+    monkeypatch.setattr(EntryPoint, "load", load)
+    monkeypatch.setenv("STUDIO_PLUGINS", "probe")
+    with pytest.raises(ValueError, match="Incompatible plugin"):
+        adapters()
+    monkeypatch.setenv("STUDIO_JUDGE_URL", "plugin:probe")
+    monkeypatch.setenv("STUDIO_JUDGE_MODEL", "test")
+    with pytest.raises(ValueError, match="Incompatible inference plugin"):
+        configured_model("JUDGE")
