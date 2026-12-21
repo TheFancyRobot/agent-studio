@@ -88,8 +88,7 @@ async def packets(session):
         if isinstance(packet, str):
             message = json.loads(packet)
             if message.get("type") == "AgentAudioDone" and session.started:
-                session.audio_done = True
-                session.changed.set()
+                session.finish_audio()
             if message.get("type") == "Error":
                 raise ConnectionError("Deepgram reported an error")
             if message.get("type") == "FunctionCallRequest" and any(

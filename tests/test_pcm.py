@@ -381,3 +381,43 @@ async def test_deepgram_closing_without_completion_does_not_grade_partial_audio(
             recognize.assert_not_awaited()
         finally:
             await session.close()
+
+
+@pytest.mark.parametrize("gap", [0.0, 0.3])
+async def test_interrupted_deepgram_completion_does_not_end_new_reply(agent, monkeypatch, gap):
+    from unittest.mock import AsyncMock
+
+    async def bot(ws):
+        await ws.send('{"type":"Welcome"}')
+        await ws.recv()
+        await ws.send('{"type":"SettingsApplied"}')
+        async for packet in ws:
+            if packet == b"aa" * 320:
+                await ws.send(b"xx" * 320)
+            if packet == b"bb" * 320:
+                await ws.send(b"xx" * 320)
+                await ws.send('{"type":"AgentAudioDone"}')
+                await asyncio.sleep(gap)
+                await ws.send(b"yy" * 320)
+                await ws.send('{"type":"AgentAudioDone"}')
+                return
+
+    monkeypatch.setattr(pcm, "caller_audio", AsyncMock(side_effect=[b"bb" * 320, b"aa" * 320]))
+    recognize = AsyncMock(return_value="Monday")
+    monkeypatch.setattr(pcm, "transcribe", recognize)
+    async with serve(bot, "127.0.0.1", 0) as server:
+        url = f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}"
+        session = pcm.PcmSocket(url, False, None, 16000, settings=agent[1])
+        await session.start()
+        try:
+            async with asyncio.timeout(4):
+                pair = {"text": "Friday", "interrupt": "Monday", "after_ms": 0}
+                sent, reply = [event async for event in session.turn(pair)]
+            assert sent.data["status"] == "sent"
+            assert b"yy" * 320 in recognize.await_args.args[0]
+            if gap:
+                assert reply.kind == "agent" and b"xx" * 320 not in recognize.await_args.args[0]
+            else:
+                assert reply.kind == "interruption" and reply.data["status"] == "ambiguous"
+        finally:
+            await session.close()

@@ -275,7 +275,10 @@ async def synthesize(text, transport=None):
                 stream = client.stream(
                     "POST",
                     "https://api.deepgram.com/v1/speak",
-                    headers={"Authorization": f"Token {os.environ['STUDIO_TTS_KEY']}"},
+                    headers={
+                        "Accept-Encoding": "identity",
+                        "Authorization": f"Token {os.environ['STUDIO_TTS_KEY']}",
+                    },
                     params={
                         "model": model,
                         "encoding": "linear16",
@@ -289,7 +292,10 @@ async def synthesize(text, transport=None):
                 stream = client.stream(
                     "POST",
                     f"https://api.elevenlabs.io/v1/text-to-speech/{voice}",
-                    headers={"xi-api-key": os.environ["STUDIO_TTS_KEY"]},
+                    headers={
+                        "Accept-Encoding": "identity",
+                        "xi-api-key": os.environ["STUDIO_TTS_KEY"],
+                    },
                     params={"output_format": "pcm_16000"},
                     json={"text": text, "model_id": model},
                 )
@@ -309,6 +315,8 @@ async def synthesize(text, transport=None):
                 return BytesIO(res.content)
             async with stream as res:
                 res.raise_for_status()
+                if res.headers.get("content-encoding", "identity").lower() != "identity":
+                    raise ValueError("Unexpected caller audio encoding")
                 pcm = bytearray()
                 async for chunk in res.aiter_bytes():
                     if len(pcm) + len(chunk) > MAX_CALLER_PCM:

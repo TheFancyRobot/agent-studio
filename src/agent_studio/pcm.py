@@ -75,6 +75,16 @@ class PcmSocket:
                 return {"greeting": event.text if event else None}
         return None
 
+    def finish_audio(self):
+        if self.settling:
+            # The interrupted utterance ended while caller audio was in flight.
+            self.segment.clear()
+            self.started = None
+            self.settling = False
+        else:
+            self.audio_done = True
+        self.changed.set()
+
     async def receive(self):
         total = 0
         try:
@@ -98,7 +108,7 @@ class PcmSocket:
                     continue
                 if not is_silence(packet):
                     now = time.monotonic()
-                    if self.settling:
+                    if self.settling or (self.ambiguous and self.started is None):
                         # PCM has no turn IDs. Keep possible overlap until a clear break.
                         if now - self.last_voice >= 0.2:
                             self.segment.clear()
