@@ -134,3 +134,48 @@ test("local endpoints cannot switch providers and late saves leave new edits alo
   await saved;
   await expect(page.getByLabel("Model ID")).toHaveValue("keep-my-work");
 });
+
+test("remove local and inactive Wyoming integrations without re-entering the endpoint", async ({
+  page,
+}) => {
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  const integrations: Record<string, object> = {
+    judge: {
+      role: "judge",
+      revision: "abc",
+      provider: "http://127.0.0.1:8080/v1",
+      model: "example",
+    },
+    stt: {
+      role: "stt",
+      revision: "def",
+      provider: "wyoming://127.0.0.1:10300",
+    },
+  };
+  await page.route("**/api/project", async (route) => {
+    const response = await route.fetch();
+    return route.fulfill({
+      response,
+      json: {
+        ...(await response.json()),
+        managed_roles: ["stt"],
+        integrations,
+      },
+    });
+  });
+  await page.route("**/api/integrations/remove", async (route) => {
+    delete integrations[route.request().postDataJSON().role];
+    return route.fulfill({ json: { removed: true } });
+  });
+  await page.goto("/");
+  await button("Settings").click();
+  for (const role of ["Judge", "Reply transcription"]) {
+    const manage = button("Manage " + role);
+    await manage.click();
+    if (role === "Judge") await button("Remove").click();
+    await button("Confirm removal").click();
+    await expect(manage).toHaveCount(0);
+  }
+  expect(integrations).toEqual({});
+});

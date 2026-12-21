@@ -316,8 +316,9 @@ function IntegrationForm({
     const data = new FormData(form);
     const endpoint = String(data.get("endpoint"));
     if (
-      (local && !endpoint.startsWith("http://127.0.0.1:")) ||
-      (provider === "wyoming" && !endpoint.startsWith("wyoming://"))
+      !removing &&
+      ((local && !endpoint.startsWith("http://127.0.0.1:")) ||
+        (provider === "wyoming" && !endpoint.startsWith("wyoming://")))
     ) {
       fail(
         local
