@@ -1,4 +1,4 @@
--- Run as the schema owner after 003_sign_in_history.sql.
+-- Run as the schema owner after 003_access_history.sql.
 BEGIN;
 SET LOCAL search_path = pg_catalog, pg_temp;
 

@@ -129,7 +129,7 @@ SELECT occurred_at, login, previous, replacement
  ORDER BY id DESC;
 ```
 
-Check that `disabled` changed from false to true. The operator-only history includes inserts, updates and deletes on principals, roles, grants and service key metadata. It records the database session login, which may be shared. It contains internal IDs and scope names. Protect this data and its backups. Changes rolled back with the transaction leave no entry. Table truncation and rolled-back changes are outside this history. A privileged owner can alter it.
+Check that `disabled` changed from false to true. The operator-only history includes inserts, updates and deletes on principals, roles, grants and service key metadata. It records the database session login, which may be shared. It contains internal IDs and scope names. Protect this data and its backups. Table truncation and rolled-back changes are outside this history. A privileged owner can alter it.
 
 ## Inspect request decisions
 
