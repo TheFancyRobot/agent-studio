@@ -46,9 +46,10 @@ Expect three passes. Using **demo** instead should fail the critical check. Chan
 
 Use unique, stable IDs of up to 80 letters, digits, hyphens, periods or underscores beginning with a letter or digit. Suite names and scenario IDs share a namespace. A suite lists scenario IDs, each once. Use **Project YAML** for suites.
 
+- **target** is the default agent ID. If the editor shows **Unavailable**, that ID is missing from this workspace. You can keep the saved ID for another workspace or select an enabled target before running here.
 - **turns** holds 1–50 caller messages. Interactive mode replaces these with typed turns.
 - **persona** optionally gives instructions to a [caller model](/agent-studio/guides/connect/). Studio plays the scripted opening, then asks the caller for each next message until it returns `[END]` or reaches **max_turns** (default 6, maximum 50 including the opening). The model can end early. A long opening can consume the budget.
-- **repeats** starts 1–20 independent attempts. **threshold** is the minimum passing fraction in (0, 1]. Studio rounds the required count up. Two passes satisfy 0.66 across three attempts. A critical failure always fails the set. Missing critical evidence leaves it inconclusive unless a verified failure already decides it.
+- **repeats** starts 1–20 independent attempts. **threshold** is the minimum passing fraction in (0, 1]. In the form, enter **Required pass rate (%)** as a percentage above 0 and up to 100. For example, entering `50.1` saves `threshold: 0.501` and requires both of two attempts to pass. Studio rounds the required count up. Two passes satisfy 0.66 across three attempts. A critical failure always fails the set. Missing critical evidence leaves it inconclusive unless a verified failure already decides it.
 - **checks** is a list of up to 50 uniquely named rules. An empty list is unjudged. **turn** is one-based and optional. **required** defaults to true. An optional check cannot be critical.
 
 ## Scripted interruptions

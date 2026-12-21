@@ -48,7 +48,7 @@ import {
 } from "./types";
 import { Changes } from "./Changes";
 import { Accounts } from "./Accounts";
-import { Editor, Modal, Seg } from "./editor";
+import { Editor, Modal, passRate, Seg } from "./editor";
 import "./style.css";
 
 const date = (s: string) =>
@@ -1495,12 +1495,7 @@ function App() {
                     <p className="flex items-center gap-2">
                       <Clock3 />
                       {s.repeats ?? 1} attempt{(s.repeats ?? 1) > 1 ? "s" : ""}{" "}
-                      ·{" "}
-                      {threshold.toLocaleString("en-US", {
-                        style: "percent",
-                        maximumSignificantDigits: 15,
-                      })}{" "}
-                      required
+                      · {passRate(threshold)} required
                     </p>
                     {checks.some((c) => c.kind === "judge") && (
                       <p>

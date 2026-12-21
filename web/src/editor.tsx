@@ -61,6 +61,13 @@ export function Modal({
     </dialog>
   );
 }
+export function passRate(threshold: number) {
+  return threshold.toLocaleString("en-US", {
+    style: "percent",
+    maximumSignificantDigits: 17,
+  });
+}
+
 export function Editor({
   project: initialProject,
   scenario,
@@ -76,6 +83,7 @@ export function Editor({
   const [s, set] = useState<Scenario>(
     scenario ?? { id: "", name: "", target: "demo", turns: [""], checks: [] },
   );
+  const [rate, setRate] = useState<string>();
   const tools = project.targets[s.target]?.mock_tools ?? [];
   const [mockError, setMockError] = useState("");
   const mockInput = useRef<HTMLTextAreaElement>(null);
@@ -150,7 +158,13 @@ export function Editor({
         return;
       }
     }
-    const edited = { ...s, mocks };
+    const threshold =
+      rate === undefined ? (s.threshold ?? 1) : Number(rate) / 100;
+    if (mode === "Form" && !(threshold > 0 && threshold <= 1)) {
+      fail("Enter a pass rate above 0% and up to 100%.");
+      return;
+    }
+    const edited = { ...s, mocks, threshold };
     lock(true);
     const d = project.definition;
     const scenarios = scenario
@@ -211,6 +225,11 @@ export function Editor({
                 value={s.target}
                 onChange={(e) => set({ ...s, target: e.target.value })}
               >
+                {!Object.hasOwn(project.targets, s.target) && (
+                  <option disabled value={s.target}>
+                    Unavailable · {s.target}
+                  </option>
+                )}
                 {Object.keys(project.targets).map((v) => (
                   <option key={v}>{v}</option>
                 ))}
@@ -553,7 +572,7 @@ export function Editor({
               <Plus />
               Add check
             </button>
-            <div className="flex gap-3">
+            <div className="flex items-end gap-3">
               <label className="field">
                 Attempts
                 <input
@@ -570,12 +589,11 @@ export function Editor({
                 <input
                   className="input"
                   type="number"
-                  min="1"
+                  min={Number.MIN_VALUE}
                   max="100"
-                  value={Math.round((s.threshold ?? 1) * 100)}
-                  onChange={(e) =>
-                    set({ ...s, threshold: Number(e.target.value) / 100 })
-                  }
+                  step="any"
+                  value={rate ?? passRate(s.threshold ?? 1).slice(0, -1)}
+                  onChange={(e) => setRate(e.target.value)}
                 />
               </label>
             </div>
@@ -597,7 +615,7 @@ export function Editor({
           </>
         )}
       </div>
-      <div className="sticky bottom-0 p-4 bg-base-100 border-t border-base-300 flex items-center gap-2">
+      <div className="sticky bottom-0 p-4 bg-base-100 border-t border-base-300 flex flex-wrap items-center gap-2">
         {error && (
           <span className="text-error" role="alert">
             {error}
