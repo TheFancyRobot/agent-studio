@@ -14,7 +14,7 @@ Maintainers review external workflows before authorizing them. Only trusted chan
 
 Always consult Mobbin when making frontend design decisions. Inspect the relevant interaction, section and component states. Record the references and what they informed. Check the layout with a keyboard, both themes, a narrow screen and realistic evidence. Build the application with Tailwind CSS and daisyUI.
 
-Use the setup commands in README.md. Run `uv sync --locked --extra voice` for the full test suite. A local base install skips the Pipecat microphone and interruption tests. CI requires both. The browser uses simulated audio and a loopback bot to exercise scripted timing, live sends and late clips, so no microphone or API keys are needed. Run these from the repository root before submitting changes.
+Use the setup commands in README.md. Run `uv sync --locked --extra voice --extra livekit` for the full test suite. A local base install skips the Pipecat microphone and interruption tests. CI requires both. The browser uses simulated audio and a loopback bot to exercise scripted timing, live sends and late clips, so no microphone or API keys are needed. Run these from the repository root before submitting changes.
 
 ```sh
 .venv/bin/ruff check src tests examples
@@ -92,6 +92,14 @@ The `kwallet` target uses [KWallet 6.13's headless login protocol](https://githu
 Run `.venv/bin/python -m pytest -q tests/test_vapi.py` with the voice extra. The tests use HTTP fixtures for Vapi configuration and call creation, then run the voice worker against a loopback WebSocket and speech servers. They exercise account isolation, 24 kHz conversion, two caller turns, transcript boundaries, interruptions, cancellation, hangup, recording and reload. No provider credentials or live calls are needed.
 
 For an authorized live check, follow the [Vapi guide](docs/src/content/docs/guides/vapi.md) with one short fictional turn, a test account and a known cost limit. Allow time for local speech startup before the call. Start any separate call timer at call creation so setup time cannot truncate the caller’s prompt. Verify the call ID, selected target, caller utterance, spoken response, termination and final cost in Vapi. Confirm the Studio result cites the reply and excludes the greeting. Check squad routing separately from handoff verification. Keep identifiers, recordings, credentials and provider logs out of Git and PRs.
+
+## Verify LiveKit audio
+
+Run `.venv/bin/python -m pytest -q tests/test_livekit.py` with the voice and livekit extras. CI checks participant filtering, permissions, failures and serialization without connecting to a room.
+
+For the optional WebRTC round trip, use a disposable [local LiveKit server](https://docs.livekit.io/transport/self-hosting/local/) on `ws://127.0.0.1:19780`. Bind signaling to loopback, disable the RTC TCP listener with `rtc.tcp_port: 0`, set `rtc.enable_loopback_candidate: true` and restrict `rtc.ips.includes` to `127.0.0.1/32`. Use a local server with private test keys and no dispatch. Issue two short-lived tokens for the same empty room with different identities, microphone publication and subscription rights. Supply the token for identity `agent` as `STUDIO_TEST_LIVEKIT_AGENT` and the caller token as `STUDIO_TEST_LIVEKIT_CALLER` to the test process only. Run the same command again. Expect both room tests to pass instead of skipping. One mutes the reply mid-sentence and checks that no partial audio reached recognition. It uses tones and a local recognition fixture through the isolated worker. No microphone, cloud service or real speech model is needed.
+
+To test the SIP guard without dialing, repeat the local exercise with a synthetic agent token. In the issuer set its kind to `sip` and its attributes to `{"sip.callID": "test-call", "sip.callStatus": "active"}`. Set `STUDIO_TEST_LIVEKIT_SIP=1` for the test process. Use only a disposable local server without dispatch or carrier credentials. Expect the same audio and mute outcomes. This checks the room contract only.
 
 ## Verify raw WebSocket audio
 

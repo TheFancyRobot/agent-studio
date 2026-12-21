@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import json
 import os
 import re
@@ -663,6 +664,42 @@ def adapters():
         if key and (not key.isascii() or not key.isprintable() or " " in key or len(key) > 4096):
             raise ValueError("Invalid WebSocket key")
         add_pcm(registry, speech, "websocket", socket_url, int(rate), greeting == "1", key)
+    if room_url := os.getenv("STUDIO_LIVEKIT_URL"):
+        validate_url(room_url, "wss", "ws")
+        if not re.fullmatch(r"wss?://[^/@\\?#\s]+/?", room_url):
+            raise ValueError("Use a LiveKit server URL without path or credentials")
+        agent = os.getenv("STUDIO_LIVEKIT_AGENT", "")
+        token = os.getenv("STUDIO_LIVEKIT_TOKEN", "")
+        greeting = os.getenv("STUDIO_LIVEKIT_GREETING", "0")
+        sip_call = os.getenv("STUDIO_LIVEKIT_SIP_CALL_ID")
+        if sip_call is not None and not re.fullmatch(r"[!-~]{1,256}", sip_call):
+            raise ValueError("Check STUDIO_LIVEKIT_SIP_CALL_ID")
+        if not re.fullmatch(r"[!-~]{1,256}", agent) or greeting not in {"0", "1"}:
+            raise ValueError("Check the LiveKit participant identity and greeting setting")
+        if len(token) > 16384 or not re.fullmatch(r"[\w-]+\.[\w-]+\.[\w-]+", token, re.ASCII):
+            raise ValueError("Set STUDIO_LIVEKIT_TOKEN to a room participant token")
+        # Detect duplicate caller identity before joining. Only LiveKit authenticates the token.
+        try:
+            claims = json.loads(base64.urlsafe_b64decode(token.split(".")[1] + "==="))
+            caller = claims.get("sub") if isinstance(claims, dict) else None
+        except (ValueError, RecursionError):
+            caller = None
+        if not isinstance(caller, str) or not caller.strip() or caller == agent:
+            raise ValueError("Use a LiveKit caller token with a distinct participant identity")
+        try:
+            version("livekit")
+        except PackageNotFoundError:
+            raise ValueError("Install the livekit and voice extras for LiveKit audio") from None
+        add_pcm(
+            registry,
+            speech,
+            "livekit-sip" if sip_call else "livekit",
+            room_url,
+            16000,
+            greeting == "1",
+            token,
+            {"type": "livekit", "agent": agent, "sip_call": sip_call},
+        )
     if filename := os.getenv("STUDIO_DEEPGRAM_AGENT_SETTINGS"):
         from . import deepgram
 
@@ -731,7 +768,7 @@ def add_pcm(
     registry[name] = Adapter(
         lambda: PcmCall(url, rate, greeting, key, settings, elevenlabs_agent=elevenlabs_agent),
         f"PCM16 · {rate} Hz · {'agent' if greeting else 'caller'} first",
-        mode="audio",
+        mode="telephony" if name == "livekit-sip" else "audio",
     )
 
 

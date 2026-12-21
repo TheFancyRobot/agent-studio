@@ -6,7 +6,7 @@ import os
 import re
 import tempfile
 import time
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 from copy import deepcopy
 from difflib import unified_diff
 from importlib.metadata import PackageNotFoundError
@@ -183,6 +183,7 @@ class Workspace:
         self.queues = {}
         self.live = {}
         self.slots = asyncio.Semaphore(4)
+        self.livekit_slot = asyncio.Lock()
         self.grading_slots = asyncio.Semaphore(4)
         self.preview_session = uuid4().hex
 
@@ -610,6 +611,14 @@ class Workspace:
             if s.persona and not manual and not self.caller:
                 raise ValueError("Configure a caller model for this persona")
             adapter = self.registry[name]
+            if name == "livekit-sip" and (
+                len(ids) != 1
+                or s.repeats != 1
+                or any(self.get(job)["target"] == name for job in self.jobs)
+            ):
+                raise ValueError(
+                    "Use one scenario and one attempt at a time for an active SIP call."
+                )
             if s.mocks is not None:
                 if adapter.mock_factory is None:
                     raise ValueError(f"{name} does not support mock responses. No runs started.")
@@ -1132,7 +1141,11 @@ class Workspace:
 
     async def execute(self, run, s):
         try:
-            async with self.slots:
+            # A second connection with the same LiveKit identity evicts the first.
+            room = (
+                self.livekit_slot if run["target"] in {"livekit", "livekit-sip"} else nullcontext()
+            )
+            async with room, self.slots:
                 run["execution"] = "running"
                 self.store(run)
                 for _ in range(s.repeats):
