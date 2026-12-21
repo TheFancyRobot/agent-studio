@@ -680,8 +680,11 @@ async def test_hosted_caller_profile(monkeypatch, provider):
         speech_profiles("TTS")
 
 
-async def test_encrypted_speech_keys_only_reach_selected_workers(tmp_path, monkeypatch):
+@pytest.mark.parametrize("recognizer", ["deepgram", "openai", "elevenlabs"])
+async def test_encrypted_speech_keys_only_reach_selected_workers(tmp_path, monkeypatch, recognizer):
     from pydantic import SecretStr
+
+    monkeypatch.setenv("STUDIO_STT_CLOUD_URL", recognizer)
 
     pytest.importorskip("pipecat")
     init(tmp_path)
@@ -711,7 +714,7 @@ async def test_encrypted_speech_keys_only_reach_selected_workers(tmp_path, monke
         saved = studio.change_key(
             "tts.local", "elevenlabs", saved["revision"], SecretStr("secret-two")
         )
-        studio.change_key("stt.cloud", "deepgram", "", SecretStr("secret-three"))
+        studio.change_key("stt.cloud", recognizer, "", SecretStr("secret-three"))
     finally:
         await studio.stop()
 
@@ -722,6 +725,7 @@ async def test_encrypted_speech_keys_only_reach_selected_workers(tmp_path, monke
         (offline,) = studio.launch(*args, "offline")
         await studio.jobs[offline]
         assert sent[0]["STUDIO_TTS_KEY"] == "secret-two"
+        assert sent[0]["STUDIO_STT_URL"] == recognizer
         assert sent[0]["STUDIO_STT_KEY"] == "secret-three"
         assert not any(k.endswith("_KEY") for k in sent[1])
         assert "secret-" not in json.dumps([studio.get(hosted), studio.project()])
@@ -793,3 +797,49 @@ def test_missing_speech_key_recovery(tmp_path, monkeypatch, plaintext):
         assert ("Encrypt" in detail) == plaintext
         assert ("Preferences" in detail) != plaintext
         assert client.get("/api/runs").json() == []
+
+
+@pytest.mark.parametrize("provider", ["elevenlabs", "openai"])
+async def test_hosted_recognition(monkeypatch, provider):
+    import httpx
+
+    from agent_studio.providers import SpeechRequestError, transcribe
+
+    monkeypatch.setenv("STUDIO_STT_CLOUD_URL", provider)
+    monkeypatch.setenv(
+        "STUDIO_STT_CLOUD_MODEL", "scribe_v2" if provider == "elevenlabs" else "gpt-transcribe"
+    )
+    profile = speech_profiles("STT")["cloud"]
+    for name, value in profile.environment("STT").items():
+        monkeypatch.setenv(name, value)
+
+    def service(request):
+        assert request.method == "POST"
+        assert request.headers["accept-encoding"] == "identity"
+        assert b'name="file"; filename="turn.wav"' in request.content
+        assert b"RIFF" in request.content
+        if provider == "elevenlabs":
+            assert str(request.url) == "https://api.elevenlabs.io/v1/speech-to-text"
+            assert request.headers["xi-api-key"] == "secret-recognition"
+            assert "authorization" not in request.headers
+            assert b'name="model_id"\r\n\r\nscribe_v2' in request.content
+            assert b'name="tag_audio_events"\r\n\r\nfalse' in request.content
+        else:
+            assert str(request.url) == "https://api.openai.com/v1/audio/transcriptions"
+            assert request.headers["authorization"] == "Bearer secret-recognition"
+            assert "xi-api-key" not in request.headers
+            assert b'name="model"\r\n\r\ngpt-transcribe' in request.content
+        return httpx.Response(200, json={"text": "Friday", "edited_transcript": "Monday"})
+
+    assert await transcribe(b"RIFF", httpx.MockTransport(service)) == "Friday"
+    for data in ({"text": ["Friday"]}, {"text": "a" * 1048577}, {"edited_transcript": "Monday"}):
+        with pytest.raises(ValueError):
+            await transcribe(b"RIFF", httpx.MockTransport(lambda _: httpx.Response(200, json=data)))
+    with pytest.raises(SpeechRequestError, match="stt"):
+        await transcribe(b"RIFF", httpx.MockTransport(lambda _: httpx.Response(429)))
+    monkeypatch.delenv("STUDIO_STT_KEY")
+    with pytest.raises(ValueError, match="recognition key"):
+        await transcribe(b"RIFF", httpx.MockTransport(service))
+    monkeypatch.delenv("STUDIO_STT_CLOUD_KEY")
+    with pytest.raises(ValueError, match="CLOUD_KEY"):
+        speech_profiles("STT")

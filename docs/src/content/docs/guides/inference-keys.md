@@ -5,7 +5,7 @@ sidebar:
   order: 5
 ---
 
-Use this option for [OpenAI, Anthropic, Synthetic, Gemini, Azure OpenAI or Amazon Bedrock presets](/agent-studio/guides/inference/). Configure each role separately. Studio saves keys in the [encrypted workspace](/agent-studio/guides/encryption/). No account is required for local Ollama. For Deepgram or ElevenLabs, [save a speech key](#save-a-speech-key). Custom URLs and plugins keep their existing configuration.
+Use this option for [OpenAI, Anthropic, Synthetic, Gemini, Azure OpenAI or Amazon Bedrock presets](/agent-studio/guides/inference/). Configure each role separately. Studio saves keys in the [encrypted workspace](/agent-studio/guides/encryption/). No account is required for local Ollama. For hosted speech, [save a speech key](#save-a-speech-key). Custom URLs and plugins keep their existing configuration.
 
 ## Enable the judge
 
@@ -29,7 +29,7 @@ Everyone who can access this local server can run configured models and change s
 
 ## Save a speech key
 
-Use a separate credential for each [caller voice or reply transcription profile](/agent-studio/guides/speech-profiles/). Studio accepts Deepgram for either role and ElevenLabs for synthesis. Keys bind to the role, profile name and provider. Changing the model or voice on that provider keeps the key active. Custom URLs, Apple, Wyoming and the Deepgram Voice Agent connection itself do not use these keys.
+Use a separate credential for each [caller voice or reply transcription profile](/agent-studio/guides/speech-profiles/). Studio accepts Deepgram and ElevenLabs for either role and OpenAI for [reply transcription](/agent-studio/guides/speech-profiles/#transcribe-replies-with-a-hosted-service). Keys bind to the role, profile name and provider. Changing the model or voice on that provider keeps the key active. Custom URLs, Apple, Wyoming and the Deepgram Voice Agent connection itself do not use these keys.
 
 For example, with an encrypted workspace and an existing audio target, add an optional Deepgram voice called `aura`. Keep your local default voice configured. If you already have named profiles, append `aura` to their list.
 

@@ -80,8 +80,33 @@ export STUDIO_STT_ACCURATE_MODEL=whisper-large-v3
 Synthesis requires a compatible `/audio/speech` endpoint returning WAV. Transcription requires `/audio/transcriptions` and a bot that returns audio. Use the corresponding `_KEY` variable, such as `STUDIO_STT_FAST_KEY`, if authentication is required. Inject secrets through the server environment. Never put keys in profile names, URLs, model names, voice labels or scenarios.
 
 :::caution[Where speech goes]
-The synthesis service receives caller text. The transcription service receives recorded bot speech. To use Deepgram, set a transcription profile’s URL to `deepgram`, set its model and supply its own key. This sends speech to Deepgram and may incur charges. There is no automatic fallback if a service fails.
+The synthesis service receives caller text. The transcription service receives recorded bot speech. Check whether your local service forwards requests elsewhere. There is no automatic fallback if a service fails.
 :::
+
+## Transcribe replies with a hosted service
+
+Choose a recognizer independently of the target, caller voice or judge. A hosted recognizer receives the bot’s audio even when **Record** is off. It may retain audio and transcripts and charge for each request. Use fictional data. Switching recognition services can change the verdict.
+
+| Profile URL | Example model | Service |
+| --- | --- | --- |
+| `deepgram` | `nova-3` | [Deepgram prerecorded audio](https://developers.deepgram.com/docs/pre-recorded-audio) |
+| `elevenlabs` | `scribe_v2` | [ElevenLabs Scribe](https://elevenlabs.io/docs/api-reference/speech-to-text/convert) |
+| `openai` | `gpt-transcribe` | [OpenAI file transcription](https://developers.openai.com/api/docs/guides/speech-to-text) |
+
+Keep your local default (`STUDIO_STT_URL`) or first named profile. With an existing two-way audio target and an encrypted workspace, append a named option on the server.
+
+```sh
+export STUDIO_STT_PROFILES="${STUDIO_STT_PROFILES:+$STUDIO_STT_PROFILES,}scribe"
+export STUDIO_STT_SCRIBE_URL=elevenlabs
+export STUDIO_STT_SCRIBE_MODEL=scribe_v2
+export STUDIO_STT_SCRIBE_KEY_SOURCE=workspace
+```
+
+1. Restart Studio and [save a speech key](/agent-studio/guides/inference-keys/#save-a-speech-key) for `stt.scribe`. The ElevenLabs agent connection and caller voice use separate credentials.
+2. Choose **pipecat-speech** and select **scribe** under **Reply transcription**. In the CLI pass `--stt scribe`. In REST or MCP set `stt` to `scribe`. Without a local default or earlier profile, **scribe** becomes the default.
+3. Run one short test. Compare **Agent · transcribed audio** with the actual words. Studio asks Scribe to omit audio event tags. For Scribe and OpenAI, it reads the original `text` field and rejects encoded responses or JSON over 1 MiB. A missing transcript cannot be replaced by a draft.
+
+The Scribe and OpenAI presets were checked against simulated HTTP responses. Confirm model access, key scope, supported segment duration and account limits before using a live service.
 
 ## Use a hosted caller voice
 

@@ -659,7 +659,9 @@ def speech_profiles(role):
         source = os.getenv(base + "KEY_SOURCE", "environment")
         key_role = ""
         if source == "workspace":
-            if key or not (url == "deepgram" or (url == "elevenlabs" and role == "TTS")):
+            if key or not (
+                url in {"deepgram", "elevenlabs"} or (url == "openai" and role == "STT")
+            ):
                 raise ValueError(
                     f"Workspace storage needs a hosted speech preset without {base}KEY"
                 )
@@ -684,6 +686,9 @@ def speech_profiles(role):
                 raise ValueError(
                     f"Wyoming accepts only {base}URL and {base}{'VOICE' if role == 'TTS' else 'MODEL'}"
                 )
+        elif role == "STT" and url in {"openai", "elevenlabs"}:
+            if not (key or key_role) or not model.strip():
+                raise ValueError(f"Set {base}KEY and {base}MODEL for hosted recognition")
         elif url == "deepgram":
             if not (key or key_role) or not model or voice:
                 raise ValueError(
