@@ -57,6 +57,9 @@ class PcmSocket:
         self.key = key
         self.settings = settings
         self.eleven = eleven
+        self.close_window = False
+        self.eleven_first = None
+        self.eleven_pending = False
         self.url, self.live, self.record_path = url, live, record_path
         self.expect_greeting = expect_greeting
         self.recorder = EvalClientRecorder(self.rate) if record_path else None
@@ -106,7 +109,7 @@ class PcmSocket:
         try:
             source = deepgram.packets(self) if self.settings else self.socket
             if self.eleven:
-                source = elevenlabs.packets(self.socket)
+                source = elevenlabs.packets(self)
             async for packet in source:
                 if isinstance(packet, str):
                     kind = json.loads(packet).get("type")
@@ -174,6 +177,8 @@ class PcmSocket:
     async def send(self, pcm, *, interrupt=False):
         # The peer can answer before the caller's send coroutine resumes.
         self.started, self.segment = None, bytearray()
+        self.eleven_first = None
+        self.eleven_pending = False
         self.awaiting_old_end = interrupt and bool(self.settings)
         self.overlap_until = None
         self.settling = interrupt
@@ -211,6 +216,10 @@ class PcmSocket:
         silence_until = 0 if greeting else time.monotonic() + 1.2
         while True:
             self.changed.clear()
+            if self.close_window:
+                self.close_window = False
+                yield {"window": None}
+                continue
             ended = self.reader.done()
             if ended:
                 self.reader.result()
@@ -233,6 +242,8 @@ class PcmSocket:
                         self.overlap_until = None
                     else:
                         wake = min(wake, self.overlap_until)
+                if ended and self.eleven_pending:
+                    raise ConnectionError("ElevenLabs ended before completing the reply")
                 if self.settings and ended and not self.audio_done:
                     raise ConnectionError("Deepgram ended before completing the reply")
                 gap = QUIET if ended or self.audio_done else now - self.last_voice
@@ -262,7 +273,11 @@ class PcmSocket:
                         kind="interruption", text="Caller interrupted during audio.", data=data
                     )
                     continue
-                if gap >= QUIET and (not self.settings or self.audio_done):
+                if (
+                    gap >= QUIET
+                    and not self.eleven_pending
+                    and (not self.settings or self.audio_done)
+                ):
                     audio, self.segment = self.segment, None
                     self.settling = False
                     # Extended trailing silence can produce an empty macOS final transcript.
@@ -270,10 +285,14 @@ class PcmSocket:
                         del audio[-self.frame :]
                     try:
                         text = (await transcribe(pcm_to_wav(audio, self.rate))).strip()
+                        if self.segment is not None:
+                            continue  # A provider interruption replaced this segment during recognition.
                         if not text:
                             raise ValueError("Missing final transcript")
                         reply = Event(kind="agent", text=text, data={"source": "audio"})
                     except Exception:
+                        if self.segment is not None:
+                            continue
                         if self.reader.done():
                             self.reader.result()
                         if self.ambiguous:
@@ -312,7 +331,7 @@ class PcmSocket:
                     deadline = time.monotonic() + 60
                     silence_until = time.monotonic() + 1.2
                     continue
-                if not self.settings:
+                if not self.settings and not self.eleven_pending:
                     wake = min(wake, self.last_voice + QUIET)
             try:
                 await asyncio.wait_for(self.changed.wait(), wake - time.monotonic())

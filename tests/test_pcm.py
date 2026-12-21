@@ -622,3 +622,107 @@ async def test_elevenlabs_no_caller_audio_before_format_check(unexpected):
         finally:
             await session.close()
     assert len(received) == 1
+
+
+@pytest.mark.parametrize(
+    "mode", ["buffered", "transcribing", "error", "partial", "gap", "approval"]
+)
+async def test_elevenlabs_grades_only_completed_current_audio(monkeypatch, mode):
+    from unittest.mock import AsyncMock
+
+    transcribing = asyncio.Event()
+    released = asyncio.Event()
+
+    async def recognize(wav):
+        if b"cc" * 30 in wav:
+            if mode == "gap":
+                assert b"bb" * 30 in wav
+            else:
+                assert b"bb" * 30 not in wav
+            return "Replacement"
+        transcribing.set()
+        if mode == "transcribing":
+            await asyncio.wait_for(released.wait(), 3)
+        return "Stale fragment"
+
+    async def bot(ws):
+        await ws.recv()
+        await ws.send(metadata())
+        await ws.recv()
+        fragment = json.loads(audio_event(7, b"bb" * 1600))
+        fragment["audio_event"]["is_final"] = mode == "transcribing"
+        await ws.send(json.dumps(fragment))
+        if mode == "partial":
+            return
+        if mode == "error":
+            await ws.send('{"type":"client_error","message":"private"}')
+            return
+        if mode == "approval":
+            await ws.send('{"type":"mcp_tool_call","mcp_tool_call":{"state":"awaiting_approval"}}')
+            return
+        if mode == "gap":
+            await asyncio.sleep(0.95)
+        else:
+            if mode == "transcribing":
+                await asyncio.wait_for(transcribing.wait(), 3)
+            await ws.send('{"type":"interruption","interruption_event":{"event_id":7}}')
+        final = json.loads(audio_event(7 if mode == "gap" else 8, b"cc" * 1600))
+        final["audio_event"]["is_final"] = True
+        await ws.send(json.dumps(final))
+        # Ensure the reader consumed both messages before releasing transcription.
+        await ws.send('{"type":"ping","ping_event":{"event_id":11}}')
+        async for raw in ws:
+            if json.loads(raw).get("type") == "pong":
+                released.set()
+                break
+
+    monkeypatch.setattr(pcm, "caller_audio", AsyncMock(return_value=b"ab" * 320))
+    monkeypatch.setattr(pcm, "transcribe", recognize)
+    async with serve(bot, "127.0.0.1", 0) as ws:
+        session = pcm.PcmSocket(
+            f"ws://127.0.0.1:{ws.sockets[0].getsockname()[1]}", False, None, 16000, eleven=True
+        )
+        await session.start()
+        try:
+            turn = session.turn("Confirm")
+            if mode in {"error", "partial", "approval"}:
+                with pytest.raises(ConnectionError) as err:
+                    await asyncio.wait_for(anext(turn), 5)
+                assert "private" not in str(err.value)
+            else:
+                assert (await asyncio.wait_for(anext(turn), 5)).text == "Replacement"
+        finally:
+            await session.close()
+
+
+async def test_elevenlabs_interruption_closes_live_window(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    opened = asyncio.Event()
+
+    async def bot(ws):
+        await ws.recv()
+        await ws.send(metadata())
+        await ws.recv()
+        await ws.send(audio_event(7, b"bb" * 1600))
+        await opened.wait()
+        await ws.send('{"type":"interruption","interruption_event":{"event_id":7}}')
+        await ws.wait_closed()
+
+    monkeypatch.setattr(pcm, "caller_audio", AsyncMock(return_value=b"ab" * 320))
+    async with serve(bot, "127.0.0.1", 0) as ws:
+        session = pcm.PcmSocket(
+            f"ws://127.0.0.1:{ws.sockets[0].getsockname()[1]}", True, None, 16000, eleven=True
+        )
+        await session.start()
+        try:
+            turn = session.turn("Confirm")
+            window = await asyncio.wait_for(anext(turn), 3)
+            assert window["window"]
+            opened.set()
+            assert await asyncio.wait_for(anext(turn), 3) == {"window": None}
+            await session.interrupt(window)
+            assert session.clip is None
+        finally:
+            opened.set()
+            await session.close()

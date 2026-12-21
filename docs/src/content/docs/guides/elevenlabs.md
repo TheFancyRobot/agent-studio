@@ -35,12 +35,12 @@ Run `.venv/bin/agent-studio project` in another terminal. Expect **elevenlabs** 
 
 Choose a single scripted test with one attempt, select **elevenlabs**, check the speech profiles and run it once. From the CLI, `.venv/bin/agent-studio run confirm --target elevenlabs --wait` runs the sample appointment question. Use the same target in REST or MCP. Check the question and expected date first. An unrelated test agent can correctly fail this check.
 
-Studio separates the greeting from graded turns. It transcribes received audio with your selected recognizer and ignores provider transcripts and response text. A pause of about 800 ms can split a long answer. Use [local recording](/agent-studio/guides/connect/#review-call-audio) with fictional data to check what was heard. Audio marked as stale after an interruption is discarded. Checks requiring tool events can be inconclusive because the deployment controls its tools.
+Studio separates the greeting from graded turns. It transcribes received audio with your selected recognizer and ignores provider transcripts and response text. When the agent explicitly marks an [audio chunk](https://elevenlabs.io/docs/eleven-agents/api-reference/eleven-agents/websocket.md) as unfinished, Studio waits for a final chunk. If the agent omits the marker, a pause of about 800 ms can split a long answer. Use [local recording](/agent-studio/guides/connect/#review-call-audio) with fictional data to check what was heard. Audio marked as stale after an interruption is discarded. Checks requiring tool events can be inconclusive because the deployment controls its tools.
 
 ## Troubleshoot a failed call
 
 - **Startup failed.** Check the ID and key permissions, the greeting setting and the audio formats. Both formats must be `pcm_16000`. The agent must start speaking within ten seconds when greeting is enabled. Only the standard `api.elevenlabs.io` endpoint is supported.
-- **Call ended during a turn.** Check provider errors, timeouts and client tool requests. A client tool request ends the session without executing the tool. Check provider activity and charges before deciding to run again.
+- **Call ended during a turn.** Check provider errors, timeouts and client tool requests. A client tool request or a request for MCP approval ends the session without executing or approving the tool. Check provider activity and charges before deciding to run again.
 - **Wrong transcript.** Check the recording, speech language and recognizer. Rejudging reuses saved evidence. A fresh call incurs a new session.
 
 The automated checks use a local WebSocket agent, synthetic PCM and a simulated signing response. Live ElevenLabs verification remains open.

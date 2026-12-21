@@ -47,7 +47,10 @@ async def message(socket):
             await socket.send(
                 json.dumps({"type": "pong", "event_id": data["ping_event"]["event_id"]})
             )
-        elif data["type"] in {"client_tool_call", "error"}:
+        elif data["type"] in {"client_error", "client_tool_call", "error"} or (
+            data["type"] == "mcp_tool_call"
+            and data["mcp_tool_call"]["state"] == "awaiting_approval"
+        ):
             raise ConnectionError("Unsupported tool or voice call error")
         else:
             return data
@@ -67,18 +70,43 @@ async def configure(socket):
             raise ConnectionError("Select 16 kHz PCM input and output for the ElevenLabs agent")
 
 
-async def packets(socket):
+async def packets(session):
     from websockets.exceptions import ConnectionClosedOK
 
     interrupted = -1
     while True:
         try:
-            data = await message(socket)
+            data = await message(session.socket)
         except ConnectionClosedOK:
             return
         if data["type"] == "interruption":
-            interrupted = max(interrupted, int(data["interruption_event"]["event_id"]))
+            cutoff = data["interruption_event"]["event_id"]
+            if type(cutoff) is not int:
+                raise ConnectionError("Invalid interruption event")
+            interrupted = max(interrupted, cutoff)
+            if session.eleven_first is not None and session.eleven_first <= interrupted:
+                # Invalidate buffered audio even if the recognizer is already reading it.
+                if session.window:
+                    session.window = session.clip = None
+                    session.close_window = True
+                session.segment = bytearray()
+                session.started = session.eleven_first = None
+                session.eleven_pending = session.audio_done = False
+                session.ambiguous = session.settling = False
+                session.changed.set()
         elif data["type"] == "audio":
             event = data["audio_event"]
-            if int(event["event_id"]) > interrupted:
-                yield base64.b64decode(event["audio_base_64"], validate=True)
+            number = event["event_id"]
+            if type(number) is not int or type(event.get("is_final", False)) is not bool:
+                raise ConnectionError("Invalid audio event")
+            if number <= interrupted:
+                continue
+            chunk = base64.b64decode(event["audio_base_64"], validate=True)
+            if session.segment is not None and not session.audio_done:
+                if session.eleven_first is None:
+                    session.eleven_first = number
+                if "is_final" in event:
+                    session.eleven_pending = not event["is_final"]
+            yield chunk
+            if event.get("is_final"):
+                session.finish_audio()
