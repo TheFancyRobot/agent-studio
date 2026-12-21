@@ -584,7 +584,19 @@ for (const theme of ["light", "dark"] as const) {
               })
             ).ok(),
           ).toBeTruthy();
+          const pending = Promise.withResolvers<void>();
+          await page.route("**/api/project", async (route) => {
+            if (route.request().method() === "PUT") await pending.promise;
+            await route.continue();
+          });
           await btn("Save changes").press("Enter");
+          try {
+            await expect(btn("Back to edit")).toBeDisabled();
+            await page.keyboard.press("Escape");
+            await expect(dialog).toBeVisible();
+          } finally {
+            pending.resolve();
+          }
           await expect(dialog.getByRole("alert")).toContainText("file changed");
           await page.keyboard.press("Escape");
           await expect(source).toHaveValue(

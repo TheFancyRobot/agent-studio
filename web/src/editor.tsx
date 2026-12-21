@@ -36,7 +36,9 @@ export function Modal({
   title,
   close,
   children,
+  busy = false,
 }: {
+  busy?: boolean;
   title: string;
   close: () => void;
   children: ReactNode;
@@ -46,11 +48,19 @@ export function Modal({
     ref.current?.showModal();
   }, []);
   return (
-    <dialog ref={ref} aria-label={title} onCancel={close}>
+    <dialog
+      ref={ref}
+      aria-label={title}
+      onCancel={(event) => {
+        event.preventDefault();
+        if (!busy) close();
+      }}
+    >
       <div className="sticky top-0 z-10 bg-base-100 flex justify-between items-center px-5 py-3 border-b border-base-300">
         <h2 className="min-w-0 wrap-anywhere">{title}</h2>
         <button
           className="btn btn-sm btn-ghost"
+          disabled={busy}
           aria-label="Close"
           onClick={close}
         >
@@ -204,12 +214,11 @@ export function Editor({
   }
   if (preview) {
     const back = () => {
-      if (busy) return;
       review(undefined);
       fail("");
     };
     return (
-      <Modal key="preview" title="Preview changes" close={back}>
+      <Modal busy={busy} key="preview" title="Preview changes" close={back}>
         <div className="p-5 space-y-3">
           {preview.diff === "" ? (
             <p>No changes to studio.yaml.</p>
@@ -279,7 +288,11 @@ export function Editor({
     );
   }
   return (
-    <Modal title={scenario ? "Edit scenario" : "New scenario"} close={close}>
+    <Modal
+      busy={busy}
+      title={scenario ? "Edit scenario" : "New scenario"}
+      close={close}
+    >
       <div inert={busy} className="p-5 space-y-4">
         <Seg
           values={["Form", "Project YAML"]}
@@ -717,7 +730,7 @@ export function Editor({
         <button className="linkbtn" disabled={busy} onClick={() => save(true)}>
           Preview
         </button>
-        <button className="btn ml-auto" onClick={close}>
+        <button disabled={busy} className="btn ml-auto" onClick={close}>
           Cancel
         </button>
         <button
