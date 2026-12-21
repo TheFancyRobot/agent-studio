@@ -31,7 +31,7 @@ Open a run from the **candidate** launch above. In **Evaluation → Launch · bo
 2. Check the judge warning. A configured judge may receive saved messages and tool data and charge for requests. The estimate counts each judge check once per recorded attempt. Missing evidence can reduce the number of calls. Without a judge, those checks are inconclusive.
 3. Choose **Rejudge 2 runs**. With unchanged demo checks, expect **v2 · fail** and **v2 · pass**. Select a scenario to open its latest grade. Use **Grading version** to inspect an earlier one. Studio never calls the target, caller or tools during rejudging. The original gate stays blocked.
 
-Closing the dialog leaves accepted work running. Reopen it for the latest status. If you see **Grading interrupted**, open that member and retry with **Rejudge** to avoid charging for other members again. Earlier grades and pins remain available. If another client edits the project or grades, reopen the preview before submitting. A busy member, missing scenario or full queue prevents the entire batch from starting.
+Closing the dialog leaves accepted work running. Reopen it for the latest status. If you see **Grading interrupted**, open that member and retry with **Rejudge** to avoid charging for other members again. Earlier grades and pins remain available. Reopen the preview after a server restart, judge change or concurrent edit to the project or grades. A busy member, missing scenario or full queue prevents the entire batch from starting.
 
 ### Automate suite rejudging
 

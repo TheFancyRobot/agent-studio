@@ -690,7 +690,7 @@ async def test_launch_preview_binds_judge_and_only_sends_on_confirmation(tmp_pat
         w.judge = AsyncMock()
         w.judge.identity = lambda: {"model": "fixture"}
         w.judge.complete.return_value = '{"outcome":"pass","reason":"States time","evidence":[2]}'
-        with pytest.raises(ValueError, match="judge or grades changed"):
+        with pytest.raises(ValueError, match="preview expired"):
             w.launch_grades(ids[0], preview["revision"])
         preview = w.launch_grades(ids[0])
         assert preview["judge"] == {"model": "fixture"} and preview["judge_checks"] == 1
@@ -699,5 +699,57 @@ async def test_launch_preview_binds_judge_and_only_sends_on_confirmation(tmp_pat
         await asyncio.gather(*w.jobs.values())
         w.judge.complete.assert_awaited_once()
         assert w.get(ids[1])["grades"][1]["verdict"] == "pass"
+    finally:
+        await w.stop()
+
+
+async def test_launch_preview_expires_on_restart_with_same_judge_label(tmp_path, monkeypatch):
+    init(tmp_path)
+    w = Workspace(tmp_path)
+    try:
+        ids = w.launch("booking", "", None, False, None)
+        await asyncio.gather(*w.jobs.values())
+        project = w.project()
+        definition = project["definition"]
+        definition["scenarios"][1]["checks"] = [
+            {"kind": "judge", "name": "Time", "expect": "States time"}
+        ]
+        w.save(project["revision"], None, definition)
+    finally:
+        await w.stop()
+    monkeypatch.setenv("STUDIO_JUDGE_MODEL", "fixture")
+    monkeypatch.setenv("STUDIO_JUDGE_URL", "http://127.0.0.1:9001/v1")
+    w = Workspace(tmp_path)
+    try:
+        before = w.launch_grades(ids[0])
+    finally:
+        await w.stop()
+    monkeypatch.setenv("STUDIO_JUDGE_URL", "http://127.0.0.1:9002/different")
+    w = Workspace(tmp_path)
+    try:
+        assert before["judge"] == w.launch_grades(ids[0])["judge"]
+        with pytest.raises(ValueError, match="Review the launch again"):
+            w.launch_grades(ids[0], before["revision"])
+        assert not w.jobs
+    finally:
+        await w.stop()
+
+
+async def test_repeated_cancellation_consumes_launch_preview(tmp_path):
+    init(tmp_path)
+    w = Workspace(tmp_path)
+    try:
+        ids = w.launch("booking", "", None, False, None)
+        await asyncio.gather(*w.jobs.values())
+        for _ in range(2):
+            revision = w.launch_grades(ids[0])["revision"]
+            w.launch_grades(ids[0], revision)
+            for task in w.jobs.values():
+                task.cancel()
+            await asyncio.gather(*w.jobs.values(), return_exceptions=True)
+        assert all(row["grading_error"] for row in w.launch_grades(ids[0])["rows"])
+        with pytest.raises(ValueError, match="preview expired"):
+            w.launch_grades(ids[0], revision)
+        assert not w.jobs
     finally:
         await w.stop()

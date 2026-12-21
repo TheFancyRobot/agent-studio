@@ -4,7 +4,7 @@ import { api, type Summary } from "./types";
 
 type Preview = {
   revision: string;
-  judge: { model: string } | null;
+  judge: { model: string; host?: string; plugin?: string } | null;
   judge_checks: number;
   rows: (Pick<
     Summary,
@@ -65,6 +65,7 @@ export function LaunchGrades({
     }
   }
   const busy = report?.rows.filter((r) => r.busy).length;
+  const provider = report?.judge?.plugin ?? report?.judge?.host;
   const missing = report?.rows.some((r) => r.missing);
   return (
     <Modal title={"Rejudge launch · " + selection} close={close}>
@@ -88,9 +89,14 @@ export function LaunchGrades({
                   <p className="font-medium">
                     {report.judge ? (
                       <>
-                        Up to {report.judge_checks} judge requests to{" "}
-                        {report.judge.model} may send saved messages and tool
-                        data and incur charges.
+                        Judge · {report.judge.model}
+                        {provider && " · " + provider}
+                        <span className="block">
+                          Up to {report.judge_checks}{" "}
+                          {report.judge_checks === 1 ? "request" : "requests"}{" "}
+                          may send saved messages and tool data and incur
+                          charges.
+                        </span>
                       </>
                     ) : (
                       "No judge configured. LLM judge checks will be inconclusive."

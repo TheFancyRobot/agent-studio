@@ -170,6 +170,7 @@ class Workspace:
         self.live = {}
         self.slots = asyncio.Semaphore(4)
         self.grading_slots = asyncio.Semaphore(4)
+        self.preview_session = uuid4().hex
 
     def _schema(self):
         self.db.create_function("change_ref", 1, lambda value: (value or "").strip())
@@ -1049,12 +1050,15 @@ class Workspace:
     def _queue_grades(self, runs, scenarios):
         if len(runs) + len(self.jobs) > 100:
             raise ValueError("Queue full. Wait for active jobs to finish.")
+        request_id = uuid4().hex
         for run in runs:
             if run["busy"] or run["id"] in self.jobs:
                 raise ValueError("Run is busy")
             if run["scenario"]["id"] not in scenarios:
                 raise ValueError("Original scenario ID no longer exists")
             run["busy"] = True
+            # Consecutive cancellations can leave the same grade and error.
+            run["grading_request"] = request_id
         # Reserve every member in one transaction before starting any judge calls.
         with self.db:
             self.db.executemany(
@@ -1073,7 +1077,7 @@ class Workspace:
         launch = self._membership(id)
         source = self.path.read_text()
         scenarios = {s.id: s for s in parse(source).scenarios}
-        rows, runs = [], []
+        rows, runs, requests = [], [], []
         seen = set()
         judge_checks = 0
         for member in launch["ids"]:
@@ -1082,6 +1086,7 @@ class Workspace:
             if run["id"] != member or run.get("launch") != launch or name in seen:
                 raise ValueError("Inconsistent launch membership.")
             seen.add(name)
+            requests.append(run.get("grading_request"))
             scenario = scenarios.get(name)
             if scenario:
                 judge_checks += len(run["attempts"]) * sum(
@@ -1101,11 +1106,21 @@ class Workspace:
             if revision is not None:
                 runs.append(run)
         judge = self.judge.identity() if self.judge and judge_checks else None
-        token = digest([source, rows, judge, self.inference_keys.get("judge", {}).get("revision")])
+        # Judge labels intentionally omit endpoint paths and may survive a routing change.
+        token = digest(
+            [
+                self.preview_session,
+                requests,
+                source,
+                rows,
+                judge,
+                self.inference_keys.get("judge", {}).get("revision"),
+            ]
+        )
         if revision is None:
             return {"rows": rows, "judge": judge, "judge_checks": judge_checks, "revision": token}
         if revision != token:
-            raise ValueError("The project, judge or grades changed. Review the launch again.")
+            raise ValueError("The preview expired. Review the launch again.")
         self._queue_grades(runs, scenarios)
         return {"ids": launch["ids"]}
 
