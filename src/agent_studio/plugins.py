@@ -136,6 +136,8 @@ def check_plugin(entry, name, capability) -> str | None:
         or capability not in manifest.capabilities
     ):
         raise ValueError(f"Plugin manifest does not match {name} for {capability}")
+    if capability in {"judge", "simulator"} and "evidence" not in manifest.access:
+        raise ValueError(f"{capability} plugin {name} must declare evidence access")
     if (status := _status(manifest)) != "compatible":
         raise ValueError(f"Cannot load plugin {name}: {status}")
     return manifest.version

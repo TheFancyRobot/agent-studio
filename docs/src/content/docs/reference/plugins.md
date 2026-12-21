@@ -63,7 +63,7 @@ To use just one role, set only its plugin variable. Remove the corresponding `ST
 
 ### Implement either role
 
-Register a no-argument factory in the same distribution as a [matching manifest](#declare-a-backend-plugin). Declare the relevant capabilities and evidence access. Use one or both of these entry point groups.
+Register a no-argument factory in the same distribution as a [matching manifest](#declare-a-backend-plugin). Declare the relevant capabilities and include `evidence` in `access`. Studio refuses to load a judge or simulator without that declaration, even when its package and SDK versions are compatible. Use one or both of these entry point groups.
 
 ```toml
 [project.entry-points."agent_studio.judges"]

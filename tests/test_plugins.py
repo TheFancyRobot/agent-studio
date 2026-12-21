@@ -285,6 +285,9 @@ def test_role_requires_an_explicit_matching_declaration(
     points.write_text(original + factory)
     with pytest.raises(ValueError, match="does not match"):
         configured_model(role)
+    package(capabilities=[capability], access=[])
+    with pytest.raises(ValueError, match="must declare evidence"):
+        configured_model(role)
     package(capabilities=[capability], access=["evidence"])
     for setting in ["KEY", "MODEL", "KEY_SOURCE", "URL"]:
         monkeypatch.setenv(f"STUDIO_{role}_" + setting, "workspace")
