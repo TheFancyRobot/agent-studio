@@ -48,7 +48,7 @@ import {
 } from "./types";
 import { Changes } from "./Changes";
 import { Accounts } from "./Accounts";
-import { Editor, Modal, Seg } from "./editor";
+import { Editor, Modal, passRate, Seg } from "./editor";
 import "./style.css";
 
 const date = (s: string) =>
@@ -215,7 +215,7 @@ function describeProfile(p: SpeechProfile) {
 
 function speechSetup(
   project: Project,
-  targets: Project["targets"][string][],
+  targets: (Project["targets"][string] | undefined)[],
   choices: SpeechChoices,
   set: (next: SpeechChoices) => void,
 ) {
@@ -617,7 +617,7 @@ function App() {
     run?.scenario ?? scenarios.find((s) => s.id === selected) ?? scenarios[0];
   const current = scenarios.find((v) => v.id === s.id);
   const name = target || current?.target || s.target;
-  const adapter = p.targets[name];
+  const adapter = Object.hasOwn(p.targets, name) ? p.targets[name] : undefined;
   const missingMocks = !mocksSupported(s.mocks, adapter);
   const grade = run?.grades.at(edition);
   const threshold = grade?.policy.threshold ?? s.threshold ?? 1;
@@ -1495,12 +1495,7 @@ function App() {
                     <p className="flex items-center gap-2">
                       <Clock3 />
                       {s.repeats ?? 1} attempt{(s.repeats ?? 1) > 1 ? "s" : ""}{" "}
-                      ·{" "}
-                      {threshold.toLocaleString("en-US", {
-                        style: "percent",
-                        maximumSignificantDigits: 15,
-                      })}{" "}
-                      required
+                      · {passRate(threshold)} required
                     </p>
                     {checks.some((c) => c.kind === "judge") && (
                       <p>

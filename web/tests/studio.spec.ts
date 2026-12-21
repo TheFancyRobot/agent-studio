@@ -474,3 +474,65 @@ test("voice options follow target capabilities and Run again restores the profil
   await expect(voice).toHaveValue("local");
   await expect(recognition).toHaveValue("cloud");
 });
+
+test("the editor keeps the saved target and fractional pass rate visible", async ({
+  page,
+  request,
+}) => {
+  const read = async () => await (await request.get("/api/project")).json();
+  const project = await read();
+  const saved = {
+    target: "constructor",
+    threshold: 0.501,
+    repeats: 2,
+    mocks: { reschedule: { saved: false } },
+  };
+  Object.assign(project.definition.scenarios[0], saved);
+  try {
+    const response = await request.put("/api/project", {
+      data: { revision: project.revision, definition: project.definition },
+    });
+    expect(response.ok()).toBeTruthy();
+    await page.setViewportSize({ width: 360, height: 740 });
+    await page.emulateMedia({ colorScheme: "dark" });
+    await page.goto("/");
+    await expect(page.getByText(/Target unavailable/)).toBeVisible();
+    await expect(
+      page.getByRole("combobox", { name: "Target", exact: true }),
+    ).toHaveValue(saved.target);
+    const edit = page.getByRole("button", { name: "Edit", exact: true });
+    await edit.click();
+    const target = page.getByLabel("Default target");
+    const rate = page.getByLabel("Required pass rate");
+    const save = page.getByRole("button", { name: "Save changes" });
+    const dialog = page.getByRole("dialog");
+    await expect(target).toHaveValue(saved.target);
+    await expect(page.getByLabel("Responses (JSON)")).not.toBeEditable();
+    await expect(rate).toHaveValue("50.1");
+    await save.click();
+    await expect(dialog).toBeHidden();
+    expect((await read()).definition.scenarios[0]).toMatchObject(saved);
+    await edit.click();
+    await target.selectOption("demo-fixed");
+    await rate.fill("0");
+    await save.press("Enter");
+    await expect(dialog.getByRole("alert")).toContainText("above 0%");
+    expect(
+      await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth),
+    ).toBe(true);
+    await rate.fill("0.7");
+    await save.press("Enter");
+    await expect(dialog).toBeHidden();
+    expect((await read()).definition.scenarios[0]).toMatchObject({
+      target: "demo-fixed",
+      threshold: 0.007,
+    });
+    await edit.click();
+    await expect(rate).toHaveValue("0.7");
+  } finally {
+    const result = await request.put("/api/project", {
+      data: { revision: (await read()).revision, source: project.source },
+    });
+    expect(result.ok()).toBeTruthy();
+  }
+});

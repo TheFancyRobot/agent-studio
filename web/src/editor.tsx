@@ -61,6 +61,13 @@ export function Modal({
     </dialog>
   );
 }
+export function passRate(threshold: number) {
+  return threshold.toLocaleString("en-US", {
+    style: "percent",
+    maximumSignificantDigits: 17,
+  });
+}
+
 export function Editor({
   project: initialProject,
   scenario,
@@ -76,6 +83,8 @@ export function Editor({
   const [s, set] = useState<Scenario>(
     scenario ?? { id: "", name: "", target: "demo", turns: [""], checks: [] },
   );
+  const [rate, setRate] = useState<string>();
+  const unavailable = !Object.hasOwn(project.targets, s.target);
   const tools = project.targets[s.target]?.mock_tools ?? [];
   const [mockError, setMockError] = useState("");
   const mockInput = useRef<HTMLTextAreaElement>(null);
@@ -115,7 +124,9 @@ export function Editor({
       }
     }
     let mocks: Scenario["mocks"];
-    if (mode === "Form" && useMocks) {
+    if (mode === "Form" && useMocks && unavailable) {
+      mocks = s.mocks;
+    } else if (mode === "Form" && useMocks) {
       try {
         mocks = JSON.parse(draft, (_, value) => {
           if (
@@ -150,7 +161,17 @@ export function Editor({
         return;
       }
     }
-    const edited = { ...s, mocks };
+    let threshold = s.threshold ?? 1;
+    if (rate !== undefined) {
+      // Shift before parsing so 0.7% round-trips as 0.007.
+      const [digits, exponent = "0"] = rate.split(/[eE]/);
+      threshold = Number(`${digits}e${Number(exponent) - 2}`);
+    }
+    if (mode === "Form" && !(threshold > 0 && threshold <= 1)) {
+      fail("Enter a pass rate above 0% and up to 100%.");
+      return;
+    }
+    const edited = { ...s, mocks, threshold };
     lock(true);
     const d = project.definition;
     const scenarios = scenario
@@ -211,6 +232,11 @@ export function Editor({
                 value={s.target}
                 onChange={(e) => set({ ...s, target: e.target.value })}
               >
+                {unavailable && (
+                  <option disabled value={s.target}>
+                    Unavailable · {s.target}
+                  </option>
+                )}
                 {Object.keys(project.targets).map((v) => (
                   <option key={v}>{v}</option>
                 ))}
@@ -233,17 +259,20 @@ export function Editor({
                 {useMocks && (
                   <>
                     <p className="muted wrap-anywhere">
-                      {tools.length
-                        ? "Enter a fixed result for each tool. Include " +
-                          tools.join(", ") +
-                          ". Use fictional data only."
-                        : "This target does not support mocks. Your responses are preserved while editing."}
+                      {unavailable
+                        ? "Saved responses are read-only until you select an available target."
+                        : tools.length
+                          ? "Enter a fixed result for each tool. Include " +
+                            tools.join(", ") +
+                            ". Use fictional data only."
+                          : "This target does not support mocks. Your responses are preserved while editing."}
                     </p>
                     <label className="field">
                       Responses (JSON)
                       <textarea
                         className="textarea w-full font-mono min-h-44"
                         ref={mockInput}
+                        readOnly={unavailable}
                         aria-invalid={!!mockError}
                         aria-describedby={mockError ? "mock-error" : undefined}
                         spellCheck={false}
@@ -553,7 +582,7 @@ export function Editor({
               <Plus />
               Add check
             </button>
-            <div className="flex gap-3">
+            <div className="flex items-end gap-3">
               <label className="field">
                 Attempts
                 <input
@@ -570,12 +599,11 @@ export function Editor({
                 <input
                   className="input"
                   type="number"
-                  min="1"
+                  min={Number.MIN_VALUE}
                   max="100"
-                  value={Math.round((s.threshold ?? 1) * 100)}
-                  onChange={(e) =>
-                    set({ ...s, threshold: Number(e.target.value) / 100 })
-                  }
+                  step="any"
+                  value={rate ?? passRate(s.threshold ?? 1).slice(0, -1)}
+                  onChange={(e) => setRate(e.target.value)}
                 />
               </label>
             </div>
@@ -597,7 +625,7 @@ export function Editor({
           </>
         )}
       </div>
-      <div className="sticky bottom-0 p-4 bg-base-100 border-t border-base-300 flex items-center gap-2">
+      <div className="sticky bottom-0 p-4 bg-base-100 border-t border-base-300 flex flex-wrap items-center gap-2">
         {error && (
           <span className="text-error" role="alert">
             {error}
