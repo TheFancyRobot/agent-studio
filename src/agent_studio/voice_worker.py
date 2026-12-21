@@ -12,7 +12,7 @@ import re
 import sys
 
 from .adapters import Pipecat, PipecatResult
-from .providers import VAPI_RATE, HostedTargetError
+from .providers import VAPI_RATE, HostedTargetError, SpeechRequestError
 from .sdk import Event
 
 
@@ -53,10 +53,8 @@ class VoiceProcess:
             "agent_studio.voice_worker",
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
-            # Provider handshakes can include signed URLs or private session instructions.
-            stderr=asyncio.subprocess.DEVNULL
-            if getattr(self, "elevenlabs_agent", None) or getattr(self, "socket_settings", None)
-            else None,
+            # Audio diagnostics can contain private routes, signed URLs and session instructions.
+            stderr=asyncio.subprocess.DEVNULL if self.audio else None,
             limit=1024 * 1024,
             env=env,
             pass_fds=(self.record_fd,) if self.record_fd is not None else (),
@@ -87,6 +85,14 @@ class VoiceProcess:
         await self.write(text)
         try:
             while (item := await self.read()) is not None:
+                if item.get("error") == "tts":
+                    raise HostedTargetError(
+                        "Caller synthesis failed. Check the caller voice service."
+                    )
+                if item.get("error") == "stt":
+                    raise HostedTargetError(
+                        "Reply transcription failed. Check the recognition service."
+                    )
                 if item.get("error") == "timeout":
                     raise TimeoutError("Voice turn timed out")
                 if "error" in item:
@@ -331,10 +337,10 @@ async def main():
             print("null", flush=True)
         except Exception as exc:
             # Unblock the parent without forwarding provider messages.
-            print(
-                json.dumps({"error": "timeout" if isinstance(exc, TimeoutError) else True}),
-                flush=True,
-            )
+            error = "timeout" if isinstance(exc, TimeoutError) else True
+            if isinstance(exc, SpeechRequestError):
+                error = exc.role
+            print(json.dumps({"error": error}), flush=True)
             raise
 
     def disconnected(reader):
