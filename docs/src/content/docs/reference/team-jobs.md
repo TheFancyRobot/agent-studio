@@ -11,6 +11,14 @@ Run the [passkey lab](/agent-studio/reference/passkeys/#try-it-without-a-persona
 
 A separate rehearsal created a virtual passkey and encrypted catalog with the #57 catalog-only build on a disposable PostgreSQL 19 cluster. Applying migration 006 and starting the #60 build preserved the catalog, the existing browser session, sign-in and service access restrictions. The same user then queued a fictional booking suite that the scoped worker completed. This verifies the tested migration path with fictional data.
 
+## Rehearse restoring a team backup
+
+Before adding migration 006, stop the team server, workers and dispatch timers. Save a database backup and keep the organization keys separately. Preserve the database role setup. A [single-database dump](https://www.postgresql.org/docs/current/app-pgdump.html) omits cluster roles.
+
+Restore into a new database with matching role names and start the old build in isolation with the matching organization key. Check an existing sign-in, a known catalog version and both an allowed and a denied request before reconnecting workers. In a disposable PostgreSQL 19 rehearsal, restoring a pre-006 backup into a fresh cluster preserved those checks. The snapshot did not contain jobs submitted after backup.
+
+Keep the original worker workspace if you reapply the migration and need to recover job evidence. In the rehearsal, explicitly resubmitting the same job ID, scope and catalog revision to that worker reused both saved run IDs without invoking the target again. A restored database or a new worker workspace cannot establish whether a post-backup provider call ran.
+
 ## Prepare the queue
 
 Start with the [published booking catalog](/agent-studio/reference/team-projects/#show-the-published-catalog) and a separate database login named `studio_worker` without privileged memberships. Use different identities for provisioning, the HTTPS server and the worker. Stop the server. Run this once in `psql` as the schema owner from the repository root.
