@@ -2,8 +2,52 @@ import { useState } from "react";
 import { api } from "./types";
 import { Modal } from "./editor";
 
+export type Gate = {
+  decision: "block" | "warn" | "pending" | "pass";
+  policy: "block" | "warn";
+  passed: number;
+  failed: number;
+  incomplete: number;
+  pending: number;
+};
+
+export function GateSummary({ gate }: { gate: Gate }) {
+  return (
+    <>
+      <strong
+        className={
+          {
+            block: "fail",
+            warn: "inconclusive",
+            pass: "pass",
+            pending: "muted",
+          }[gate.decision]
+        }
+      >
+        {
+          {
+            block: "Blocked",
+            warn: "Allowed with warning",
+            pass: "Passed",
+            pending: "Pending",
+          }[gate.decision]
+        }
+      </strong>
+      <p>
+        {gate.passed} passed · {gate.failed} failed · {gate.incomplete}{" "}
+        incomplete · {gate.pending} pending
+      </p>
+      <p className="muted mt-1">
+        Original results only. Incomplete runs{" "}
+        {gate.policy === "block" ? "block merging" : "trigger a warning"}.
+      </p>
+    </>
+  );
+}
+
 type Plugin = { plugin: string; version: string };
 type Preview = {
+  gate: Gate;
   text: string;
   reporter: Plugin | null;
   integration: Plugin | null;
@@ -72,12 +116,22 @@ export function LaunchReport({
           }}
         >
           <div className="space-y-3 p-5 wrap-anywhere">
-            <p>
-              Original gate counts ·{" "}
-              {preview.reporter
-                ? preview.reporter.plugin + " " + preview.reporter.version
-                : "Built-in report"}
-            </p>
+            {preview.reporter ? (
+              <>
+                <div aria-label="Studio merge gate" role="group">
+                  <GateSummary gate={preview.gate} />
+                </div>
+                <p>
+                  Reporter text · {preview.reporter.plugin}{" "}
+                  {preview.reporter.version}
+                  <span className="block text-sm muted">
+                    Check this text against the original counts above.
+                  </span>
+                </p>
+              </>
+            ) : (
+              <p>Original gate counts · Built-in report</p>
+            )}
             <pre className="cardline p-3 text-sm" aria-label="Report text">
               {preview.text}
             </pre>
@@ -101,7 +155,7 @@ export function LaunchReport({
                 ) : (
                   <>
                     <p>
-                      Publishing sends the text above to the integration
+                      Publishing sends the report text to the integration
                       configured on this server. Verify its destination before
                       sending.
                     </p>

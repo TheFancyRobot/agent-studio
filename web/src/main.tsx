@@ -1,4 +1,4 @@
-import { LaunchReport } from "./LaunchReport";
+import { LaunchReport, GateSummary, type Gate } from "./LaunchReport";
 import { LaunchGrades } from "./LaunchGrades";
 import { Plugins } from "./Plugins";
 import { Regressions } from "./Regressions";
@@ -463,15 +463,6 @@ function Recording({
   );
 }
 
-type Gate = {
-  decision: "block" | "warn" | "pending" | "pass";
-  policy: "block" | "warn";
-  passed: number;
-  failed: number;
-  incomplete: number;
-  pending: number;
-};
-
 function Verification({
   id,
   selection,
@@ -508,33 +499,7 @@ function Verification({
       {error && <p role="alert">{error}</p>}
       {gate && !error && (
         <div role="status">
-          <strong
-            className={
-              {
-                block: "fail",
-                warn: "inconclusive",
-                pass: "pass",
-                pending: "muted",
-              }[gate.decision]
-            }
-          >
-            {
-              {
-                block: "Blocked",
-                warn: "Allowed with warning",
-                pass: "Passed",
-                pending: "Pending",
-              }[gate.decision]
-            }
-          </strong>
-          <p>
-            {gate.passed} passed · {gate.failed} failed · {gate.incomplete}{" "}
-            incomplete · {gate.pending} pending
-          </p>
-          <p className="muted mt-1">
-            Original results only. Incomplete runs{" "}
-            {gate.policy === "block" ? "block merging" : "trigger a warning"}.
-          </p>
+          <GateSummary gate={gate} />
         </div>
       )}
       <div className="flex flex-wrap gap-x-4 gap-y-2">

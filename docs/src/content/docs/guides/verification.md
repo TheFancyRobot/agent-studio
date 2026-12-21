@@ -45,7 +45,7 @@ Each member keeps its original outcome. Rejudging changes the latest evaluation 
 
 Open a finished run and choose **Preview report** in Evaluation. Wait for every member of the launch to finish, even if a failure has already blocked the gate. The built-in preview shows the original decision, policy and four counts as JSON. Rejudging or adding a triage note leaves this report unchanged.
 
-By default there is no delivery option. A server operator can [enable a reporter or integration](/agent-studio/reference/plugins/#render-and-deliver-launch-reports). Review the exact text, the integration name and version, and the destination configured by the operator. A custom reporter can change or omit counts. Use **Check merge gate** for the authoritative result.
+By default there is no delivery option. A server operator can [enable a reporter or integration](/agent-studio/reference/plugins/#render-and-deliver-launch-reports). Review the exact text, the integration name and version, and the destination configured by the operator. A custom reporter can change or omit counts. Compare the reporter text with the original decision and counts above it. In the API, compare `text` against `gate`. Only the report text and request ID go to the integration.
 
 - Close the preview to leave without sending. Choose **Publish report** only when you intend to share this text. An acknowledgement means the integration accepted the request. Check the destination to verify delivery.
 - If the preview expired, reopen it and check the text again. If a request timed out or the connection was lost, check for the request ID at the destination **before** trying again. Studio never retries automatically.

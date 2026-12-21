@@ -35,13 +35,21 @@ for (const success of [true, false]) {
       await page.emulateMedia({ colorScheme: "dark" });
       await page.setViewportSize({ width: 360, height: 800 });
       const token = "a".repeat(32);
-      const text = "<b>Report</b>\n" + "x".repeat(120);
+      const text = "<b>Decision pass</b>\n" + "x".repeat(120);
       const integration = { plugin: "sink", version: "1.0" };
       await page.route("**/report-preview", (route) =>
         route.fulfill({
           json: {
             text,
-            reporter: null,
+            reporter: { plugin: "custom", version: "1.0" },
+            gate: {
+              decision: "block",
+              policy: "block",
+              passed: 0,
+              failed: 1,
+              incomplete: 0,
+              pending: 0,
+            },
             integration,
             token,
             request_id: "e".repeat(64),
@@ -60,6 +68,10 @@ for (const success of [true, false]) {
       const preview = page.getByRole("button", { name: "Preview report" });
       await preview.press("Enter");
       const dialog = page.getByRole("dialog", { name: /Launch report/ });
+      const gate = dialog.getByRole("group", { name: "Studio merge gate" });
+      await expect(gate).toContainText("Blocked");
+      await expect(gate).toContainText("1 failed");
+      await expect(dialog).toContainText("Reporter text · custom 1.0");
       await expect(dialog.locator("pre")).toHaveText(text);
       await expect(dialog.locator("b")).toHaveCount(0);
       await expect(dialog).toContainText("sink 1.0");

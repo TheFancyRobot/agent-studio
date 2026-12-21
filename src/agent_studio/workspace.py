@@ -738,12 +738,19 @@ class Workspace:
                     text = await self.reporter.invoke([gate.copy()])
                 if type(text) is not str or not text.strip() or len(text) > 16000:
                     raise ValueError
+                # Reject terminal and directional controls that can disguise the reviewed text.
+                if re.search(
+                    r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]",
+                    text,
+                ):
+                    raise ValueError
                 text.encode("utf-8")
             except Exception:  # noqa: BLE001 - keep plugin exceptions private
                 raise ValueError("Reporter failed or returned invalid text.") from None
         else:
             text = json.dumps(gate, indent=2)
         preview = {
+            "gate": gate,
             "text": text,
             "reporter": self.reporter.identity() if self.reporter else None,
             "integration": self.integration.identity() if self.integration else None,
