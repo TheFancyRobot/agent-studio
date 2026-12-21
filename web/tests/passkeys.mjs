@@ -142,6 +142,7 @@ try {
     await select.selectOption("confirm");
     await button("Queue test").click();
     await expect(queue.getByRole("status")).toContainText("Job accepted");
+    await expect(button("Refresh queue")).toBeEnabled();
     const savedId = await queue.getByRole("status").locator("code").innerText();
     await page.route(
       "**/jobs/**/recent",
@@ -162,9 +163,21 @@ try {
       queue.getByText(/Ask your operator for evidence access/),
     ).toBeVisible();
     await lookup.fill(savedId);
+    const refresh = Promise.withResolvers();
+    await page.route(
+      "**/jobs/**/recent",
+      async (route) => {
+        await refresh.promise;
+        await route.continue();
+      },
+      { times: 1 },
+    );
     await button("Cancel queued job by ID").click();
     await expect(queue.getByRole("status")).toContainText("Job cancelled");
     await details.focus();
+    refresh.resolve();
+    await expect(button("Refresh queue")).toBeEnabled();
+    await expect(details).toBeFocused();
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth),
     ).toBe(360);

@@ -67,7 +67,9 @@ function TeamQueue({ path, catalog }: { path: string; catalog: Catalog }) {
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
   useEffect(() => {
-    if (!busy && (receipt || error)) confirmation.current?.focus();
+    // A slow refresh must not steal focus from the user's next control.
+    if (!busy && (receipt || error) && document.activeElement === document.body)
+      confirmation.current?.focus();
   }, [busy, receipt, error]);
   async function act(
     action: "submit" | "status" | "cancel" | "recent",
