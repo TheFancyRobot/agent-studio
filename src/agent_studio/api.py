@@ -8,6 +8,7 @@ from typing import Annotated, Literal
 
 import yaml
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import Field, SecretStr, ValidationError
@@ -48,6 +49,15 @@ class FailureDraft(Schema):
     grade: int = Field(ge=1)
     attempt: int = Field(ge=1)
     include_caller: bool = False
+
+
+class ManualGrade(Schema):
+    grade: int = Field(ge=1)
+    attempt: int = Field(ge=1)
+    check: Text
+    outcome: Literal["pass", "fail", "inconclusive"]
+    reason: Text
+    event: int = Field(default=0, ge=0)
 
 
 class Calibration(Schema):
@@ -109,6 +119,12 @@ def create_app(root: Path):
         res.headers["X-Content-Type-Options"] = "nosniff"
         res.headers["Cache-Control"] = "no-store"
         return res
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_request(request, exc):
+        # CLI and MCP may log these responses. Never echo submitted values.
+        errors = [{k: e[k] for k in ("loc", "msg", "type")} for e in exc.errors()]
+        return JSONResponse({"detail": errors}, 422)
 
     @app.exception_handler(yaml.YAMLError)
     @app.exception_handler(ValueError)
@@ -183,12 +199,13 @@ def create_app(root: Path):
     async def runs(offset: int = 0, change: str | None = None):
         return w.history(offset, change)
 
+    def client_name(request):
+        actor = request.headers.get("x-studio-client")
+        return actor if actor in {"web", "cli", "mcp"} else "api"
+
     @app.post("/api/runs", status_code=202)
     async def launch(body: Launch, request: Request):
-        actor = request.headers.get("x-studio-client", "api")
-        if actor not in {"web", "cli", "mcp"}:
-            actor = "api"
-        return {"ids": w.launch(actor=actor, **body.model_dump())}
+        return {"ids": w.launch(actor=client_name(request), **body.model_dump())}
 
     @app.get("/api/runs/{id}/regressions")
     async def regressions(id: str, baseline: str = ""):
@@ -334,6 +351,10 @@ def create_app(root: Path):
     @app.post("/api/runs/{id}/failure-draft")
     async def failure_draft(id: str, body: FailureDraft):
         return w.failure_draft(id, **body.model_dump())
+
+    @app.post("/api/runs/{id}/manual-grade")
+    async def manual_grade(id: str, body: ManualGrade, request: Request):
+        return w.manual_grade(id, actor=client_name(request), **body.model_dump())
 
     @app.post("/api/runs/{id}/calibration")
     async def calibrate(id: str, body: Calibration):

@@ -852,3 +852,29 @@ async def test_failure_draft_uses_selected_grade_and_skips_voice_clips(tmp_path)
         assert [c["name"] for c in updated["checks"]] == ["Updated"]
     finally:
         await w.stop()
+
+
+def test_manual_grade_validates_decision_and_client(client):
+    project = client.get("/api/project").json()
+    project["definition"]["scenarios"][1]["checks"] = [
+        {"name": "Time", "kind": "manual", "expect": "Gives a time"}
+    ]
+    assert client.put(
+        "/api/project", json={"definition": project["definition"], "revision": project["revision"]}
+    ).is_success
+    id = client.post("/api/runs", json={"selection": "confirm"}).json()["ids"][0]
+    wait(client, id)
+    path = "/api/runs/" + id + "/manual-grade"
+    body = {"grade": 1, "attempt": 1, "check": "Time", "outcome": "pass", "reason": "At 10 AM"}
+    private = "private review " * 600
+    rejected = client.post(path, json=body | {"reason": private, "event": 2})
+    assert rejected.status_code == 422 and "private review" not in rejected.text
+    assert rejected.json()["detail"][0]["loc"] == ["body", "reason"]
+    for invalid in [{}, {"event": True}, {"event": 2, "reason": "  "}, {"outcome": "maybe"}]:
+        assert client.post(path, json=body | invalid).status_code == 422
+    assert client.post(
+        path, json=body | {"event": 2}, headers={"x-studio-client": "unknown"}
+    ).is_success
+    check = wait(client, id)["grades"][1]["attempts"][0]["checks"][0]
+    assert (check["manual_client"], check["evidence"]) == ("api", [2])
+    assert client.post(path, json=body | {"grade": 2, "outcome": "inconclusive"}).is_success
