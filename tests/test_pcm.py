@@ -739,3 +739,71 @@ async def test_elevenlabs_interruption_closes_live_window(monkeypatch):
         finally:
             opened.set()
             await session.close()
+
+
+@pytest.mark.parametrize("outage", ["speech", "transcriptions"])
+async def test_speech_service_outage_keeps_partial_results_private(
+    tmp_path, monkeypatch, capfd, outage
+):
+    from agent_studio.workspace import Workspace, init
+
+    requests = []
+
+    async def speech(reader, writer):
+        headers = await reader.readuntil(b"\r\n\r\n")
+        count = int(headers.lower().split(b"content-length: ")[1].split(b"\r")[0])
+        await reader.readexactly(count)
+        role = headers.split()[1].decode().rsplit("/", 1)[-1]
+        requests.append(role)
+        if role == outage:
+            writer.write(b"HTTP/1.1 503 Unavailable\r\nConnection: close\r\n\r\nprivate-response")
+        else:
+            audio = BytesIO()
+            with wave.open(audio, "wb") as wav:
+                wav.setparams((1, 2, 16000, 0, "NONE", "none"))
+                wav.writeframes(b"xy" * 1600)
+            writer.write(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n" + audio.getvalue())
+        await writer.drain()
+        writer.close()
+
+    async def bot(socket):
+        async for packet in socket:
+            if any(packet):
+                await socket.send('{"type":"transcript","text":"Thursday at 10 AM"}')
+                await socket.send(b"ab" * 3200)
+                await socket.wait_closed()
+                break
+
+    async with (
+        serve(bot, "127.0.0.1", 0) as ws,
+        await asyncio.start_server(speech, "127.0.0.1", 0) as http,
+    ):
+        monkeypatch.setenv(
+            "STUDIO_WEBSOCKET_URL", f"ws://127.0.0.1:{ws.sockets[0].getsockname()[1]}"
+        )
+        for role in ("STT", "TTS"):
+            monkeypatch.setenv(
+                f"STUDIO_{role}_URL",
+                f"http://127.0.0.1:{http.sockets[0].getsockname()[1]}/private-route",
+            )
+            monkeypatch.setenv(f"STUDIO_{role}_KEY", "private-key")
+        init(tmp_path)
+        studio = Workspace(tmp_path)
+        try:
+            (id,) = studio.launch("confirm", "", "websocket", False, None, record=True)
+            await asyncio.wait_for(studio.jobs[id], timeout=30)
+            run = studio.get(id)
+            assert run["execution"] == "error" and run["verdict"] == "inconclusive"
+            attempt = run["attempts"][0]
+            assert attempt["recording"] == "unavailable"
+            assert [e["kind"] for e in attempt["events"]] == ["caller"]
+            if outage == "speech":
+                assert "Caller synthesis failed" in run["error"] and requests == ["speech"]
+            else:
+                assert "Reply transcription failed" in run["error"] and requests == [
+                    "speech",
+                    "transcriptions",
+                ]
+            assert "private-" not in json.dumps(run) + capfd.readouterr().err
+        finally:
+            await studio.stop()

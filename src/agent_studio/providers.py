@@ -7,6 +7,7 @@ import os
 import re
 import tempfile
 import wave
+from contextlib import asynccontextmanager
 from io import BytesIO
 from pathlib import Path
 from typing import Literal
@@ -243,6 +244,21 @@ def _caller_wav(pcm):
     return audio
 
 
+class SpeechRequestError(ConnectionError):
+    def __init__(self, role):
+        super().__init__(role)
+        self.role = role
+
+
+@asynccontextmanager
+async def _speech_client(role, transport):
+    try:
+        async with httpx.AsyncClient(trust_env=False, timeout=45, transport=transport) as client:
+            yield client
+    except httpx.HTTPError:
+        raise SpeechRequestError(role) from None
+
+
 async def synthesize(text, transport=None):
     base = os.environ["STUDIO_TTS_URL"]
     if base.startswith("wyoming://"):
@@ -270,7 +286,7 @@ async def synthesize(text, transport=None):
             return BytesIO(path.read_bytes())
     else:
         model = os.environ["STUDIO_TTS_MODEL"]
-        async with httpx.AsyncClient(trust_env=False, timeout=45, transport=transport) as client:
+        async with _speech_client("tts", transport) as client:
             if base == "deepgram":
                 stream = client.stream(
                     "POST",
@@ -349,7 +365,7 @@ async def transcribe(audio, transport=None):
         return await wyoming.transcribe(base, audio, os.getenv("STUDIO_STT_MODEL"))
     key = os.getenv("STUDIO_STT_KEY")
     model = os.environ["STUDIO_STT_MODEL"]
-    async with httpx.AsyncClient(timeout=45, trust_env=False, transport=transport) as client:
+    async with _speech_client("stt", transport) as client:
         if base == "deepgram":
             if not key:
                 raise ValueError("Missing Deepgram key")

@@ -193,3 +193,12 @@ The MCP `run` tool and `POST /api/runs` take the same names. For example, send `
 - Restart Studio when adding or removing profiles. You can switch between configured profiles on each launch without restarting. **Run again** restores the recorded names. If one is unavailable, choose a replacement. **Rejudge** uses recorded evidence and sends no new speech.
 - A suite override must work for every target in the suite. Mixed suites show shared controls and list individual defaults for the other roles. An invalid selection rejects the whole launch before any calls start.
 - If the target is missing, check that the bot URL and synthesis are configured. Two-way audio also needs recognition. If the run fails, check the service URLs, installed voices, model IDs and keys. The list shows configured profiles and does not probe provider availability.
+
+## Diagnose a speech service outage
+
+For direct audio turns, check the execution error and the selected profiles before retrying.
+
+- **Caller synthesis failed.** Check the voice service, model access and voice ID. A caller line in the transcript records intended input. It does not prove the agent heard the line.
+- **Reply transcription failed.** Check the recognizer and its access to the model. The agent may have answered and performed actions already. Check its logs before repeating the call. Studio cannot recover missing speech by rejudging the saved events.
+
+These messages identify failed HTTP requests during a turn. An unreadable greeting can be marked unavailable separately. A Pipecat pipeline error, invalid audio, local device error or provider disconnect can still produce a general session error. The audio worker suppresses diagnostic output that can contain private URLs. Use a fictional test and inspect the selected service's logs on its own host.

@@ -15,7 +15,7 @@ For a phone leg already in a room, [check an active SIP call](/agent-studio/guid
 
 ## Local inference
 
-Use a model you already serve. See [inference providers](/agent-studio/guides/inference/) for local Ollama, Synthetic, Gemini, Azure and Bedrock settings. The following example assumes a compatible server and an installed model with this exact ID.
+Use a model you already serve. See [inference providers](/agent-studio/guides/inference/) for local Ollama and hosted provider settings. The following example assumes a compatible server and an installed model with this exact ID.
 
 ```sh
 export STUDIO_JUDGE_URL=http://127.0.0.1:11434/v1
@@ -25,7 +25,7 @@ export STUDIO_JUDGE_MODEL=qwen2.5:7b
 
 Choose **Edit**, **Add check**, then **LLM judge**. Name the check and enter “The tool must save the day the caller requested.” Save and run. Inspect the citations, including the caller's request. A judge may be wrong. Prefer exact argument checks for structured values.
 
-Configure each role independently. Use `STUDIO_<ROLE>_URL`, `STUDIO_<ROLE>_MODEL` and, if required, `STUDIO_<ROLE>_KEY`. The client appends `/chat/completions`. It sends temperature 0 and a 512-token output limit.
+Configure each role independently. Use `STUDIO_<ROLE>_URL`, `STUDIO_<ROLE>_MODEL` and, if required, `STUDIO_<ROLE>_KEY`. For the compatible server above, Studio appends `/chat/completions` and sends temperature zero and a 512-token output limit. The [OpenAI and Anthropic presets](/agent-studio/guides/inference/#use-a-hosted-judge-with-a-local-target) leave sampling at the provider default. Anthropic uses `/messages`.
 
 | Role | When called | What leaves Studio |
 | --- | --- | --- |

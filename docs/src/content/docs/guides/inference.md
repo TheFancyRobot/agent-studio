@@ -55,14 +55,46 @@ Set `STUDIO_<ROLE>_URL`, `STUDIO_<ROLE>_MODEL` and, for hosted services, `STUDIO
 | --- | --- | --- |
 | `ollama` | Exact installed local tag | No key |
 | `http://127.0.0.1:8000/v1` or your HTTPS API base | Model ID offered by your compatible endpoint | Optional bearer token |
+| [OpenAI](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create) `openai` | Chat Completions model ID | Project API key |
+| [Anthropic](https://platform.claude.com/docs/en/api/messages/create) `anthropic` | Claude Messages model ID | Workspace-scoped Developer API key |
 | [Synthetic](https://dev.synthetic.new/docs/openai/chat-completions) `synthetic` | Full ID including `hf:` | Synthetic API key |
 | [Google Gemini](https://ai.google.dev/gemini-api/docs/openai) `gemini` | Gemini model ID | Gemini API key |
 | [Azure OpenAI](https://learn.microsoft.com/en-us/azure/ai-foundry/openai/latest) `azure:my-resource` | Deployment name | Resource API key in the `api-key` header |
 | [Amazon Bedrock](https://docs.aws.amazon.com/bedrock/latest/userguide/inference-chat-completions.html) `bedrock:us-west-2` | Supported model ID in your region | Bedrock API key as a bearer token |
 
-Replace the Azure resource or AWS region with your own. The Bedrock preset uses the standard regional runtime endpoint and requires a Bedrock API key. IAM request signing is unavailable. Each preset uses the Chat Completions route. A full URL must be a base without the final `/chat/completions`, embedded credentials, query parameters or fragments.
+Replace the Azure resource or AWS region with your own. The Bedrock preset uses the standard regional runtime endpoint and requires a Bedrock API key. IAM request signing is unavailable. The Anthropic preset uses Messages. The others use Chat Completions. A full URL must be a base without the final `/chat/completions`, embedded credentials, query parameters or fragments.
 
-The hosted configurations were tested against HTTP fixtures. Verify deployment access and model support for temperature zero and `max_tokens` before relying on them. Judging additionally requires JSON object output. A test may incur charges and send [conversation evidence](/agent-studio/guides/connect/#local-inference) off the machine.
+The hosted configurations were tested against HTTP fixtures. A test may incur charges and send [conversation evidence](/agent-studio/guides/connect/#local-inference) off the machine.
+
+## Use a hosted judge with a local target
+
+Leave your local target and caller settings unchanged. Stop Studio and select a judge preset on the Studio server. For example, replace the model ID below with a Claude model your workspace can access.
+
+```sh
+unset STUDIO_JUDGE_KEY
+export STUDIO_JUDGE_URL=anthropic
+export STUDIO_JUDGE_MODEL=your-model-id
+export STUDIO_JUDGE_KEY_SOURCE=workspace
+.venv/bin/agent-studio serve ../booking-lab
+```
+
+[Save the judge key](/agent-studio/guides/inference-keys/) in the encrypted workspace. For OpenAI, use `openai` and the matching model and key. Remove a previously saved key for a different provider before switching. Run one fictional scenario with a judge check. Inspect the judge identity and cited events. The check can send messages and tool results to the judge even if the conversation ran locally.
+
+- **Anthropic** uses [Messages version 2026-10-21](https://platform.claude.com/docs/en/api/migration-2026-10-21) with a 512-token output limit. Choose a model supporting [structured output](https://platform.claude.com/docs/en/build-with-claude/structured-outputs) for judging. Studio needs a key scoped to a workspace. Organization keys requiring a separate workspace header are unsupported.
+- **OpenAI** uses Chat Completions with `max_completion_tokens` set to 512. Choose a model supporting JSON object mode for judging. Reasoning can use up the completion budget. For spoken sessions use [Realtime](/agent-studio/guides/realtime/) separately.
+- Both presets leave sampling at provider defaults. For other built-in chat endpoints, check support for temperature zero and `max_tokens` set to 512. If a reply is refused or truncated, check the model settings before retrying.
+
+## Recover from a model outage
+
+Check the role in the run error or judge result. Studio sends a request to the configured model for that role. It does not switch to another provider or retry a failed HTTP request. A later check or another attempt can still issue its own request.
+
+| Affected role | What you can trust | What to do next |
+| --- | --- | --- |
+| Target | A submitted caller line does not prove the agent answered. | Check execution and the last recorded event. Confirm any tool effects before starting another run. |
+| Simulated caller | Earlier replies can still satisfy checks even when the next caller turn failed. | Inspect the last complete exchange and the separate execution error. Start a new run to continue testing. |
+| Judge | The affected criterion is inconclusive. A separate failed criterion still takes precedence. | Fix access and [rejudge saved evidence](/agent-studio/guides/regressions/). This can incur judge charges but does not call the target again. |
+
+For a connection failure, check the endpoint from the machine running Studio. For a timeout, check whether the service processed the request before retrying. HTTP 401 or 403 calls for checking credentials and model access. For 429 check usage limits. For a 5xx response check service health. For an invalid or incomplete reply, check that the named role uses a compatible model and response format. Check the provider for a refusal or output limit before retrying. Studio omits the provider response body from these diagnostics. Keep secrets out of the test and any support report.
 
 ## Troubleshoot a missing result
 
