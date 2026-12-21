@@ -154,7 +154,8 @@ async def test_realtime_requires_completed_response(profile, monkeypatch, outcom
             await session.close()
 
 
-async def test_realtime_voice_worker_interruption(profile, monkeypatch):
+@pytest.mark.parametrize("race", [True, False])
+async def test_realtime_voice_worker_interruption(profile, monkeypatch, race):
     observed = []
 
     async def bot(ws):
@@ -164,7 +165,16 @@ async def test_realtime_voice_worker_interruption(profile, monkeypatch):
         observed.append(json.loads(await ws.recv()))
         observed.append(json.loads(await ws.recv()))
         await delta(ws, "first", b"xx")
-        await finish(ws, "first", "cancelled")
+        await finish(ws, "first", "completed" if race else "cancelled")
+        if race:
+            await emit(
+                ws,
+                "error",
+                error={
+                    "code": "response_cancel_not_active",
+                    "event_id": observed[0].get("event_id"),
+                },
+            )
         await emit(
             ws,
             "conversation.item.truncated",
@@ -212,7 +222,11 @@ async def test_realtime_voice_worker_interruption(profile, monkeypatch):
                 ]
                 assert [e.kind for e in replies] == ["interruption", "agent"]
                 assert replies[1].text == "Friday"
-                assert observed[0] == {"type": "response.cancel", "response_id": "first"}
+                assert (
+                    observed[0]["type"] == "response.cancel"
+                    and observed[0]["response_id"] == "first"
+                )
+                assert observed[0]["event_id"]
                 assert (
                     observed[1]["type"] == "conversation.item.truncate"
                     and observed[1]["item_id"] == "msg-first"
@@ -222,7 +236,7 @@ async def test_realtime_voice_worker_interruption(profile, monkeypatch):
             await session.close()
 
 
-@pytest.mark.parametrize("ack", ["missing", "wrong"])
+@pytest.mark.parametrize("ack", ["missing", "wrong", "unrelated"])
 async def test_missing_or_mismatched_interruption_receipt(profile, monkeypatch, ack):
     async def bot(ws):
         await configure(ws)
@@ -235,8 +249,13 @@ async def test_missing_or_mismatched_interruption_receipt(profile, monkeypatch, 
             await emit(
                 ws, "conversation.item.truncated", item_id="other", content_index=0, audio_end_ms=5
             )
+        elif ack == "unrelated":
+            await emit(
+                ws, "error", error={"code": "response_cancel_not_active", "event_id": "other"}
+            )
         else:
-            await input_turn(ws, "second")
+            await asyncio.sleep(0.18)
+            await ws.close()
         await ws.wait_closed()
 
     recognize = AsyncMock(return_value="Stale")
@@ -255,7 +274,7 @@ async def test_missing_or_mismatched_interruption_receipt(profile, monkeypatch, 
         await session.start()
         try:
             async with asyncio.timeout(5):
-                with pytest.raises(ConnectionError, match="Unexpected Realtime"):
+                with pytest.raises(ConnectionError, match="Realtime|Voice call ended"):
                     async for _ in session.turn(
                         {"text": "Ask", "interrupt": "Instead", "after_ms": 10}
                     ):

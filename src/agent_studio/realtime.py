@@ -5,6 +5,7 @@ import base64
 import json
 import re
 from pathlib import Path
+from uuid import uuid4
 
 ENDPOINT = "wss://api.openai.com/v1/realtime"
 RATE = 24000
@@ -53,7 +54,7 @@ class Realtime:
         self.session = session
         self.expected = False
         self.response = self.item = self.truncating = None
-        self.cancelled = False
+        self.cancel_id = None
 
     async def send(self, kind, **data):
         await self.session.socket.send(json.dumps({"type": kind, **data}, ensure_ascii=False))
@@ -78,6 +79,15 @@ class Realtime:
                 raise ConnectionError("Unexpected Realtime audio settings")
 
     async def commit(self):
+        # Wait for both acknowledgements before generating from the revised conversation.
+        async with asyncio.timeout(10):
+            while self.truncating or self.response:
+                if self.session.reader.done():
+                    self.session.reader.result()
+                    raise ConnectionError("Missing Realtime interruption receipt")
+                self.session.changed.clear()
+                await self.session.changed.wait()
+        self.cancel_id = None
         await self.send("input_audio_buffer.commit")
         self.expected = True
         await self.send("response.create")
@@ -85,11 +95,11 @@ class Realtime:
     async def interrupt(self, elapsed):
         if not self.response or not self.item:
             raise ConnectionError("Realtime response already ended")
-        self.cancelled = True
+        self.cancel_id = uuid4().hex
         item, index = self.item
         duration = min(elapsed, len(self.session.segment) * 500 // RATE)
         self.truncating = item, index, duration
-        await self.send("response.cancel", response_id=self.response)
+        await self.send("response.cancel", event_id=self.cancel_id, response_id=self.response)
         await self.send(
             "conversation.item.truncate", item_id=item, content_index=index, audio_end_ms=duration
         )
@@ -98,6 +108,13 @@ class Realtime:
         async for raw in self.session.socket:
             event = json.loads(raw)
             kind = event["type"]
+            if (
+                kind == "error"
+                and self.cancel_id
+                and event["error"].get("event_id") == self.cancel_id
+                and event["error"].get("code") == "response_cancel_not_active"
+            ):
+                continue
             if kind == "error" or kind.startswith(("response.function_call", "response.mcp_call")):
                 raise ConnectionError("Realtime request failed")
             if kind == "conversation.item.truncated":
@@ -108,6 +125,7 @@ class Realtime:
                 ) != self.truncating:
                     raise ConnectionError("Unexpected Realtime truncation")
                 self.truncating = None
+                self.session.changed.set()
             elif kind == "response.created":
                 if not self.expected or self.response or self.truncating:
                     raise ConnectionError("Unexpected Realtime response")
@@ -117,7 +135,7 @@ class Realtime:
             elif kind == "response.output_audio.delta":
                 if not self.response or event["response_id"] != self.response:
                     raise ConnectionError("Unexpected Realtime audio")
-                if self.cancelled:
+                if self.cancel_id:
                     continue
                 item = event["item_id"], event["content_index"]
                 if self.item and item != self.item:
@@ -129,8 +147,8 @@ class Realtime:
                 if not self.response or result["id"] != self.response:
                     raise ConnectionError("Unexpected Realtime completion")
                 self.response = None
-                if self.cancelled and result["status"] in {"cancelled", "completed"}:
-                    self.cancelled = False
+                if self.cancel_id and result["status"] in {"cancelled", "completed"}:
+                    self.session.changed.set()
                     continue
                 if result["status"] != "completed" or not self.session.started:
                     raise ConnectionError("Incomplete Realtime reply")
