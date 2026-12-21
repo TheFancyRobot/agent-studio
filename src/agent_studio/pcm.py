@@ -53,6 +53,7 @@ class PcmSocket:
         self.segment = self.started = None
         self.last_voice = 0
         self.settling = self.ambiguous = False
+        self.audio_done = False
         self.changed = asyncio.Event()
 
     async def start(self):
@@ -93,6 +94,8 @@ class PcmSocket:
                     raise ValueError("Invalid or excessive audio")
                 if self.recorder:
                     self.recorder.add_bot(packet, self.rate)
+                if self.audio_done:
+                    continue
                 if not is_silence(packet):
                     now = time.monotonic()
                     if self.settling:
@@ -135,9 +138,11 @@ class PcmSocket:
         await self.socket.send(chunk)
         self.last_sent = asyncio.get_running_loop().time()
 
-    async def send(self, pcm):
-        self.segment = self.started = None
-        self.settling = self.ambiguous = False
+    async def send(self, pcm, *, interrupt=False):
+        # The peer can answer before the caller's send coroutine resumes.
+        self.started, self.segment = None, bytearray()
+        self.settling = interrupt
+        self.ambiguous = self.audio_done = False
         for offset in range(0, len(pcm), self.frame):
             if self.reader.done():
                 self.reader.result()
@@ -165,7 +170,8 @@ class PcmSocket:
             yield event
 
     async def listen(self, *, greeting=False, followup=None):
-        self.started, self.segment = None, bytearray()
+        if greeting:
+            self.segment = bytearray()
         deadline = time.monotonic() + (10 if greeting else 60)
         silence_until = 0 if greeting else time.monotonic() + 1.2
         while True:
@@ -186,7 +192,9 @@ class PcmSocket:
                 await self.send_audio(bytes(self.frame))
                 wake = now + 0.02
             if self.started:
-                gap = QUIET if ended else now - self.last_voice
+                if self.settings and ended and not self.audio_done:
+                    raise ConnectionError("Deepgram ended before completing the reply")
+                gap = QUIET if ended or self.audio_done else now - self.last_voice
                 speaking = gap < 0.15 and not self.ambiguous
                 if self.live and not greeting and speaking and not self.window:
                     self.window = uuid4().hex
@@ -206,16 +214,14 @@ class PcmSocket:
                     else:
                         pcm = followup[0]
                     self.window = self.clip = followup = None
-                    await self.send(pcm)
-                    self.segment = bytearray()
-                    self.settling = True
+                    await self.send(pcm, interrupt=True)
                     deadline = time.monotonic() + 60
                     silence_until = time.monotonic() + 1.2
                     yield Event(
                         kind="interruption", text="Caller interrupted during audio.", data=data
                     )
                     continue
-                if gap >= QUIET:
+                if self.audio_done or (not self.settings and gap >= QUIET):
                     audio, self.segment = self.segment, None
                     self.settling = False
                     # Extended trailing silence can produce an empty macOS final transcript.
@@ -264,9 +270,9 @@ class PcmSocket:
                     followup = None
                     deadline = time.monotonic() + 60
                     silence_until = time.monotonic() + 1.2
-                    self.segment = bytearray()
                     continue
-                wake = min(wake, self.last_voice + QUIET)
+                if not self.settings:
+                    wake = min(wake, self.last_voice + QUIET)
             try:
                 await asyncio.wait_for(self.changed.wait(), wake - time.monotonic())
             except TimeoutError:

@@ -108,7 +108,7 @@ export STUDIO_TTS_READER_KEY="${ELEVENLABS_API_KEY:?Set a test key}"
 
 Restart Studio. Check **Caller voice** or run `.venv/bin/agent-studio project` to confirm the names without sending text. Without a default voice or an earlier profile, **aura** becomes the default. Select **reader** in the launcher or pass `--tts reader` to use ElevenLabs. Check the recorded speech profile after a short test.
 
-[Deepgram](https://developers.deepgram.com/reference/text-to-speech/speak-request) selects the voice through the model alone. Leave its `_VOICE` unset. [ElevenLabs](https://elevenlabs.io/docs/api-reference/text-to-speech/convert) requires the voice ID, separate from the model. If synthesis fails, check the ID, model access, key permissions and quota before retrying. Studio requests 16 kHz mono PCM and accepts up to 60 seconds per line. Split long lines. No other provider is tried on failure.
+[Deepgram](https://developers.deepgram.com/reference/text-to-speech/speak-request) selects the voice through the model alone. Leave its `_VOICE` unset. [ElevenLabs](https://elevenlabs.io/docs/api-reference/text-to-speech/convert) requires the voice ID, separate from the model. If synthesis fails, check the ID, model access, key permissions and quota before retrying. Studio requests 16 kHz mono PCM and stops reading once the response exceeds 60 seconds of audio per line. Split long lines. No other provider is tried on failure.
 
 ## Use local Wyoming services
 
