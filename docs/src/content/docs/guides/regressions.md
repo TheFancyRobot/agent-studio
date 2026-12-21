@@ -21,7 +21,7 @@ The second command exits with a failure as intended. Open either run from **cand
 - **reschedule** passed on `demo-fixed` and failed on `demo`. Select the current result to inspect the incorrect day in the reschedule tool call. Open the baseline to see the correct argument.
 - **confirm** passed in both launches. Unchanged can also mean that both results failed.
 
-A launch includes every run created by one request. The report matches members by scenario ID, regardless of order. It shows original outcomes even after [rejudging](/agent-studio/guides/calibration/). The run you open may display a newer grade. Inspect the first grading version and execution state for the original evidence.
+A launch includes every run created by one request. The report matches members by scenario ID, regardless of order. It shows original outcomes even after [rejudging](/agent-studio/guides/calibration/). Opening a result selects the first available grading version. Verify that grading completed during the original launch before treating that version as original evidence. If grading failed before saving a result, the first grade can come from a later rejudge. The report still shows the original incomplete outcome.
 
 ## Choose a baseline
 
@@ -39,6 +39,8 @@ The baseline must be a different launch with the same selection. If no earlier l
 | Pending or incomplete | A member is still running or lacks a conclusive outcome. Choose **Compare** again after it finishes. A verified failure still takes precedence over execution errors. |
 | Interactive | At least one run used manual input. Review the actual caller turns. |
 | Setup changed | The script, checks, repetition settings, mock data, tool policy, caller model, speech profile or grading policy changed. Check those differences before blaming the target. |
+
+A different judge only affects comparison when a judge check was configured. Studio treats reordered mock data as a setup change because the evaluation engine can compare nested values as text.
 
 Target changes are expected. Display names and the selected target do not by themselves make the setup different. Matching labels cannot establish that two deployments ran the same software or that simulated callers used identical words. A regression count of zero can include missing coverage, incomplete results and known failures. Use the [merge gate](/agent-studio/guides/verification/) for release decisions.
 

@@ -70,10 +70,25 @@ for (const theme of ["light", "dark"] as const) {
     }
     const before = await launch("demo-fixed");
     const after = await launch("demo");
+    await request.post("/api/runs/" + before[0] + "/rejudge", { data: {} });
+    await expect
+      .poll(
+        async () =>
+          (await (await request.get("/api/runs/" + before[0])).json()).grades
+            .length,
+      )
+      .toBe(2);
+    const selection = theme === "dark" ? "b".repeat(80) : "booking";
+    await page.route("**/api/runs/" + after[1], async (route) => {
+      const response = await route.fetch();
+      const run = await response.json();
+      run.launch.selection = selection;
+      await route.fulfill({ response, json: run });
+    });
     await page.goto("/#" + after[1]);
     await page.getByRole("button", { name: "Compare launches" }).press("Enter");
     const dialog = page.getByRole("dialog", {
-      name: "Compare launches · booking",
+      name: "Compare launches · " + selection,
     });
     await expect(dialog.getByText("regressed", { exact: true })).toBeVisible();
     await expect(dialog.getByRole("status")).toContainText(
@@ -100,5 +115,6 @@ for (const theme of ["light", "dark"] as const) {
       .press("Enter");
     await expect(page).toHaveURL(new RegExp("#" + before[0] + "$"));
     await expect(dialog).toHaveCount(0);
+    await expect(page.getByLabel("Grading version")).toHaveValue("0");
   });
 }

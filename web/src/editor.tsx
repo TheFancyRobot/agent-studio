@@ -48,7 +48,7 @@ export function Modal({
   return (
     <dialog ref={ref} aria-label={title} onCancel={close}>
       <div className="sticky top-0 z-10 bg-base-100 flex justify-between items-center px-5 py-3 border-b border-base-300">
-        <h2>{title}</h2>
+        <h2 className="min-w-0 wrap-anywhere">{title}</h2>
         <button
           className="btn btn-sm btn-ghost"
           aria-label="Close"

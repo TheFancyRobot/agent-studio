@@ -1523,6 +1523,7 @@ function App() {
                       open={(member) => {
                         setFollow(false);
                         show(member);
+                        selectEdition(0);
                       }}
                     />
                   )}

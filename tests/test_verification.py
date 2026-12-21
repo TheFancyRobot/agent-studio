@@ -188,9 +188,18 @@ async def test_launch_regressions_match_scenario_and_ignore_rejudging(tmp_path):
             with pytest.raises(ValueError, match="different launch"):
                 w.regression_report(second[0], baseline)
 
+        updated = w.project()
+        updated["definition"]["scenarios"][0]["checks"] = [
+            {"name": "Accept the wrong day", "kind": "contains", "expect": "Thursday"}
+        ]
+        w.save(updated["revision"], None, updated["definition"])
         w.rejudge(second[1])
         await w.jobs[second[1]]
+        original, revised = w.get(second[1])["grades"]
+        assert (original["verdict"], revised["verdict"]) == ("fail", "pass")
+        assert original["revision"] != revised["revision"]
         assert w.regression_report(second[0]) == result
+        w.save(w.project()["revision"], None, spec["definition"])
         third = w.launch("booking", "", "demo-fixed", False, None)
         await asyncio.gather(*w.jobs.values())
         assert w.regression_report(third[0])["rows"][1]["status"] == "recovered"
@@ -228,5 +237,39 @@ async def test_launch_regressions_expose_coverage_and_setup_differences(tmp_path
         w.store(run)
         with pytest.raises(ValueError, match="membership"):
             w.regression_report(second[0])
+    finally:
+        await w.stop()
+
+
+async def test_regressions_distinguish_effective_setup(tmp_path):
+    from agent_studio.schema import digest
+
+    init(tmp_path)
+    w = Workspace(tmp_path)
+    try:
+        (old,) = w.launch("reschedule", "", "demo-fixed", False, None)
+        (new,) = w.launch("reschedule", "", "demo", False, None)
+        await asyncio.gather(*w.jobs.values())
+
+        def status():
+            return w.regression_report(new, old)["rows"][0]["status"]
+
+        candidate = w.get(new)
+        grade = candidate["grades"][0]
+        grade["policy"]["judge"] = {"model": "unused"}
+        grade["revision"] = digest(grade["policy"])
+        w.store(candidate)
+        assert status() == "regressed"
+        baseline = w.get(old)
+        for run in (baseline, candidate):
+            run["grades"][0]["policy"]["checks"][0]["kind"] = "judge"
+            w.store(run)
+        assert status() == "setup_changed"
+        candidate["grades"][0]["policy"]["judge"] = None
+        for run, data in [(baseline, {"x": 1, "y": 2}), (candidate, {"y": 2, "x": 1})]:
+            run["grades"][0]["revision"] = digest(run["grades"][0]["policy"])
+            run["scenario"]["mocks"] = {"reschedule": {"response": data}}
+            w.store(run)
+        assert status() == "setup_changed"
     finally:
         await w.stop()

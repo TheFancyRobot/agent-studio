@@ -1,5 +1,6 @@
 """A release gate evaluates the original launch, independent of later rejudging."""
 
+import json
 import re
 from collections import Counter
 from typing import Literal
@@ -57,13 +58,18 @@ def launch_results(launch, get):
         scenario = run["scenario"]["id"]
         if run.get("launch") != launch or scenario in entries:
             raise ValueError("Inconsistent launch membership.")
+        policy = run["grades"][0]["policy"] if run["grades"] else None
+        if policy and not any(c["kind"] == "judge" for c in policy["checks"]):
+            policy = {k: v for k, v in policy.items() if k not in {"judge", "prompt"}}
         setup = digest(
             [
-                {k: v for k, v in run["scenario"].items() if k not in {"name", "target"}},
+                {k: v for k, v in run["scenario"].items() if k not in {"name", "target", "mocks"}},
+                # Result checks stringify nested mock values, so preserve their key order.
+                json.dumps(run["scenario"].get("mocks")),
                 run.get("speech"),
                 run.get("caller"),
                 run["tool_policy"],
-                run["grades"][0]["revision"] if run["grades"] else None,
+                policy,
             ]
         )
         entries[scenario] = (
