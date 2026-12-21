@@ -5,7 +5,7 @@ sidebar:
   order: 10
 ---
 
-Select **livekit** when the agent you want to test joins a LiveKit room and publishes its reply as microphone audio. Studio joins as another participant. It can run a scripted or simulated caller, send a microphone clip and [test an interruption](/agent-studio/guides/connect/#test-an-interruption). It grades the audio your recognition profile heard. Room text, data messages and private tool execution are outside this test.
+Select **livekit** when the agent you want to test joins a LiveKit room and publishes its reply as microphone audio. Studio joins as another participant. It can run a scripted or simulated caller, send a microphone clip and [test an interruption](#interrupt-a-livekit-reply). It grades the audio your recognition profile heard. Room text, data messages and private tool execution are outside this test.
 
 :::caution[Use a dedicated test room]
 A test can send audio to a remote service, trigger the agent's tools and incur charges. Use fictional data and disable real actions on the agent. Restrict who can join or record the room on the server. Studio cannot detect hidden participants or control server recordings. Every client with access to this Studio instance can use an enabled target.
@@ -34,6 +34,15 @@ Use a `wss://` server origin for a remote deployment. Plain `ws://` is limited t
 Check that **livekit** appears in `.venv/bin/agent-studio project` from a second terminal. This checks configuration only. Open **Confirm an existing booking**, select **livekit**, review the expected answer and run a single attempt. The equivalent CLI command is `.venv/bin/agent-studio run confirm --target livekit --wait`. Use the same target ID over REST or MCP.
 
 Inspect the greeting separately from the scored reply. Compare the transcript with the [recording](/agent-studio/guides/connect/#review-call-audio) if you enabled it. Studio uses mono 16 kHz PCM at its audio boundary. WebRTC can change the sound. A quiet interval of about 800 ms ends a reply, so a long pause can split an answer. Overlapping audio can make an interruption inconclusive.
+
+## Interrupt a LiveKit reply
+
+1. Choose **Edit** and keep **Default target** set to **livekit**. Use two scripted caller turns. For example, ask “Please list the available times on Thursday” and then say “Sorry, I meant Friday.”
+2. Enable **Interrupt the agent**. Choose **Turn 2** and set **Delay (ms)** to **250**. Studio starts the delay when it detects incoming speech from the selected participant.
+3. Add an **Agent says** check for “Friday” on turn 2. Save and run one **Scripted** attempt with **livekit** selected.
+4. Inspect the interruption event and the second reply together. **Sent** means Studio sent the correction during locally detected speech. Check the transcript and, if enabled, listen to the recording to verify the agent answered for Friday.
+
+A **missed** window means the correction went out as a regular turn. Use a shorter delay or ask for a longer list. If the two replies overlap without a clear break, Studio labels the result **ambiguous** and excludes that transcript from grading. LiveKit provides local overlap evidence only. A **Target reports interruption** check stays **Inconclusive** because this target does not send an interruption acknowledgement.
 
 ## Troubleshoot a missing reply
 
