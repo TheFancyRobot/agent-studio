@@ -133,6 +133,7 @@ Use JSON bodies and `Content-Type: application/json`, including `{}` for actions
 
 | Method and route | CLI or MCP name | Input |
 | --- | --- | --- |
+| GET /api/plugins | plugins | Inspect [installed backend manifests](/agent-studio/reference/plugins/) without activation |
 | GET /api/project | project | Definitions, revision, targets, saved account labels and pins |
 | POST /api/accounts | save_account | [Verify and import a profile](/agent-studio/guides/accounts/#automate-setup) from the client environment for CLI or MCP. REST supplies the credentials directly |
 | POST /api/accounts/remove | remove_account | Provider, name and account revision |

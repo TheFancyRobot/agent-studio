@@ -11,8 +11,9 @@ from uuid import uuid4
 import httpx
 from pydantic import BaseModel, Field, SecretStr
 
+from .plugins import check_plugin
 from .providers import hosted, profile_names, recognition_service, speak, synthesize
-from .sdk import Adapter, Event, Inference
+from .sdk import SDK_VERSION, Adapter, Event, Inference
 
 
 class Demo:
@@ -364,13 +365,16 @@ def configured_model(role):
         matches = list(entry_points(group="agent_studio.inference", name=name))
         if len(matches) != 1:
             raise ValueError(f"Duplicate or unavailable inference plugin {name}")
+        release = check_plugin(matches[0], name, "inference")
         try:
             provider = matches[0].load()(role=role, model=model)
         except Exception:  # noqa: BLE001 - withhold third-party errors that may contain secrets
             raise ValueError(f"Cannot load inference plugin {name}") from None
         if (
             not isinstance(provider, Inference)
-            or provider.api != 1
+            or type(provider.api) is not int
+            or provider.api != SDK_VERSION
+            or (release is not None and provider.version != release)
             or not callable(provider.complete)
             or not isinstance(provider.version, str)
             or not re.fullmatch(r"[A-Za-z0-9._+-]{1,64}", provider.version)
@@ -584,8 +588,18 @@ def adapters():
         matches = list(entry_points(group="agent_studio.targets", name=name))
         if len(matches) != 1 or name in registry:
             raise ValueError(f"Duplicate or unavailable plugin {name}")
-        adapter = matches[0].load()()
-        if not isinstance(adapter, Adapter) or adapter.api != 1:
+        release = check_plugin(matches[0], name, "target")
+        try:
+            adapter = matches[0].load()()
+        except Exception:  # noqa: BLE001 - exclude secrets from plugin error messages
+            raise ValueError(f"Cannot load target plugin {name}") from None
+        if (
+            not isinstance(adapter, Adapter)
+            or type(adapter.api) is not int
+            or adapter.api != SDK_VERSION
+            or (release is not None and adapter.version != release)
+            or not callable(adapter.factory)
+        ):
             raise ValueError(f"Incompatible plugin {name}")
         registry[name] = adapter
     return registry, speech

@@ -1,0 +1,10 @@
+{
+  "id": "echo",
+  "version": "0.1.0",
+  "sdk_min": 1,
+  "sdk_max": 1,
+  "capabilities": ["target", "inference"],
+  "settings": {},
+  "dependencies": [],
+  "access": []
+}

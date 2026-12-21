@@ -1,3 +1,4 @@
+import { Plugins } from "./Plugins";
 import { VoiceTurn } from "./VoiceTurn";
 import type { Comparison } from "./types";
 import { useState, useEffect, useEffectEvent, useRef } from "react";
@@ -1617,6 +1618,7 @@ function App() {
                 CLI or MCP.
               </p>
             </Accounts>
+            <Plugins />
           </section>
         </Modal>
       )}
