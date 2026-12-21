@@ -7,12 +7,28 @@ from io import BytesIO
 import pytest
 from websockets.asyncio.server import serve
 
-from agent_studio.adapters import Pipecat
+from agent_studio.adapters import Pipecat, adapters
 from agent_studio.voice_worker import VoiceProcess
 
 
-@pytest.mark.parametrize("source", ["tts", "text", "microphone"])
-async def test_pipecat(source, monkeypatch):
+def test_invalid_result_setting(monkeypatch):
+    monkeypatch.setenv("STUDIO_PIPECAT_URL", "ws://127.0.0.1:19834/slow")
+    monkeypatch.setenv("STUDIO_PIPECAT_RESULTS", "all")
+    with pytest.raises(ValueError, match="STUDIO_PIPECAT_RESULTS"):
+        adapters()
+
+
+@pytest.mark.parametrize(
+    ("source", "results", "cancelled"),
+    [
+        ("tts", False, False),
+        ("tts", True, False),
+        ("text", True, False),
+        ("microphone", True, True),
+        ("text", False, False),
+    ],
+)
+async def test_pipecat(source, results, cancelled, monkeypatch):
     audio = source != "text"
     pcm = bytes([5, 9]) * 3200
 
@@ -27,6 +43,8 @@ async def test_pipecat(source, monkeypatch):
     monkeypatch.setattr("agent_studio.providers.synthesize", speech)
     pytest.importorskip("pipecat")
 
+    levels = []
+
     async def target(ws):
         async def send_event(kind, **data):
             await ws.send(json.dumps({"label": "rtvi-ai", "type": kind, "data": data, "id": "1"}))
@@ -34,6 +52,8 @@ async def test_pipecat(source, monkeypatch):
         replied = False
         async for msg in ws:
             item = json.loads(msg)
+            if item["type"] == "client-message" and item["data"]["t"] == "eval-configure":
+                levels.append(item["data"]["d"]["function_call_report_level"])
             if item["type"] == "client-ready":
                 await send_event("bot-ready", version="1.0.0", config=[])
             if item["type"] == "send-text" or (
@@ -68,7 +88,8 @@ async def test_pipecat(source, monkeypatch):
                     "llm-function-call-stopped",
                     function_name="book",
                     tool_call_id="test",
-                    cancelled=False,
+                    cancelled=cancelled,
+                    result=False if source == "tts" else {"saved": True},
                 )
                 await send_event("bot-llm-started")
                 await send_event(
@@ -77,9 +98,16 @@ async def test_pipecat(source, monkeypatch):
                 await send_event("bot-llm-stopped")
 
     async with serve(target, "127.0.0.1", 0) as server:
-        agent = (Pipecat if source == "tts" else VoiceProcess)(
-            f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}", audio
-        )
+        url = f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}"
+        if source == "text":
+            monkeypatch.setenv("STUDIO_PIPECAT_URL", url)
+            if results:
+                monkeypatch.setenv("STUDIO_PIPECAT_RESULTS", "1")
+            else:
+                monkeypatch.delenv("STUDIO_PIPECAT_RESULTS", raising=False)
+            agent = adapters()[0]["pipecat"].factory()
+        else:
+            agent = (Pipecat if source == "tts" else VoiceProcess)(url, True, results=results)
         try:
             async with asyncio.timeout(15):
                 await agent.start()
@@ -88,12 +116,17 @@ async def test_pipecat(source, monkeypatch):
                 )
                 events = [event async for event in agent.turn(turn)]
                 if source == "tts":
-                    assert events[:-3] in (
+                    count = 4 if results else 3
+                    assert events[:-count] in (
                         [{"partial": ""}],
                         [{"partial": "Draft"}, {"partial": ""}],
                     )
-                    events = events[-3:]
+                    events = events[-count:]
                     assert "Draft" not in str(agent.stream.events_seen)
+                assert levels == [{"*": "full" if results else "arguments"}]
+                saved = [(e.name, e.data) for e in events if e.kind == "result"]
+                expected = {"value": False} if source == "tts" else {"saved": True}
+                assert saved == ([("book", expected)] if results and not cancelled else [])
                 assert events[-1].text == "Friday"
                 assert events[0].text == "Let me check."
                 assert events[1].data["day"] == "Friday"

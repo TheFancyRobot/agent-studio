@@ -50,6 +50,23 @@ To switch voices or recognition models between tests, [configure named speech pr
 
 If the test times out, check that the bot accepts the eval handshake and sends LLM start, text and stop events. A generic WebSocket server may use a different protocol.
 
+### Inspect a slow tool result
+
+By default Studio asks Pipecat for tool arguments only. An argument shows what the agent requested. To check what the tool returned, enable result capture on the server for a trusted test bot. This requests **all** tool results for Pipecat text, audio and speech sessions. They can appear in history, CLI output, REST and MCP responses, simulated caller prompts and judge requests. Review [what leaves the machine](/agent-studio/reference/threat-model/) first. Use fictional data.
+
+1. Start the [local booking example](/agent-studio/guides/local-verification/#prepare-the-test) with `.venv/bin/python examples/pipecat/booking.py`. Use a fresh quickstart workspace. No judge or Ollama service is needed for this exercise.
+2. Start Studio in another terminal.
+
+   ```sh
+   STUDIO_PIPECAT_URL=ws://127.0.0.1:19834/slow STUDIO_PIPECAT_RESULTS=1 .venv/bin/agent-studio serve ../booking-lab
+   ```
+
+3. Edit **Reschedule an appointment**. Choose **pipecat**. Add a **Tool result** check for tool `reschedule`, field `day`, expected value `Friday`, turn 2. Save and run.
+4. Look for “Let me check.”, the tool call, a result about 1.2 seconds later and “Friday at ten.” on the same turn. The result check should pass. This example uses text. It cannot confirm what was audible.
+5. Restart Studio with `STUDIO_PIPECAT_RESULTS=0` or unset it. Run again. The argument check should still pass and the result check should be **Inconclusive**. Previously recorded results remain available.
+
+Studio preserves named, non-null results from completed tool calls. For a JSON object, use the top-level field name. For a string, number, boolean or array, use `value`. A cancelled call, absent result or bot that withholds results provides no evidence for that result check. Enabling capture does not replace tool handlers or undo their actions.
+
 ### Use your microphone
 
 Try the same phrase twice to check how the bot handles a different pronunciation. Use a test bot with isolated tools and fictional details. It can act on anything you send.
