@@ -670,6 +670,9 @@ def adapters():
         agent = os.getenv("STUDIO_LIVEKIT_AGENT", "")
         token = os.getenv("STUDIO_LIVEKIT_TOKEN", "")
         greeting = os.getenv("STUDIO_LIVEKIT_GREETING", "0")
+        sip_call = os.getenv("STUDIO_LIVEKIT_SIP_CALL_ID")
+        if sip_call is not None and not re.fullmatch(r"[!-~]{1,256}", sip_call):
+            raise ValueError("Check STUDIO_LIVEKIT_SIP_CALL_ID")
         if not re.fullmatch(r"[!-~]{1,256}", agent) or greeting not in {"0", "1"}:
             raise ValueError("Check the LiveKit participant identity and greeting setting")
         if len(token) > 16384 or not re.fullmatch(r"[\w-]+\.[\w-]+\.[\w-]+", token, re.ASCII):
@@ -681,12 +684,12 @@ def adapters():
         add_pcm(
             registry,
             speech,
-            "livekit",
+            "livekit-sip" if sip_call else "livekit",
             room_url,
             16000,
             greeting == "1",
             token,
-            {"type": "livekit", "agent": agent},
+            {"type": "livekit", "agent": agent, "sip_call": sip_call},
         )
     if filename := os.getenv("STUDIO_DEEPGRAM_AGENT_SETTINGS"):
         from . import deepgram
@@ -756,7 +759,7 @@ def add_pcm(
     registry[name] = Adapter(
         lambda: PcmCall(url, rate, greeting, key, settings, elevenlabs_agent=elevenlabs_agent),
         f"PCM16 · {rate} Hz · {'agent' if greeting else 'caller'} first",
-        mode="audio",
+        mode="telephony" if name == "livekit-sip" else "audio",
     )
 
 

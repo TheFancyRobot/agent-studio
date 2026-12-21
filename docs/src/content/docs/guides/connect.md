@@ -11,7 +11,7 @@ For Vapi or Retell, [save an account in Preferences](/agent-studio/guides/accoun
 Use a test agent with isolated tools and test accounts. Only the built-in demos guarantee simulated scheduling. Provider agents and Pipecat bots control their own handlers. A text request can still spend money, send a message or update a record. Cancel stops Studio's job and cannot undo existing requests.
 :::
 
-To test an agent inside a room, [join LiveKit as a caller](/agent-studio/guides/livekit/). For a caller-first speech model, [test an OpenAI Realtime session](/agent-studio/guides/realtime/). For a deployed ElevenLabs agent, [connect by agent ID](/agent-studio/guides/elevenlabs/). For an existing Deepgram Settings message, [test the Voice Agent](/agent-studio/guides/deepgram/). For a server that exchanges binary audio directly, [connect a PCM WebSocket](/agent-studio/guides/websocket/). Choose **pipecat** for the Pipecat eval protocol.
+For a phone leg already in a room, [check an active SIP call](/agent-studio/guides/livekit/#test-an-active-sip-call). To test an agent inside a room, [join LiveKit as a caller](/agent-studio/guides/livekit/). For a caller-first speech model, [test an OpenAI Realtime session](/agent-studio/guides/realtime/). For a deployed ElevenLabs agent, [connect by agent ID](/agent-studio/guides/elevenlabs/). For an existing Deepgram Settings message, [test the Voice Agent](/agent-studio/guides/deepgram/). For a server that exchanges binary audio directly, [connect a PCM WebSocket](/agent-studio/guides/websocket/). Choose **pipecat** for the Pipecat eval protocol.
 
 ## Local inference
 

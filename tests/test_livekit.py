@@ -82,12 +82,16 @@ async def test_room_round_trip(settings, monkeypatch, mute):
             track = rtc.LocalAudioTrack.create_audio_track("agent", source)
             await room.local_participant.publish_track(track, rtc.TrackPublishOptions(source=MIC))
             monkeypatch.setenv("STUDIO_LIVEKIT_TOKEN", os.environ["STUDIO_TEST_LIVEKIT_CALLER"])
+            target = "livekit"
+            if os.getenv("STUDIO_TEST_LIVEKIT_SIP") == "1":
+                monkeypatch.setenv("STUDIO_LIVEKIT_SIP_CALL_ID", "test-call")
+                target = "livekit-sip"
             monkeypatch.setenv(
                 "STUDIO_STT_URL", f"http://127.0.0.1:{http.sockets[0].getsockname()[1]}"
             )
             registry, speech = adapters()
-            session = registry["livekit"].factory()
-            session.speech_env = speech["livekit"]["stt"]["default"].environment("STT")
+            session = registry[target].factory()
+            session.speech_env = speech[target]["stt"]["default"].environment("STT")
             try:
                 await session.start()
                 stream = await caller
@@ -134,6 +138,7 @@ async def test_room_round_trip(settings, monkeypatch, mute):
         ("URL", "wss://server.example?token=secret"),
         ("URL", "wss://server.example/room"),
         ("URL", "ws://localhost\n"),
+        ("SIP_CALL_ID", ""),
         ("TOKEN", ""),
         ("TOKEN", "private-api-secret"),
         ("TOKEN", "a.b.c\n"),
@@ -204,7 +209,11 @@ async def test_only_intended_participant(settings, monkeypatch, unexpected):
         kind=rtc.TrackKind.KIND_AUDIO,
         set_subscribed=Mock(),
     )
-    peer = SimpleNamespace(identity="agent", track_publications={"mic": mic, "screen": screen})
+    peer = SimpleNamespace(
+        identity="agent",
+        kind=rtc.ParticipantKind.PARTICIPANT_KIND_AGENT,
+        track_publications={"mic": mic, "screen": screen},
+    )
     stranger = SimpleNamespace(identity="stranger")
     session = LiveKitAudio("agent", 16000)
     local = SimpleNamespace(set_track_subscription_permissions=Mock(), publish_track=AsyncMock())
@@ -275,3 +284,92 @@ async def test_close_attempts_disconnect_after_cleanup_failure():
     with pytest.raises(OSError):
         await session.close()
     session.room.disconnect.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "absent",
+        "standard",
+        "wrong call",
+        "ringing",
+        "dialing",
+        "automation",
+        "hangup",
+        "lost call",
+        "new call",
+        "ordinary target",
+    ],
+)
+async def test_sip_requires_pinned_active_call(case):
+    attributes = {
+        "sip.callID": "other" if case == "wrong call" else "test-call",
+        "sip.callStatus": case
+        if case in {"ringing", "dialing", "automation", "hangup"}
+        else "active",
+    }
+    peer = SimpleNamespace(
+        identity="agent",
+        kind=rtc.ParticipantKind.PARTICIPANT_KIND_STANDARD
+        if case == "standard"
+        else rtc.ParticipantKind.PARTICIPANT_KIND_SIP,
+        attributes=attributes,
+        track_publications={},
+    )
+    handlers = {}
+
+    async def changed(track, options):
+        if case == "new call":
+            attributes["sip.callID"] = "another"
+        else:
+            attributes["sip.callStatus"] = "hangup"
+        handlers["participant_attributes_changed"](attributes, peer)
+
+    local = SimpleNamespace(
+        set_track_subscription_permissions=Mock(), publish_track=AsyncMock(side_effect=changed)
+    )
+    session = LiveKitAudio("agent", 16000, None if case == "ordinary target" else "test-call")
+    session.room = SimpleNamespace(
+        on=lambda event, fn: handlers.update({event: fn}),
+        connect=AsyncMock(),
+        disconnect=AsyncMock(),
+        remote_participants={} if case == "absent" else {"agent": peer},
+        local_participant=local,
+    )
+    try:
+        with pytest.raises(ConnectionError):
+            await session.start("ws://localhost", "token")
+        if case in {"lost call", "new call"}:
+            local.publish_track.assert_awaited_once()
+            with pytest.raises(ConnectionError):
+                await session.send(b"ab" * 160)
+        else:
+            local.publish_track.assert_not_awaited()
+    finally:
+        await session.close()
+
+
+async def test_sip_single_attempt_and_no_call_metadata(settings, monkeypatch, tmp_path):
+    monkeypatch.setenv("STUDIO_LIVEKIT_SIP_CALL_ID", "private-call")
+    init(tmp_path)
+    w = Workspace(tmp_path)
+    try:
+        assert "livekit" not in w.registry
+        assert "private-call" not in repr(w.project())
+        with pytest.raises(ValueError, match="one scenario"):
+            w.launch("booking", "", "livekit-sip", False, None)
+        definition = w.project()["definition"]
+        definition["scenarios"][1]["repeats"] = 2
+        w.save(w.project()["revision"], None, definition)
+        with pytest.raises(ValueError, match="one scenario"):
+            w.launch("confirm", "", "livekit-sip", False, None)
+        definition["scenarios"][1]["repeats"] = 1
+        w.save(w.project()["revision"], None, definition)
+        (id,) = w.launch("confirm", "", "livekit-sip", False, "request")
+        assert w.launch("confirm", "", "livekit-sip", False, "request") == [id]
+        with pytest.raises(ValueError, match="one scenario"):
+            w.launch("confirm", "", "livekit-sip", False, None)
+        run = w.get(id)
+        assert run["mode"] == "telephony" and "private-call" not in repr(run)
+    finally:
+        await w.stop()

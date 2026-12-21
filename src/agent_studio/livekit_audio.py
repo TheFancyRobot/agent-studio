@@ -9,7 +9,8 @@ MIC = rtc.TrackSource.SOURCE_MICROPHONE
 
 
 class LiveKitAudio:
-    def __init__(self, agent, rate):
+    def __init__(self, agent, rate, sip_call=None):
+        self.sip_call = sip_call
         self.agent = agent
         self.rate = rate
         self.room = rtc.Room()
@@ -29,8 +30,20 @@ class LiveKitAudio:
         if self.failed:
             raise ConnectionError("LiveKit room or audio track changed")
 
+    def accepts(self, peer):
+        if peer.identity != self.agent:
+            return False
+        sip = peer.kind == rtc.ParticipantKind.PARTICIPANT_KIND_SIP
+        if not self.sip_call:
+            return not sip
+        return (
+            sip
+            and peer.attributes.get("sip.callID") == self.sip_call
+            and peer.attributes.get("sip.callStatus") == "active"
+        )
+
     def subscribe(self, publication, participant):
-        if participant.identity != self.agent:
+        if not self.accepts(participant):
             self.fail()
         elif publication.source == MIC and publication.kind == rtc.TrackKind.KIND_AUDIO:
             if publication.muted:
@@ -43,7 +56,7 @@ class LiveKitAudio:
 
     def subscribed(self, track, publication, participant):
         if (
-            participant.identity != self.agent
+            not self.accepts(participant)
             or not self.publication
             or self.publication.sid != publication.sid
             or self.stream is not None
@@ -65,10 +78,17 @@ class LiveKitAudio:
             "track_subscription_failed",
         ):
             room.on(event, self.fail)
-        room.on(
-            "participant_connected",
-            lambda peer: self.fail() if peer.identity != self.agent else None,
-        )
+
+        def verify(peer):
+            if not self.accepts(peer):
+                self.fail()
+
+        room.on("participant_connected", verify)
+        if self.sip_call:
+            room.on(
+                "participant_attributes_changed",
+                lambda changes, peer: verify(peer) if peer.identity == self.agent else None,
+            )
 
         # A muted or removed microphone can turn a fragment into apparent end-of-speech.
         def lost_mic(publication):
@@ -81,7 +101,9 @@ class LiveKitAudio:
         room.on("track_subscribed", self.subscribed)
         async with asyncio.timeout(20):
             await room.connect(url, token, options=rtc.RoomOptions(auto_subscribe=False))
-            if set(room.remote_participants) - {self.agent}:
+            if self.sip_call and self.agent not in room.remote_participants:
+                raise ConnectionError("Expected an existing active SIP call")
+            if any(not self.accepts(peer) for peer in room.remote_participants.values()):
                 raise ConnectionError("Unexpected LiveKit participant")
             local = room.local_participant
             local.set_track_subscription_permissions(

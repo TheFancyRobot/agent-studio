@@ -42,3 +42,16 @@ Inspect the greeting separately from the scored reply. Compare the transcript wi
 - **A later run is waiting or fails.** Studio serializes this target within one workspace because joining twice with the same caller identity can evict the first connection. Each attempt rejoins the configured room. Reset agent state between calls and refresh the token on the Studio server before it expires. Restart Studio after changing settings.
 
 Two synthetic participants have exchanged audio on a local LiveKit server. Hosted dispatch and speech recognition accuracy need separate verification.
+
+## Test an active SIP call
+
+Use **livekit-sip** for a phone leg your own test infrastructure already connected to the room. Studio cannot dial, answer, transfer or end a carrier call. Configure a duration limit and a reliable hangup on the system controlling the call. **Leaving the room or cancelling the test may leave a billable call running.** Use a dedicated test number and obtain all necessary permissions before transmitting or recording audio.
+
+1. Prepare the private room, token and speech profiles above. Set `STUDIO_LIVEKIT_AGENT` to the exact SIP participant identity. Keep this room limited to the caller and the designated SIP participant.
+2. On the trusted server, verify the destination and find the [LiveKit SIP participant attributes](https://docs.livekit.io/reference/telephony/sip-participant/). Supply `sip.callID` as `STUDIO_LIVEKIT_SIP_CALL_ID` in the Studio process environment. Do not use a phone number, carrier SID or `sip.callIDFull`. Keep this setting outside the project. Start Studio with that value.
+3. Check the call is active. Select **livekit-sip** for one scenario with a single attempt, or run `.venv/bin/agent-studio run confirm --target livekit-sip --wait`. Set the greeting option only if the far end will speak after Studio subscribes. Audio before joining cannot be recovered.
+4. Check the run mode is **telephony**. Verify hangup separately on the carrier side. Stop Studio and remove the call setting before returning to ordinary room tests.
+
+The SIP setting replaces the normal **livekit** target. Studio requires the configured SIP participant to be present with the matching call ID and `active` status. A status or call ID change ends the attempt. Ordinary room mode rejects SIP participants. A second launch can send more audio to a still-active call after the first run ends. Keep the local server restricted to trusted clients.
+
+LiveKit controls these attributes. A matching attribute is insufficient evidence of a particular phone number, answered destination, human or transfer. Verify those facts in carrier records. Local tests used synthetic SIP attributes and real WebRTC media. Direct carrier integration and live phone verification remain open.

@@ -56,7 +56,7 @@ class PcmSocket:
         self.rate = rate
         self.frame = rate * 2 // 50  # 20 ms of mono PCM16.
         self.key = key
-        self.livekit = settings["agent"] if settings and settings["type"] == "livekit" else None
+        self.livekit = settings if settings and settings["type"] == "livekit" else None
         self.settings = None if self.livekit else settings
         self.realtime = (
             Realtime(self) if settings and settings["type"] == "session.update" else None
@@ -99,7 +99,7 @@ class PcmSocket:
         if self.livekit:
             from .livekit_audio import LiveKitAudio
 
-            self.socket = LiveKitAudio(self.livekit, self.rate)
+            self.socket = LiveKitAudio(self.livekit["agent"], self.rate, self.livekit["sip_call"])
             await self.socket.start(self.url, self.key)
         else:
             await self.start_websocket()
