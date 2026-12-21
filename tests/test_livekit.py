@@ -45,8 +45,12 @@ def tone(hz):
 @pytest.mark.skipif(
     not os.getenv("STUDIO_TEST_LIVEKIT_CALLER"), reason="needs local LiveKit server"
 )
-async def test_room_round_trip(settings, monkeypatch):
+@pytest.mark.parametrize("mute", [False, True])
+async def test_room_round_trip(settings, monkeypatch, mute):
+    recognized = asyncio.Event()
+
     async def recognize(reader, writer):
+        recognized.set()
         headers = await reader.readuntil(b"\r\n\r\n")
         count = int(headers.lower().split(b"content-length: ")[1].split(b"\r")[0])
         data = await reader.readexactly(count)
@@ -98,15 +102,22 @@ async def test_room_round_trip(settings, monkeypatch):
                     await source.capture_frame(
                         rtc.AudioFrame(tone(880) + bytes(16000), 16000, 1, 16000)
                     )
+                    if mute:
+                        await asyncio.sleep(0.25)
+                        track.mute()
                     await source.wait_for_playout()
 
                 async with asyncio.TaskGroup() as tasks:
                     tasks.create_task(reply())
-                    events = [
-                        e async for e in session.turn({"pcm": base64.b64encode(tone(440)).decode()})
-                    ]
-                    assert [event.text for event in events] == ["Friday"]
-                    assert events[0].data == {"source": "audio"}
+                    clip = {"pcm": base64.b64encode(tone(440)).decode()}
+                    if mute:
+                        with pytest.raises(ConnectionError):
+                            await anext(session.turn(clip))
+                        assert not recognized.is_set()
+                    else:
+                        events = [e async for e in session.turn(clip)]
+                        assert [event.text for event in events] == ["Friday"]
+                        assert events[0].data == {"source": "audio"}
             finally:
                 await session.close()
     finally:
@@ -174,11 +185,19 @@ async def test_one_participant_at_a_time(settings, monkeypatch, tmp_path):
         "reconnect",
         "unsubscribe",
         "wrong track",
+        "muted",
+        "removed",
+        "caller removed",
+        "starts muted",
     ],
 )
 async def test_only_intended_participant(settings, monkeypatch, unexpected):
     mic = SimpleNamespace(
-        source=MIC, kind=rtc.TrackKind.KIND_AUDIO, sid="mic", set_subscribed=Mock()
+        source=MIC,
+        kind=rtc.TrackKind.KIND_AUDIO,
+        sid="mic",
+        muted=unexpected == "starts muted",
+        set_subscribed=Mock(),
     )
     screen = SimpleNamespace(
         source=rtc.TrackSource.SOURCE_SCREENSHARE_AUDIO,
@@ -206,11 +225,19 @@ async def test_only_intended_participant(settings, monkeypatch, unexpected):
             options = local.set_track_subscription_permissions.call_args.kwargs
             assert not options["allow_all_participants"]
             assert [p.participant_identity for p in options["participant_permissions"]] == ["agent"]
-            if unexpected == "late arrival":
+            handlers["track_muted"](peer, screen)
+            session.check()
+            if unexpected == "muted":
+                handlers["track_muted"](peer, mic)
+            elif unexpected == "removed":
+                handlers["track_unpublished"](mic, peer)
+            elif unexpected == "caller removed":
+                handlers["local_track_unpublished"](track)
+            elif unexpected == "late arrival":
                 handlers["participant_connected"](stranger)
             elif unexpected == "duplicate mic":
                 handlers["track_published"](
-                    SimpleNamespace(source=MIC, kind=mic.kind, sid="second"), peer
+                    SimpleNamespace(source=MIC, kind=mic.kind, sid="second", muted=False), peer
                 )
             elif unexpected == "wrong track":
                 handlers["track_subscribed"](None, mic, stranger)
@@ -229,7 +256,7 @@ async def test_only_intended_participant(settings, monkeypatch, unexpected):
             await session.start("ws://localhost", "token")
         assert not room.connect.call_args.kwargs["options"].auto_subscribe
         screen.set_subscribed.assert_not_called()
-        if unexpected == "already there":
+        if unexpected in {"already there", "starts muted"}:
             local.publish_track.assert_not_awaited()
         else:
             mic.set_subscribed.assert_called_once_with(True)
@@ -238,3 +265,13 @@ async def test_only_intended_participant(settings, monkeypatch, unexpected):
     finally:
         await session.close()
     room.disconnect.assert_awaited_once()
+
+
+async def test_close_attempts_disconnect_after_cleanup_failure():
+    session = LiveKitAudio("agent", 16000)
+    await session.source.aclose()
+    session.source = SimpleNamespace(aclose=AsyncMock(side_effect=OSError))
+    session.room = SimpleNamespace(disconnect=AsyncMock())
+    with pytest.raises(OSError):
+        await session.close()
+    session.room.disconnect.assert_awaited_once()

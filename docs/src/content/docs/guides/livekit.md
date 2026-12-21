@@ -37,8 +37,8 @@ Inspect the greeting separately from the scored reply. Compare the transcript wi
 
 ## Troubleshoot a missing reply
 
-- **Startup fails.** Check token expiry, server origin, room grants and the exact identity. The agent must publish one microphone track and subscribe to Studio's caller track within 20 seconds. Check WebRTC connectivity as well as the signaling port.
-- **Room changed.** An extra visible participant, lost subscription or reconnection ends the attempt. Check the server logs and prepare a fresh room before retrying.
+- **Startup fails.** Check token expiry, server origin, room grants and the exact identity. The agent must publish one unmuted microphone track and subscribe to Studio's caller track within 20 seconds. Check WebRTC connectivity as well as the signaling port.
+- **Room changed.** An extra visible participant, a muted or removed microphone, a lost audio subscription or a reconnection ends the attempt. Keep the agent microphone unmuted even during pauses. Studio can confirm an initial subscription to the caller track. It cannot prove the agent heard every frame. Check the server logs and prepare a fresh room before retrying.
 - **A later run is waiting or fails.** Studio serializes this target within one workspace because joining twice with the same caller identity can evict the first connection. Each attempt rejoins the configured room. Reset agent state between calls and refresh the token on the Studio server before it expires. Restart Studio after changing settings.
 
 Two synthetic participants have exchanged audio on a local LiveKit server. Hosted dispatch and speech recognition accuracy need separate verification.

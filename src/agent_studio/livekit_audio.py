@@ -1,6 +1,7 @@
 """A single caller and one named microphone in a private LiveKit room."""
 
 import asyncio
+from contextlib import AsyncExitStack
 
 from livekit import rtc
 
@@ -32,7 +33,9 @@ class LiveKitAudio:
         if participant.identity != self.agent:
             self.fail()
         elif publication.source == MIC and publication.kind == rtc.TrackKind.KIND_AUDIO:
-            if self.publication is None:
+            if publication.muted:
+                self.fail()
+            elif self.publication is None:
                 self.publication = publication
                 publication.set_subscribed(True)
             elif self.publication.sid != publication.sid:
@@ -58,6 +61,7 @@ class LiveKitAudio:
             "reconnecting",
             "participant_disconnected",
             "track_unsubscribed",
+            "local_track_unpublished",
             "track_subscription_failed",
         ):
             room.on(event, self.fail)
@@ -65,6 +69,14 @@ class LiveKitAudio:
             "participant_connected",
             lambda peer: self.fail() if peer.identity != self.agent else None,
         )
+
+        # A muted or removed microphone can turn a fragment into apparent end-of-speech.
+        def lost_mic(publication):
+            if publication.source == MIC:
+                self.fail()
+
+        room.on("track_muted", lambda participant, publication: lost_mic(publication))
+        room.on("track_unpublished", lambda publication, participant: lost_mic(publication))
         room.on("track_published", self.subscribe)
         room.on("track_subscribed", self.subscribed)
         async with asyncio.timeout(20):
@@ -107,9 +119,10 @@ class LiveKitAudio:
         await self.source.capture_frame(rtc.AudioFrame(pcm, self.rate, 1, len(pcm) // 2))
 
     async def close(self):
-        if self.pump:
-            self.pump.cancel()
-            await asyncio.gather(self.pump, return_exceptions=True)
-            await self.stream.aclose()
-        await self.source.aclose()
-        await self.room.disconnect()
+        async with AsyncExitStack() as cleanup:
+            cleanup.push_async_callback(self.room.disconnect)
+            cleanup.push_async_callback(self.source.aclose)
+            if self.pump:
+                cleanup.push_async_callback(self.stream.aclose)
+                self.pump.cancel()
+                await asyncio.gather(self.pump, return_exceptions=True)
