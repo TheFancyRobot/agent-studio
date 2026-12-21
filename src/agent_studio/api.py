@@ -129,6 +129,10 @@ def create_app(root: Path):
     async def project():
         return w.project()
 
+    @app.post("/api/project/preview")
+    async def preview(body: Write):
+        return w.preview(**body.model_dump())
+
     @app.put("/api/project")
     async def save(body: Write):
         return w.save(**body.model_dump())
