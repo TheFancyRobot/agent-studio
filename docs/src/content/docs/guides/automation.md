@@ -7,6 +7,8 @@ sidebar:
 
 [Start the local service](/agent-studio/guides/quickstart/) first. All clients use the same server, selected with `STUDIO_PORT` (default 8765). In the browser, turn on **Follow** in Recent runs. Selecting a specific run or using Back or Forward turns off following. The shareable hash in a run link resolves only on a server with that history.
 
+For an end-to-end exercise, [verify a local Pipecat agent across four clients](/agent-studio/guides/local-verification/).
+
 ## Run a suite from the terminal
 
 From the repository root, use the environment created by uv.
