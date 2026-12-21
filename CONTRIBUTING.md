@@ -118,4 +118,4 @@ With Docker running and the CLI installed in `.venv`, execute `./scripts/test-te
 
 ## Check team sign-in
 
-Run `./scripts/test-passkeys.sh` after the web build with the team extra, Docker, Chromium and OpenSSL installed. The [passkey exercise](docs/src/content/docs/reference/passkeys.md) uses another disposable PostgreSQL cluster with random passwords and an ephemeral loopback port. It starts a temporary TLS server on port 18788 and a virtual authenticator in an isolated browser context. Expect two tests to pass. A missing team extra or skipped test leaves the exercise unverified.
+Run `./scripts/test-passkeys.sh` after the web build with the team extra, Docker, Chromium and OpenSSL installed. The [passkey exercise](docs/src/content/docs/reference/passkeys.md) uses another disposable PostgreSQL cluster with random passwords and an ephemeral loopback port. It starts a temporary TLS server on port 18788 and a virtual authenticator in an isolated browser context. Expect three tests to pass. A missing team extra or skipped test leaves the exercise unverified.

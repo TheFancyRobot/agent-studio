@@ -33,6 +33,7 @@ from webauthn.helpers.structs import (
 
 from .team import connect, digest
 
+FLOW_LIMIT = 512
 SESSION = "__Host-studio-team"
 FLOW = "__Host-studio-flow"
 COOKIE = {"secure": True, "httponly": True, "samesite": "strict"}
@@ -230,8 +231,12 @@ def create_app(origin):
             if expires <= now:
                 del pending[key]
         pending.pop(request.cookies.get(FLOW), None)
-        if len(pending) >= 1024:
-            raise HTTPException(429)
+        # Anonymous sign-in traffic cannot evict a verified invitation.
+        same_kind = [
+            key for key, (_, _, invite) in pending.items() if bool(invite) == bool(invitation)
+        ]
+        if len(same_kind) >= FLOW_LIMIT:
+            del pending[same_kind[0]]
         flow = secrets.token_urlsafe(32)
         pending[flow] = (now + 120, options.challenge, invitation)
         response.set_cookie(FLOW, flow, max_age=120, **COOKIE)

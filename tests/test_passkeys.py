@@ -55,6 +55,28 @@ def test_ceremony_boundary(monkeypatch):
     assert len(calls) == 1
 
 
+def test_sign_in_capacity_preserves_pending_invitation(monkeypatch):
+    from uuid import uuid4
+
+    monkeypatch.setattr(passkeys, "FLOW_LIMIT", 1)
+    monkeypatch.setattr(
+        passkeys, "registration", lambda code: (b"test", uuid4(), "alice@north", [])
+    )
+    monkeypatch.setattr(passkeys, "finish", lambda *args: None)
+    app = passkeys.create_app(ORIGIN)
+
+    def browser():
+        return TestClient(app, base_url=ORIGIN, headers={"Origin": ORIGIN})
+
+    enrollment, first, second = browser(), browser(), browser()
+    assert enrollment.post("/begin", json={"code": "test"}).status_code == 200
+    assert first.post("/begin", json={}).status_code == 200
+    assert second.post("/begin", json={}).status_code == 200
+    assert first.post("/finish", json={}).status_code == 401
+    assert second.post("/finish", json={}).status_code == 200
+    assert enrollment.post("/finish", json={}).status_code == 200
+
+
 @pytest.mark.skipif(not os.getenv("STUDIO_PASSKEY_LAB"), reason="Use scripts/test-passkeys.sh")
 def test_team_passkey_lifecycle():
     import psycopg

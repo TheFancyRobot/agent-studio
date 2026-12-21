@@ -17,7 +17,7 @@ npm run build --prefix web
 ./scripts/test-passkeys.sh
 ```
 
-Expect **2 passed**. The script uses a disposable PostgreSQL 19 cluster with a random loopback port and Chromium with a virtual authenticator. It tests enrollment, invalid signatures, sign-in, sign-out, access changes, revocation and account recovery. Only this test context accepts the temporary certificate. No system certificate or personal passkey is installed. If startup fails, check Docker and port 18788, rebuild the web app and retry. A skipped test does not confirm browser support.
+Expect **3 passed**. The script uses a disposable PostgreSQL 19 cluster with a random loopback port and Chromium with a virtual authenticator. It tests enrollment, invalid signatures, sign-in, sign-out, access changes, revocation and account recovery. Only this test context accepts the temporary certificate. No system certificate or personal passkey is installed. If startup fails, check Docker and port 18788, rebuild the web app and retry. A skipped test does not confirm browser support.
 
 ## Prepare a test team
 

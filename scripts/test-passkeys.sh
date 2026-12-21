@@ -3,12 +3,19 @@ set -eu
 cd "$(dirname "$0")/.."
 umask 077
 lab=$(mktemp -d)
+container=
+cleanup() {
+    rm -rf "$lab"
+    if [ -n "$container" ]; then
+        docker stop -t 2 "$container" >/dev/null || echo "Check disposable container $container" >&2
+    fi
+}
+trap cleanup EXIT
 image=postgres:19.0@sha256:f8f9045d6c44914ba11f543c384de341695e210d2af440c6b82a409de20a80c6
 export POSTGRES_PASSWORD="$(openssl rand -hex 32)"
 test -n "$POSTGRES_PASSWORD"
 container=$(docker run --rm -d -p 127.0.0.1::5432 --tmpfs /var/lib/postgresql \
     -e POSTGRES_PASSWORD "$image")
-trap 'docker stop -t 2 "$container" >/dev/null; rm -rf "$lab"' EXIT
 unset POSTGRES_PASSWORD
 tries=0
 until docker exec "$container" sh -c 'test "$(cat /proc/1/comm)" = postgres && pg_isready -U postgres' >/dev/null; do
