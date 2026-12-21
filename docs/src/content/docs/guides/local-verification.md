@@ -64,7 +64,7 @@ export STUDIO_PIPECAT_URL=ws://127.0.0.1:19834/fixed
 Reopen the saved URL. The failed run should still be there. Enable **Follow** again and call MCP `run` with `change` set to `after` and a fresh key such as `booking-after`. Keep the same selection and target. The new tool argument should be Friday and all checks should pass. Reusing the old request and key returns the old ID.
 
 - **Inconclusive judge.** Check the endpoint, installed model and cited event IDs. A real local model can return invalid citations. Keep the inconclusive result. If you revise the rubric, rerun both endpoints with the same revised definition and new keys.
-- **Test cancellation.** Start a manual Pipecat session, wait for input and call `agent-studio cancel RUN_ID`. Check for cancelled execution, verify that the bot's worker finishes, then start another session.
+- **Test cancellation.** Start a manual Pipecat session, wait for input and call `.venv/bin/agent-studio cancel RUN_ID`. Check for cancelled execution, verify that the bot's worker finishes, then start another session.
 - **Verify the plugin.** Repeat the four-client check with target `echo` and a fresh key. Expect completed execution and repeated caller text. The booking evaluation should fail because Echo cannot schedule an appointment.
 
 Stop the test server and sample agent when finished. Keep raw results on the test workstation.
