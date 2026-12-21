@@ -27,6 +27,8 @@ Discovery reads installed metadata without importing a plugin. A compatible decl
 - **Missing dependency** means a named distribution is absent. Check the package's installation instructions and install reviewed dependencies yourself.
 - **Invalid** means the declaration could not be verified. Check package contents, metadata and the schema below. Studio withholds invalid fields. Reinstall from a regular wheel if an editable installation omits the manifest from its file list.
 
+If a plugin is missing, check the server environment for broken packages and duplicate installations. Studio skips unreadable entry point lists so other plugins remain usable. Install the wheel with a package manager. Loading a manifest directly from a ZIP archive is unsupported and reports **Invalid**.
+
 After fixing a package, restart Studio and check again. If a selected plugin prevents startup, remove its target or model selection first. Older SDK 1 plugins without a manifest still work but do not appear here. Disable them through their existing operator settings.
 
 ## Declare a backend plugin

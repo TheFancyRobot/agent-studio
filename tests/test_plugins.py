@@ -213,3 +213,52 @@ def test_factory_must_match_declaration(package, monkeypatch, version, api):
     monkeypatch.setenv("STUDIO_JUDGE_MODEL", "test")
     with pytest.raises(ValueError, match="Incompatible inference plugin"):
         configured_model("JUDGE")
+
+
+@pytest.mark.parametrize("source", ["invalid", "zip"])
+def test_unreadable_neighbor_does_not_break_plugins(package, tmp_path, monkeypatch, source):
+    from zipfile import ZipFile
+
+    valid = package()
+    metadata = "Metadata-Version: 2.1\nName: neighbor\nVersion: 1.2.0\n"
+    if source == "invalid":
+        dist = tmp_path / "neighbor-1.2.0.dist-info"
+        dist.mkdir()
+        (dist / "METADATA").write_text(metadata)
+        (dist / "entry_points.txt").write_bytes(b"[agent_studio.manifests]\nneighbor = \xff\n")
+    else:
+        archive = tmp_path / "neighbor.zip"
+        with ZipFile(archive, "w") as z:
+            z.writestr("neighbor/__init__.py", "raise RuntimeError('do not import')")
+            z.writestr("neighbor/agent-studio.json", json.dumps(dict(valid, id="neighbor")))
+            z.writestr("neighbor-1.2.0.dist-info/METADATA", metadata)
+            z.writestr("neighbor-1.2.0.dist-info/RECORD", "neighbor/agent-studio.json,,\n")
+            z.writestr(
+                "neighbor-1.2.0.dist-info/entry_points.txt",
+                "[agent_studio.manifests]\nneighbor = neighbor\n"
+                "[agent_studio.targets]\nneighbor = neighbor:register\n",
+            )
+        monkeypatch.syspath_prepend(str(archive))
+    rows = plugins.discover()
+    assert {"status": "compatible", "manifest": valid} in rows
+    assert not (tmp_path / "studio_contract_test/loaded").exists()
+    if source == "zip":
+        assert {"status": "invalid"} in rows
+        monkeypatch.setenv("STUDIO_PLUGINS", "neighbor")
+        with pytest.raises(ValueError, match="Invalid plugin manifest"):
+            adapters()
+    monkeypatch.setenv("STUDIO_PLUGINS", "probe")
+    with pytest.raises(ValueError, match="Cannot load target plugin"):
+        adapters()
+    assert (tmp_path / "studio_contract_test/loaded").exists()
+
+
+def test_unreadable_entries_do_not_unmask_shadowed_package(package, tmp_path, monkeypatch):
+    package()
+    first = tmp_path / "first"
+    info = first / "studio_contract_test-2.0.dist-info"
+    info.mkdir(parents=True)
+    (info / "METADATA").write_text("Name: studio_contract_test\nVersion: 2.0\n")
+    (info / "entry_points.txt").write_bytes(b"\xff")
+    monkeypatch.syspath_prepend(str(first))
+    assert not list(plugins.entry_points(group=plugins.GROUP, name="probe"))
