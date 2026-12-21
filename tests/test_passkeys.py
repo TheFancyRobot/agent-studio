@@ -1,3 +1,4 @@
+import json
 import os
 import subprocess
 import sys
@@ -201,6 +202,46 @@ def test_team_passkey_lifecycle():
             check=True,
             timeout=50,
         )
+
+        def history(org):
+            return json.loads(
+                subprocess.run(
+                    [*studio, "history", org, USER], check=True, capture_output=True, text=True
+                ).stdout
+            )
+
+        assert history("south") == []
+        events = history("north")
+        assert all(set(e) == {"id", "time", "login", "event"} for e in events)
+        assert [e["event"] for e in reversed(events)] == [
+            "invited",
+            "invited",
+            "invited",
+            "enrolled",
+            "signed_in",
+            "session_removed",
+            "signed_in",
+            "session_removed",
+            "invited",
+            "reset",
+            "invited",
+            "enrolled",
+            "signed_in",
+            "session_removed",
+            "signed_in",
+        ]
+        assert {e["login"] for e in events if e["event"] == "invited"} == {"provisioner"}
+        assert {e["login"] for e in events if e["event"] == "signed_in"} == {"runtime"}
+        with team.connect("agent-studio") as db:
+            rows = db.execute("""SELECT previous, replacement FROM studio.access_history
+            WHERE relation IN ('accounts','passkeys','sessions')""").fetchall()
+            assert len(rows) == len(events)
+            assert all(
+                (old or new) == {"org": "north", "principal": USER} and not (old and new)
+                for old, new in rows
+            )
+        subprocess.run([*studio, "reset", "north", USER, "--revoke-all"], check=True)
+        assert [e["event"] for e in history("north")] == ["reset", *[e["event"] for e in events]]
     finally:
         server.terminate()
         server.wait(timeout=10)

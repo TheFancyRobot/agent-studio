@@ -1,6 +1,7 @@
 """Standalone team preview. Never mount a workstation app or load its workspace here."""
 
 import hashlib
+import json
 import re
 import secrets
 from pathlib import Path
@@ -15,14 +16,14 @@ def arguments(parser):
     serve.add_argument("--origin", required=True)
     serve.add_argument("--cert", required=True)
     serve.add_argument("--key", required=True)
-    for name in ("invite", "reset"):
+    for name in ("invite", "reset", "history"):
         cmd = commands.add_parser(name)
         cmd.add_argument("organization")
         cmd.add_argument("principal", type=UUID)
         if name == "invite":
             cmd.add_argument("label")
             cmd.add_argument("--output", type=Path, required=True)
-        else:
+        elif name == "reset":
             cmd.add_argument("--revoke-all", action="store_true", required=True)
 
 
@@ -68,6 +69,25 @@ def execute(operation, **args):
         raise ValueError("Invalid organization")
     try:
         with connect("agent-studio") as db:
+            if operation == "history":
+                events = db.execute(
+                    """SELECT id, occurred_at, login, operation FROM studio.access_history
+                    WHERE relation IN ('accounts', 'passkeys', 'sessions')
+                      AND COALESCE(previous,replacement)->>'org'=%s
+                      AND COALESCE(previous,replacement)->>'principal'=%s
+                    ORDER BY id DESC LIMIT 100""",
+                    (org, str(principal)),
+                )
+                print(
+                    json.dumps(
+                        [
+                            {"id": i, "time": when.isoformat(), "login": login, "event": event}
+                            for i, when, login, event in events
+                        ],
+                        indent=2,
+                    )
+                )
+                return
             if operation == "reset":
                 if not db.execute(
                     "DELETE FROM studio.accounts WHERE org=%s AND principal=%s", (org, principal)
