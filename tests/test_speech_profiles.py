@@ -810,6 +810,10 @@ async def test_hosted_recognition(monkeypatch, provider):
         "STUDIO_STT_CLOUD_MODEL", "scribe_v2" if provider == "elevenlabs" else "gpt-transcribe"
     )
     profile = speech_profiles("STT")["cloud"]
+    monkeypatch.delenv("STUDIO_STT_CLOUD_KEY")
+    with pytest.raises(ValueError, match="CLOUD_KEY"):
+        speech_profiles("STT")
+
     for name, value in profile.environment("STT").items():
         monkeypatch.setenv(name, value)
 
@@ -842,11 +846,13 @@ async def test_hosted_recognition(monkeypatch, provider):
             await transcribe(
                 b"RIFF", httpx.MockTransport(lambda _, value=data: httpx.Response(200, json=value))
             )
+    with pytest.raises(UnicodeError):
+        await transcribe(
+            b"RIFF",
+            httpx.MockTransport(lambda _: httpx.Response(200, content=rb'{"text":"\ud800"}')),
+        )
     with pytest.raises(SpeechRequestError, match="stt"):
         await transcribe(b"RIFF", httpx.MockTransport(lambda _: httpx.Response(429)))
     monkeypatch.delenv("STUDIO_STT_KEY")
     with pytest.raises(ValueError, match="recognition key"):
         await transcribe(b"RIFF", httpx.MockTransport(service))
-    monkeypatch.delenv("STUDIO_STT_CLOUD_KEY")
-    with pytest.raises(ValueError, match="CLOUD_KEY"):
-        speech_profiles("STT")
