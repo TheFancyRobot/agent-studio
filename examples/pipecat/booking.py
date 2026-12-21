@@ -1,3 +1,5 @@
+import asyncio
+
 import uvicorn
 from fastapi import FastAPI, WebSocket
 from pipecat.evals.fastapi_transport import EvalFastAPIWebsocketTransport
@@ -20,8 +22,9 @@ from pipecat.workers.runner import WorkerRunner
 class TestBooking(FrameProcessor):
     """Generate local scheduling frames. No network tools or inference calls."""
 
-    def __init__(self, fixed):
+    def __init__(self, fixed, slow=False):
         super().__init__()
+        self.slow = slow
         self.fixed = fixed
 
     async def process_frame(self, frame, direction):
@@ -31,11 +34,16 @@ class TestBooking(FrameProcessor):
             await self.push_frame(LLMFullResponseStartFrame())
             day = "Friday" if self.fixed else "Thursday"
             if asked:
+                if self.slow:
+                    await self.push_frame(LLMTextFrame("Let me check."))
+                    await self.push_frame(LLMFullResponseEndFrame())
                 await self.push_frame(
                     FunctionCallInProgressFrame(
                         function_name="reschedule", tool_call_id="abc", arguments={"day": day}
                     )
                 )
+                if self.slow:
+                    await asyncio.sleep(1.2)
                 await self.push_frame(
                     FunctionCallResultFrame(
                         function_name="reschedule",
@@ -44,6 +52,8 @@ class TestBooking(FrameProcessor):
                         result={"day": day},
                     )
                 )
+                if self.slow:
+                    await self.push_frame(LLMFullResponseStartFrame())
             await self.push_frame(LLMTextFrame(f"{day} at ten." if asked else "Which day works?"))
             await self.push_frame(LLMFullResponseEndFrame())
         else:
@@ -55,15 +65,15 @@ app = FastAPI()
 
 @app.websocket("/eval")
 @app.websocket("/fixed")
+@app.websocket("/slow")
 async def agent(ws: WebSocket):
     await ws.accept()
     flags = parse_eval_connect(await ws.receive_json())
     transport = EvalFastAPIWebsocketTransport(
         ws, EvalTransportParams(serializer=EvalSerializer()), flags
     )
-    worker = PipelineWorker(
-        Pipeline([transport.input(), TestBooking(ws.url.path == "/fixed"), transport.output()])
-    )
+    booking = TestBooking(ws.url.path != "/eval", slow=ws.url.path == "/slow")
+    worker = PipelineWorker(Pipeline([transport.input(), booking, transport.output()]))
 
     @transport.event_handler("on_client_disconnected")
     async def done(*args):

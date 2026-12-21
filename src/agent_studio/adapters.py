@@ -122,7 +122,8 @@ class Chat:
 
 
 class Pipecat:
-    def __init__(self, url, audio=False, listen=False, record_path=None, live=False):
+    def __init__(self, url, audio=False, listen=False, record_path=None, live=False, results=False):
+        self.results = results
         self.live = live
         self.window = self.clip = None
         self.record_path = record_path
@@ -138,6 +139,7 @@ class Pipecat:
         from pipecat.evals.session import EvalSessionParams
 
         audio = self.audio
+        results = self.results
 
         class StudioStream(EvalEventStream):
             def rtvi_message_to_event(self, message):
@@ -154,6 +156,15 @@ class Pipecat:
                         self.partial_text = text.strip()[:8000]
                         self.partial_event = {"type": "studio_partial"}
                         return self.partial_event
+                    case {"type": "llm-function-call-in-progress", "data": data}:
+                        event = super().rtvi_message_to_event(message)
+                        event["call_id"] = data.get("tool_call_id")
+                        return event
+                    case {"type": "llm-function-call-stopped", "data": data} if results:
+                        event = super().rtvi_message_to_event(message)
+                        if data.get("cancelled") is False and data.get("result") is not None:
+                            event["result"] = data["result"]
+                        return event
                     case _:
                         return super().rtvi_message_to_event(message)
 
@@ -163,7 +174,7 @@ class Pipecat:
             self.url,
             session_params=EvalSessionParams(record_path=self.record_path),
             params=EvalClientParams(
-                report_level="arguments",
+                report_level="full" if results else "arguments",
                 user_audio=self.audio,
                 bot_audio=self.listen,
                 capture_bot_audio=self.listen,
@@ -209,7 +220,8 @@ class Pipecat:
         # An LLM stop is only an inference boundary. A short quiet window
         # collects follow-ups, but never expires while a known tool is running.
         quiet_at = None
-        pending = 0
+        pending = {}
+        seen_calls = set()
         started = interrupt_at = dispatch = None
         responding = False
         awaiting_report = False
@@ -307,12 +319,30 @@ class Pipecat:
                         data={"status": "reported"},
                     )
             elif kind == "function_call":
-                pending += 1
+                call_id = event.get("call_id")
+                if not isinstance(call_id, str) or not call_id or call_id in seen_calls:
+                    continue
+                seen_calls.add(call_id)
+                pending[call_id] = event.get("name")
                 quiet_at = None
                 if event.get("name"):
                     yield Event(kind="tool", name=event["name"], data=event["args"])
             elif kind == "function_call_stopped":
-                pending = max(0, pending - 1)
+                call_id = event["args"]["tool_call_id"]
+                if (
+                    not isinstance(call_id, str)
+                    or call_id not in pending
+                    or pending[call_id] != event.get("name")
+                ):
+                    continue
+                del pending[call_id]
+                if event.get("name") and "result" in event:
+                    value = event["result"]
+                    yield Event(
+                        kind="result",
+                        name=event["name"],
+                        data=value if isinstance(value, dict) else {"value": value},
+                    )
             elif kind == "llm_started":
                 responding = True
                 awaiting_report = False
@@ -553,16 +583,26 @@ def adapters():
         from .voice_worker import VoiceProcess
 
         validate_url(url, "wss", "ws")
-        registry["pipecat"] = Adapter(lambda: VoiceProcess(url), version("pipecat-ai"))
+        capture = os.getenv("STUDIO_PIPECAT_RESULTS", "0")
+        if capture not in {"0", "1"}:
+            raise ValueError("Set STUDIO_PIPECAT_RESULTS to 0 or 1")
+        results = capture == "1"
+        registry["pipecat"] = Adapter(
+            lambda: VoiceProcess(url, results=results), version("pipecat-ai")
+        )
         if tts := speech_profiles("TTS"):
             speech["pipecat-audio"] = {"tts": tts}
             registry["pipecat-audio"] = Adapter(
-                lambda: VoiceProcess(url, True), version("pipecat-ai"), mode="audio"
+                lambda: VoiceProcess(url, True, results=results),
+                version("pipecat-ai"),
+                mode="audio",
             )
             if stt := speech_profiles("STT"):
                 speech["pipecat-speech"] = {"tts": tts, "stt": stt}
                 registry["pipecat-speech"] = Adapter(
-                    lambda: VoiceProcess(url, True, True), version("pipecat-ai"), mode="audio"
+                    lambda: VoiceProcess(url, True, True, results=results),
+                    version("pipecat-ai"),
+                    mode="audio",
                 )
     if socket_url := os.getenv("STUDIO_WEBSOCKET_URL"):
         validate_url(socket_url, "wss", "ws")

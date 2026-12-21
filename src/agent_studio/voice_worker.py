@@ -17,7 +17,8 @@ from .sdk import Event
 
 
 class VoiceProcess:
-    def __init__(self, url, audio=False, listen=False):
+    def __init__(self, url, audio=False, listen=False, *, results=False):
+        self.results = results
         self.listen = listen
         self.url = url
         self.audio = audio
@@ -64,6 +65,7 @@ class VoiceProcess:
                 "deepgram": getattr(self, "deepgram", None),
                 "expect_greeting": getattr(self, "expect_greeting", False),
                 "audio": self.audio,
+                "results": self.results,
                 "listen": self.listen,
                 "live": self.live,
                 "record_path": f"/dev/fd/{self.record_fd}" if self.record_fd is not None else None,
