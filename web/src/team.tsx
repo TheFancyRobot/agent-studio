@@ -7,6 +7,7 @@ type Session = {
   org: string;
   label: string;
   catalog: boolean;
+  jobs: boolean;
   scopes: [string, string][];
 };
 async function post(path: string, body: unknown = {}) {
@@ -28,7 +29,222 @@ type Catalog = {
   suites: Record<string, string[]>;
 };
 
-function ProjectDetails({ path }: { path: string }) {
+type Job = {
+  id: string;
+  selection: string;
+  version: number;
+  state: string;
+  submitted: string;
+};
+type Queue = {
+  can_read: boolean;
+  can_start: boolean;
+  can_cancel: boolean;
+  jobs: Job[];
+};
+type Receipt = {
+  id: string;
+  state: string;
+  summary?: {
+    selection: string;
+    target: string;
+    revision: string;
+    results: { scenario: string; execution: string; verdict: string }[];
+  };
+};
+
+function TeamQueue({ path, catalog }: { path: string; catalog: Catalog }) {
+  const [queue, setQueue] = useState<Queue>();
+  const [selection, setSelection] = useState("");
+  const [pending, setPending] = useState("");
+  const [receipt, setReceipt] = useState<Receipt>();
+  const [busy, setBusy] = useState(true);
+  const [error, setError] = useState("");
+  async function act(
+    action: "submit" | "status" | "cancel" | "recent",
+    id = "",
+  ) {
+    setBusy(true);
+    setError("");
+    setReceipt(undefined);
+    let confirmed = false;
+    try {
+      if (action !== "recent") {
+        if (action === "submit") setPending(id);
+        const { version, revision } = catalog;
+        const result = await post(
+          path + "/" + id + "/" + action,
+          action === "submit" ? { selection, version, revision } : {},
+        );
+        setReceipt(result);
+        confirmed = true;
+        if (action === "submit") {
+          setPending("");
+          setSelection("");
+        }
+      }
+      const list: Queue = await post(path + "/recent");
+      setQueue(list);
+      if (list.jobs.some((j) => j.id === pending)) {
+        setPending("");
+        setSelection("");
+      }
+    } catch {
+      setQueue(undefined);
+      setError(
+        action === "submit" && !confirmed
+          ? "Submission unconfirmed. Refresh the queue before retrying."
+          : "Can’t confirm job status. Check your connection and refresh access.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+  useEffect(() => {
+    void act("recent");
+  }, [path]);
+  return (
+    <section
+      aria-label="Team queue"
+      className="mt-4 space-y-3 border-t border-base-300 pt-3"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3>Team queue</h3>
+        <button
+          className="btn btn-sm"
+          disabled={busy}
+          onClick={() => act("recent")}
+        >
+          Refresh queue
+        </button>
+      </div>
+      {error && (
+        <p role="alert" className="text-error">
+          {error}
+        </p>
+      )}
+      {pending && (
+        <p>
+          Request ID <code className="select-all">{pending}</code>
+        </p>
+      )}
+      {queue?.can_start && (
+        <form
+          className="space-y-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void act(
+              "submit",
+              pending || crypto.randomUUID().replaceAll("-", ""),
+            );
+          }}
+        >
+          <label className="block font-medium">
+            Scenario or suite
+            <select
+              className="select mt-1 w-full"
+              required
+              value={selection}
+              disabled={busy || !!pending}
+              onChange={(e) => setSelection(e.target.value)}
+            >
+              <option value="">Choose a test</option>
+              <optgroup label="Suites">
+                {Object.keys(catalog.suites).map((id) => (
+                  <option key={id}>{id}</option>
+                ))}
+              </optgroup>
+              <optgroup label="Scenarios">
+                {catalog.scenarios.map((id) => (
+                  <option key={id}>{id}</option>
+                ))}
+              </optgroup>
+            </select>
+          </label>
+          <p className="muted">
+            An operator reviews version {catalog.version} and chooses the target
+            before execution.
+          </p>
+          <button
+            className="btn btn-primary btn-sm"
+            disabled={!selection || busy}
+          >
+            {pending ? "Retry same request" : "Queue test"}
+          </button>
+        </form>
+      )}
+      {receipt && (
+        <div className="space-y-1" role="status">
+          <p>
+            Job {receipt.state} ·{" "}
+            <code className="select-all">{receipt.id}</code>
+          </p>
+          {receipt.summary && (
+            <>
+              <p>
+                {receipt.summary.selection} on {receipt.summary.target}
+              </p>
+              <p>
+                Revision{" "}
+                <code className="select-all">{receipt.summary.revision}</code>
+              </p>
+              {receipt.summary.results.map((r) => (
+                <p key={r.scenario}>
+                  {r.scenario} · {r.execution} · {r.verdict}
+                </p>
+              ))}
+            </>
+          )}
+        </div>
+      )}
+      {queue?.can_read ? (
+        <div className="divide-y divide-base-300">
+          {queue.jobs.length === 0 ? (
+            <p>No recent jobs.</p>
+          ) : (
+            queue.jobs.map((j) => (
+              <div className="space-y-1 py-3" key={j.id}>
+                <p>
+                  <strong>{j.selection}</strong> · v{j.version} · {j.state}
+                </p>
+                <p className="muted">
+                  {new Date(j.submitted).toLocaleString()}
+                </p>
+                <code className="block select-all">{j.id}</code>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    className="btn btn-sm"
+                    disabled={busy}
+                    aria-label={"Check status for " + j.selection + " " + j.id}
+                    onClick={() => act("status", j.id)}
+                  >
+                    Check status
+                  </button>
+                  {queue.can_cancel && j.state === "queued" && (
+                    <button
+                      className="btn btn-sm btn-ghost"
+                      disabled={busy}
+                      aria-label={"Cancel queued " + j.selection + " " + j.id}
+                      onClick={() => act("cancel", j.id)}
+                    >
+                      Cancel queued
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      ) : (
+        queue && (
+          <p>Ask your operator for evidence access to see recent jobs.</p>
+        )
+      )}
+    </section>
+  );
+}
+
+function ProjectDetails({ path, jobs }: { path: string; jobs: boolean }) {
   const [data, setData] = useState<Catalog | null>();
   useEffect(() => {
     post(path).then(setData, () => setData(null));
@@ -59,6 +275,9 @@ function ProjectDetails({ path }: { path: string }) {
       <p>
         Revision <code className="select-all">{data.revision}</code>
       </p>
+      {jobs && (
+        <TeamQueue path={path.replace("/catalog/", "/jobs/")} catalog={data} />
+      )}
     </div>
   );
 }
@@ -203,7 +422,9 @@ function Team() {
                                 </button>
                               )}
                             </div>
-                            {open && <ProjectDetails path={path} />}
+                            {open && (
+                              <ProjectDetails path={path} jobs={session.jobs} />
+                            )}
                           </li>
                         );
                       })}

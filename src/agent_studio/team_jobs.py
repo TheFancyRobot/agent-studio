@@ -1,0 +1,242 @@
+"""One explicitly approved worker invocation per team job. No automatic retries."""
+
+import asyncio
+import json
+import os
+from pathlib import Path
+from typing import Literal
+from uuid import UUID
+
+from cryptography.exceptions import InvalidTag
+from pydantic import Field
+
+from . import team_projects
+from .schema import Name, Schema, digest
+from .team import connect
+
+
+class Submission(Schema):
+    selection: Name
+    version: int = Field(gt=0, lt=2**63)
+    revision: str = Field(pattern="^[0-9a-f]{64}$")
+
+
+class Outcome(Schema):
+    scenario: Name
+    execution: Literal["completed", "error", "cancelled"]
+    verdict: Literal["pass", "fail", "inconclusive", "unjudged"]
+
+
+class Summary(Schema):
+    selection: Name
+    revision: str = Field(pattern="^[0-9a-f]{64}$")
+    target: Name
+    results: list[Outcome] = Field(min_length=1, max_length=100)
+
+
+class Receipt(Schema):
+    id: str = Field(pattern="^[0-9a-f]{32}$")
+    state: Literal["accepted", "queued", "running", "finished", "cancelled"]
+    version: int = Field(gt=0)
+    summary: Summary | None = None
+
+
+class Recent(Schema):
+    id: str = Field(pattern="^[0-9a-f]{32}$")
+    selection: Name
+    version: int = Field(gt=0)
+    state: Literal["queued", "running", "finished", "cancelled"]
+    submitted: str
+
+
+class Queue(Schema):
+    can_start: bool
+    can_cancel: bool
+    can_read: bool
+    jobs: list[Recent] = Field(max_length=20)
+
+
+def arguments(commands):
+    worker = commands.add_parser(
+        "work", help="Approve one queued job on a dedicated encrypted workspace"
+    )
+    worker.add_argument("job", type=UUID)
+    worker.add_argument("--workspace", type=Path, required=True)
+    worker.add_argument("--organization", required=True)
+    worker.add_argument("--project", required=True)
+    worker.add_argument("--environment", required=True)
+    worker.add_argument("--selection", required=True)
+    worker.add_argument("--target", required=True)
+    worker.add_argument("--recover", action="store_true")
+
+
+def binding(model, scope, job, version):
+    return json.dumps(
+        ["studio.job.v1", model.__name__, *scope, job.hex, version], separators=(",", ":")
+    ).encode()
+
+
+def seal(cipher, scope, job, version, data):
+    nonce = os.urandom(12)
+    return nonce + cipher.encrypt(
+        nonce, data.model_dump_json().encode(), binding(type(data), scope, job, version)
+    )
+
+
+def unseal(cipher, scope, job, version, model, payload):
+    try:
+        data = cipher.decrypt(payload[:12], payload[12:], binding(model, scope, job, version))
+        return model.model_validate_json(data)
+    except (InvalidTag, ValueError):
+        raise ValueError("Cannot verify the job. Check the organization key and scope.") from None
+
+
+def request(keys, token, service, scope, job, action, body):
+    cipher = keys.get(scope[0])
+    if cipher is None:
+        return None
+    if job is None:
+        if action != "recent" or body:
+            return None
+        with connect() as db:
+            db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+            grants = db.execute(
+                "SELECT * FROM studio.job_permissions(%s,%s,%s,%s,%s)", (token, service, *scope)
+            ).fetchone()
+            if not grants:
+                return None
+            start, cancel, read = grants
+            rows = (
+                db.execute(
+                    "SELECT * FROM studio.recent_jobs(%s,%s,%s,%s,%s)", (token, service, *scope)
+                ).fetchall()
+                if read
+                else []
+            )
+        return Queue(
+            can_start=start,
+            can_cancel=cancel,
+            can_read=read,
+            jobs=[
+                Recent(
+                    id=i.hex,
+                    selection=unseal(cipher, scope, i, v, Submission, spec).selection,
+                    version=v,
+                    state=state,
+                    submitted=when.isoformat(),
+                )
+                for i, state, v, spec, when in rows
+            ],
+        )
+    params = (token, service, *scope, job)
+    if action == "submit":
+        spec = Submission.model_validate(body)
+        project = team_projects.catalog(keys, token, service, scope)
+        if (
+            not project
+            or project.version != spec.version
+            or project.revision != spec.revision
+            or spec.selection not in project.scenarios
+            and spec.selection not in project.suites
+        ):
+            return None
+        payload = seal(cipher, scope, job, spec.version, spec)
+        with connect() as db:
+            db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+            saved = db.execute(
+                "SELECT studio.submit_job(%s,%s,%s,%s,%s,%s,%s,%s)",
+                (*params, spec.version, payload),
+            ).fetchone()[0]
+        if not saved or unseal(cipher, scope, job, spec.version, Submission, saved) != spec:
+            return None
+        return Receipt(id=job.hex, version=spec.version, state="accepted")
+    if action not in ("status", "cancel") or body:
+        return None
+    with connect() as db:
+        row = db.execute(
+            "SELECT * FROM studio.job_status(%s,%s,%s,%s,%s,%s,%s)", (*params, action == "cancel")
+        ).fetchone()
+    if not row:
+        return None
+    state, version, encrypted = row
+    summary = (
+        unseal(cipher, scope, job, version, Summary, encrypted) if state == "finished" else None
+    )
+    return Receipt(id=job.hex, version=version, state=state, summary=summary)
+
+
+def work(workspace, job, organization, project, environment, selection, target, recover):
+    import psycopg
+
+    from .workspace import Workspace
+
+    scope = (organization, project, environment)
+    cipher = team_projects.project_cipher()
+    try:
+        w = Workspace(workspace)
+        try:
+            if not w.encrypted:
+                raise ValueError("Use a dedicated encrypted worker workspace.")
+            with connect("agent-studio-worker") as db:
+                row = db.execute("SELECT * FROM studio.claim_job(%s,%s)", (job, recover)).fetchone()
+                if not row:
+                    # Persist automatic cancellation when a submitter lost access.
+                    db.commit()
+                    raise ValueError("No eligible job. Check its state and current grants.")
+                org, proj, env, version, encrypted = row
+                if (org, proj, env) != scope:
+                    raise ValueError("Check the worker scope.")
+                spec = unseal(cipher, scope, job, version, Submission, encrypted)
+                if spec.selection != selection or spec.version != version:
+                    raise ValueError("Check the approved selection and published version.")
+                key = "team/" + digest([*scope, job.hex, version, spec.revision])
+                summary = asyncio.run(execute(w, key, spec, target, recover, db.commit))
+            payload = seal(cipher, scope, job, version, summary)
+            with connect("agent-studio-worker") as db:
+                if not db.execute("SELECT studio.finish_job(%s,%s)", (job, payload)).fetchone()[0]:
+                    raise ValueError("Result not accepted. Check the original job and worker.")
+        finally:
+            w.resources.close()
+    except psycopg.Error:
+        raise ValueError("Job state unconfirmed. Check its status before recovery.") from None
+    print(Receipt(id=job.hex, state="finished", version=version, summary=summary).model_dump_json())
+
+
+async def execute(w, key, spec, target, recover, commit):
+    saved = w.db.execute("SELECT ids FROM requests WHERE key=?", (key,)).fetchone()
+    if saved:
+        ids = json.loads(saved[0])
+        # A previous crash may have left staged evidence, even before claim confirmation.
+        commit()
+    elif recover:
+        raise ValueError("No saved launch in this workspace. Never restart an uncertain job.")
+    else:
+        ids = w.launch(
+            spec.selection,
+            "",
+            target,
+            False,
+            key,
+            actor="team",
+            revision=spec.revision,
+            before_dispatch=commit,
+        )
+        await asyncio.gather(*(w.jobs[i] for i in ids), return_exceptions=True)
+    results = []
+    for run_id in ids:
+        run = w.get(run_id)
+        if (
+            run["target"] != target
+            or run["revision"] != spec.revision
+            or run["launch"]["selection"] != spec.selection
+        ):
+            raise ValueError("Worker evidence does not match the approved job.")
+        if run["busy"]:
+            w.interrupt(run_id, "interrupted by worker restart")
+            run = w.get(run_id)
+        results.append(
+            Outcome(
+                scenario=run["scenario"]["id"], execution=run["execution"], verdict=run["verdict"]
+            )
+        )
+    return Summary(selection=spec.selection, revision=spec.revision, target=target, results=results)

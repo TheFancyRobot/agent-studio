@@ -1,0 +1,61 @@
+import asyncio
+import os
+from uuid import uuid4
+
+import pytest
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+from agent_studio import storage, team_jobs
+from agent_studio.workspace import Workspace, init
+
+
+def test_request_binding():
+    spec = team_jobs.Submission(version=1, revision="1" * 64, selection="booking")
+    cipher = AESGCM(os.urandom(32))
+    scope = ("north", "desk", "dev")
+    job = uuid4()
+    payload = team_jobs.seal(cipher, scope, job, 1, spec)
+    assert team_jobs.unseal(cipher, scope, job, 1, team_jobs.Submission, payload) == spec
+    for params in [
+        (scope, uuid4(), 1, team_jobs.Submission),
+        (("south", "desk", "dev"), job, 1, team_jobs.Submission),
+        (scope, job, 2, team_jobs.Submission),
+        (scope, job, 1, team_jobs.Summary),
+    ]:
+        with pytest.raises(ValueError, match="verify"):
+            team_jobs.unseal(cipher, *params, payload)
+
+
+def test_uncertain_claim_never_dispatches(tmp_path, monkeypatch):
+    path = tmp_path / "worker"
+    key = tmp_path / "key"
+    storage.keygen(key)
+    monkeypatch.setenv("STUDIO_KEY_FILE", str(key))
+    init(path)
+    w = Workspace(path)
+    spec = team_jobs.Submission(version=1, revision=w.project()["revision"], selection="booking")
+
+    def disconnect():
+        raise OSError("claim unconfirmed")
+
+    try:
+        monkeypatch.setattr(w, "schedule", lambda *a: pytest.fail("dispatch before durable claim"))
+        with pytest.raises(OSError, match="unconfirmed"):
+            asyncio.run(team_jobs.execute(w, "team/key", spec, "demo", False, disconnect))
+    finally:
+        w.resources.close()
+
+    w = Workspace(path)
+    try:
+        monkeypatch.setattr(w, "launch", lambda *a, **kw: pytest.fail("worker redialed"))
+        with pytest.raises(ValueError, match="No saved launch"):
+            asyncio.run(team_jobs.execute(w, "team/wrong", spec, "demo", True, lambda: None))
+        for recover in (True, False):
+            summary = asyncio.run(
+                team_jobs.execute(w, "team/key", spec, "demo", recover, lambda: None)
+            )
+            assert [(r.execution, r.verdict) for r in summary.results] == [
+                ("error", "inconclusive")
+            ] * 2
+    finally:
+        w.resources.close()

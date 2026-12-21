@@ -88,6 +88,41 @@ try {
     );
     await expect(page.locator("dt")).toHaveText("booking");
     await expect(page.locator("dd")).toHaveText("reschedule, confirm");
+    const queue = page.getByRole("region", { name: "Team queue" });
+    const select = queue.getByLabel("Scenario or suite");
+    await select.selectOption("reschedule");
+    await page.route(
+      "**/jobs/**/submit",
+      async (route) => {
+        const result = await route.fetch();
+        expect(result.ok()).toBeTruthy();
+        await route.abort();
+      },
+      { times: 1 },
+    );
+    await button("Queue test").click();
+    await expect(queue.getByRole("alert")).toContainText(
+      "Submission unconfirmed",
+    );
+    await button("Refresh queue").click();
+    const cancel = button(/^Cancel queued reschedule /);
+    await expect(cancel).toHaveCount(1);
+    await expect(select).toHaveValue("");
+    await cancel.click();
+    await expect(queue.getByRole("status")).toContainText("Job cancelled");
+    await expect(cancel).toHaveCount(0);
+    const finished = queue
+      .locator("p")
+      .filter({ hasText: "booking · v1 · finished" });
+    await expect(finished).toHaveCount(1);
+    await finished
+      .locator("..")
+      .getByRole("button", { name: /Check status/ })
+      .click();
+    await expect(queue.getByRole("status")).toContainText(
+      "confirm · completed · pass",
+    );
+    await details.focus();
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth),
     ).toBe(360);
@@ -136,7 +171,8 @@ try {
   await expect(page.getByText("alice@north")).toBeVisible();
   if (process.argv[4] !== "empty") {
     await button("Details for demo / dev").click();
-    await expect(page.locator("code")).toHaveText(/^[a-f0-9]{64}$/);
+    await expect(page.locator("code").first()).toHaveText(/^[a-f0-9]{64}$/);
+    await expect(button("Refresh queue")).toBeEnabled();
   }
 } finally {
   await browser.close();

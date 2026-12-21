@@ -4,6 +4,7 @@ import re
 import secrets
 import time
 from pathlib import Path
+from uuid import UUID
 
 import psycopg
 from fastapi import FastAPI, HTTPException, Request, Response
@@ -30,7 +31,7 @@ from webauthn.helpers.structs import (
     UserVerificationRequirement,
 )
 
-from . import team_projects
+from . import team_jobs, team_projects
 from .team import connect, digest
 from .team_client import validate_origin
 
@@ -129,8 +130,10 @@ def finish(body, challenge, invitation, rp, origin, old_session):
         raise denied() from None
 
 
-def create_app(origin, project_keys=()):
+def create_app(origin, project_keys=(), jobs=False):
     keys = team_projects.runtime_keys(project_keys)
+    if jobs and not keys:
+        raise ValueError("Enable a project catalog before enabling the team queue.")
     url = validate_origin(origin)
     rp = url.hostname
     app = FastAPI(openapi_url=None)
@@ -140,11 +143,12 @@ def create_app(origin, project_keys=()):
     @app.middleware("http")
     async def boundary(request, call_next):
         headers = request.headers
+        origins = [] if request.url.path.startswith("/v1/jobs/") else [origin]
         if headers.getlist("host") != [url.netloc] or (
             request.method != "GET"
             and (
-                headers.getlist("origin") != [origin]
-                or headers.get("content-type") != "application/json"
+                headers.getlist("origin") != origins
+                or headers.getlist("content-type") != ["application/json"]
             )
         ):
             return Response(status_code=403)
@@ -216,6 +220,7 @@ def create_app(origin, project_keys=()):
             "org": org,
             "label": label,
             "catalog": org in keys,
+            "jobs": jobs and org in keys,
             "scopes": [(p, e) for _, _, p, e in rows if p],
         }
 
@@ -242,6 +247,47 @@ def create_app(origin, project_keys=()):
         if not isinstance(value, dict):
             raise denied()
         return value
+
+    if jobs:
+
+        @app.post("/v1/jobs/{org}/{project}/{environment}/{action}")
+        @app.post("/jobs/{org}/{project}/{environment}/{action}")
+        @app.post("/v1/jobs/{org}/{project}/{environment}/{job}/{action}")
+        @app.post("/jobs/{org}/{project}/{environment}/{job}/{action}")
+        async def job_request(
+            request: Request,
+            org: str,
+            project: str,
+            environment: str,
+            action: str,
+            job: str | None = None,
+        ):
+            if request.query_params:
+                raise HTTPException(400)
+            service = request.url.path.startswith("/v1/")
+            if service:
+                token = service_token(request)
+            elif "authorization" in request.headers or SESSION not in request.cookies:
+                raise denied()
+            else:
+                token = session(request)
+            body = await payload(request)
+            try:
+                result = await run_in_threadpool(
+                    team_jobs.request,
+                    keys,
+                    token,
+                    service,
+                    (org, project, environment),
+                    UUID(job) if job is not None else None,
+                    action,
+                    body,
+                )
+            except ValueError:
+                result = None
+            if result is None:
+                raise HTTPException(404, "Job unavailable.")
+            return result
 
     @app.post("/begin")
     async def begin(request: Request, response: Response):

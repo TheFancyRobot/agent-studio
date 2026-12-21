@@ -572,6 +572,8 @@ class Workspace:
         stt=None,
         record=False,
         revision=None,
+        *,
+        before_dispatch=None,
     ):
         overrides = {k: v for k, v in {"tts": tts, "stt": stt}.items() if v is not None}
         params = [selection, change, target, manual]
@@ -689,6 +691,9 @@ class Workspace:
                 self.db.execute(
                     "INSERT INTO requests VALUES (?,?,?)", (key, fingerprint, json.dumps(result))
                 )
+        # Team workers commit their claim after durable local staging and before any call.
+        if before_dispatch is not None:
+            before_dispatch()
         for r, s in zip(runs, scenarios):
             if manual:
                 self.queues[r["id"]] = asyncio.Queue(1)
