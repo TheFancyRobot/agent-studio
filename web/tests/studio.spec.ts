@@ -567,9 +567,9 @@ for (const theme of ["light", "dark"] as const) {
         await turn.fill("Can I book Friday?");
         await btn("Preview").press("Enter");
         const dialog = page.getByRole("dialog", { name: "Preview changes" });
-        await expect(dialog.getByLabel("Proposed changes")).toContainText(
-          "Can I book Friday?",
-        );
+        await expect(
+          dialog.getByRole("group", { name: "Proposed changes" }),
+        ).toContainText("Can I book Friday?");
         expect((await read()).revision).toBe(original.revision);
         expect(
           await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth),

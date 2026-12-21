@@ -341,7 +341,11 @@ export function Editor({
                   : "Review changes to studio.yaml."}{" "}
                 <strong>−</strong> Removed · <strong>+</strong> Added
               </p>
-              <pre className="text-sm" aria-label="Proposed changes">
+              <pre
+                className="text-sm"
+                role="group"
+                aria-label="Proposed changes"
+              >
                 {preview.diff.split("\n").map((line, i) => {
                   if (i < 2 || line.startsWith("@@")) {
                     return (

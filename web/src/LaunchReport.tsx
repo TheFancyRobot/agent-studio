@@ -133,7 +133,11 @@ export function LaunchReport({
             ) : (
               <p>Original gate counts · Built-in report</p>
             )}
-            <pre className="cardline p-3 text-sm" aria-label="Report text">
+            <pre
+              className="cardline p-3 text-sm"
+              role="group"
+              aria-label="Report text"
+            >
               {preview.text}
             </pre>
             {preview.integration ? (

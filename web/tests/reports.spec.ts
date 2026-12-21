@@ -18,7 +18,9 @@ test("preview original counts without a publisher", async ({ page }) => {
   await page.getByRole("button", { name: "Preview report" }).press("Enter");
   const dialog = page.getByRole("dialog", { name: /Launch report/ });
   await expect(dialog).toContainText("Preview only");
-  await expect(dialog.locator("pre")).toContainText('"passed": 1');
+  await expect(
+    dialog.getByRole("group", { name: "Report text" }),
+  ).toContainText('"passed": 1');
   await expect(
     dialog.getByRole("button", { name: "Publish report" }),
   ).toHaveCount(0);
@@ -75,7 +77,9 @@ for (const success of [true, false]) {
       await expect(gate).toContainText("Blocked");
       await expect(gate).toContainText("1 failed");
       await expect(dialog).toContainText("Reporter text · custom 1.0");
-      await expect(dialog.locator("pre")).toHaveText(text);
+      await expect(
+        dialog.getByRole("group", { name: "Report text" }),
+      ).toHaveText(text);
       await expect(dialog.locator("b")).toHaveCount(0);
       await expect(dialog).toContainText("sink 1.0");
       expect(
