@@ -387,12 +387,17 @@ def mcp_server():
     return mcp
 
 
-def main():
+def ags():
+    return main(quick_start=True)
+
+
+def main(*, quick_start=False):
     parser = argparse.ArgumentParser()
     subs = parser.add_subparsers(required=True, dest="cmd")
     for name in ["init", "serve", "encrypt", "backup-key", "set-passphrase"]:
         sub = subs.add_parser(name)
-        sub.add_argument("directory", nargs="?", default=".", type=Path)
+        default = None if name == "serve" and quick_start else Path(".")
+        sub.add_argument("directory", nargs="?", default=default, type=Path)
         if name == "init":
             sub.add_argument("--plaintext", action="store_true", help="Store evidence unencrypted")
         if name == "encrypt":
@@ -472,11 +477,23 @@ def main():
 
             from .api import create_app
 
-            root = args["directory"].resolve()
+            directory = args["directory"]
+            created_key = None
+            if quick_start:
+                from .startup import prepare_frontend, workspace_directory
+
+                prepare_frontend()
+                if directory is None:
+                    directory, created_key = workspace_directory()
+            root = directory.resolve()
             if not (root / "studio.yaml").is_file():
                 parser.error("Run agent-studio init first")
+            if quick_start:
+                print(f"Opening workspace at {root}", flush=True)
+            app = create_app(root, created_key=created_key)
+            del created_key
             uvicorn.run(
-                create_app(root),
+                app,
                 host="127.0.0.1",
                 port=int(os.getenv("STUDIO_PORT", "8765")),
                 proxy_headers=False,

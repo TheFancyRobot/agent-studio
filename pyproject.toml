@@ -20,6 +20,7 @@ dependencies = [
 
 [project.scripts]
 agent-studio = "agent_studio.cli:main"
+ags = "agent_studio.cli:ags"
 
 [project.optional-dependencies]
 voice = [

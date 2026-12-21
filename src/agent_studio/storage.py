@@ -266,14 +266,16 @@ def staged_history(root, *, plaintext=False):
 
 
 @contextmanager
-def storage(root):
+def storage(root, *, initial_key=None):
     with locked(root) as folder:
-        created = None
         if not folder.exists():
-            with staged_history(root) as (stage, created):
+            with staged_history(root) as (stage, created_key):
                 stage.rename(folder)
-        db, key = _open(root, folder, created)
-        del created
+        else:
+            created_key = initial_key
+        del initial_key
+        db, key = _open(root, folder, created_key)
+        del created_key
         encrypted = key is not None
         del key
         with closing(db):

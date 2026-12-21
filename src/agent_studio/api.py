@@ -114,8 +114,8 @@ class Turn(Schema):
     text: Text | None
 
 
-def create_app(root: Path):
-    w = Workspace(root)
+def create_app(root: Path, *, created_key=None):
+    w = Workspace(root, created_key=created_key)
 
     @asynccontextmanager
     async def lifespan(app):

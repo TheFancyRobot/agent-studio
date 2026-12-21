@@ -6,15 +6,13 @@ A local-first workspace for testing voice agents. Run repeatable conversations, 
 
 ## Run from source
 
-Use Python 3.14, uv, Node 26 with npm and a Git client that supports SHA-256 repositories. New workspaces encrypt local evidence by default. Choose a passphrase at initialization and enter it each time the server starts. No OS keychain is required. For headless use, [configure a key file](docs/src/content/docs/guides/encryption.md#use-a-private-key-file). Existing workspaces can [opt in with a verified backup](docs/src/content/docs/guides/encryption.md#encrypt-an-existing-workspace). From this checkout on macOS or Linux, run
+Use Python 3.14, [uv](https://docs.astral.sh/uv/concepts/projects/run/), Node 26 with npm, and a Git client with SHA-256 support. From this checkout on macOS or Linux, run
 
 ```sh
-npm ci --prefix web
-npm run build --prefix web
-uv sync --locked --extra voice
-.venv/bin/agent-studio init ../booking-lab
-.venv/bin/agent-studio serve ../booking-lab
+uv run --locked ags serve
 ```
+
+On the first start, uv installs the Python packages and Studio builds the browser app from the checkout. Choose a passphrase to create the encrypted demo workspace. Keep the terminal open. Later starts use the same workspace and ask for its passphrase once.
 
 Open [Agent Studio](http://127.0.0.1:8765/). Choose **Run test**. The demo deliberately books Thursday instead of Friday. Inspect the failed check, pin the run, then try **Run again** with **demo-fixed**.
 
