@@ -281,6 +281,9 @@ async def verify_service_access(lab, studio, client):
         ).status_code
         == 401
     )
+    response = client.get(route, headers=list(auth.items()) * 2)
+    assert response.status_code == 401 and response.headers["www-authenticate"] == "Bearer"
+    assert client.get(route, headers={"Authorization": "bearer " + token}).json() is True
     assert client.get(route, headers=auth).json() is True
     assert client.get(route.replace("north", "south"), headers=auth).json() is False
     assert client.get(route.replace("dev", "prod"), headers=auth).json() is False

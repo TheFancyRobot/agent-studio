@@ -186,3 +186,14 @@ def test_team_client_limits_destination_and_response(monkeypatch, tmp_path):
     monkeypatch.setattr(httpx, "get", lambda *a, **kw: httpx.Response(200, json="true"))
     with pytest.raises(ValueError, match="unavailable"):
         team_client.check("https://studio.test", *args)
+    monkeypatch.setattr(httpx, "get", lambda *a, **kw: httpx.Response(200, text="true"))
+    with pytest.raises(ValueError, match="unavailable"):
+        team_client.check("https://studio.test", *args)
+    monkeypatch.setattr(
+        httpx,
+        "get",
+        lambda *a, **kw: httpx.Response(
+            200, content=b"true\n", headers={"content-type": "application/json; charset=utf-8"}
+        ),
+    )
+    assert team_client.check("https://studio.test", *args) is True

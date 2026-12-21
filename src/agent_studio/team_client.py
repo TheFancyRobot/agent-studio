@@ -37,8 +37,11 @@ def check(origin, file, ca, organization, project, environment, permission):
             follow_redirects=False,
             timeout=10,
         )
-        if response.status_code == 200 and response.content in (b"true", b"false"):
-            return response.content == b"true"
+        media_type = response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+        if response.status_code == 200 and media_type == "application/json":
+            value = response.content.strip(b" \r\n\t")
+            if value in (b"true", b"false"):
+                return value == b"true"
     except (OSError, ValueError, httpx.HTTPError):
         pass
     raise ValueError("Team check unavailable. Verify the origin, TLS certificate and key file.")

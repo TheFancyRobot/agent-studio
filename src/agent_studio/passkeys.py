@@ -167,14 +167,15 @@ def create_app(origin):
     def service_access(request: Request, org: str, project: str, environment: str, permission: str):
         headers = request.headers
         authorization = headers.getlist("authorization")
-        if (
-            "cookie" in headers
-            or "origin" in headers
-            or len(authorization) != 1
-            or not re.fullmatch("Bearer ast_[0-9a-f]{32}_[0-9a-f]{64}", authorization[0])
-        ):
-            raise HTTPException(401, "Use a Studio service key.")
-        fingerprint = digest(authorization[0].removeprefix("Bearer "))
+        match = re.fullmatch(
+            r"(?i:Bearer) +(ast_[0-9a-f]{32}_[0-9a-f]{64})",
+            authorization[0] if len(authorization) == 1 else "",
+        )
+        if "cookie" in headers or "origin" in headers or not match:
+            raise HTTPException(
+                401, "Use a Studio service key.", headers={"WWW-Authenticate": "Bearer"}
+            )
+        fingerprint = digest(match.group(1))
         with connect() as db:
             return db.execute(
                 "SELECT studio.service_allowed(%s,%s,%s,%s,%s)",
