@@ -70,16 +70,23 @@ second=$("$studio" team-key issue clinic "$service" --output "$keys/new")
 "$studio" team-key check clinic booking sandbox run.start --file "$keys/new"
 ```
 
-Stop if either check does not say **Allowed**. Once you have confirmed the replacement, run these commands individually.
+Stop if either check does not say **Allowed**. Once both pass, run this block in the same shell. It revokes the old key and expects **Denied** (exit 1). Only that result lets the replacement check proceed.
 
 ```sh
-"$studio" team-key revoke clinic "$first"
-"$studio" team-key check clinic booking sandbox run.start --file "$keys/old"
-"$studio" team-key check clinic booking sandbox run.start --file "$keys/new"
-"$studio" team-key revoke clinic "$second"
+(
+  "$studio" team-key revoke clinic "$first" || exit 2
+  old_result=0
+  "$studio" team-key check clinic booking sandbox run.start --file "$keys/old" || old_result=$?
+  if [ "$old_result" -ne 1 ]; then
+    echo "Expected the revoked key to be denied. Stop and inspect the registration." >&2
+    exit 2
+  fi
+  "$studio" team-key check clinic booking sandbox run.start --file "$keys/new" || exit 2
+  "$studio" team-key revoke clinic "$second"
+)
 ```
 
-Expect **Denied** for the old key and **Allowed** for the replacement. The last command revokes the replacement after the exercise. Remove both test files from the private directory. Checks exit with 0 for allowed, 1 for denied and 2 for invalid input or an unavailable check. Treat either nonzero result as a reason to stop.
+Expect **Allowed** (exit 0) for the replacement. Exit 2 means invalid input or an unavailable check. Stop on any unexpected result. The last command revokes the replacement after the exercise. If the block stops early, check both IDs and revoke any remaining test keys before removing both files from the private directory.
 
 - Keys expire after 24 hours by default. Choose a shorter test window with `--hours` (1 to 8760). Files are never overwritten. Keep each in a private directory and use a regular owner-only file without symlinks.
 - If registration fails after the file is created, keep the reported ID. If interrupted, recover the ID offline with `"$studio" team-key id --file "$keys/old"` for the original key or use the replacement file. This reads the ID without displaying the secret or confirming registration. Check the service account, connection and database permissions. Confirm the registration state in `studio.service_keys` by organization and ID, revoke any registered key, then remove the file. Retry with a new path. A timeout can leave the commit status uncertain.
