@@ -510,7 +510,7 @@ export function Editor({
               }}
             />
             {linkedTurns ? (
-              <ol className="list-decimal pl-5 space-y-2 wrap-anywhere">
+              <ol className="list-decimal pl-5 space-y-2 whitespace-pre-wrap wrap-anywhere">
                 {linkedTurns.map((text, i) => (
                   <li key={i}>{text}</li>
                 ))}
@@ -538,6 +538,17 @@ export function Editor({
                       disabled={s.turns.length === 1}
                       aria-label={"Remove turn " + (i + 1)}
                       onClick={() => {
+                        if (
+                          linkedChecks?.some(
+                            (c) => c.turn && c.turn >= i + 1,
+                          ) &&
+                          !window.confirm(
+                            "Remove turn " +
+                              (i + 1) +
+                              "? The shared rubric keeps its turn numbers. Checks may refer to a different turn or have no evidence. Cancel and choose Only this scenario under Evaluation rubric to adjust a local copy.",
+                          )
+                        )
+                          return;
                         const cut = s.interrupt;
                         const turn =
                           cut && i + 1 < cut.turn ? cut.turn - 1 : cut?.turn;
@@ -672,11 +683,21 @@ export function Editor({
                 linkRubric(value);
               }}
             />
+            {(linkedChecks || linkedTurns) &&
+              (linkedChecks ?? s.checks).some(
+                (c) => c.turn && c.turn > turns.length,
+              ) && (
+                <p role="status" className="text-sm">
+                  A check refers to a turn beyond the script. Review turn
+                  numbers unless you expect additional simulated or interactive
+                  turns.
+                </p>
+              )}
             {linkedChecks ? (
               <ul className="space-y-2 wrap-anywhere">
                 {linkedChecks.map((c) => (
                   <li key={c.name} className="cardline p-3">
-                    <strong>{c.name}</strong>
+                    <strong className="whitespace-pre-wrap">{c.name}</strong>
                     <p className="muted">
                       {c.critical
                         ? "Critical"
@@ -686,7 +707,7 @@ export function Editor({
                       · {c.turn ? "Turn " + c.turn : "Any turn"} ·{" "}
                       {[c.kind, c.tool, c.field].filter(Boolean).join(" · ")}
                     </p>
-                    <p>{c.expect}</p>
+                    <p className="whitespace-pre-wrap">{c.expect}</p>
                   </li>
                 ))}
               </ul>

@@ -96,3 +96,43 @@ for (const colorScheme of ["light", "dark"] as const)
       }
     },
   );
+
+test("review linked turn numbers when removing a caller turn", async ({
+  page,
+  request,
+}) => {
+  const project = await (await request.get("/api/project")).json();
+  const d = project.definition;
+  const first = d.scenarios[0];
+  const expectText = "Friday\n  morning";
+  d.rubrics.date = [
+    { name: "Confirm", kind: "contains", expect: expectText, turn: 2 },
+  ];
+  first.checks = "date";
+  await page.route("**/api/project", (route) =>
+    route.fulfill({ json: project }),
+  );
+  await page.goto("/");
+  const btn = (name: string) => page.getByRole("button", { name, exact: true });
+  await btn("Edit").click();
+  await expect(page.getByText(expectText, { exact: true })).toHaveCSS(
+    "white-space",
+    "pre-wrap",
+  );
+  const remove = btn("Remove turn 1");
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await remove.click();
+  await expect(page.getByLabel("Turn 2", { exact: true })).toBeVisible();
+  page.once("dialog", (dialog) => dialog.accept());
+  await remove.click();
+  await expect(
+    page.getByRole("status").filter({ hasText: "beyond the script" }),
+  ).toBeVisible();
+  await expect(page.getByRole("dialog")).toContainText("Turn 2");
+  await page
+    .getByRole("combobox", { name: "Evaluation rubric" })
+    .selectOption("");
+  await expect(
+    page.getByRole("spinbutton", { name: "Turn", exact: true }),
+  ).toHaveValue("1");
+});
