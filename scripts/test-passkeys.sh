@@ -44,7 +44,7 @@ password=$password
 dbname=postgres
 EOF
 done
-for file in team/001_access.sql team/002_passkeys.sql team/003_sign_in_history.sql team/runtime.sql; do
+for file in team/001_access.sql team/002_passkeys.sql team/003_sign_in_history.sql team/004_project_versions.sql team/runtime.sql; do
     docker exec -i "$container" psql -Xq -v ON_ERROR_STOP=1 -v runtime=runtime -U provisioner -d postgres <"$file"
 done
-STUDIO_PASSKEY_LAB="$lab" .venv/bin/python -m pytest -q tests/test_passkeys.py
+STUDIO_PASSKEY_LAB="$lab" .venv/bin/python -m pytest -q tests/test_passkeys.py tests/test_team_projects.py

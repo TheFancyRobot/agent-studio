@@ -1,0 +1,104 @@
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+from agent_studio import team, team_projects
+from agent_studio.schema import digest
+
+
+def test_project_binding_and_key_requirements(tmp_path, monkeypatch):
+    monkeypatch.delenv("STUDIO_TEAM_KEY_FILE", raising=False)
+    with pytest.raises(ValueError, match="STUDIO_TEAM_KEY_FILE"):
+        team_projects.project_cipher()
+    key = tmp_path / "key"
+    monkeypatch.setenv("STUDIO_TEAM_KEY_FILE", str(key))
+    team_projects.execute("project-key", output=key)
+    assert key.stat().st_mode & 0o077 == 0
+    cipher = team_projects.project_cipher()
+    scope = ("north", "demo", "dev")
+    nonce = os.urandom(12)
+    ciphertext = cipher.encrypt(nonce, b"fiction", team_projects.binding(scope, 1))
+    assert team_projects.open_version(cipher, scope, (1, nonce, ciphertext)) == b"fiction"
+    for incorrect in [
+        ("south", "demo", "dev"),
+        ("north", "other", "dev"),
+        ("north", "demo", "prod"),
+    ]:
+        with pytest.raises(ValueError, match="Cannot verify"):
+            team_projects.open_version(cipher, incorrect, (1, nonce, ciphertext))
+    with pytest.raises(ValueError, match="Cannot verify"):
+        team_projects.open_version(cipher, scope, (2, nonce, ciphertext))
+    with pytest.raises(ValueError, match="Cannot verify"):
+        team_projects.open_version(AESGCM(os.urandom(32)), scope, (1, nonce, ciphertext))
+    key.chmod(0o644)
+    with pytest.raises(ValueError, match="owner-only"):
+        team_projects.project_cipher()
+
+
+@pytest.mark.skipif(not os.getenv("STUDIO_PASSKEY_LAB"), reason="Use scripts/test-passkeys.sh")
+def test_operator_project_history(monkeypatch):
+    import psycopg
+
+    lab = Path(os.environ["STUDIO_PASSKEY_LAB"])
+    assert Path(os.environ["PGSERVICEFILE"]) == lab / "services"
+    with team.connect("agent-studio") as db:
+        db.execute("""SELECT studio.create_organization('lab');
+        INSERT INTO studio.projects VALUES ('lab','desk');
+        INSERT INTO studio.environments VALUES ('lab','desk','demo'),('lab','desk','prod')""")
+    with pytest.raises(psycopg.errors.InsufficientPrivilege), team.connect() as db:
+        db.execute("SELECT * FROM studio.project_versions")
+
+    def run(*args, expected=0):
+        result = subprocess.run(
+            [str(Path(sys.executable).with_name("agent-studio")), "team", *args],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=10,
+        )
+        assert result.returncode == expected, result.stderr
+        assert "Appointment desk" not in result.stdout + result.stderr
+        return json.loads(result.stdout) if result.stdout else None
+
+    source = lab / "definition.yaml"
+    data = Path("src/agent_studio/studio.yaml").read_bytes()
+    source.write_bytes(data)
+    key = lab / "team.key"
+    run("project-key", "--output", key)
+    monkeypatch.setenv("STUDIO_TEAM_KEY_FILE", str(key))
+    save = ("publish", "lab", "desk", "demo", "--source", source, "--expected")
+    get = ("export", "lab", "desk", "demo", "--output")
+    first = run(*save, "0")
+    assert first == {"version": 1, "revision": digest(data.decode())}
+    assert run(*save, "0") == first
+    run(*save, "3", expected=2)
+    source.write_bytes(data + b"\n# Appointment desk edit\n")
+    run(*save, "0", expected=2)
+    assert run(*save, "1")["version"] == 2
+    assert run(*get, lab / "copy")["version"] == 2
+    assert (lab / "copy").read_bytes() == source.read_bytes()
+    run(*get, lab / "copy", "--version", "1", expected=2)
+    assert (lab / "copy").read_bytes() == source.read_bytes()
+    assert run(*get, lab / "old", "--version", "1") == first
+    assert (lab / "old").read_bytes() == data and (lab / "old").stat().st_mode & 0o077 == 0
+    run("export", "lab", "desk", "prod", "--output", lab / "missing", expected=2)
+    assert not (lab / "missing").exists()
+    source.write_text("invalid: Appointment desk")
+    run(*save, "2", expected=2)
+    with team.connect("agent-studio") as db:
+        rows = db.execute(
+            "SELECT ciphertext FROM studio.project_versions ORDER BY version"
+        ).fetchall()
+        assert len(rows) == 2 and all(b"Appointment desk" not in row[0] for row in rows)
+        db.execute(
+            "UPDATE studio.project_versions SET ciphertext=%s WHERE version=2", (rows[0][0],)
+        )
+    run(*get, lab / "unverified", expected=2)
+    assert not (lab / "unverified").exists()
+    source.write_bytes(data)
+    run(*save, "2", expected=2)

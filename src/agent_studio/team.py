@@ -11,7 +11,10 @@ from .storage import sync_directory, write_private
 
 
 def arguments(parser):
+    from . import team_projects
+
     commands = parser.add_subparsers(required=True, dest="operation")
+    team_projects.arguments(commands)
     serve = commands.add_parser("serve", help="Start the team sign-in server on loopback")
     serve.add_argument("--origin", required=True)
     serve.add_argument("--cert", required=True)
@@ -45,6 +48,11 @@ def connect(service="agent-studio-team"):
     return psycopg.connect(service=service, connect_timeout=5, options="-c statement_timeout=5000")
 
 
+def require_private_location(output):
+    if any((p / ".git").exists() or (p / "studio.yaml").exists() for p in output.resolve().parents):
+        raise ValueError("Choose a private location outside Git and Studio workspaces.")
+
+
 def execute(operation, **args):
     if operation in ("check", "mcp"):
         from . import team_client
@@ -61,6 +69,10 @@ def execute(operation, **args):
         import webauthn  # noqa: F401
     except ImportError:
         raise ValueError("Install the team extra to manage passkeys.") from None
+    if operation in ("publish", "export", "project-key"):
+        from . import team_projects
+
+        return team_projects.execute(operation, **args)
     if operation == "serve":
         from urllib.parse import urlsplit
 
@@ -114,11 +126,7 @@ def execute(operation, **args):
                 print("Revoking all passkeys, invitations and sessions for", org, principal)
                 return
             output = args["output"]
-            if any(
-                (p / ".git").exists() or (p / "studio.yaml").exists()
-                for p in output.resolve().parents
-            ):
-                raise ValueError("Choose a private location outside Git and Studio workspaces.")
+            require_private_location(output)
             code = secrets.token_urlsafe(32)
             result = db.execute(
                 """INSERT INTO studio.accounts (org,principal,label,invitation,expires_at)

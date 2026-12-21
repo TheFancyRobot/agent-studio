@@ -17,7 +17,7 @@ npm run build --prefix web
 ./scripts/test-passkeys.sh
 ```
 
-Expect **3 passed**. The script uses a disposable PostgreSQL 19 cluster with a random loopback port and Chromium with a virtual authenticator. It tests enrollment, invalid signatures, sign-in, sign-out, access changes, revocation and account recovery. Only this test context accepts the temporary certificate. No system certificate or personal passkey is installed. If startup fails, check Docker and port 18788, rebuild the web app and retry. A skipped test does not confirm browser support.
+Expect **5 passed**. The script uses a disposable PostgreSQL 19 cluster with a random loopback port and Chromium with a virtual authenticator. It tests enrollment, invalid signatures, sign-in, sign-out, access changes, revocation and account recovery. Only this test context accepts the temporary certificate. No system certificate or personal passkey is installed. If startup fails, check Docker and port 18788, rebuild the web app and retry. A skipped test does not confirm browser support.
 
 ## Prepare a test team
 
@@ -94,4 +94,4 @@ Verify the person independently. The following operator command invalidates **al
 
 Issue a fresh invitation and confirm sign-in again. Remove obsolete passkeys from the device or password manager. To suspend access temporarily, [disable the principal](/agent-studio/reference/team-access/#try-a-grant) using the user’s ID. This ends sessions and cancels invitations. Re-enabling allows existing passkeys to sign in again. Reset compromised credentials before re-enabling.
 
-Stop the server and drop the disposable database after testing. See the [team threat model](/agent-studio/reference/threat-model/#team-sign-in-preview) for trust assumptions and deployment limits.
+Optionally [store encrypted project versions](/agent-studio/reference/team-projects/) with the same operator account. Stop the server and drop the disposable database after testing. See the [team threat model](/agent-studio/reference/threat-model/#team-sign-in-preview) for trust assumptions and deployment limits.
