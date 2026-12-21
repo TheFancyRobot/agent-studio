@@ -639,6 +639,7 @@ export function Editor({
                         <label className="field">
                           Delay (ms)
                           <input
+                            aria-describedby="interruption-help"
                             type="number"
                             min={0}
                             max={10000}
@@ -660,10 +661,12 @@ export function Editor({
                           />
                         </label>
                       </div>
-                      <p className="muted">
-                        Timing starts when the agent speaks. If the window
-                        closes, Studio sends the line as a regular turn. Add a
-                        “Target reports interruption” check to verify it.
+                      <p id="interruption-help" className="muted">
+                        The delay starts when Studio detects speech. If the
+                        window closes first, the line becomes a regular turn.
+                        Use “Agent says” to check the reply. “Target reports
+                        interruption” stays inconclusive without an
+                        acknowledgment from the agent.
                       </p>
                     </>
                   )}

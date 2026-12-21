@@ -189,6 +189,9 @@ test("schedule an interruption and inspect the target report", async ({
     const interrupt = page.getByLabel("Interrupting turn");
     await expect(interrupt).toHaveValue("2");
     await interrupt.selectOption("3");
+    await expect(page.getByLabel("Delay (ms)")).toHaveAccessibleDescription(
+      /Agent says.*Target reports interruption.*inconclusive/i,
+    );
     await page.getByLabel("Delay (ms)").fill("-1");
     await button("Save changes").click();
     await expect(page.getByText(/whole number from 0/)).toBeVisible();
