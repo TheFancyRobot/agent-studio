@@ -63,6 +63,15 @@ def test_realtime_operator_settings(profile, change):
     assert "Private" not in str(err.value)
 
 
+def test_realtime_settings_must_be_a_regular_file(profile, monkeypatch):
+    def unexpected_read(*args, **kwargs):
+        pytest.fail("Attempted to open a non-file")
+
+    monkeypatch.setattr(type(profile), "open", unexpected_read)
+    with pytest.raises(ValueError, match="instructions file"):
+        realtime.settings(profile.parent, "fixture")
+
+
 async def emit(ws, kind, **fields):
     await ws.send(json.dumps({"type": kind, **fields}))
 

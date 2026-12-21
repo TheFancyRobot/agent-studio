@@ -15,7 +15,10 @@ def settings(filename, key):
     if not re.fullmatch(r"[!-~]{1,4096}", key):
         raise ValueError("Configure STUDIO_OPENAI_REALTIME_KEY")
     try:
-        with Path(filename).open("rb") as stream:
+        path = Path(filename)
+        if not path.is_file():
+            raise ValueError
+        with path.open("rb") as stream:
             raw = stream.read(65537)
         profile = json.loads(raw)
         if len(raw) > 65536 or set(profile) - {"model", "instructions", "voice"}:
