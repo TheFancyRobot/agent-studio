@@ -443,10 +443,23 @@ async def test_interrupt_after_slow_tool(tmp_path, monkeypatch):
                         confirmation + " Please also bring a passport and a payment card.",
                         confirmation_pcm,
                     )
+                    await emit(
+                        "llm-function-call-in-progress",
+                        function_name="notify",
+                        arguments={},
+                        tool_call_id="late",
+                    )
                     speaking.set()
                 elif state == 1 and interrupting.is_set():
                     state = 2
                     await emit("bot-interrupted")
+                    await emit(
+                        "llm-function-call-stopped",
+                        function_name="notify",
+                        tool_call_id="late",
+                        result={"sent": True},
+                        cancelled=False,
+                    )
                     await asyncio.sleep(0.9)
                     await talk(correction, correction_pcm)
                     await emit("bot-stopped-speaking")
@@ -492,7 +505,12 @@ async def test_interrupt_after_slow_tool(tmp_path, monkeypatch):
                 and r["execution"] == "completed"
                 and r["attempts"][0]["recording"] == "available"
             )
-            assert any(e["kind"] == "result" and e["data"]["day"] == "Friday" for e in events())
+            results = [e for e in events() if e["kind"] == "result"]
+            assert [(e["turn"], e["data"]) for e in results] == [
+                (1, {"day": "Friday"}),
+                (1, {"sent": True}),
+            ]
+            assert results[1]["id"] > next(e["id"] for e in events() if e["kind"] == "interruption")
             assert any(e["kind"] == "generated" and "passport" in e["text"] for e in events())
             assert all("passport" not in e["text"] for e in events() if e["kind"] == "agent")
             assert [e["data"]["status"] for e in events() if e["kind"] == "interruption"] == [

@@ -67,6 +67,8 @@ By default Studio asks Pipecat for tool arguments only. An argument shows what t
 
 Studio preserves named, non-null results when the call ID and tool name match an in-progress call. A repeated completion cannot supply a second result. For a JSON object, use the top-level field name. For a string, number, boolean or array, use `value`. A cancelled call, absent result or bot that withholds results provides no evidence for that result check. Enabling capture does not replace tool handlers or undo their actions.
 
+If an agent replies once and finishes a tool without speaking again, Studio waits at least 800 ms after the last completion for another reply. A turn with no agent reply can still time out.
+
 If you interrupt while a tool runs, its result appears in arrival order but counts toward the turn that requested it. When a result event exceeds 128,000 characters in Studio's JSON representation, Studio keeps an empty result with a size warning and continues listening. A check that needs a missing field is **Inconclusive** unless another result already proves failure. Return fewer fields from the test bot to inspect the result.
 
 ### Use your microphone

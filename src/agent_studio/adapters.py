@@ -291,7 +291,12 @@ class Pipecat:
                         or self.stream.latest_event_times.get("bot_started_speaking") != started
                     ):
                         continue
-                elif quiet_at is None or quiet_at > time.monotonic() or self.stream.bot_speaking:
+                elif (
+                    pending
+                    or quiet_at is None
+                    or quiet_at > time.monotonic()
+                    or self.stream.bot_speaking
+                ):
                     continue
                 elapsed = round((time.monotonic() - started) * 1000) if overlap else None
                 data = {"status": "sent" if overlap else "missed", "elapsed_ms": elapsed}
@@ -348,7 +353,6 @@ class Pipecat:
                     continue
                 seen_calls.add(call_id)
                 pending[call_id] = (event.get("name"), interruptions)
-                quiet_at = None
                 if event.get("name"):
                     yield Event(kind="tool", name=event["name"], data=event["args"])
             elif kind == "function_call_stopped":
@@ -360,6 +364,8 @@ class Pipecat:
                 ):
                     continue
                 name, origin = pending.pop(call_id)
+                if not pending and quiet_at is not None:
+                    quiet_at = max(quiet_at, time.monotonic() + 0.8)
                 if name and "result" in event:
                     value = event["result"]
                     result = PipecatResult(

@@ -459,3 +459,35 @@ async def test_voice_worker_failure_preserves_timeout_without_details(monkeypatc
     with pytest.raises(expected) as exc:
         await anext(worker.turn("Friday"))
     assert "private" not in str(exc.value)
+
+
+@pytest.mark.parametrize("completion", [{"result": {"sent": True}}, {}])
+async def test_tool_can_finish_after_the_only_reply(completion):
+    from unittest.mock import AsyncMock
+
+    pytest.importorskip("pipecat")
+    from pipecat.evals.events import EvalEventStream
+    from pipecat.evals.results import EvalTrace
+
+    bot = Pipecat("ws://localhost", results=True)
+    bot.stream = EvalEventStream(bot_audio=False, trace=EvalTrace())
+    bot.client = AsyncMock()
+
+    async def send(text):
+        await bot.stream.append({"type": "llm_response", "text": "I'll send a reminder."})
+        await bot.stream.append(
+            {"type": "function_call", "name": "send", "call_id": "1", "args": {}}
+        )
+        await bot.stream.append(
+            {
+                "type": "function_call_stopped",
+                "name": "send",
+                "args": {"tool_call_id": "1"},
+                **completion,
+            }
+        )
+
+    bot.client.send_text.side_effect = send
+    async with asyncio.timeout(3):
+        kinds = [event.kind async for event in bot.turn("Remind me")]
+    assert kinds == ["agent", "tool"] + (["result"] if completion else [])
