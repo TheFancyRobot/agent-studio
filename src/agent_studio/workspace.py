@@ -6,7 +6,7 @@ import os
 import re
 import tempfile
 import time
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 from copy import deepcopy
 from difflib import unified_diff
 from importlib.metadata import PackageNotFoundError
@@ -183,6 +183,7 @@ class Workspace:
         self.queues = {}
         self.live = {}
         self.slots = asyncio.Semaphore(4)
+        self.livekit_slot = asyncio.Lock()
         self.grading_slots = asyncio.Semaphore(4)
         self.preview_session = uuid4().hex
 
@@ -1132,7 +1133,9 @@ class Workspace:
 
     async def execute(self, run, s):
         try:
-            async with self.slots:
+            # A second connection with the same LiveKit identity evicts the first.
+            room = self.livekit_slot if run["target"] == "livekit" else nullcontext()
+            async with room, self.slots:
                 run["execution"] = "running"
                 self.store(run)
                 for _ in range(s.repeats):

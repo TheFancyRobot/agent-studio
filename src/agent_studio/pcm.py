@@ -1,4 +1,4 @@
-"""Raw PCM WebSocket transport, isolated in the voice worker."""
+"""PCM audio transports, isolated in the voice worker."""
 
 import asyncio
 import base64
@@ -56,7 +56,8 @@ class PcmSocket:
         self.rate = rate
         self.frame = rate * 2 // 50  # 20 ms of mono PCM16.
         self.key = key
-        self.settings = settings
+        self.livekit = settings["agent"] if settings and settings["type"] == "livekit" else None
+        self.settings = None if self.livekit else settings
         self.realtime = (
             Realtime(self) if settings and settings["type"] == "session.update" else None
         )
@@ -76,7 +77,7 @@ class PcmSocket:
         self.overlap_until = None
         self.changed = asyncio.Event()
 
-    async def start(self):
+    async def start_websocket(self):
         scheme = "Token " if self.settings and not self.realtime else "Bearer "
         self.socket = await DirectSocket(
             self.url,
@@ -93,6 +94,15 @@ class PcmSocket:
             await deepgram.configure(self.socket, self.settings)
         elif self.eleven:
             await elevenlabs.configure(self.socket)
+
+    async def start(self):
+        if self.livekit:
+            from .livekit_audio import LiveKitAudio
+
+            self.socket = LiveKitAudio(self.livekit, self.rate)
+            await self.socket.start(self.url, self.key)
+        else:
+            await self.start_websocket()
         self.reader = asyncio.create_task(self.receive())
         if self.expect_greeting:
             async for event in self.listen(greeting=True):

@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.11, <3.15"
 resolution-markers = [
     "python_full_version >= '3.14'",
@@ -26,6 +26,9 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
+livekit = [
+    { name = "livekit" },
+]
 voice = [
     { name = "pipecat-ai" },
     { name = "wyoming" },
@@ -45,6 +48,7 @@ requires-dist = [
     { name = "fastapi", specifier = ">=0.168.3,<1" },
     { name = "httpx", specifier = ">=0.29.0,<1" },
     { name = "keyring", specifier = ">=25.7.0,<26" },
+    { name = "livekit", marker = "extra == 'livekit'", specifier = ">=1.4.0,<2" },
     { name = "mcp", specifier = ">=2.3.0,<3" },
     { name = "pipecat-ai", marker = "extra == 'voice'", specifier = ">=1.19.0,<1.20" },
     { name = "pydantic", specifier = ">=2.14.4,<3" },
@@ -54,7 +58,7 @@ requires-dist = [
     { name = "websockets", specifier = ">=17.4,<18" },
     { name = "wyoming", marker = "extra == 'voice'", specifier = ">=1.12.0,<2" },
 ]
-provides-extras = ["voice"]
+provides-extras = ["voice", "livekit"]
 
 [package.metadata.requires-dev]
 dev = [
@@ -624,8 +628,8 @@ name = "httpcore2"
 version = "2.18.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "h11" },
-    { name = "truststore" },
+    { name = "h11", marker = "python_full_version < '3.12' or python_full_version >= '3.14' or sys_platform != 'emscripten'" },
+    { name = "truststore", marker = "python_full_version < '3.12' or python_full_version >= '3.14' or sys_platform != 'emscripten'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/5b/0a/1876043c01e3b70e99f7191e7ee27d7814ce78c53bbd45192fe49b4b1f1d/httpcore2-2.18.1.tar.gz", hash = "sha256:102fedc5041ea203b7776445c5a3a41566d8225b030a4bb33cd9c7486645cd5e", size = 72736, upload-time = "2026-12-07T12:51:55.224Z" }
 wheels = [
@@ -760,8 +764,8 @@ name = "importlib-metadata"
 version = "10.2.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "lazy-importer" },
-    { name = "zipp" },
+    { name = "lazy-importer", marker = "python_full_version < '3.12'" },
+    { name = "zipp", marker = "python_full_version < '3.12'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/a6/91/0ef39e4ef4407de276289a3759977ac3a8cc546f59c55d725750eae3f41b/importlib_metadata-10.2.0.tar.gz", hash = "sha256:9413a2029fd9ca5669d27f1386071bbfe3c7ebca0545692ec975088241fe1d79", size = 72457, upload-time = "2026-11-09T19:09:10.915Z" }
 wheels = [
@@ -959,6 +963,27 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/d9/23/d2c8308466a6831043ac3518e480c2e1a06b21a13e0a8f6542ab29cf592a/lazy_importer-0.1.0.tar.gz", hash = "sha256:b2e296716ce015c0cd80e57b940e52727c5b934b34b8656d5ce06bdd0ee5fbdd", size = 84008, upload-time = "2026-10-20T00:36:58.369Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/0a/28/7ded071d0975dcc6d5d106ffbf7b3ca420f7caa3b8a235fa604b6e37032a/lazy_importer-0.1.0-py3-none-any.whl", hash = "sha256:bd93fab7bef18e842eea02b839410954d37889140dc64ca4d9680aec6880c739", size = 12580, upload-time = "2026-10-20T00:36:57.176Z" },
+]
+
+[[package]]
+name = "livekit"
+version = "1.4.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "aiofiles" },
+    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+    { name = "protobuf" },
+    { name = "types-protobuf" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/77/30/95598a50f44157241354b21f951d6e7372f84b41cbccaafd0be325469c11/livekit-1.4.0.tar.gz", hash = "sha256:4944a798f268287e6ec44854904f6e16750e04e9c8335d373771c8d21799a535", size = 419048, upload-time = "2026-12-18T16:29:11.652Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/0f/51/d585e46a809a80f28c69489ba2d504dcf06d89ea1b30063b7a25317834a4/livekit-1.4.0-py3-none-macosx_10_15_x86_64.whl", hash = "sha256:aa83c673a31c7a2cdfa3664ba895c6678524f5d62d0bb02d611b4a723b13257c", size = 10432248, upload-time = "2026-12-18T16:28:56.249Z" },
+    { url = "https://files.pythonhosted.org/packages/f8/dd/2b3ec05cd2f71fac0e14ea00b940d730f93f05d3610fa95660fbd5bff42a/livekit-1.4.0-py3-none-macosx_11_0_arm64.whl", hash = "sha256:32016842a8d07df45756869505a934f5730a9d6ad736b7d8af7b10a0ccc23205", size = 9139055, upload-time = "2026-12-18T16:28:59.267Z" },
+    { url = "https://files.pythonhosted.org/packages/7e/e1/a5ee21c00beefc64d1789d8c0cb9999fd8a4b0b1e373593f221e198eb1fd/livekit-1.4.0-py3-none-manylinux_2_28_aarch64.whl", hash = "sha256:8c30ef0f32ecfc9db09721c140583b04b696fcb0863481e81d7efd3ef0928ff7", size = 10232309, upload-time = "2026-12-18T16:29:01.995Z" },
+    { url = "https://files.pythonhosted.org/packages/14/ad/171807e50bd1d36e4589d18f47dd08a407f0a613525da8997a327d0b3dd2/livekit-1.4.0-py3-none-manylinux_2_28_x86_64.whl", hash = "sha256:ee7b808d74800ab0a86537214bf962608091a6b4c14f45ec46b7232dbfdb602d", size = 11489837, upload-time = "2026-12-18T16:29:04.562Z" },
+    { url = "https://files.pythonhosted.org/packages/da/cd/9a49c38bc3d77349d8e989a6ef02162fff3f4aa3bbd3f1cf04552bf7f27c/livekit-1.4.0-py3-none-win_amd64.whl", hash = "sha256:c26a6038277b1b159edd9535ba961d1a133fd6aca2ce8e90a2ece019a7f06b38", size = 10940275, upload-time = "2026-12-18T16:29:07.159Z" },
+    { url = "https://files.pythonhosted.org/packages/e6/b6/52cfd87d66b991223470ab1f4d9db430df759aac793bca72e75a02b40d41/livekit-1.4.0-py3-none-win_arm64.whl", hash = "sha256:0fd7b1f471cdc97b87298840807130502217b87f8e7159490b17ffd70b6b93c8", size = 9088598, upload-time = "2026-12-18T16:29:09.55Z" },
 ]
 
 [[package]]
@@ -2084,8 +2109,8 @@ name = "secretstorage"
 version = "3.5.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "cryptography" },
-    { name = "jeepney" },
+    { name = "cryptography", marker = "python_full_version < '3.12' or python_full_version >= '3.14' or sys_platform != 'emscripten'" },
+    { name = "jeepney", marker = "python_full_version < '3.12' or python_full_version >= '3.14' or sys_platform != 'emscripten'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/1c/03/e834bcd866f2f8a49a85eaff47340affa3bfa391ee9912a952a1faa68c7b/secretstorage-3.5.0.tar.gz", hash = "sha256:f04b8e4689cbce351744d5537bf6b1329c6fc68f91fa666f60a380edddcd11be", size = 19884, upload-time = "2025-11-23T19:02:53.191Z" }
 wheels = [
@@ -2273,6 +2298,15 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/ee/9f/c5201d42a484c061e528825fc8e2d565f5abd50a4ced6fb7d29c4ec99b2b/truststore-0.10.5.tar.gz", hash = "sha256:30d36967ccaded5cbb38d602c433f53600036c79d502f4533a49b60a03bbefcd", size = 28091, upload-time = "2026-10-12T22:27:31.808Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/51/e9/3a7820be2bb0fe53b6bc9c3be26d3d1158004e4c3ab953aa6840b955b1e9/truststore-0.10.5-py3-none-any.whl", hash = "sha256:9aaaedaefaf06d8b206278cf8b5012bc897f485a874503501e12d776df78951c", size = 19017, upload-time = "2026-10-12T22:27:30.377Z" },
+]
+
+[[package]]
+name = "types-protobuf"
+version = "7.37.0.20261218"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/53/de/14a83cfebc7892d3cb2ef7ce0999d17c5b2be070b3667ffffb7e3066bcfd/types_protobuf-7.37.0.20261218.tar.gz", hash = "sha256:9dcb16e91504a1ba8675e98dcb6ffb1f63e0dc763fd573b662efb215f0d0b2e5", size = 72445, upload-time = "2026-12-18T07:27:04.79Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/d8/f6/3d3e03d717461b579e9c9b2b6978fff2b73ffb36f996ebc7c1f5b41ab49a/types_protobuf-7.37.0.20261218-py3-none-any.whl", hash = "sha256:cbf9833990e64b7a1127237ca5cdd64042d2abefcd6907e276ae1c24b0d09834", size = 90766, upload-time = "2026-12-18T07:27:03.96Z" },
 ]
 
 [[package]]

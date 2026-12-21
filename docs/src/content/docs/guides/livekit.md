@@ -1,0 +1,44 @@
+---
+title: Test a LiveKit room
+description: Join a private room as a test caller, check a specific agent's microphone and diagnose incomplete audio.
+sidebar:
+  order: 10
+---
+
+Select **livekit** when the agent you want to test joins a LiveKit room and publishes its reply as microphone audio. Studio joins as another participant. It can run a scripted or simulated caller, send a microphone clip and [test an interruption](/agent-studio/guides/connect/#test-an-interruption). It grades the audio your recognition profile heard. Room text, data messages and private tool execution are outside this test.
+
+:::caution[Use a dedicated test room]
+A test can send audio to a remote service, trigger the agent's tools and incur charges. Use fictional data and disable real actions on the agent. Restrict who can join or record the room on the server. Studio cannot detect hidden participants or control server recordings. Every client with access to this Studio instance can use an enabled target.
+:::
+
+## Prepare two participants
+
+1. Prepare a private room on your [local server](https://docs.livekit.io/transport/self-hosting/local/) or a trusted LiveKit deployment. Start your agent or configure its dispatch on the server. Find its **participant identity**, which can differ from the display name and dispatch name.
+2. Use your own backend to issue a [short-lived participant token](https://docs.livekit.io/home/get-started/authentication/) for Studio. Give it a **different identity**, permission to join only this room, subscribe to audio and publish microphone audio. Disable data publishing and omit administrative grants. Keep the API secret on your token issuer.
+3. Inject the token as `STUDIO_LIVEKIT_TOKEN` into the Studio server environment with your secret manager. Keep it out of Git, project files, URLs and shell history. Use a separate caller identity per Studio process.
+4. Install both extras and configure [caller synthesis and reply recognition](/agent-studio/guides/speech-profiles/). For example, on a Mac with a configured system voice and on-device recognition, replace the identity and server below with your own.
+
+```sh
+uv sync --locked --extra voice --extra livekit
+export STUDIO_LIVEKIT_URL=ws://127.0.0.1:7880
+export STUDIO_LIVEKIT_AGENT=booking-agent
+export STUDIO_TTS_URL=apple
+export STUDIO_STT_URL=apple
+.venv/bin/agent-studio serve ../booking-lab
+```
+
+Use a `wss://` server origin for a remote deployment. Plain `ws://` is limited to loopback. If the agent speaks first, set `STUDIO_LIVEKIT_GREETING=1` before starting Studio. Arrange for the agent to greet after Studio subscribes. Audio sent earlier can be lost.
+
+## Verify the exchange
+
+Check that **livekit** appears in `.venv/bin/agent-studio project` from a second terminal. This checks configuration only. Open **Confirm an existing booking**, select **livekit**, review the expected answer and run a single attempt. The equivalent CLI command is `.venv/bin/agent-studio run confirm --target livekit --wait`. Use the same target ID over REST or MCP.
+
+Inspect the greeting separately from the scored reply. Compare the transcript with the [recording](/agent-studio/guides/connect/#review-call-audio) if you enabled it. Studio uses mono 16 kHz PCM at its audio boundary. WebRTC can change the sound. A quiet interval of about 800 ms ends a reply, so a long pause can split an answer. Overlapping audio can make an interruption inconclusive.
+
+## Troubleshoot a missing reply
+
+- **Startup fails.** Check token expiry, server origin, room grants and the exact identity. The agent must publish one microphone track and subscribe to Studio's caller track within 20 seconds. Check WebRTC connectivity as well as the signaling port.
+- **Room changed.** An extra visible participant, lost subscription or reconnection ends the attempt. Check the server logs and prepare a fresh room before retrying.
+- **A later run is waiting or fails.** Studio serializes this target within one workspace because joining twice with the same caller identity can evict the first connection. Each attempt rejoins the configured room. Reset agent state between calls and refresh the token on the Studio server before it expires. Restart Studio after changing settings.
+
+Two synthetic participants have exchanged audio on a local LiveKit server. Hosted dispatch and speech recognition accuracy need separate verification.

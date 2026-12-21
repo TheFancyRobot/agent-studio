@@ -663,6 +663,31 @@ def adapters():
         if key and (not key.isascii() or not key.isprintable() or " " in key or len(key) > 4096):
             raise ValueError("Invalid WebSocket key")
         add_pcm(registry, speech, "websocket", socket_url, int(rate), greeting == "1", key)
+    if room_url := os.getenv("STUDIO_LIVEKIT_URL"):
+        validate_url(room_url, "wss", "ws")
+        if not re.fullmatch(r"wss?://[^/@\\?#\s]+/?", room_url):
+            raise ValueError("Use a LiveKit server URL without path or credentials")
+        agent = os.getenv("STUDIO_LIVEKIT_AGENT", "")
+        token = os.getenv("STUDIO_LIVEKIT_TOKEN", "")
+        greeting = os.getenv("STUDIO_LIVEKIT_GREETING", "0")
+        if not re.fullmatch(r"[!-~]{1,256}", agent) or greeting not in {"0", "1"}:
+            raise ValueError("Check the LiveKit participant identity and greeting setting")
+        if len(token) > 16384 or not re.fullmatch(r"[\w-]+\.[\w-]+\.[\w-]+", token, re.ASCII):
+            raise ValueError("Set STUDIO_LIVEKIT_TOKEN to a room participant token")
+        try:
+            version("livekit")
+        except PackageNotFoundError:
+            raise ValueError("Install the livekit and voice extras for LiveKit audio") from None
+        add_pcm(
+            registry,
+            speech,
+            "livekit",
+            room_url,
+            16000,
+            greeting == "1",
+            token,
+            {"type": "livekit", "agent": agent},
+        )
     if filename := os.getenv("STUDIO_DEEPGRAM_AGENT_SETTINGS"):
         from . import deepgram
 
