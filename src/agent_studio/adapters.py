@@ -568,9 +568,10 @@ def configured_model(role):
     return provider.model_copy(update={"key": SecretStr(key)})
 
 
-def preset_model(role, endpoint):
+def preset_model(role, endpoint, model=None):
     prefix = f"STUDIO_{role}_"
-    model = os.getenv(prefix + "MODEL", "").strip()
+    if model is None:
+        model = os.getenv(prefix + "MODEL", "").strip()
     if not model:
         raise ValueError(f"Configure {prefix}MODEL for this provider")
     api = "compatible"
@@ -643,20 +644,22 @@ class SpeechProfile(BaseModel):
         return {f"STUDIO_{role.upper()}_{k}": v for k, v in values.items() if v}
 
 
-def speech_profiles(role):
+def speech_profiles(role, settings=None):
+    get = os.getenv if settings is None else settings.get
     prefix = f"STUDIO_{role}_"
     profiles = {}
-    names = ["default"] if os.getenv(prefix + "URL") else []
-    names.extend(profile_names(prefix))
+    names = ["default"] if get(prefix + "URL") else []
+    if settings is None:
+        names.extend(profile_names(prefix))
     for name in names:
         base = prefix if name == "default" else prefix + name.upper() + "_"
-        url = os.getenv(base + "URL")
+        url = get(base + "URL")
         if not url:
             raise ValueError(f"Set {base}URL")
-        model = os.getenv(base + "MODEL", "")
-        voice = os.getenv(base + "VOICE", "") if role == "TTS" else ""
-        key = os.getenv(base + "KEY")
-        source = os.getenv(base + "KEY_SOURCE", "environment")
+        model = get(base + "MODEL", "")
+        voice = get(base + "VOICE", "") if role == "TTS" else ""
+        key = get(base + "KEY")
+        source = get(base + "KEY_SOURCE", "environment")
         key_role = ""
         if source == "workspace":
             if key or not (
@@ -711,7 +714,14 @@ def chat_adapter(model):
     return Adapter(lambda: Chat(model), json.dumps(model.identity()))
 
 
-def adapters():
+def voice_profiles(saved=None):
+    return {
+        role: {"default": saved[role]} if saved and role in saved else speech_profiles(role.upper())
+        for role in ("tts", "stt")
+    }
+
+
+def adapters(saved=None):
     registry = {
         "demo": Adapter(
             Demo,
@@ -744,14 +754,15 @@ def adapters():
         registry["pipecat"] = Adapter(
             lambda: VoiceProcess(url, results=results), version("pipecat-ai")
         )
-        if tts := speech_profiles("TTS"):
+        profiles = voice_profiles(saved)
+        if tts := profiles["tts"]:
             speech["pipecat-audio"] = {"tts": tts}
             registry["pipecat-audio"] = Adapter(
                 lambda: VoiceProcess(url, True, results=results),
                 version("pipecat-ai"),
                 mode="audio",
             )
-            if stt := speech_profiles("STT"):
+            if stt := profiles["stt"]:
                 speech["pipecat-speech"] = {"tts": tts, "stt": stt}
                 registry["pipecat-speech"] = Adapter(
                     lambda: VoiceProcess(url, True, True, results=results),
@@ -769,7 +780,9 @@ def adapters():
             raise ValueError("Set STUDIO_WEBSOCKET_GREETING to 0 or 1")
         if key and (not key.isascii() or not key.isprintable() or " " in key or len(key) > 4096):
             raise ValueError("Invalid WebSocket key")
-        add_pcm(registry, speech, "websocket", socket_url, int(rate), greeting == "1", key)
+        add_pcm(
+            registry, speech, "websocket", socket_url, int(rate), greeting == "1", key, saved=saved
+        )
     if room_url := os.getenv("STUDIO_LIVEKIT_URL"):
         from .carrier import configured
 
@@ -808,19 +821,40 @@ def adapters():
             token,
             {"type": "livekit", "agent": agent, "sip_call": sip_call},
             carrier=configured(sip_call),
+            saved=saved,
         )
     if filename := os.getenv("STUDIO_DEEPGRAM_AGENT_SETTINGS"):
         from . import deepgram
 
         key = os.getenv("STUDIO_DEEPGRAM_AGENT_KEY", "")
         config, rate, greeting = deepgram.settings(filename, key)
-        add_pcm(registry, speech, "deepgram", deepgram.ENDPOINT, rate, greeting, key, config)
+        add_pcm(
+            registry,
+            speech,
+            "deepgram",
+            deepgram.ENDPOINT,
+            rate,
+            greeting,
+            key,
+            config,
+            saved=saved,
+        )
     if filename := os.getenv("STUDIO_OPENAI_REALTIME_SETTINGS"):
         from . import realtime
 
         key = os.getenv("STUDIO_OPENAI_REALTIME_KEY", "")
         endpoint, config = realtime.settings(filename, key)
-        add_pcm(registry, speech, "openai-realtime", endpoint, realtime.RATE, False, key, config)
+        add_pcm(
+            registry,
+            speech,
+            "openai-realtime",
+            endpoint,
+            realtime.RATE,
+            False,
+            key,
+            config,
+            saved=saved,
+        )
     if agent := os.getenv("STUDIO_ELEVENLABS_AGENT_ID"):
         greeting = os.getenv("STUDIO_ELEVENLABS_AGENT_GREETING", "1")
         key = os.getenv("STUDIO_ELEVENLABS_AGENT_KEY", "")
@@ -837,9 +871,10 @@ def adapters():
             greeting == "1",
             key,
             elevenlabs_agent=agent,
+            saved=saved,
         )
     registry.update(hosted())
-    add_voice(registry, speech, profile_names("STUDIO_VAPI_VOICE_"))
+    add_voice(registry, speech, profile_names("STUDIO_VAPI_VOICE_"), saved)
     for name in filter(None, os.getenv("STUDIO_PLUGINS", "").split(",")):
         matches = list(entry_points(group="agent_studio.targets", name=name))
         if len(matches) != 1 or name in registry:
@@ -873,10 +908,11 @@ def add_pcm(
     *,
     elevenlabs_agent=None,
     carrier=None,
+    saved=None,
 ):
     from .voice_worker import PcmCall
 
-    profiles = {"tts": speech_profiles("TTS"), "stt": speech_profiles("STT")}
+    profiles = voice_profiles(saved)
     if not all(profiles.values()):
         raise ValueError(f"Configure both STUDIO_TTS and STUDIO_STT for {name} audio")
     try:
@@ -894,15 +930,15 @@ def add_pcm(
     )
 
 
-def add_voice(registry, speech, voice_profiles):
-    if voice_profiles:
+def add_voice(registry, speech, names, saved=None):
+    if names:
         from .voice_worker import VapiCall
 
-        profiles = {"tts": speech_profiles("TTS"), "stt": speech_profiles("STT")}
+        profiles = voice_profiles(saved)
         if not all(profiles.values()):
             raise ValueError("Configure both STUDIO_TTS and STUDIO_STT for Vapi voice calls")
         voice_version = version("pipecat-ai")
-        for profile in voice_profiles:
+        for profile in names:
             if not any(f"{name}.{profile}" in registry for name in ("vapi", "vapi-squad")):
                 raise ValueError(f"Add {profile} to STUDIO_VAPI_PROFILES before enabling voice")
             for name in ("vapi", "vapi-squad"):

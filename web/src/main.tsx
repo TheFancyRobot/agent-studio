@@ -1,7 +1,7 @@
 import { CallOutputs } from "./CallOutputs";
 import { LaunchReport, GateSummary, type Gate } from "./LaunchReport";
 import { LaunchGrades } from "./LaunchGrades";
-import { Plugins } from "./Plugins";
+import { Settings } from "./Settings";
 import { Regressions } from "./Regressions";
 import { VoiceTurn } from "./VoiceTurn";
 import type { Comparison } from "./types";
@@ -52,7 +52,7 @@ import {
 } from "./types";
 import { Triage } from "./Triage";
 import { Changes } from "./Changes";
-import { Accounts } from "./Accounts";
+
 import { Editor, Modal, passRate, Seg } from "./editor";
 import "./style.css";
 
@@ -387,9 +387,9 @@ function speechSetup(
     fields.push(
       <p key={role + "-key"} role="status">
         {speechLabels[role]} · {name} needs a key.{" "}
-        {project.encrypted
-          ? "Add it in Preferences."
-          : "Encrypt the workspace before saving keys."}
+        {project.credentials_enabled
+          ? "Add it in Settings."
+          : "Review credential storage in Settings."}
       </p>,
     );
   }
@@ -919,11 +919,12 @@ function App() {
             <span className="max-sm:hidden">Docs</span>
           </a>
           <button
-            aria-label="Preferences"
+            aria-label="Settings"
             className="btn btn-sm btn-ghost"
             onClick={() => modal("settings")}
           >
             <Settings2 />
+            <span className="max-sm:hidden">Settings</span>
           </button>
         </div>
       </header>
@@ -1948,35 +1949,37 @@ function App() {
         </Modal>
       )}
       {dialog === "settings" && (
-        <Modal title="Preferences" close={() => modal("")}>
-          <section className="space-y-4 p-5">
-            <Accounts project={p} update={update}>
-              <h3>Appearance</h3>
-              <Seg
-                values={["System", "Light", "Dark"]}
-                current={theme}
-                choose={(v) => {
-                  localStorage.theme = v;
-                  setTheme(v);
-                }}
-              />
-              <h3>Start on</h3>
-              <Seg
-                values={["Scenarios", "Latest run", "Follow runs"]}
-                current={home}
-                choose={(v) => {
-                  localStorage.home = v;
-                  setHome(v);
-                }}
-              />
-              <p className="muted">
-                Follow runs opens the newest session, including tests started by
-                CLI or MCP.
-              </p>
-            </Accounts>
-            <Plugins />
+        <Settings
+          key={p.unlock_mode}
+          project={p}
+          update={update}
+          close={() => modal("")}
+        >
+          <section className="space-y-4">
+            <h3>Appearance</h3>
+            <Seg
+              values={["System", "Light", "Dark"]}
+              current={theme}
+              choose={(v) => {
+                localStorage.theme = v;
+                setTheme(v);
+              }}
+            />
+            <h3>Start on</h3>
+            <Seg
+              values={["Scenarios", "Latest run", "Follow runs"]}
+              current={home}
+              choose={(v) => {
+                localStorage.home = v;
+                setHome(v);
+              }}
+            />
+            <p className="muted">
+              Follow runs opens the newest session, including tests started by
+              CLI or MCP.
+            </p>
           </section>
-        </Modal>
+        </Settings>
       )}
       {dialog === "failure" && run && (
         <FailureDraft

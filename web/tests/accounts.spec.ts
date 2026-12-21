@@ -45,8 +45,10 @@ for (const theme of ["Dark", "Light"]) {
       await route.fulfill({ json: entries[0] });
     });
     await page.goto("/");
+    await button("Settings").click();
     await button("Preferences").click();
     await button(theme).click();
+    await button("Integrations").click();
     await button("Add account").press("Enter");
     await expect(
       page.getByRole("combobox", { name: "Provider", exact: true }),

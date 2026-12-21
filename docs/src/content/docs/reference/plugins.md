@@ -44,7 +44,7 @@ Expect `scorecard 0.1.0 compatible with SDK 1`. The check runs against the insta
 
 ## Inspect a plugin before activation
 
-Install the reviewed wheel in the server environment. Start Studio without enabling it. Open **Preferences → Backend plugins → Check manifests**, or run `.venv/bin/agent-studio plugins` against the running server. REST clients can use `GET /api/plugins` and MCP clients can call `plugins`. Expand **echo** to check its version, SDK range, capabilities, requested access, dependencies and setting types. Expect **compatible** with SDK 1 and target, inference, judge, simulator, evaluator, reporter and integration capabilities.
+Install the reviewed wheel in the server environment. Start Studio without enabling it. Open **Settings → Plugins → Backend plugins → Check manifests**, or run `.venv/bin/agent-studio plugins` against the running server. REST clients can use `GET /api/plugins` and MCP clients can call `plugins`. Expand **echo** to check its version, SDK range, capabilities, requested access, dependencies and setting types. Expect **compatible** with SDK 1 and target, inference, judge, simulator, evaluator, reporter and integration capabilities.
 
 Discovery reads installed metadata without importing a plugin. Compatibility checks the SDK range, declared dependencies, required evidence access and factory registrations for every listed capability. It cannot verify that a named Python object exists or behaves correctly. A compatible declaration does not mean the plugin is enabled, tested or trustworthy. Access is self-reported. Studio does not restrict what installed Python code can do. Never include settings values, credentials or private data in a manifest. All clients can read it.
 

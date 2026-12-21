@@ -14,6 +14,7 @@ test("review a failure, verify the fix and compare it", async ({ page }) => {
   await expect(page.locator("#event-4 .match")).toBeVisible();
   await button("Pin this run").click();
   await expect(page.getByText("This run is pinned.")).toBeVisible();
+  await button("Settings").click();
   await button("Preferences").click();
   await button("Dark").click();
   await page.keyboard.press("Escape");

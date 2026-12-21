@@ -1,15 +1,13 @@
-import { type ReactNode, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { api, type Project } from "./types";
 
 type Saved = Project["accounts"][number];
 
 export function Accounts({
   project,
-  children,
   update,
 }: {
   project: Project;
-  children: ReactNode;
   update: (p: Project) => void;
 }) {
   const [action, setAction] = useState<"add" | "replace" | "remove">();
@@ -40,11 +38,16 @@ export function Accounts({
     try {
       if (action === "remove") await api("accounts/remove", ref);
       else
-        await api("accounts", {
-          ...Object.fromEntries(data),
-          ...ref,
-          voice: data.has("voice"),
-        });
+        await api(
+          "accounts",
+          {
+            ...Object.fromEntries(data),
+            ...ref,
+            voice: data.has("voice"),
+          },
+          "POST",
+          !project.encrypted,
+        );
       form.reset();
       edit();
       report(
@@ -61,12 +64,12 @@ export function Accounts({
   }
   return (
     <>
-      {!action && children}
       {!action &&
-        project.encrypted &&
+        project.credentials_enabled &&
         Object.entries(project.inference_keys).map(([role, settings]) => (
           <InferenceKey
             key={role + settings.revision}
+            encrypted={project.encrypted}
             role={role}
             settings={settings}
             update={update}
@@ -80,7 +83,7 @@ export function Accounts({
       >
         <div className="flex flex-wrap gap-2 justify-between items-center">
           <h3>Provider accounts</h3>
-          {project.encrypted && !action && (
+          {project.credentials_enabled && !action && (
             <button
               ref={add}
               className="btn btn-sm"
@@ -90,9 +93,9 @@ export function Accounts({
             </button>
           )}
         </div>
-        {!project.encrypted ? (
+        {!project.credentials_enabled ? (
           <p className="muted">
-            Encrypt this workspace before saving credentials.{" "}
+            Encrypt this workspace or review plaintext storage in Security.{" "}
             <a
               className="link"
               href="https://thefancyrobot.github.io/agent-studio/guides/encryption/"
@@ -211,8 +214,10 @@ export function Accounts({
                     )}
                   </div>
                   <p className="muted">
-                    Studio verifies access without starting a session and
-                    encrypts saved credentials.
+                    Studio verifies access without starting a session.{" "}
+                    {project.encrypted
+                      ? "Saved credentials are encrypted."
+                      : "Credentials will be saved in plaintext."}
                   </p>
                 </>
               )}
@@ -243,8 +248,8 @@ export function Accounts({
           <>
             {!project.accounts.length && (
               <p className="muted">
-                Save a Vapi or Retell account in this encrypted workspace.
-                Environment settings take precedence.
+                Save a Vapi or Retell account in this workspace. Environment
+                settings take precedence.
               </p>
             )}
             {project.accounts.map((a) => (
@@ -303,10 +308,12 @@ export function Accounts({
 }
 
 function InferenceKey({
+  encrypted,
   role,
   settings,
   update,
 }: {
+  encrypted: boolean;
   role: string;
   settings: Project["inference_keys"][string];
   update: (p: Project) => void;
@@ -338,12 +345,17 @@ function InferenceKey({
           provider: saved_provider,
         });
       else
-        await api("inference-keys", {
-          role,
-          revision,
-          provider,
-          key: new FormData(form).get("key"),
-        });
+        await api(
+          "inference-keys",
+          {
+            role,
+            revision,
+            provider,
+            key: new FormData(form).get("key"),
+          },
+          "POST",
+          !encrypted,
+        );
       form.reset();
       markChanged(true);
     } catch (e) {
@@ -427,8 +439,11 @@ function InferenceKey({
                 />
               </label>
               <p className="muted">
-                Saved in this encrypted workspace. Anyone who can run tests here
-                can use this provider. Saving makes no provider request.
+                {encrypted
+                  ? "Saved in this encrypted workspace."
+                  : "Saved in plaintext."}{" "}
+                Anyone who can run tests here can use this provider. Saving
+                makes no provider request.
               </p>
             </>
           )}

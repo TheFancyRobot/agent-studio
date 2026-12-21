@@ -383,7 +383,7 @@ def mcp_server():
 def main():
     parser = argparse.ArgumentParser()
     subs = parser.add_subparsers(required=True, dest="cmd")
-    for name in ["init", "serve", "encrypt", "backup-key"]:
+    for name in ["init", "serve", "encrypt", "backup-key", "set-passphrase"]:
         sub = subs.add_parser(name)
         sub.add_argument("directory", nargs="?", default=".", type=Path)
         if name == "init":
@@ -436,6 +436,14 @@ def main():
             return team.execute(**args)
         if cmd == "team-key":
             return team_keys.execute(**args)
+        if cmd == "set-passphrase":
+            from .storage import set_passphrase
+
+            set_passphrase(args["directory"])
+            print(
+                "Passphrase saved. Unset STUDIO_KEY_FILE to use it. Previous key backups remain valid."
+            )
+            return
         if cmd == "init":
             from .workspace import init
 

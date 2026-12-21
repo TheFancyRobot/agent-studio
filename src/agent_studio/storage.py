@@ -1,6 +1,7 @@
 """Local evidence storage. Only the operator can create or migrate a key."""
 
 import fcntl
+import getpass
 import hashlib
 import os
 import re
@@ -8,14 +9,23 @@ import shutil
 import stat
 import sys
 import tempfile
+import warnings
 from contextlib import closing, contextmanager, suppress
 from itertools import zip_longest
 from pathlib import Path
 
 import sqlcipher3 as sql
+from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.asymmetric.mlkem import MLKEM1024PrivateKey
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.argon2 import Argon2id
 
 HEADER = "mlkem1024"
+WRAPPED = b"AS-PASS-1"
+DEFAULT_STORE = "passphrase"
+HEADER_SIZE = 1568
+# Version, salt, nonce, authenticated 64-byte private seed, ML-KEM ciphertext.
+WRAPPED_SIZE = len(WRAPPED) + 16 + 12 + 64 + 16 + HEADER_SIZE
 DATABASE = "history.sqlite"
 STAGING = ".agent-studio-staging"
 SERVICE = "Agent Studio"
@@ -66,6 +76,44 @@ def read_private(file, limit):
         return f.read(limit)
 
 
+def _prompt(label):
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", getpass.GetPassWarning)
+            return getpass.getpass(label)
+    except (EOFError, getpass.GetPassWarning):
+        raise ValueError("Use an interactive terminal or configure STUDIO_KEY_FILE") from None
+
+
+def _cipher(password, salt):
+    # RFC 9106 second recommended Argon2id profile.
+    kdf = Argon2id(salt=salt, length=32, iterations=3, lanes=4, memory_cost=65536)
+    return AESGCM(kdf.derive(password.encode()))
+
+
+def _unwrap(data, password):
+    body = data[len(WRAPPED) :]
+    try:
+        seed = _cipher(password, body[:16]).decrypt(body[16:28], body[28:108], WRAPPED + body[108:])
+    except InvalidTag:
+        raise ValueError("Incorrect passphrase or damaged workspace header.") from None
+    return MLKEM1024PrivateKey.from_seed_bytes(seed)
+
+
+def _wrap(key, header):
+    password = _prompt("New workspace passphrase (at least 12 characters): ")
+    if len(password.strip()) < 12:
+        raise ValueError("Choose a passphrase of at least 12 characters.")
+    if password != _prompt("Confirm workspace passphrase: "):
+        raise ValueError("Passphrases do not match.")
+    salt, nonce = os.urandom(16), os.urandom(12)
+    sealed = _cipher(password, salt).encrypt(nonce, key.private_bytes_raw(), WRAPPED + header)
+    data = WRAPPED + salt + nonce + sealed + header
+    if _unwrap(data, password).private_bytes_raw() != key.private_bytes_raw():
+        raise ValueError("Workspace key verification failed")
+    return data
+
+
 def _key(root, header):
     if path := os.environ.get("STUDIO_KEY_FILE"):
         file = Path(path)
@@ -73,6 +121,8 @@ def _key(root, header):
         return MLKEM1024PrivateKey.from_seed_bytes(read_private(file, 65))
     if header is None:
         return MLKEM1024PrivateKey.generate()
+    if len(header) == WRAPPED_SIZE:
+        return _unwrap(header, _prompt("Unlock workspace with passphrase: "))
     with suppress(Exception):  # Backends raise platform-specific errors containing key details.
         seed = _keyring().get_password(SERVICE, hashlib.sha256(header).hexdigest())
         if seed:
@@ -83,20 +133,29 @@ def _key(root, header):
 def _new_secret(root, folder):
     key = _key(root, None)
     secret, header = key.public_key().encapsulate()
-    if not os.getenv("STUDIO_KEY_FILE"):
+    data = header
+    store = os.getenv("STUDIO_KEY_STORE", DEFAULT_STORE)
+    if os.getenv("STUDIO_KEY_FILE"):
+        key = _key(root, header)
+    elif store == "passphrase":
+        data = _wrap(key, header)
+    elif store == "keyring":
         try:
             _keyring().set_password(
                 SERVICE, hashlib.sha256(header).hexdigest(), key.private_bytes_raw().hex()
             )
         except Exception:  # noqa: BLE001 - never expose OS key store errors
             raise ValueError("Unlock the OS key store or use keygen and STUDIO_KEY_FILE") from None
-    if _key(root, header).decapsulate(header) != secret:
+        key = _key(root, header)
+    else:
+        raise ValueError("Choose passphrase or keyring for STUDIO_KEY_STORE")
+    if key.decapsulate(header) != secret:
         raise ValueError("Workspace key verification failed")
     with (folder / HEADER).open("xb") as f:
-        f.write(header)
+        f.write(data)
         f.flush()
         os.fsync(f.fileno())
-    return "x'" + secret.hex() + "'"
+    return "x'" + secret.hex() + "'", key
 
 
 @contextmanager
@@ -134,7 +193,24 @@ def _connect(path, raw=None):
         raise
 
 
-def _open(root, folder):
+def _header(path):
+    with path.open("rb") as f:
+        data = f.read(WRAPPED_SIZE + 1)
+    if len(data) != HEADER_SIZE and not (len(data) == WRAPPED_SIZE and data.startswith(WRAPPED)):
+        raise ValueError("Damaged ML-KEM header. Restore the original backup.")
+    return data
+
+
+def unlock_mode(folder):
+    path = folder / HEADER
+    if not path.exists():
+        return "plaintext"
+    if os.getenv("STUDIO_KEY_FILE"):
+        return "file"
+    return "passphrase" if path.stat().st_size == WRAPPED_SIZE else "keyring"
+
+
+def _open(root, folder, created_key=None):
     path = folder / DATABASE
     header = folder / HEADER
     if path.is_symlink() or header.is_symlink() or not path.is_file() or not path.stat().st_size:
@@ -143,12 +219,9 @@ def _open(root, folder):
     if header.exists():
         if not header.is_file():
             raise ValueError("Invalid ML-KEM header")
-        with header.open("rb") as f:
-            data = f.read(1569)
-        if len(data) != 1568:
-            raise ValueError("Damaged ML-KEM header. Restore the original backup.")
-        key = _key(root, data)
-        raw = "x'" + key.decapsulate(data).hex() + "'"
+        data = _header(header)
+        key = created_key or _key(root, data)
+        raw = "x'" + key.decapsulate(data[-HEADER_SIZE:]).hex() + "'"
     try:
         return _connect(path, raw), key
     except sql.DatabaseError:
@@ -168,12 +241,12 @@ def staged_history(root, *, plaintext=False):
     stage = root / STAGING
     stage.mkdir(mode=0o700)
     try:
-        raw = None if plaintext else _new_secret(root, stage)
+        raw, key = (None, None) if plaintext else _new_secret(root, stage)
         with closing(_connect(stage / DATABASE, raw)) as db:
             db.execute("CREATE TABLE runs(id TEXT PRIMARY KEY, body TEXT NOT NULL)")
             if raw:
                 db.execute(AUDIO.format(""))
-        yield stage
+        yield stage, key
     finally:
         if stage.exists():
             shutil.rmtree(stage)
@@ -182,16 +255,38 @@ def staged_history(root, *, plaintext=False):
 @contextmanager
 def storage(root):
     with locked(root) as folder:
+        created = None
         if not folder.exists():
-            with staged_history(root) as stage:
+            with staged_history(root) as (stage, created):
                 stage.rename(folder)
-        db, key = _open(root, folder)
+        db, key = _open(root, folder, created)
+        del created
         encrypted = key is not None
         del key
         with closing(db):
             if encrypted:
                 _authenticate(db)
             yield db, encrypted
+
+
+def set_passphrase(root):
+    with locked(root) as folder:
+        db, key = _open(root, folder)
+        with closing(db):
+            if key is None:
+                raise ValueError("Use encrypt to protect a plaintext workspace")
+            _authenticate(db)
+            path = folder / HEADER
+            data = _wrap(key, _header(path)[-HEADER_SIZE:])
+            with tempfile.NamedTemporaryFile(dir=folder, delete=False) as tmp:
+                try:
+                    tmp.write(data)
+                    tmp.flush()
+                    os.fsync(tmp.fileno())
+                    os.replace(tmp.name, path)
+                    sync_directory(folder)
+                finally:
+                    Path(tmp.name).unlink(missing_ok=True)
 
 
 def backup_key(root, output):
@@ -209,7 +304,15 @@ def _verify(source, dest, files):
     if dest.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
         raise ValueError("Encrypted integrity check failed")
     for (name,) in source.execute("SELECT name FROM sqlite_master WHERE type='table'"):
-        if name not in {"runs", "pins", "requests"}:
+        if name not in {
+            "runs",
+            "pins",
+            "requests",
+            "plaintext_consent",
+            "accounts",
+            "inference_keys",
+            "integrations",
+        }:
             raise ValueError("Unexpected history schema")
         query = f"SELECT rowid,* FROM {name} ORDER BY rowid"
         if any(a != b for a, b in zip_longest(source.execute(query), dest.execute(query))):
@@ -269,7 +372,7 @@ def encrypt(root, backup):
                 raise ValueError("Choose a backup on the same filesystem")
             stage.mkdir(mode=0o700)
             try:
-                raw = _new_secret(root, stage)
+                raw, key = _new_secret(root, stage)
                 source.execute("ATTACH DATABASE ? AS vault KEY ?", (str(stage / DATABASE), raw))
                 source.execute("SELECT sqlcipher_export('vault')")
                 source.execute(AUDIO.format("vault."))
@@ -285,7 +388,7 @@ def encrypt(root, backup):
                         shutil.copyfileobj(wav, audio)
                 source.commit()
                 source.execute("DETACH DATABASE vault")
-                dest, _ = _open(root, stage)
+                dest, _ = _open(root, stage, key)
                 with closing(dest):
                     _verify(source, dest, files)
                 backup.mkdir(mode=0o700)

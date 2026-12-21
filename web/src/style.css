@@ -309,6 +309,14 @@ dialog {
   width: min(700px, 94vw);
   box-shadow: 0 15px 90px #0003;
 }
+dialog.settings-page {
+  width: 100%;
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  border-radius: 0;
+  scroll-padding-top: 72px;
+}
 dialog::backdrop {
   background: #0a152579;
 }

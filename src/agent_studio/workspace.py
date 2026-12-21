@@ -7,7 +7,7 @@ import re
 import tempfile
 import time
 from contextlib import ExitStack, nullcontext
-from copy import deepcopy
+from copy import copy, deepcopy
 from difflib import unified_diff
 from importlib.metadata import PackageNotFoundError
 from pathlib import Path
@@ -27,11 +27,12 @@ from .adapters import (
     speech_profiles,
 )
 from .evaluation import InferenceError, calibration, evaluate, now, score
+from .integrations import Integration, managed_roles
 from .plugins import RolePlugin, load_role
 from .providers import Account, HostedTargetError, profile_names
 from .schema import Project, digest, parse
 from .sdk import MAX_EVENT_SIZE, Event
-from .storage import locked, staged_history, storage, sync_directory
+from .storage import locked, staged_history, storage, sync_directory, unlock_mode
 from .verification import GatePolicy, github_link, launch_results, outcome, regressions, report
 from .voice_worker import PcmCall, VapiCall
 
@@ -64,7 +65,7 @@ def init(root, *, plaintext=False):
         rules = [".agent-studio/", ".agent-studio-staging/", ".env*"]
         missing = [rule for rule in rules if rule not in existing]
         with (
-            staged_history(root, plaintext=plaintext) as stage,
+            staged_history(root, plaintext=plaintext) as (stage, _),
             tempfile.NamedTemporaryFile(dir=root) as draft,
         ):
             draft.write(Path(__file__).with_name("studio.yaml").read_bytes())
@@ -115,9 +116,6 @@ class Workspace:
             ) from None
         self.path = root / "studio.yaml"
         self.directory = root / ".agent-studio"
-        self.registry, self.speech = adapters()
-        self.accounts = {}
-        self.configured = set(self.registry)
         self.overrides = {
             f"{provider}.{name}"
             for provider in ("vapi", "retell")
@@ -131,53 +129,15 @@ class Workspace:
         self.publishing = set()
         evaluator = os.getenv("STUDIO_EVALUATOR_PLUGIN")
         self.evaluator = load_role(evaluator, "evaluator") if evaluator else None
-        self.judge = configured_model("JUDGE")
-        self.caller = configured_model("CALLER")
         with ExitStack() as stack:
             self.db, self.encrypted = stack.enter_context(storage(root))
             self._schema()
-            self.key_models = {}
-            self.inference_keys = {}
-            for role in ("target", "caller", "judge"):
-                prefix = f"STUDIO_{role.upper()}_"
-                if os.getenv(prefix + "KEY_SOURCE") == "workspace":
-                    if role == "target" and "chat" in self.registry:
-                        raise ValueError("Workspace target conflicts with the chat plugin.")
-                    endpoint = os.getenv(prefix + "URL", "")
-                    self._key_slot(role, endpoint, preset_model(role.upper(), endpoint))
-            for kind in ("TTS", "STT"):
-                if any(
-                    k.startswith(f"STUDIO_{kind}_") and k.endswith("_KEY_SOURCE")
-                    for k in os.environ
-                ):
-                    for profile in speech_profiles(kind).values():
-                        if profile.key_role:
-                            self._key_slot(profile.key_role, profile.url, profile)
-            if self.encrypted:
+            self.credentials_enabled = self.encrypted or bool(
                 self.db.execute(
-                    "CREATE TABLE IF NOT EXISTS inference_keys(role TEXT PRIMARY KEY, provider TEXT, revision TEXT, secret TEXT)"
-                )
-                for role, provider, revision, secret in self.db.execute(
-                    "SELECT role,provider,revision,secret FROM inference_keys"
-                ):
-                    current = self.inference_keys.setdefault(role, {})
-                    current.update(saved_provider=provider, revision=revision, active=False)
-                    if current.get("provider") == provider:
-                        self._apply_key(role, SecretStr(secret))
-                self.db.execute(
-                    "CREATE TABLE IF NOT EXISTS accounts(label TEXT PRIMARY KEY, body TEXT, checked TEXT)"
-                )
-                for body, checked in self.db.execute(
-                    "SELECT body,checked FROM accounts ORDER BY label"
-                ):
-                    account = Account.model_validate_json(body)
-                    self.activate(account, checked, restoring=True)
-            if any(
-                profile.url == "apple"
-                for roles in self.speech.values()
-                for profile in roles.get("stt", {}).values()
-            ):
-                self.apple_helper = apple.build()
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='plaintext_consent'"
+                ).fetchone()
+            )
+            self._load_providers()
             self.resources = stack.pop_all()
         self.jobs = {}
         self.queues = {}
@@ -186,6 +146,122 @@ class Workspace:
         self.livekit_slot = asyncio.Lock()
         self.grading_slots = asyncio.Semaphore(4)
         self.preview_session = uuid4().hex
+
+    def _load_providers(self):
+        self.managed = managed_roles()
+        self.integrations = {}
+        self.active = {}
+        if self.credentials_enabled:
+            self.db.execute(
+                "CREATE TABLE IF NOT EXISTS integrations(role TEXT PRIMARY KEY, body TEXT)"
+            )
+            for (body,) in self.db.execute("SELECT body FROM integrations"):
+                setting = Integration.model_validate_json(body)
+                role = setting.role
+                self.integrations[role] = setting.model_dump(exclude={"key"})
+                if role not in self.managed:
+                    self.active[role] = setting.build()
+        self.registry, self.speech = adapters(self.active)
+        if "target" in self.active:
+            self.registry["chat"] = chat_adapter(self.active["target"])
+        self.accounts = {}
+        self.configured = set(self.registry)
+        self.judge = self.active.get("judge") or configured_model("JUDGE")
+        self.caller = self.active.get("caller") or configured_model("CALLER")
+        self.key_models = {}
+        self.inference_keys = {}
+        for role in ("target", "caller", "judge"):
+            prefix = f"STUDIO_{role.upper()}_"
+            if os.getenv(prefix + "KEY_SOURCE") == "workspace":
+                if role == "target" and "chat" in self.registry:
+                    raise ValueError("Workspace target conflicts with the chat plugin.")
+                endpoint = os.getenv(prefix + "URL", "")
+                self._key_slot(role, endpoint, preset_model(role.upper(), endpoint))
+        for kind in ("TTS", "STT"):
+            if any(
+                k.startswith(f"STUDIO_{kind}_") and k.endswith("_KEY_SOURCE") for k in os.environ
+            ):
+                for profile in speech_profiles(kind).values():
+                    if profile.key_role:
+                        self._key_slot(profile.key_role, profile.url, profile)
+        if self.credentials_enabled:
+            self.db.execute(
+                "CREATE TABLE IF NOT EXISTS inference_keys(role TEXT PRIMARY KEY, provider TEXT, revision TEXT, secret TEXT)"
+            )
+            for role, provider, revision, secret in self.db.execute(
+                "SELECT role,provider,revision,secret FROM inference_keys"
+            ):
+                current = self.inference_keys.setdefault(role, {})
+                current.update(saved_provider=provider, revision=revision, active=False)
+                if current.get("provider") == provider:
+                    self._apply_key(role, SecretStr(secret))
+            self.db.execute(
+                "CREATE TABLE IF NOT EXISTS accounts(label TEXT PRIMARY KEY, body TEXT, checked TEXT)"
+            )
+            for body, checked in self.db.execute(
+                "SELECT body,checked FROM accounts ORDER BY label"
+            ):
+                account = Account.model_validate_json(body)
+                self.activate(account, checked, restoring=True)
+        if any(
+            profile.url == "apple"
+            for roles in self.speech.values()
+            for profile in roles.get("stt", {}).values()
+        ):
+            self.apple_helper = apple.build()
+
+    def change_integration(self, setting):
+        if not self.credentials_enabled:
+            raise ValueError("Enable credential storage in Settings first.")
+        if self.jobs:
+            raise ValueError("Wait for runs and grading to finish before changing integrations.")
+        role = setting.role
+        if setting.revision != self.integrations.get(role, {}).get("revision", ""):
+            raise ValueError("Settings changed. Reload before editing this integration.")
+        removing = not isinstance(setting, Integration)
+        if removing and not setting.revision:
+            raise ValueError("Choose a saved integration.")
+        if not removing and role in self.managed:
+            raise ValueError("This integration is configured by the server environment.")
+        # Validate and build the replacements before publishing either change.
+        candidate = copy(self)
+        with self.db:
+            if removing:
+                self.db.execute("DELETE FROM integrations WHERE role=?", (role,))
+            else:
+                body = setting.model_dump(exclude={"key"})
+                body.update(revision=uuid4().hex, key=setting.key.get_secret_value())
+                self.db.execute(
+                    "INSERT OR REPLACE INTO integrations VALUES(?,?)", (role, json.dumps(body))
+                )
+            candidate._load_providers()
+        self.__dict__.update(vars(candidate))
+        return {"removed": True} if removing else self.integrations[role]
+
+    def plaintext_consent(self, enabled):
+        if self.encrypted:
+            raise ValueError("Encrypted workspaces always protect credentials.")
+        if enabled == self.credentials_enabled:
+            return {"enabled": enabled}
+        if self.jobs:
+            raise ValueError("Wait for runs and grading to finish.")
+        if not enabled and (
+            self.accounts
+            or self.integrations
+            or any(entry.get("revision") for entry in self.inference_keys.values())
+        ):
+            raise ValueError("Remove saved accounts, integrations and keys first.")
+        candidate = copy(self)
+        candidate.credentials_enabled = enabled
+        with self.db:
+            self.db.execute("BEGIN")
+            if enabled:
+                self.db.execute("CREATE TABLE plaintext_consent(enabled INTEGER)")
+            else:
+                self.db.execute("DROP TABLE plaintext_consent")
+            candidate._load_providers()
+        self.__dict__.update(vars(candidate))
+        return {"enabled": enabled}
 
     def _schema(self):
         self.db.create_function("change_ref", 1, lambda value: (value or "").strip())
@@ -208,7 +284,7 @@ class Workspace:
         speech = {}
         if account.voice and not shadowed:
             try:
-                add_voice(targets, speech, [account.name])
+                add_voice(targets, speech, [account.name], self.active)
             except (ValueError, PackageNotFoundError):
                 if not restoring:
                     raise ValueError(
@@ -247,8 +323,10 @@ class Workspace:
                 self.speech.pop(target, None)
 
     def check_change(self, ref):
-        if not self.encrypted:
-            raise ValueError("Encrypt this workspace before saving provider accounts.")
+        if not self.credentials_enabled:
+            raise ValueError(
+                "Encrypt this workspace or opt in to plaintext in Settings before saving provider accounts."
+            )
         current = self.accounts.get(ref.label, {})
         if ref.revision != current.get("revision", ""):
             raise ValueError("Account changed. Reload before replacing or removing it.")
@@ -300,8 +378,10 @@ class Workspace:
         self.inference_keys[role]["active"] = bool(model)
 
     def change_key(self, role, provider, revision, key=None):
-        if not self.encrypted:
-            raise ValueError("Encrypt this workspace before managing inference keys.")
+        if not self.credentials_enabled:
+            raise ValueError(
+                "Encrypt this workspace or opt in to plaintext in Settings before managing inference keys."
+            )
         current = self.inference_keys.get(role)
         if not current or revision != current["revision"]:
             raise ValueError("Check the server role and reload its current key settings.")
@@ -346,6 +426,7 @@ class Workspace:
                 source,
                 self.judge.identity() if self.judge else None,
                 self.inference_keys.get("judge", {}).get("revision"),
+                self.integrations.get("judge", {}).get("revision"),
                 self.evaluator.identity() if self.evaluator else None,
             ]
         )
@@ -354,6 +435,10 @@ class Workspace:
         source = self.path.read_text()
         return {
             "encrypted": self.encrypted,
+            "unlock_mode": unlock_mode(self.directory),
+            "credentials_enabled": self.credentials_enabled,
+            "managed_roles": sorted(self.managed),
+            "integrations": self.integrations,
             "accounts": list(self.accounts.values()),
             "inference_keys": self.inference_keys,
             "source": source,
@@ -646,12 +731,12 @@ class Workspace:
                 if profile.key_role and not self.inference_keys.get(profile.key_role, {}).get(
                     "active"
                 ):
-                    if not self.encrypted:
+                    if not self.credentials_enabled:
                         raise ValueError(
-                            f"Encrypt this workspace before saving a key for {profile.key_role}."
+                            f"Encrypt this workspace or enable plaintext storage before saving a key for {profile.key_role}."
                         )
                     raise ValueError(
-                        f"Save a key for {profile.key_role} in Preferences before launching."
+                        f"Save a key for {profile.key_role} in Settings before launching."
                     )
                 speech[role] = profile.identity()
             runs.append(
@@ -1254,6 +1339,7 @@ class Workspace:
                 evaluator,
                 judge,
                 self.inference_keys.get("judge", {}).get("revision"),
+                self.integrations.get("judge", {}).get("revision"),
             ]
         )
         if revision is None:

@@ -341,3 +341,72 @@ async def test_plain_recording_delete_survives_write_failure(root, key_store, mo
         assert not w.db.execute("SELECT 1 FROM recordings").fetchall()
     finally:
         await w.stop()
+
+
+def test_passphrase_unlock_recovery_and_replacement(root, monkeypatch, key_store):
+    monkeypatch.setenv("STUDIO_KEY_STORE", "passphrase")
+    first, second = "fictional test phrase", "a different test phrase"
+
+    def prompts(*answers):
+        replies = iter(answers)
+        monkeypatch.setattr(storage.getpass, "getpass", lambda _: next(replies))
+
+    for answers in [("short",), (first, second)]:
+        prompts(*answers)
+        with pytest.raises(ValueError, match="[Pp]assphrase"):
+            init(root)
+        assert not list(root.iterdir())
+    prompts(first, first)
+    init(root)
+    folder = root / ".agent-studio"
+    original = (folder / storage.HEADER).read_bytes()
+    assert first.encode() not in original and not key_store
+    prompts(second)
+    with pytest.raises(ValueError, match="Incorrect passphrase"):
+        Workspace(root)
+    prompts(first)
+    recovery = root.parent / "private"
+    storage.backup_key(root, recovery)
+    assert recovery.read_bytes() not in original
+    prompts(first, second, first)
+    with pytest.raises(ValueError, match="match"):
+        storage.set_passphrase(root)
+    assert (folder / storage.HEADER).read_bytes() == original
+    prompts(first, second, second)
+    storage.set_passphrase(root)
+    prompts(first)
+    with pytest.raises(ValueError, match="Incorrect"):
+        Workspace(root)
+    prompts(second)
+    with TestClient(create_app(root), base_url="http://127.0.0.1") as c:
+        assert c.get("/api/project").json()["unlock_mode"] == "passphrase"
+    monkeypatch.setenv("STUDIO_KEY_FILE", str(recovery))
+    with TestClient(create_app(root), base_url="http://127.0.0.1") as c:
+        assert c.get("/api/project").json()["unlock_mode"] == "file"
+    assert not key_store
+
+
+def test_switch_from_keyring_to_passphrase(root, monkeypatch, key_store):
+    init(root)
+    monkeypatch.setattr(storage.getpass, "getpass", lambda _: "long test passphrase")
+    storage.set_passphrase(root)
+    key_store.clear()
+    with storage.storage(root) as (_, encrypted):
+        assert encrypted
+    path = root / ".agent-studio" / storage.HEADER
+    data = path.read_bytes()
+    path.write_bytes(data[:-1] + bytes([data[-1] ^ 1]))
+    with pytest.raises(ValueError, match="damaged"):
+        Workspace(root)
+
+
+def test_no_echo_fallback(root, monkeypatch):
+    monkeypatch.setenv("STUDIO_KEY_STORE", "passphrase")
+
+    def unsafe(_):
+        raise storage.getpass.GetPassWarning
+
+    monkeypatch.setattr(storage.getpass, "getpass", unsafe)
+    with pytest.raises(ValueError, match="interactive terminal"):
+        init(root)
+    assert not list(root.iterdir())

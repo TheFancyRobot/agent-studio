@@ -15,5 +15,7 @@ def key_store(monkeypatch):
             return keys.get((service, name))
 
     monkeypatch.delenv("STUDIO_KEY_FILE", raising=False)
+    monkeypatch.delenv("STUDIO_KEY_STORE", raising=False)
+    monkeypatch.setattr(storage, "DEFAULT_STORE", "keyring")
     monkeypatch.setattr(storage, "_keyring", Store)
     return keys

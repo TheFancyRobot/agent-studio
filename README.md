@@ -6,7 +6,7 @@ A local-first workspace for testing voice agents. Run repeatable conversations, 
 
 ## Run from source
 
-Use Python 3.14, uv, Node 26 with npm and a Git client that supports SHA-256 repositories. New workspaces encrypt local evidence by default. Unlock macOS Keychain or Linux Secret Service first. For headless use, [configure a key file](docs/src/content/docs/guides/encryption.md#use-a-private-key-file). Existing workspaces can [opt in with a verified backup](docs/src/content/docs/guides/encryption.md#encrypt-an-existing-workspace). From this checkout on macOS or Linux, run
+Use Python 3.14, uv, Node 26 with npm and a Git client that supports SHA-256 repositories. New workspaces encrypt local evidence by default. Choose a passphrase at initialization and enter it each time the server starts. No OS keychain is required. For headless use, [configure a key file](docs/src/content/docs/guides/encryption.md#use-a-private-key-file). Existing workspaces can [opt in with a verified backup](docs/src/content/docs/guides/encryption.md#encrypt-an-existing-workspace). From this checkout on macOS or Linux, run
 
 ```sh
 npm ci --prefix web
@@ -18,7 +18,7 @@ uv sync --locked --extra voice
 
 Open [Agent Studio](http://127.0.0.1:8765/). Choose **Run test**. The demo deliberately books Thursday instead of Friday. Inspect the failed check, pin the run, then try **Run again** with **demo-fixed**.
 
-Keep the service on a trusted workstation. External agents can invoke live tools. Read the [connection guide](docs/src/content/docs/guides/connect.md) before enabling a provider. Keep local evidence, keys and private scenarios outside the repository.
+[Configure models, speech and provider accounts](docs/src/content/docs/guides/settings.md) from **Settings → Integrations**. Keep the service on a trusted workstation. External agents can invoke live tools. Read the [connection guide](docs/src/content/docs/guides/connect.md) before enabling a provider. Keep local evidence, keys and private scenarios outside the repository.
 
 For the optional team preview, [test passkey sign-in](docs/src/content/docs/reference/passkeys.md) separately. Signing in lists accessible environments and optionally shows [published test catalogs](docs/src/content/docs/reference/team-projects.md). Use a [separate team worker](docs/src/content/docs/reference/team-jobs.md) to approve and execute queued tests. Keep the local workspace private.
 
