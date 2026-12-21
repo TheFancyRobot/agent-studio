@@ -76,7 +76,8 @@ To test recovery, restore the directory and definition into a separate workspace
 
 ## If something goes wrong
 
-- **Workspace in use** or **interrupted runs** — stop Studio. For unfinished runs, start it once to recover them, then shut it down and retry the migration.
+- **Workspace in use** or **interrupted runs** — stop Studio. For unfinished runs or an interrupted audio deletion, start Studio once to recover, then shut it down and retry the migration. If the WAV still exists, Studio keeps it. If the file was removed during a recorded deletion, Studio marks the audio deleted and keeps the run.
+- **Restore missing recordings** — Studio found a recording with no WAV and no pending deletion. Restore the matching file from a backup before migrating.
 - **Missing recording** or **unexpected file** — restore the original WAVs first. Inspect unknown files, links and SQLite sidecars. Never discard a journal to force migration.
 - **Evidence authentication failed** — Studio stopped before serving damaged evidence. Preserve the files and recover from a known good backup.
 - **Cannot open history** — check the selected account and key file. Restore the matching header and database together. Preserve the damaged directory for recovery.

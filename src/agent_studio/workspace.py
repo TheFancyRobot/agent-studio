@@ -375,7 +375,17 @@ class Workspace:
         row = self.db.execute("SELECT body FROM runs WHERE id=?", (id,)).fetchone()
         if not row:
             raise ValueError("Unknown run")
-        return json.loads(row[0])
+        run = json.loads(row[0])
+        # A plaintext file and its history row cannot share one transaction.
+        if not self.encrypted and (number := run.pop("deleting_recording", None)) is not None:
+            if type(number) is not int or not 1 <= number <= len(run["attempts"]):
+                raise ValueError("Invalid recording deletion")
+            try:
+                self._recording_path(run, number).lstat()
+            except FileNotFoundError:
+                self._sync_recording_directory()
+                run["attempts"][number - 1]["recording"] = "deleted"
+        return run
 
     def store(self, run):
         if "launch" in run and not run["busy"] and "original_outcome" not in run:
@@ -455,6 +465,12 @@ class Workspace:
         )
 
     def recover(self):
+        if not self.encrypted:
+            pending = self.db.execute(
+                "SELECT id FROM runs WHERE json_extract(body,'$.deleting_recording') IS NOT NULL"
+            ).fetchall()
+            for (id,) in pending:
+                self.store(self.get(id))
         rows = self.db.execute("SELECT id FROM runs WHERE json_extract(body,'$.busy')=1").fetchall()
         for (id,) in rows:
             self.interrupt(id, "interrupted by server restart")
@@ -703,6 +719,13 @@ class Workspace:
             raise ValueError("Invalid recording ID")
         return self.directory / f"{run['id']}-{attempt}.wav"
 
+    def _sync_recording_directory(self):
+        fd = os.open(self.directory, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
     def _has_recording(self, run, attempt):
         path = self._recording_path(run, attempt)
         if self.encrypted:
@@ -810,7 +833,13 @@ class Workspace:
                 if self.encrypted:
                     self.db.execute("DELETE FROM recordings WHERE name=?", (path.name,))
                 else:
-                    path.unlink()
+                    self.store({**run, "deleting_recording": attempt})
+                    try:
+                        path.unlink()
+                    except OSError:
+                        self.store(run)
+                        raise
+                    self._sync_recording_directory()
                 part["recording"] = "deleted"
                 self.store(run)
         return path
