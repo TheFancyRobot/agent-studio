@@ -3,7 +3,12 @@ import { createRoot } from "react-dom/client";
 import { Fingerprint, AudioLines } from "lucide-react";
 import "./style.css";
 
-type Session = { org: string; label: string; scopes: [string, string][] };
+type Session = {
+  org: string;
+  label: string;
+  catalog: boolean;
+  scopes: [string, string][];
+};
 async function post(path: string, body: unknown = {}) {
   const response = await fetch(path, {
     method: "POST",
@@ -16,9 +21,52 @@ async function post(path: string, body: unknown = {}) {
   return response.json();
 }
 
+type Catalog = {
+  version: number;
+  revision: string;
+  scenarios: string[];
+  suites: Record<string, string[]>;
+};
+
+function ProjectDetails({ path }: { path: string }) {
+  const [data, setData] = useState<Catalog | null>();
+  useEffect(() => {
+    post(path).then(setData, () => setData(null));
+  }, [path]);
+  if (data === undefined) return <p role="status">Loading project…</p>;
+  if (!data)
+    return (
+      <p role="alert">
+        Project unavailable. Refresh access or ask your operator to check the
+        published version.
+      </p>
+    );
+  return (
+    <div className="space-y-2 py-2 text-sm wrap-anywhere">
+      <p role="status">
+        Version {data.version} · Scenarios ({data.scenarios.length})
+      </p>
+      <p className="font-mono">{data.scenarios.join(", ")}</p>
+      <h3>Suites ({Object.keys(data.suites).length})</h3>
+      <dl>
+        {Object.entries(data.suites).map(([suite, members]) => (
+          <div key={suite}>
+            <dt className="font-medium">{suite}</dt>
+            <dd className="font-mono muted">{members.join(", ")}</dd>
+          </div>
+        ))}
+      </dl>
+      <p>
+        Revision <code className="select-all">{data.revision}</code>
+      </p>
+    </div>
+  );
+}
+
 function Team() {
   const heading = useRef<HTMLHeadingElement>(null);
   const [session, setSession] = useState<Session | null>();
+  const [expanded, setExpanded] = useState("");
   const [busy, setBusy] = useState(true);
   const [invite, setInvite] = useState(false);
   const [message, setMessage] = useState("");
@@ -33,6 +81,7 @@ function Team() {
     action: "refresh" | "login" | "register" | "logout",
     code?: string,
   ) {
+    setExpanded("");
     setBusy(true);
     setError("");
     setMessage("");
@@ -131,14 +180,33 @@ function Team() {
                   <h2>Environments you can view</h2>
                   {session.scopes.length ? (
                     <ul className="divide-y divide-base-300">
-                      {session.scopes.map(([project, env]) => (
-                        <li
-                          className="py-2 font-mono wrap-anywhere"
-                          key={project + "/" + env}
-                        >
-                          {project} / {env}
-                        </li>
-                      ))}
+                      {session.scopes.map(([project, env]) => {
+                        const path =
+                          "/catalog/" + session.org + "/" + project + "/" + env;
+                        const open = expanded === path;
+                        const label = project + " / " + env;
+                        return (
+                          <li className="py-2" key={path}>
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="font-mono wrap-anywhere">
+                                {label}
+                              </span>
+                              {session.catalog && (
+                                <button
+                                  className="btn btn-sm"
+                                  disabled={busy}
+                                  aria-expanded={open}
+                                  aria-label={"Details for " + label}
+                                  onClick={() => setExpanded(open ? "" : path)}
+                                >
+                                  Details
+                                </button>
+                              )}
+                            </div>
+                            {open && <ProjectDetails path={path} />}
+                          </li>
+                        );
+                      })}
                     </ul>
                   ) : (
                     <p>Ask your operator to grant project access.</p>

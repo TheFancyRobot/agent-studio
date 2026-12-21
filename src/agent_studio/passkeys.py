@@ -4,7 +4,6 @@ import re
 import secrets
 import time
 from pathlib import Path
-from urllib.parse import urlsplit
 
 import psycopg
 from fastapi import FastAPI, HTTPException, Request, Response
@@ -31,7 +30,9 @@ from webauthn.helpers.structs import (
     UserVerificationRequirement,
 )
 
+from . import team_projects
 from .team import connect, digest
+from .team_client import validate_origin
 
 FLOW_LIMIT = 512
 SESSION = "__Host-studio-team"
@@ -128,15 +129,10 @@ def finish(body, challenge, invitation, rp, origin, old_session):
         raise denied() from None
 
 
-def create_app(origin):
-    url = urlsplit(origin)
+def create_app(origin, project_keys=()):
+    keys = team_projects.runtime_keys(project_keys)
+    url = validate_origin(origin)
     rp = url.hostname
-    if (
-        not rp
-        or not re.fullmatch(r"[a-z0-9-]+(?:\.[a-z0-9-]+)*", rp)
-        or origin != f"https://{rp}" + (f":{url.port}" if url.port and url.port != 443 else "")
-    ):
-        raise ValueError("Use a canonical HTTPS origin with no path or trailing slash.")
     app = FastAPI(openapi_url=None)
     static = Path(__file__).with_name("static")
     pending = {}
@@ -169,6 +165,44 @@ def create_app(origin):
     def home():
         return FileResponse(static / "team.html")
 
+    def service_token(request):
+        headers = request.headers
+        authorization = headers.getlist("authorization")
+        match = re.fullmatch(
+            r"(?i:Bearer) +(ast_[0-9a-f]{32}_[0-9a-f]{64})",
+            authorization[0] if len(authorization) == 1 else "",
+        )
+        if "cookie" in headers or "origin" in headers or not match:
+            raise HTTPException(
+                401, "Use a Studio service key.", headers={"WWW-Authenticate": "Bearer"}
+            )
+        return digest(match.group(1))
+
+    def read_catalog(token, service, scope):
+        result = team_projects.catalog(keys, token, service, scope)
+        if result is None:
+            raise HTTPException(404, "Project unavailable.")
+        return result
+
+    @app.get("/v1/catalog/{org}/{project}/{environment}")
+    def service_catalog(request: Request, org: str, project: str, environment: str):
+        return read_catalog(service_token(request), True, (org, project, environment))
+
+    @app.post("/catalog/{org}/{project}/{environment}")
+    def user_catalog(request: Request, org: str, project: str, environment: str):
+        if "authorization" in request.headers or SESSION not in request.cookies:
+            raise denied()
+        return read_catalog(session(request), False, (org, project, environment))
+
+    @app.get("/v1/access/{org}/{project}/{environment}/{permission}")
+    def service_access(request: Request, org: str, project: str, environment: str, permission: str):
+        fingerprint = service_token(request)
+        with connect() as db:
+            return db.execute(
+                "SELECT studio.check_access(%s,%s,%s,%s,%s)",
+                (fingerprint, org, project, environment, permission),
+            ).fetchone()[0]
+
     @app.post("/session")
     def current(request: Request):
         with connect() as db:
@@ -178,7 +212,12 @@ def create_app(origin):
         if not rows:
             return None
         org, label, *_ = rows[0]
-        return {"org": org, "label": label, "scopes": [(p, e) for _, _, p, e in rows if p]}
+        return {
+            "org": org,
+            "label": label,
+            "catalog": org in keys,
+            "scopes": [(p, e) for _, _, p, e in rows if p],
+        }
 
     @app.post("/sign-out")
     async def logout(request: Request, response: Response):

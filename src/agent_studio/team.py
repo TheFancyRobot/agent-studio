@@ -1,8 +1,10 @@
 """Standalone team preview. Never mount a workstation app or load its workspace here."""
 
 import hashlib
+import json
 import re
 import secrets
+from datetime import date
 from pathlib import Path
 from uuid import UUID
 
@@ -10,19 +12,41 @@ from .storage import sync_directory, write_private
 
 
 def arguments(parser):
+    from . import team_projects
+
     commands = parser.add_subparsers(required=True, dest="operation")
+    team_projects.arguments(commands)
     serve = commands.add_parser("serve", help="Start the team sign-in server on loopback")
     serve.add_argument("--origin", required=True)
     serve.add_argument("--cert", required=True)
     serve.add_argument("--key", required=True)
-    for name in ("invite", "reset"):
+    serve.add_argument("--project-key", action="append", default=[], metavar="ORG=PATH")
+    for name in ("check", "catalog", "mcp"):
+        cmd = commands.add_parser(name)
+        cmd.add_argument("--origin", required=True)
+        cmd.add_argument("--file", type=Path, required=True)
+        cmd.add_argument("--ca", type=Path)
+        if name != "mcp":
+            for field in ("organization", "project", "environment"):
+                cmd.add_argument(field)
+        if name == "check":
+            cmd.add_argument("permission")
+    prune = commands.add_parser(
+        "prune-requests", allow_abbrev=False, help="Preview or delete old request decisions"
+    )
+    prune.add_argument("organization")
+    prune.add_argument("--before", type=date.fromisoformat, required=True, metavar="YYYY-MM-DD")
+    prune.add_argument("--apply", action="store_true")
+    for name in ("invite", "reset", "history"):
         cmd = commands.add_parser(name)
         cmd.add_argument("organization")
         cmd.add_argument("principal", type=UUID)
         if name == "invite":
             cmd.add_argument("label")
             cmd.add_argument("--output", type=Path, required=True)
-        else:
+        elif name == "history":
+            cmd.add_argument("--requests", action="store_true")
+        elif name == "reset":
             cmd.add_argument("--revoke-all", action="store_true", required=True)
 
 
@@ -36,12 +60,34 @@ def connect(service="agent-studio-team"):
     return psycopg.connect(service=service, connect_timeout=5, options="-c statement_timeout=5000")
 
 
+def require_private_location(output):
+    if any((p / ".git").exists() or (p / "studio.yaml").exists() for p in output.resolve().parents):
+        raise ValueError("Choose a private location outside Git and Studio workspaces.")
+
+
 def execute(operation, **args):
+    if operation in ("check", "catalog", "mcp"):
+        from . import team_client
+
+        if operation == "mcp":
+            team_client.mcp_server(**args).run()
+            return
+        if operation == "catalog":
+            print(team_client.catalog(**args).model_dump_json())
+            return
+        allowed = team_client.check(**args)
+        print("Allowed" if allowed else "Denied")
+        return 0 if allowed else 1
+
     try:
         import psycopg
         import webauthn  # noqa: F401
     except ImportError:
         raise ValueError("Install the team extra to manage passkeys.") from None
+    if operation in ("publish", "export", "project-key"):
+        from . import team_projects
+
+        return team_projects.execute(operation, **args)
     if operation == "serve":
         from urllib.parse import urlsplit
 
@@ -52,7 +98,7 @@ def execute(operation, **args):
         if not args["cert"].strip() or not args["key"].strip():
             raise ValueError("Team sign-in requires a TLS certificate and private key.")
         uvicorn.run(
-            create_app(args["origin"]),
+            create_app(args["origin"], args["project_key"]),
             host="127.0.0.1",
             port=urlsplit(args["origin"]).port or 443,
             ssl_certfile=args["cert"],
@@ -63,11 +109,52 @@ def execute(operation, **args):
             limit_concurrency=64,
         )
         return
-    org, principal = args["organization"], args["principal"]
+    org = args["organization"]
     if not re.fullmatch("[a-z][a-z0-9_-]{0,62}", org):
         raise ValueError("Invalid organization")
     try:
         with connect("agent-studio") as db:
+            if operation == "prune-requests":
+                cutoff = args["before"]
+                today = db.execute("SELECT (now() AT TIME ZONE 'UTC')::date").fetchone()[0]
+                if cutoff > today:
+                    raise ValueError("Choose today or an earlier UTC date.")
+                affected = """ FROM studio.access_history WHERE relation='requests'
+                    AND replacement->>'org'=%s AND occurred_at < (%s::timestamp AT TIME ZONE 'UTC')"""
+                if args["apply"]:
+                    count = db.execute("DELETE" + affected, (org, cutoff)).rowcount
+                    db.commit()
+                    print("Deleted", count, "request decisions for", org)
+                else:
+                    count = db.execute("SELECT count(*)" + affected, (org, cutoff)).fetchone()[0]
+                    print("Would delete", count, "request decisions for", org)
+                return
+            principal = args["principal"]
+            if operation == "history":
+                query = (
+                    """SELECT id, occurred_at, jsonb_build_object('decision',operation) || replacement
+                    FROM studio.access_history
+                    WHERE relation='requests' AND replacement->>'org'=%s
+                      AND replacement->>'principal'=%s ORDER BY id DESC LIMIT 100"""
+                    if args["requests"]
+                    else """SELECT id, occurred_at, jsonb_build_object('login',login,'event',operation)
+                    FROM studio.access_history
+                    WHERE relation IN ('accounts', 'passkeys', 'sessions')
+                      AND COALESCE(previous,replacement)->>'org'=%s
+                      AND COALESCE(previous,replacement)->>'principal'=%s
+                    ORDER BY id DESC LIMIT 100"""
+                )
+                events = db.execute(query, (org, str(principal)))
+                print(
+                    json.dumps(
+                        [
+                            {"id": i, "time": when.isoformat(), **details}
+                            for i, when, details in events
+                        ],
+                        indent=2,
+                    )
+                )
+                return
             if operation == "reset":
                 if not db.execute(
                     "DELETE FROM studio.accounts WHERE org=%s AND principal=%s", (org, principal)
@@ -76,11 +163,7 @@ def execute(operation, **args):
                 print("Revoking all passkeys, invitations and sessions for", org, principal)
                 return
             output = args["output"]
-            if any(
-                (p / ".git").exists() or (p / "studio.yaml").exists()
-                for p in output.resolve().parents
-            ):
-                raise ValueError("Choose a private location outside Git and Studio workspaces.")
+            require_private_location(output)
             code = secrets.token_urlsafe(32)
             result = db.execute(
                 """INSERT INTO studio.accounts (org,principal,label,invitation,expires_at)

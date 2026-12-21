@@ -1,4 +1,7 @@
+import asyncio
+import json
 import os
+import secrets
 import subprocess
 import sys
 import time
@@ -9,7 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 pytest.importorskip("webauthn")
-from agent_studio import passkeys, team
+from agent_studio import passkeys, team, team_client, team_projects
 
 ORIGIN = "https://localhost:18788"
 USER = "00000000-0000-0000-0000-000000000001"
@@ -141,6 +144,8 @@ def test_team_passkey_lifecycle():
             "1",
             "-subj",
             "/CN=localhost",
+            "-addext",
+            "subjectAltName=DNS:localhost",
             "-keyout",
             lab / "key",
             "-out",
@@ -149,8 +154,34 @@ def test_team_passkey_lifecycle():
         check=True,
         capture_output=True,
     )
+    keys = []
+    source = Path("src/agent_studio/studio.yaml")
+    with team.connect("agent-studio") as db:
+        for org in ("north", "south"):
+            key = lab / (org + ".key")
+            team_projects.execute("project-key", output=key)
+            keys.append(f"{org}={key}")
+            for env in ["dev", "prod"] if org == "north" else ["dev"]:
+                team_projects.publish(
+                    db, team_projects.load_cipher(key), (org, "demo", env), source, 0
+                )
+    client = TestClient(
+        passkeys.create_app(ORIGIN, keys), base_url=ORIGIN, headers={"Origin": ORIGIN}
+    )
+    client.cookies.set(passkeys.FLOW, "test")
     server = subprocess.Popen(
-        [*studio, "serve", "--origin", ORIGIN, "--key", lab / "key", "--cert", lab / "cert"]
+        [
+            *studio,
+            "serve",
+            "--origin",
+            ORIGIN,
+            "--key",
+            lab / "key",
+            "--cert",
+            lab / "cert",
+            "--project-key",
+            keys[0],
+        ]
     )
     try:
         for _ in range(80):
@@ -162,6 +193,7 @@ def test_team_passkey_lifecycle():
                 time.sleep(0.1)
         else:
             pytest.fail("Team server unavailable")
+        asyncio.run(verify_service_access(lab, studio, client))
         subprocess.run(
             ["node", "web/tests/passkeys.mjs", ORIGIN, lab / "code"], check=True, timeout=50
         )
@@ -171,7 +203,35 @@ def test_team_passkey_lifecycle():
             assert db.execute("SELECT * FROM studio.visible_scopes(%s)", (token,)).fetchall() == [
                 ("north", "alice", "demo", "dev")
             ]
+
+            def readable(db, org="north", env="dev"):
+                return db.execute(
+                    "SELECT version FROM studio.read_project(%s,false,%s,'demo',%s)",
+                    (token, org, env),
+                ).fetchone()
+
+            assert readable(db) == (1,)
+            assert not readable(db, "south") and not readable(db, env="prod")
+            updated = lab / "updated.yaml"
+            updated.write_text(
+                source.read_text().replace("booking: [reschedule, confirm]", "active: [confirm]")
+            )
+            team_projects.publish(
+                db,
+                team_projects.load_cipher(lab / "north.key"),
+                ("north", "demo", "dev"),
+                updated,
+                1,
+            )
+            assert readable(db) == (2,)
+        current = team_projects.catalog(
+            team_projects.runtime_keys(keys), token, False, ("north", "demo", "dev")
+        )
+        assert current.version == 2 and current.suites == {"active": ["confirm"]}
+        assert current.revision == team_projects.digest(updated.read_text())
+        with team.connect("agent-studio") as db:
             db.execute("DELETE FROM studio.grants WHERE org='north'")
+            assert not readable(db)
             assert db.execute("SELECT * FROM studio.visible_scopes(%s)", (token,)).fetchall() == [
                 ("north", "alice", None, None)
             ]
@@ -201,6 +261,202 @@ def test_team_passkey_lifecycle():
             check=True,
             timeout=50,
         )
+
+        def history(org, principal=USER, *options):
+            return json.loads(
+                subprocess.run(
+                    [*studio, "history", org, principal, *options],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                ).stdout
+            )
+
+        assert history("south") == []
+        assert history("north", USER[:-1] + "2") == []
+        user_history = history("north", USER, "--requests")
+        service_history = history("north", USER[:-1] + "2", "--requests")
+        assert history("south", USER, "--requests") == []
+        assert user_history[0]["decision"] == "denied"
+        for entries, kind in ((user_history, "user"), (service_history, "service")):
+            assert {e["kind"] for e in entries} == {kind}
+            assert {e["decision"] for e in entries} == {"allowed", "denied"}
+            assert any(e["request"] == "catalog" and e["decision"] == "allowed" for e in entries)
+            assert all(e["org"] == "north" for e in entries)
+            assert any(e["decision"] == "denied" and "project" not in e for e in entries)
+            assert all(
+                set(e)
+                <= {
+                    "id",
+                    "time",
+                    "decision",
+                    "org",
+                    "kind",
+                    "principal",
+                    "project",
+                    "environment",
+                    "permission",
+                    "request",
+                }
+                for e in entries
+            )
+        assert "private-input" not in json.dumps(service_history)
+        with team.connect("agent-studio") as db:
+            db.execute(
+                "UPDATE studio.access_history SET occurred_at='2000-01-01' WHERE id=%s",
+                (user_history[-1]["id"],),
+            )
+
+        def prune(org, cutoff, *flags, expected=0):
+            result = subprocess.run(
+                [*studio, "prune-requests", org, "--before", cutoff, *flags],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            assert result.returncode == expected
+            return result.stdout
+
+        prune("north", "2999-01-01", "--apply", expected=2)
+        prune("north", "2001-01-01", "--a", expected=2)
+        assert "Would delete 1" in prune("north", "2001-01-01")
+        assert "Deleted 0" in prune("south", "2001-01-01", "--apply")
+        assert "Deleted 1" in prune("north", "2001-01-01", "--apply")
+        assert history("north", USER, "--requests") == user_history[:-1]
+        events = history("north")
+        assert all(set(e) == {"id", "time", "login", "event"} for e in events)
+        assert [e["event"] for e in reversed(events)] == [
+            "invited",
+            "invited",
+            "invited",
+            "enrolled",
+            "signed_in",
+            "session_removed",
+            "signed_in",
+            "session_removed",
+            "invited",
+            "reset",
+            "invited",
+            "enrolled",
+            "signed_in",
+            "session_removed",
+            "signed_in",
+        ]
+        assert {e["login"] for e in events if e["event"] == "invited"} == {"provisioner"}
+        assert {e["login"] for e in events if e["event"] == "signed_in"} == {"runtime"}
+        with team.connect("agent-studio") as db:
+            rows = db.execute("""SELECT previous, replacement FROM studio.access_history
+            WHERE relation IN ('accounts','passkeys','sessions')""").fetchall()
+            assert len(rows) == len(events)
+            assert all(
+                (old or new) == {"org": "north", "principal": USER} and not (old and new)
+                for old, new in rows
+            )
+        subprocess.run([*studio, "reset", "north", USER, "--revoke-all"], check=True)
+        assert [e["event"] for e in history("north")] == ["reset", *[e["event"] for e in events]]
     finally:
         server.terminate()
         server.wait(timeout=10)
+
+
+async def verify_service_access(lab, studio, client):
+    from mcp import Client
+
+    file = lab / "service-key"
+    token = "ast_" + secrets.token_hex(16) + "_" + secrets.token_hex(32)
+    team.write_private(file, token.encode())
+    with team.connect("agent-studio") as db:
+        db.execute(
+            """INSERT INTO studio.service_keys (org,principal,digest,expires_at)
+        SELECT org,id,%s,now()+interval '1 hour' FROM studio.principals WHERE kind='service'""",
+            (team.digest(token),),
+        )
+        db.execute(
+            """INSERT INTO studio.grants SELECT org,id,'tester','demo','dev' FROM studio.principals WHERE kind='service'"""
+        )
+    route = "/v1/access/north/demo/dev/run.start"
+    assert client.get(route).status_code == 401
+    client.headers.pop("Origin")
+    auth = {"Authorization": "Bearer " + token}
+    assert client.get(route, headers=auth).status_code == 401  # flow cookie
+    client.cookies.clear()
+    assert client.get(route, headers={**auth, "Origin": ORIGIN}).status_code == 401
+    assert (
+        client.get(
+            route, headers={"Authorization": "Bearer " + team.digest(token).hex()}
+        ).status_code
+        == 401
+    )
+    response = client.get(route, headers=list(auth.items()) * 2)
+    assert response.status_code == 401 and response.headers["www-authenticate"] == "Bearer"
+    assert client.get(route, headers={"Authorization": "bearer " + token}).json() is True
+    assert client.get(route, headers=auth).json() is True
+    assert client.get(route.replace("north", "south"), headers=auth).json() is False
+    assert client.get(route.replace("dev", "prod"), headers=auth).json() is False
+    assert client.get(route.replace("run.start", "access.manage"), headers=auth).json() is False
+    assert client.get(route.replace("run.start", "private-input"), headers=auth).json() is False
+    catalog = "/v1/catalog/north/demo/dev"
+    assert client.get(catalog).status_code == 401
+    response = client.get(catalog, headers=auth)
+    assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
+    data = response.json()
+    assert set(data) == {"version", "revision", "scenarios", "suites"}
+    assert data["scenarios"] == ["reschedule", "confirm"]
+    assert data["suites"] == {"booking": ["reschedule", "confirm"]}
+    for path in (catalog.replace("north", "south"), catalog.replace("dev", "prod")):
+        assert client.get(path, headers=auth).status_code == 404
+    for keys in ([], [f"north={lab / 'south.key'}"]):
+        other = TestClient(passkeys.create_app(ORIGIN, keys), base_url=ORIGIN)
+        assert other.get(catalog, headers=auth).status_code == 404
+    client.headers["Origin"] = ORIGIN
+    assert client.post("/catalog/north/demo/dev", json={}, headers=auth).status_code == 401
+    client.cookies.set(passkeys.SESSION, "test")
+    assert client.post("/catalog/north/demo/dev", json={}, headers=auth).status_code == 401
+    client.cookies.clear()
+    cmd = [
+        *studio,
+        "check",
+        "north",
+        "demo",
+        "dev",
+        "run.start",
+        "--origin",
+        ORIGIN,
+        "--file",
+        file,
+        "--ca",
+        lab / "cert",
+    ]
+    result = await asyncio.to_thread(
+        subprocess.run, cmd, capture_output=True, check=True, text=True
+    )
+    assert result.stdout.strip() == "Allowed" and token not in result.stderr
+    server = team_client.mcp_server(ORIGIN, file, lab / "cert")
+    assert {t.name for t in await server.list_tools()} == {"check_access", "project_catalog"}
+    read = [*studio, "catalog", "north", "demo", "dev", *cmd[7:]]
+    result = await asyncio.to_thread(
+        subprocess.run, read, capture_output=True, check=True, text=True
+    )
+    assert json.loads(result.stdout) == data and token not in result.stderr
+    scope = {
+        "organization": "north",
+        "project": "demo",
+        "environment": "dev",
+        "permission": "run.start",
+    }
+    target = {k: v for k, v in scope.items() if k != "permission"}
+    async with Client(server) as agent:
+        result = await agent.call_tool("project_catalog", target)
+        assert not result.is_error and result.structured_content == data
+        result = await agent.call_tool("check_access", scope)
+        assert not result.is_error and result.content[0].text == "true"
+        with team.connect("agent-studio") as db:
+            db.execute("UPDATE studio.service_keys SET revoked_at=now()")
+        result = await agent.call_tool("check_access", scope)
+        assert not result.is_error and result.content[0].text == "false"
+        result = await agent.call_tool("project_catalog", target)
+        assert result.is_error and token not in str(result)
+    result = await asyncio.to_thread(
+        subprocess.run, cmd, capture_output=True, check=False, text=True
+    )
+    assert result.returncode == 1 and result.stdout.strip() == "Denied"

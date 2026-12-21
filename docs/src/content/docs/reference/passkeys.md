@@ -17,7 +17,7 @@ npm run build --prefix web
 ./scripts/test-passkeys.sh
 ```
 
-Expect **3 passed**. The script uses a disposable PostgreSQL 19 cluster with a random loopback port and Chromium with a virtual authenticator. It tests enrollment, invalid signatures, sign-in, sign-out, access changes, revocation and account recovery. Only this test context accepts the temporary certificate. No system certificate or personal passkey is installed. If startup fails, check Docker and port 18788, rebuild the web app and retry. A skipped test does not confirm browser support.
+Expect **5 passed**. The script uses a disposable PostgreSQL 19 cluster with a random loopback port and Chromium with a virtual authenticator. It tests enrollment, invalid signatures, sign-in, sign-out, access changes, revocation and account recovery. Only this test context accepts the temporary certificate. No system certificate or personal passkey is installed. If startup fails, check Docker and port 18788, rebuild the web app and retry. A skipped test does not confirm browser support.
 
 ## Prepare a test team
 
@@ -27,6 +27,7 @@ Expect **3 passed**. The script uses a disposable PostgreSQL 19 cluster with a r
 ```sql
 \set ON_ERROR_STOP on
 \i team/002_passkeys.sql
+\i team/003_access_history.sql
 \set runtime studio_runtime
 \i team/runtime.sql
 INSERT INTO studio.principals (org, id, kind)
@@ -59,10 +60,29 @@ private=$(mktemp -d)
 The command confirms issuance without printing the code. Deliver the file privately to the verified recipient. Anyone with the code can register a credential within 15 minutes. Remove the file after use. A new invitation for the same user and label replaces an unused code and preserves enrolled keys. Use a fresh output path. If issuance is uncertain, issue a replacement before handing out any code.
 
 1. Choose **Use an invitation code**, enter the private code, and choose **Create passkey**. Check that the device prompt identifies the expected site and `alice@clinic`. Complete device verification within two minutes.
-2. After **Passkey saved**, choose **Sign in with a passkey**. Expect **Team access** with only `booking / sandbox`. Choose **Refresh access** after a grant changes. A user without project read permission sees no environments.
+2. After **Passkey saved**, choose **Sign in with a passkey**. Expect **Team access** with only `booking / sandbox`. Choose **Refresh access** after a grant changes. A user without project read permission sees no environments. Operators can enable [Details for published projects](/agent-studio/reference/team-projects/#show-the-published-catalog) separately.
 3. Choose **Sign out**, then reload to confirm the session ended. Sign-in times out after eight hours. To add a backup, issue another invitation with the same label and enroll a different authenticator.
 
 If Studio cannot confirm the session, choose **Retry** or **Sign out**. A lost connection alone does not end a session. If a prompt is cancelled, start again. Use one tab for enrollment. Starting a second request replaces the pending challenge. If the browser saved a key but Studio never confirmed it, try signing in first. Check the hostname and operator account before requesting another invitation.
+
+## Inspect sign-in history
+
+If the test database already has the passkey schema, stop the team server and apply `team/003_access_history.sql` once as the schema owner. In the same `psql` session, run `\set runtime studio_runtime` and then `\i team/runtime.sql` on its own line to grant the service check. Confirm both transactions committed before restarting. Earlier events cannot be reconstructed.
+
+In the operator terminal, use the organization and principal ID from the invitation.
+
+```sh
+.venv/bin/agent-studio team history clinic "$person"
+```
+
+Expect JSON containing up to 100 events in descending database ID order. After the exercise above, expect `session_removed`, `signed_in`, `enrolled` and `invited` in that display order. Each entry includes its database ID, time, event and database login. A shared runtime login identifies the service. The organization and principal you supplied identify the affected account.
+
+- A new code records another `invited` event. The history does not show whether anyone received it.
+- `session_removed` records deletion, including sign-out, session replacement, account suspension or cleanup of expired sessions at a later sign-in. Its timestamp need not match expiry.
+- `reset` covers the entire account, including its passkeys and sessions. Previous events remain searchable after reset. See [permission changes](/agent-studio/reference/team-access/#inspect-permission-changes) for suspension and grant changes.
+- An empty list can mean no matching events. Check the migration, organization and internal ID. A database error exits with code 2. Check operator privileges and connection settings.
+
+Failed sign-ins and rolled-back changes have no entry. Inspect [request decisions](/agent-studio/reference/team-access/#inspect-request-decisions) separately. The command limits output only. The database retains history until the operator removes it. Keep history private and protect backups.
 
 ## Recover a lost or exposed passkey
 
@@ -74,4 +94,4 @@ Verify the person independently. The following operator command invalidates **al
 
 Issue a fresh invitation and confirm sign-in again. Remove obsolete passkeys from the device or password manager. To suspend access temporarily, [disable the principal](/agent-studio/reference/team-access/#try-a-grant) using the user’s ID. This ends sessions and cancels invitations. Re-enabling allows existing passkeys to sign in again. Reset compromised credentials before re-enabling.
 
-Stop the server and drop the disposable database after testing. See the [team threat model](/agent-studio/reference/threat-model/#team-sign-in-preview) for trust assumptions and deployment limits.
+Optionally [store encrypted project versions](/agent-studio/reference/team-projects/) with the same operator account. Stop the server and drop the disposable database after testing. See the [team threat model](/agent-studio/reference/threat-model/#team-sign-in-preview) for trust assumptions and deployment limits.
