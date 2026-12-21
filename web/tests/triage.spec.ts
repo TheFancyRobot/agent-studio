@@ -12,10 +12,18 @@ for (const colorScheme of ["light", "dark"] as const)
       const section = page.getByRole("region", { name: "Run triage" });
       await page.goto("/");
       await btn("Run test").click();
+      await expect(
+        page.getByRole("heading", { name: "Book the requested day", level: 2 }),
+      ).toBeVisible();
       await btn("Add triage note").press("Enter");
       const owner = section.getByLabel("Owner (optional)");
       const note = section.getByLabel("Triage note");
       const status = section.getByRole("combobox", { name: "Disposition" });
+      await expect(owner).toBeFocused();
+      await section.getByRole("button", { name: "Cancel" }).press("Enter");
+      await expect(btn("Add triage note")).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(owner).toBeFocused();
       await owner.fill("Booking team");
       await note.fill("The tool saved Thursday instead of Friday.");
       await status.selectOption("confirmed");
@@ -43,6 +51,7 @@ for (const colorScheme of ["light", "dark"] as const)
         delayed.resolve();
       }
       await expect(section).toContainText("Booking team");
+      await expect(btn("Add triage note")).toBeFocused();
       await section.getByText("Triage notes (1)").press("Enter");
       await expect(section).toContainText("saved Thursday");
       await btn("Add triage note").click();
@@ -66,6 +75,7 @@ for (const colorScheme of ["light", "dark"] as const)
       await expect(btn("Save note")).toBeDisabled();
       await expect(section).toContainText("Recheck Friday");
       await btn("Use latest values").click();
+      await expect(owner).toBeFocused();
       await expect(owner).toHaveValue("Desk QA");
       await expect(status).toHaveValue("investigating");
       await expect(note).toHaveValue("My pending note");

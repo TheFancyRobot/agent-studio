@@ -912,7 +912,7 @@ function App() {
             href="https://thefancyrobot.github.io/agent-studio/"
             target="_blank"
             rel="noreferrer"
-            aria-label="Documentation"
+            aria-label="Docs"
           >
             <BookOpen />
             <span className="max-sm:hidden">Docs</span>
@@ -1489,7 +1489,7 @@ function App() {
                       )}
                       {focus && (
                         <div className={"cardline p-4 mt-5 " + focus.outcome}>
-                          <h3>{focus.name}</h3>
+                          <h2>{focus.name}</h2>
                           <p className="mt-1 text-base-content">
                             {focus.reason}
                           </p>

@@ -25,6 +25,9 @@ test("preview original counts without a publisher", async ({ page }) => {
   await page.screenshot({ path: "test-results/report-light.png" });
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Preview report" }),
+  ).toBeFocused();
 });
 
 for (const success of [true, false]) {
@@ -80,6 +83,7 @@ for (const success of [true, false]) {
       ).toBeTruthy();
       await page.screenshot({ path: "test-results/report-dark.png" });
       await dialog.getByRole("button", { name: "Cancel" }).click();
+      await expect(preview).toBeFocused();
       expect(requests).toHaveLength(0);
       await preview.press("Enter");
       await dialog

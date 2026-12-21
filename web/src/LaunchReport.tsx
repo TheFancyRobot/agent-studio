@@ -68,6 +68,7 @@ export function LaunchReport({
   const [sent, delivered] = useState(false);
   const path = "runs/" + id + "/";
   async function render() {
+    if (busy) return;
     lock(true);
     fail("");
     delivered(false);
@@ -98,7 +99,7 @@ export function LaunchReport({
   }
   return (
     <>
-      <button className="linkbtn" disabled={busy} onClick={render}>
+      <button className="linkbtn" aria-disabled={busy} onClick={render}>
         Preview report
       </button>
       {!preview && error && (

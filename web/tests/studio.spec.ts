@@ -73,7 +73,7 @@ for (const scheme of ["dark", "light"] as const)
     await expect(page.getByRole("button", { name: "Run test" })).toBeVisible();
     await page.keyboard.press("Tab");
     await expect(
-      page.getByRole("link", { name: "Documentation" }),
+      page.getByRole("link", { name: "Docs", exact: true }),
     ).toBeFocused();
     const ratios = await page.evaluate(() => {
       function lum(rgb: string) {
