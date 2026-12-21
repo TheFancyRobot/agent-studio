@@ -99,7 +99,11 @@ Add this scenario to `scenarios` after [connecting a speaking bot](/agent-studio
       expect: reported
 ```
 
-One optional `interrupt` applies to each attempt. Choose a scripted caller turn from 2 through the last line, within the persona turn budget if used. The integer delay ranges from 0 to 10,000 ms. `pipecat-audio`, `pipecat-speech` and [Vapi voice targets](/agent-studio/guides/vapi/) accept this schedule on scripted runs. Vapi uses audio activity to time the send and cannot confirm a target interruption report. Interactive runs ignore the script and its timing. When you [interrupt manually](/agent-studio/guides/connect/#interrupt-a-speaking-agent), grade the same check only on targets that emit `reported`. For Vapi, inspect the local `sent` event and check the next reply separately. Set the check to the turn that sends the correction or omit `turn` to accept any confirmed interruption.
+One optional `interrupt` applies to each attempt. Choose a scripted caller turn from 2 through the last line, within the persona turn budget if used. The integer delay ranges from 0 to 10,000 ms. Scripted interruptions require an audio target with caller synthesis. The delay you set in **Edit** starts when Studio detects agent speech. If the speaking window closes first, Studio sends the correction as a regular turn.
+
+Choose **Agent says** on the correction turn to check the spoken answer. Add **Target reports interruption** only when you also need an acknowledgment. For example, a Pipecat bot can report an interruption. [Vapi voice](/agent-studio/guides/vapi/) and [LiveKit](/agent-studio/guides/livekit/#interrupt-a-livekit-reply) use local audio activity and leave that check **Inconclusive**.
+
+Interactive runs ignore the script and its timing. When you [interrupt manually](/agent-studio/guides/connect/#interrupt-a-speaking-agent), grade the same check only on targets that emit `reported`. For Vapi, inspect the local `sent` event and check the next reply separately. Set the check to the turn that sends the correction or omit `turn` to accept any confirmed interruption.
 
 The interrupting line keeps its own turn number. The transcript records `sent` with `elapsed_ms` for an attempted overlap or `missed` for a regular send. Only an explicit target signal after the attempted overlap and before the next inference produces `reported`. The check measures acknowledgment. Verify the content of the new reply separately.
 
