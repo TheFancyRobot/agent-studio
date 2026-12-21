@@ -12,9 +12,9 @@ SCRIPT = Path(__file__).resolve().parents[1] / "scripts/check_upgrade.py"
 
 def test_reject_same_upgrade_environment(tmp_path):
     alias = tmp_path / "same-environment"
-    alias.symlink_to(Path(sys.executable).parent, target_is_directory=True)
+    alias.symlink_to(sys.prefix, target_is_directory=True)
     result = subprocess.run(
-        [sys.executable, SCRIPT, sys.executable, alias / Path(sys.executable).name],
+        [sys.executable, SCRIPT, sys.executable, alias / "bin" / Path(sys.executable).name],
         check=False,
         capture_output=True,
         text=True,
