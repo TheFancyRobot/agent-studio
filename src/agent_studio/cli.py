@@ -215,6 +215,16 @@ def cancel(id: str):
     return call("POST", path(id) + "/cancel")
 
 
+def launch_grades(id: str):
+    """Preview the original launch members, latest grades and possible judge calls. Read again to check progress."""
+    return call("GET", path(id) + "/launch-grades")
+
+
+def rejudge_launch(id: str, revision: str):
+    """Regrade the original launch using the revision from launch_grades. The judge may receive saved evidence and incur charges. Targets stay idle."""
+    return call("POST", path(id) + "/rejudge-launch", revision=revision)
+
+
 def rejudge(id: str):
     """Apply current criteria to recorded evidence without running the target again."""
     return call("POST", path(id) + "/rejudge")
@@ -268,6 +278,8 @@ commands = [
     end,
     cancel,
     rejudge,
+    launch_grades,
+    rejudge_launch,
     calibrate,
     pin,
     compare,

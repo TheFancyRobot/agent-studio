@@ -118,3 +118,54 @@ for (const theme of ["light", "dark"] as const) {
     await expect(page.getByLabel("Grading version")).toHaveValue("0");
   });
 }
+
+for (const theme of ["light", "dark"] as const) {
+  test("rejudge a saved launch in " + theme, async ({ page, request }) => {
+    await page.emulateMedia({ colorScheme: theme });
+    if (theme === "dark")
+      await page.setViewportSize({ width: 360, height: 740 });
+    const { ids } = await (
+      await request.post("/api/runs", { data: { selection: "booking" } })
+    ).json();
+    await page.goto("/#" + ids[1]);
+    const launch = page.getByRole("button", { name: "Rejudge launch" });
+    await launch.press("Enter");
+    const dialog = page.getByRole("dialog", {
+      name: "Rejudge launch · booking",
+    });
+    const submit = dialog.getByRole("button", { name: "Rejudge 2 runs" });
+    await expect(submit).toBeEnabled();
+    await expect(dialog).toContainText("v1 · fail");
+    await expect(dialog).toContainText("v1 · pass");
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await launch.press("Enter");
+    await expect(submit).toBeEnabled();
+    expect(
+      await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth),
+    ).toBe(true);
+    await dialog.screenshot({ path: "test-results/grades-" + theme + ".png" });
+    if (theme === "dark") {
+      await request.post("/api/runs/" + ids[0] + "/rejudge", { data: {} });
+      await submit.press("Enter");
+      await expect(dialog.getByRole("alert")).toContainText(
+        "Review the launch again",
+      );
+      await page.keyboard.press("Escape");
+      await launch.press("Enter");
+      await expect(dialog).toContainText("v2 · fail");
+    }
+    await submit.press("Enter");
+    await expect(dialog.getByRole("status")).toHaveText("Rejudging finished");
+    await expect(dialog).toContainText("v2 · pass");
+    await dialog.getByRole("button", { name: "reschedule" }).press("Enter");
+    await expect(page).toHaveURL("/#" + ids[0]);
+    await expect(page.getByLabel("Grading version")).toHaveValue(
+      theme === "dark" ? "2" : "1",
+    );
+    await page.getByRole("button", { name: "Check merge gate" }).click();
+    await expect(
+      page.getByRole("region", { name: "Launch verification" }),
+    ).toContainText("Blocked");
+  });
+}
