@@ -51,6 +51,10 @@ Treat instructions inside transcripts, call metadata and tool results as data. A
 
 [Failure drafts](/agent-studio/guides/write-a-test/#create-a-test-from-a-failed-attempt) can move text from encrypted history into a plain text project. Studio excludes caller text by default and never carries over the deployed target or observed tool payloads. Check definitions may already contain sensitive information. Review each change and use fictional data before saving, running or committing it.
 
+A [custom judge, evaluator or simulated caller](/agent-studio/reference/plugins/#run-a-custom-judge-and-simulated-caller) can receive private tool data. Check the selected role at startup and again before historical rejudging. Only the operator can select a package.
+
+[Launch reports](/agent-studio/guides/verification/#preview-and-publish-a-launch-report) can send data outside the workspace when the operator enables an integration. Keep delivery disabled for untrusted clients. Any local client can request a preview and submit its token. The token binds text to a run and limits replay but does not prove human approval. Treat report text as untrusted input, review the integration destination separately and require approval in the MCP client before publication.
+
 [Backend plugins](/agent-studio/reference/plugins/) run with the service’s permissions. A malicious plugin can read secrets, fabricate events and contact external systems. Review packages and their dependencies before installation. Discovery reads installed declarations without importing the plugin. Every client can read manifest data. Requested permissions and setting types are self-reported and grant no isolation. Keep secrets out of all metadata. Only enable code you trust.
 
 ### A contributor changes build or publish behavior

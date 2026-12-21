@@ -247,6 +247,11 @@ test("each grading version shows its own threshold", async ({
   request,
 }) => {
   const project = await (await request.get("/api/project")).json();
+  // Hold the original settings in this tab while another client edits the test.
+  const original = JSON.stringify(project);
+  await page.route("**/api/project", (route) =>
+    route.fulfill({ body: original, contentType: "application/json" }),
+  );
   await page.goto("/");
   await page.getByRole("button", { name: "Run test", exact: true }).click();
   const rejudge = page.getByRole("button", { name: "Rejudge" });
@@ -259,6 +264,13 @@ test("each grading version shows its own threshold", async ({
       data: { revision: project.revision, definition: project.definition },
     });
     expect(response.ok()).toBeTruthy();
+    await rejudge.click();
+    await expect(page.getByRole("alert")).toContainText(
+      "Grading settings changed",
+    );
+    await expect(page.getByLabel("Grading version")).toHaveCount(0);
+    await page.unroute("**/api/project");
+    await page.reload();
     await rejudge.click();
     const version = page.getByLabel("Grading version");
     await expect(version).toHaveValue("1");

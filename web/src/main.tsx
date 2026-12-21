@@ -1,3 +1,4 @@
+import { LaunchReport, GateSummary, type Gate } from "./LaunchReport";
 import { LaunchGrades } from "./LaunchGrades";
 import { Plugins } from "./Plugins";
 import { Regressions } from "./Regressions";
@@ -462,15 +463,6 @@ function Recording({
   );
 }
 
-type Gate = {
-  decision: "block" | "warn" | "pending" | "pass";
-  policy: "block" | "warn";
-  passed: number;
-  failed: number;
-  incomplete: number;
-  pending: number;
-};
-
 function Verification({
   id,
   selection,
@@ -507,33 +499,7 @@ function Verification({
       {error && <p role="alert">{error}</p>}
       {gate && !error && (
         <div role="status">
-          <strong
-            className={
-              {
-                block: "fail",
-                warn: "inconclusive",
-                pass: "pass",
-                pending: "muted",
-              }[gate.decision]
-            }
-          >
-            {
-              {
-                block: "Blocked",
-                warn: "Allowed with warning",
-                pass: "Passed",
-                pending: "Pending",
-              }[gate.decision]
-            }
-          </strong>
-          <p>
-            {gate.passed} passed · {gate.failed} failed · {gate.incomplete}{" "}
-            incomplete · {gate.pending} pending
-          </p>
-          <p className="muted mt-1">
-            Original results only. Incomplete runs{" "}
-            {gate.policy === "block" ? "block merging" : "trigger a warning"}.
-          </p>
+          <GateSummary gate={gate} />
         </div>
       )}
       <div className="flex flex-wrap gap-x-4 gap-y-2">
@@ -542,6 +508,7 @@ function Verification({
             {gate ? "Refresh verification" : "Check merge gate"}
           </button>
         )}
+        <LaunchReport id={id} selection={selection} />
         <button className="linkbtn" onClick={() => compare(true)}>
           Compare launches
         </button>
@@ -1134,7 +1101,46 @@ function App() {
                           <button
                             className="btn"
                             disabled={!current || loading}
-                            onClick={() => request("rejudge")}
+                            onClick={() => {
+                              const recipients = [];
+                              if (
+                                p.evaluator &&
+                                current?.checks.some(
+                                  (c) => c.kind === "evaluator",
+                                )
+                              )
+                                recipients.push(
+                                  p.evaluator.model +
+                                    " · " +
+                                    p.evaluator.version,
+                                );
+                              if (
+                                p.judge &&
+                                current?.checks.some((c) => c.kind === "judge")
+                              )
+                                recipients.push(
+                                  [
+                                    p.judge.model,
+                                    p.judge.host,
+                                    p.judge.plugin,
+                                    p.judge.version,
+                                  ]
+                                    .filter(Boolean)
+                                    .join(" · "),
+                                );
+                              if (
+                                recipients.length &&
+                                !window.confirm(
+                                  "Rejudge using current settings? Saved messages and tool data may be shared with " +
+                                    recipients.join(" and ") +
+                                    ". Requests may incur charges.",
+                                )
+                              )
+                                return;
+                              request("rejudge", {
+                                revision: p.rejudge_revision,
+                              });
+                            }}
                           >
                             <RefreshCw />
                             Rejudge
@@ -1789,6 +1795,13 @@ function App() {
                       {s.repeats ?? 1} attempt{(s.repeats ?? 1) > 1 ? "s" : ""}{" "}
                       · {passRate(threshold)} required
                     </p>
+                    {checks.some((c) => c.kind === "evaluator") && (
+                      <p>
+                        Evaluator ·{" "}
+                        {(grade ? grade.policy.evaluator : p.evaluator)
+                          ?.model || "Unavailable"}
+                      </p>
+                    )}
                     {checks.some((c) => c.kind === "judge") && (
                       <p>
                         Judge ·{" "}

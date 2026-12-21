@@ -737,7 +737,7 @@ export function Editor({
                         <Trash2 />
                       </button>
                     </div>
-                    <div className="flex flex-wrap gap-2">
+                    <div className="flex flex-wrap gap-2 max-sm:flex-col">
                       <label className="field">
                         Rule
                         <select
@@ -764,6 +764,7 @@ export function Editor({
                             result: "Tool result",
                             latency: "Reply within (ms)",
                             interruption: "Target reports interruption",
+                            evaluator: "Evaluator plugin",
                             judge: "LLM judge",
                             manual: "Manual review",
                           }).map(([v, t]) => (
@@ -819,6 +820,16 @@ export function Editor({
                           </label>
                         )}
                       </div>
+                    )}
+                    {c.kind === "evaluator" && (
+                      <p className="muted text-sm wrap-anywhere">
+                        {project.evaluator
+                          ? "Selected by server · " +
+                            project.evaluator.model +
+                            " · " +
+                            project.evaluator.version
+                          : "No evaluator configured. This check will be inconclusive."}
+                      </p>
                     )}
                     {c.kind !== "tool" && c.kind !== "interruption" && (
                       <label className="field">

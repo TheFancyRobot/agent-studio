@@ -50,6 +50,7 @@ export type Project = {
   }[];
   revision: string;
   source: string;
+  rejudge_revision: string;
   definition: {
     project: string;
     fixtures: Record<string, string[]>;
@@ -70,7 +71,8 @@ export type Project = {
       speech: Partial<Record<SpeechRole, SpeechProfile[]>>;
     }
   >;
-  judge?: { model: string };
+  evaluator?: { model: string; version: string } | null;
+  judge?: { model: string; plugin?: string; version?: string; host?: string };
   caller?: { model: string };
   pins: Record<string, { id: string; grade: number }>;
 };
@@ -107,7 +109,11 @@ export type Result = Check & {
 export type Grade = {
   revision: string;
   at: string;
-  policy: { judge?: { model: string }; threshold: number };
+  policy: {
+    evaluator?: { model: string; version: string } | null;
+    judge?: { model: string };
+    threshold: number;
+  };
   attempts: { checks: Result[]; verdict: string }[];
   verdict: string;
 };

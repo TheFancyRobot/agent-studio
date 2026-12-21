@@ -127,7 +127,11 @@ def test_broken_declaration_is_isolated(package, tmp_path, monkeypatch, bad):
     info.mkdir()
     (info / "RECORD").write_text("independent/agent-studio.json,,\n")
     (info / "METADATA").write_text("Metadata-Version: 2.1\nName: independent\nVersion: 1.2.0\n")
-    (info / "entry_points.txt").write_text("[agent_studio.manifests]\nindependent = independent\n")
+    (info / "entry_points.txt").write_text(
+        "[agent_studio.manifests]\nindependent = independent\n"
+        "[agent_studio.targets]\nindependent = independent:target\n"
+        "[agent_studio.inference]\nindependent = independent:model\n"
+    )
     manifest = tmp_path / "studio_contract_test/agent-studio.json"
     dist = tmp_path / "studio_contract_test-1.2.0.dist-info"
     if bad == "duplicate":
@@ -215,7 +219,7 @@ def test_factory_must_match_declaration(package, monkeypatch, version, api):
         configured_model("JUDGE")
 
 
-@pytest.mark.parametrize("source", ["invalid", "zip"])
+@pytest.mark.parametrize("source", ["invalid", "zip", "bad-crc"])
 def test_unreadable_neighbor_does_not_break_plugins(package, tmp_path, monkeypatch, source):
     from zipfile import ZipFile
 
@@ -238,7 +242,15 @@ def test_unreadable_neighbor_does_not_break_plugins(package, tmp_path, monkeypat
                 "[agent_studio.manifests]\nneighbor = neighbor\n"
                 "[agent_studio.targets]\nneighbor = neighbor:register\n",
             )
+        if source == "bad-crc":
+            # Alter only the stored entry point contents, leaving the ZIP index readable.
+            data = archive.read_bytes()
+            assert data.count(b"neighbor:register") == 1
+            archive.write_bytes(data.replace(b"neighbor:register", b"neighbor:register".upper()))
         monkeypatch.syspath_prepend(str(archive))
+    result = run_validator(monkeypatch)
+    assert result.returncode == 0, result.stderr
+    assert "probe 1.2.0 compatible" in result.stdout
     rows = plugins.discover()
     assert {"status": "compatible", "manifest": valid} in rows
     assert not (tmp_path / "studio_contract_test/loaded").exists()
@@ -263,3 +275,231 @@ def test_unreadable_entries_do_not_unmask_shadowed_package(package, tmp_path, mo
     (info / "entry_points.txt").write_bytes(b"\xff")
     monkeypatch.syspath_prepend(str(first))
     assert not list(plugins.entry_points(group=plugins.GROUP, name="probe"))
+
+
+@pytest.mark.parametrize(
+    ("role", "group", "capability"),
+    [("JUDGE", "judges", "judge"), ("CALLER", "simulators", "simulator")],
+)
+def test_role_requires_an_explicit_matching_declaration(
+    package, tmp_path, monkeypatch, role, group, capability
+):
+    points = tmp_path / "studio_contract_test-1.2.0.dist-info" / "entry_points.txt"
+    factory = f"[agent_studio.{group}]\nprobe = studio_contract_test:role\n"
+    original = points.read_text()
+    points.write_text(factory)
+    monkeypatch.setenv(f"STUDIO_{role}_PLUGIN", "probe")
+    for setting in ["KEY", "MODEL", "KEY_SOURCE", "URL"]:
+        monkeypatch.delenv(f"STUDIO_{role}_" + setting, raising=False)
+    with pytest.raises(ValueError, match="Missing plugin manifest"):
+        configured_model(role)
+    package()
+    points.write_text(original + factory)
+    with pytest.raises(ValueError, match="does not match"):
+        configured_model(role)
+    package(capabilities=[capability], access=[])
+    with pytest.raises(ValueError, match="must declare evidence"):
+        configured_model(role)
+    package(capabilities=[capability], access=["evidence"])
+    for setting in ["KEY", "MODEL", "KEY_SOURCE", "URL"]:
+        monkeypatch.setenv(f"STUDIO_{role}_" + setting, "workspace")
+        with pytest.raises(ValueError, match="Choose either"):
+            configured_model(role)
+        monkeypatch.delenv(f"STUDIO_{role}_" + setting)
+    loaded = tmp_path / "studio_contract_test" / "loaded"
+    assert not loaded.exists()
+    with pytest.raises(ValueError, match="Cannot load") as exc:
+        configured_model(role)
+    assert "never expose" not in str(exc.value)
+    assert loaded.exists()
+
+
+async def test_judge_plugin_cannot_rewrite_evidence_or_cite_another_turn():
+    from agent_studio.evaluation import check
+    from agent_studio.schema import Check
+    from agent_studio.sdk import Judgment
+
+    async def judge(criterion, events):
+        assert criterion == "Confirm time"
+        assert [e["id"] for e in events] == [2]
+        events[0]["data"]["time"] = "rewritten"
+        return result
+
+    plugin = plugins.RolePlugin("probe", "judge", "1", judge)
+    rule = Check(kind="judge", name="Check", expect="Confirm time", turn=2)
+    original = {
+        "events": [
+            {"id": 1, "turn": 1, "kind": "caller"},
+            {"id": 2, "turn": 2, "kind": "agent", "data": {"time": "10"}},
+        ]
+    }
+    for result in [
+        Judgment(outcome="pass", reason="Other turn", evidence=[1]),
+        Judgment(outcome="pass", reason="Empty", evidence=[]),
+        Judgment.model_construct(outcome="pass", reason="Invalid", evidence=[True]),
+        {"outcome": "pass", "reason": "Not a judgment", "evidence": [2]},
+    ]:
+        decision = await check(rule, original, False, plugin)
+        assert decision["outcome"] == "inconclusive" and not decision["evidence"]
+    result = Judgment(outcome="pass", reason="At 10", evidence=[2])
+    assert (await check(rule, original, False, plugin))["outcome"] == "pass"
+    assert original["events"][1]["data"]["time"] == "10"
+
+
+async def test_simulator_validates_output_and_redacts_errors():
+    async def next_turn(persona, events):
+        events.clear()
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    plugin = plugins.RolePlugin("probe", "simulator", "1", next_turn)
+    events = [{"id": 1, "text": "Opening"}]
+    for result in ["", "  ", "x" * 8001, {"duration_ms": 1}, RuntimeError("secret")]:
+        with pytest.raises(ValueError, match="simulator plugin failed") as exc:
+            await plugin.apply("Persona", events)
+        assert "secret" not in str(exc.value)
+    for result in [None, "Friday"]:
+        assert await plugin.apply("Persona", events) == result
+    assert len(events) == 1
+
+
+def test_evaluator_must_declare_evidence(package, tmp_path):
+    package(capabilities=["evaluator"], access=[])
+    points = tmp_path / "studio_contract_test-1.2.0.dist-info" / "entry_points.txt"
+    points.write_text(
+        points.read_text() + "[agent_studio.evaluators]\nprobe = studio_contract_test:evaluator\n"
+    )
+    with pytest.raises(ValueError, match="must declare evidence"):
+        plugins.load_role("probe", "evaluator")
+    assert not (tmp_path / "studio_contract_test" / "loaded").exists()
+
+
+async def test_evaluator_scope_history_and_rejudge_preview(tmp_path):
+    from agent_studio.sdk import Judgment
+    from agent_studio.workspace import Workspace
+
+    seen = []
+
+    async def evaluate(rule, events):
+        seen.append([e["turn"] for e in events])
+        rule["expect"] = "rewritten"
+        events.clear()
+        return Judgment(outcome="pass", reason="Matches", evidence=[citation])
+
+    init(tmp_path)
+    w = Workspace(tmp_path)
+    try:
+        p = w.project()
+        p["definition"]["scenarios"][0]["checks"] = [
+            {"name": "Check", "kind": "evaluator", "expect": "Friday", "turn": 2}
+        ]
+        w.save(p["revision"], None, p["definition"])
+        (id,) = w.launch("reschedule", "", None, False, None)
+        await w.jobs[id]
+        original = w.get(id)
+        assert original["verdict"] == "inconclusive"
+        old_token = w.project()["rejudge_revision"]
+        missing = w.launch_grades(id)
+        assert missing["evaluator"] is None and missing["evaluator_checks"] == 1
+        w.evaluator = plugins.RolePlugin("probe", "evaluator", "1", evaluate)
+        with pytest.raises(ValueError, match="expired"):
+            w.launch_grades(id, missing["revision"])
+        with pytest.raises(ValueError, match="Grading settings changed"):
+            w.rejudge(id, old_token)
+        preview = w.launch_grades(id)
+        assert preview["evaluator"] == w.project()["evaluator"] and not seen
+        citation = 1
+        w.launch_grades(id, preview["revision"])
+        await w.jobs[id]
+        assert w.get(id)["verdict"] == "inconclusive"
+        citation = 4
+        w.rejudge(id, w.project()["rejudge_revision"])
+        await w.jobs[id]
+        result = w.get(id)
+        assert result["verdict"] == "pass"
+        assert all(set(turns) == {2} for turns in seen) and len(seen) == 2
+        assert result["attempts"] == original["attempts"]
+        assert result["grades"][0] == original["grades"][0]
+        grade = result["grades"][-1]
+        assert grade["policy"]["evaluator"]["plugin"] == "probe"
+        assert grade["policy"]["checks"][0]["expect"] == "Friday"
+        assert grade["revision"] != original["grades"][0]["revision"]
+    finally:
+        await w.stop()
+
+
+@pytest.mark.parametrize(
+    ("registration", "access", "status"),
+    [
+        ("", ["evidence"], "missing evaluator factory"),
+        ("probe = wrong_package:build", ["evidence"], "invalid evaluator registration"),
+        ("probe = studio_contract_test", ["evidence"], "invalid evaluator registration"),
+        ("probe = studio_contract_test:", ["evidence"], "invalid evaluator registration"),
+        ("probe = studio_contract_test:build", [], "invalid evaluator registration"),
+        ("probe = studio_contract_test.lib:build [extra]", ["evidence"], "compatible"),
+        (
+            "probe = studio_contract_test:a\nprobe = studio_contract_test:b",
+            ["evidence"],
+            "duplicate evaluator factory",
+        ),
+    ],
+)
+def test_registration_status_before_import(package, tmp_path, registration, access, status):
+    manifest = package(capabilities=["target", "evaluator"], access=access)
+    points = tmp_path / "studio_contract_test-1.2.0.dist-info/entry_points.txt"
+    points.write_text(points.read_text() + "[agent_studio.evaluators]\n" + registration + "\n")
+    assert {"manifest": manifest, "status": status} in plugins.discover()
+    assert not (tmp_path / "studio_contract_test/loaded").exists()
+
+
+def run_validator(monkeypatch):
+    import os
+    import subprocess
+    import sys
+
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join(sys.path))
+    monkeypatch.delenv("PYDANTIC_DISABLE_PLUGINS", raising=False)
+    return subprocess.run(
+        [sys.executable, "-m", "agent_studio.plugins", "probe"],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+
+def test_offline_plugin_validation(package, tmp_path, monkeypatch):
+    points = tmp_path / "studio_contract_test-1.2.0.dist-info/entry_points.txt"
+    points.write_text(points.read_text() + "[pydantic]\nprobe = studio_contract_test:instrument\n")
+    for options, result, message in [
+        ({}, 0, "probe 1.2.0 compatible with SDK 1"),
+        ({"capabilities": ["reporter"]}, 1, "missing reporter factory"),
+        ({"settings": {"key": "private-value"}}, 1, "missing or invalid"),
+    ]:
+        package(**options)
+        proc = run_validator(monkeypatch)
+        assert proc.returncode == result
+        assert message in proc.stdout + proc.stderr
+        assert "private-value" not in proc.stdout + proc.stderr
+        assert not (tmp_path / "studio_contract_test/loaded").exists()
+
+
+def test_same_distribution_metadata_cannot_supply_another_packages_factory(
+    package, tmp_path, monkeypatch
+):
+    manifest = package(capabilities=["target"])
+    owner = tmp_path / "studio_contract_test-1.2.0.dist-info"
+    (owner / "entry_points.txt").write_text(
+        "[agent_studio.manifests]\nprobe = studio_contract_test\n"
+    )
+    other = tmp_path / "unrelated-1.2.0.dist-info"
+    other.mkdir()
+    (other / "METADATA").write_bytes((owner / "METADATA").read_bytes())
+    (other / "entry_points.txt").write_text(
+        "[agent_studio.targets]\nprobe = studio_contract_test:target\n"
+    )
+    assert {"manifest": manifest, "status": "invalid target registration"} in plugins.discover()
+    monkeypatch.setenv("STUDIO_PLUGINS", "probe")
+    with pytest.raises(ValueError, match="manifest does not match"):
+        adapters()
+    assert not (tmp_path / "studio_contract_test/loaded").exists()

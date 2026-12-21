@@ -12,7 +12,7 @@ from uuid import uuid4
 import httpx
 from pydantic import BaseModel, Field, SecretStr
 
-from .plugins import check_plugin, entry_points
+from .plugins import check_plugin, entry_points, load_role
 from .providers import hosted, profile_names, recognition_service, speak, synthesize
 from .sdk import MAX_EVENT_SIZE, SDK_VERSION, Adapter, Event, Inference
 
@@ -415,6 +415,12 @@ def configured_model(role):
     prefix = f"STUDIO_{role}_"
     endpoint = os.getenv(prefix + "URL")
     source = os.getenv(prefix + "KEY_SOURCE", "environment")
+    if role in {"JUDGE", "CALLER"} and (name := os.getenv(prefix + "PLUGIN")):
+        if source != "environment" or any(
+            os.getenv(prefix + key) for key in ("URL", "MODEL", "KEY")
+        ):
+            raise ValueError(f"Choose either {prefix}PLUGIN or model settings")
+        return load_role(name, "judge" if role == "JUDGE" else "simulator")
     if source == "workspace":
         if os.getenv(prefix + "KEY"):
             raise ValueError(f"Unset {prefix}KEY before selecting workspace storage")

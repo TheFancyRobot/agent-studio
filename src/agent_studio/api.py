@@ -26,6 +26,10 @@ class Write(Schema):
     definition: dict | None = None
 
 
+class Rejudge(Schema):
+    revision: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+
+
 class RejudgeLaunch(Schema):
     revision: str = Field(pattern=r"^[0-9a-f]{64}$")
 
@@ -58,6 +62,10 @@ class ManualGrade(Schema):
     outcome: Literal["pass", "fail", "inconclusive"]
     reason: Text
     event: int = Field(default=0, ge=0)
+
+
+class Publish(Schema):
+    token: str = Field(pattern=r"^[0-9a-f]{32}$")
 
 
 class Triage(Schema):
@@ -223,6 +231,14 @@ def create_app(root: Path):
     async def regressions(id: str, baseline: str = ""):
         return w.regression_report(id, baseline)
 
+    @app.post("/api/runs/{id}/report-preview")
+    async def preview_report(id: str):
+        return await w.preview_report(id)
+
+    @app.post("/api/runs/{id}/publish-report")
+    async def publish_report(id: str, body: Publish):
+        return await w.publish_report(id, body.token)
+
     @app.get("/api/runs/{id}/verification")
     async def verification(id: str):
         return w.verification(id)
@@ -357,8 +373,8 @@ def create_app(root: Path):
         return w.launch_grades(id, body.revision)
 
     @app.post("/api/runs/{id}/rejudge", status_code=202)
-    async def rejudge(id: str):
-        return w.rejudge(id)
+    async def rejudge(id: str, body: Rejudge | None = None):
+        return w.rejudge(id, body.revision if body else None)
 
     @app.post("/api/runs/{id}/failure-draft")
     async def failure_draft(id: str, body: FailureDraft):

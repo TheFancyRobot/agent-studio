@@ -27,6 +27,7 @@ from .adapters import (
     speech_profiles,
 )
 from .evaluation import calibration, evaluate, now, score
+from .plugins import RolePlugin, load_role
 from .providers import Account, HostedTargetError, profile_names
 from .schema import Project, digest, parse
 from .sdk import MAX_EVENT_SIZE, Event
@@ -122,6 +123,14 @@ class Workspace:
             for provider in ("vapi", "retell")
             for name in profile_names(f"STUDIO_{provider.upper()}_")
         }
+        reporter = os.getenv("STUDIO_REPORTER_PLUGIN")
+        integration = os.getenv("STUDIO_INTEGRATION_PLUGIN")
+        self.reporter = load_role(reporter, "reporter") if reporter else None
+        self.integration = load_role(integration, "integration") if integration else None
+        self.report_previews = {}
+        self.publishing = set()
+        evaluator = os.getenv("STUDIO_EVALUATOR_PLUGIN")
+        self.evaluator = load_role(evaluator, "evaluator") if evaluator else None
         self.judge = configured_model("JUDGE")
         self.caller = configured_model("CALLER")
         with ExitStack() as stack:
@@ -329,6 +338,17 @@ class Workspace:
         self._apply_key(role, key)
         return dict(current)
 
+    def rejudge_revision(self, source):
+        return digest(
+            [
+                self.preview_session,
+                source,
+                self.judge.identity() if self.judge else None,
+                self.inference_keys.get("judge", {}).get("revision"),
+                self.evaluator.identity() if self.evaluator else None,
+            ]
+        )
+
     def project(self):
         source = self.path.read_text()
         return {
@@ -337,6 +357,7 @@ class Workspace:
             "inference_keys": self.inference_keys,
             "source": source,
             "revision": digest(source),
+            "rejudge_revision": self.rejudge_revision(source),
             "definition": parse(source).model_dump(exclude_none=True),
             "targets": {
                 name: {
@@ -351,6 +372,7 @@ class Workspace:
                 }
                 for name, a in self.registry.items()
             },
+            "evaluator": self.evaluator.identity() if self.evaluator else None,
             "judge": self.judge.identity() if self.judge else None,
             "caller": self.caller.identity() if self.caller else None,
             "pins": {
@@ -706,6 +728,63 @@ class Workspace:
             raise ValueError("Missing evidence for this launch.")
         return report((row[0] for row in rows), launch["incomplete"])
 
+    async def preview_report(self, id):
+        gate = self.verification(id)
+        if gate["pending"]:
+            raise ValueError("Wait for every original launch result before reporting.")
+        if self.reporter:
+            try:
+                async with asyncio.timeout(10):
+                    text = await self.reporter.invoke([gate.copy()])
+                if type(text) is not str or not text.strip() or len(text) > 16000:
+                    raise ValueError
+                # Reject terminal and directional controls that can disguise the reviewed text.
+                if re.search(
+                    r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]",
+                    text,
+                ):
+                    raise ValueError
+                text.encode("utf-8")
+            except Exception:  # noqa: BLE001 - keep plugin exceptions private
+                raise ValueError("Reporter failed or returned invalid text.") from None
+        else:
+            text = json.dumps(gate, indent=2)
+        preview = {
+            "gate": gate,
+            "text": text,
+            "reporter": self.reporter.identity() if self.reporter else None,
+            "integration": self.integration.identity() if self.integration else None,
+        }
+        if self.integration:
+            # Bind the exact rendered text to a short-lived, single-use preview.
+            request_id = digest([self._membership(id)["ids"], preview])
+            token = uuid4().hex
+            if len(self.report_previews) >= 100:
+                self.report_previews.pop(next(iter(self.report_previews)))
+            self.report_previews[token] = (id, time.monotonic() + 300, text, request_id)
+            preview.update(token=token, request_id=request_id)
+        return preview
+
+    async def publish_report(self, id, token):
+        saved = self.report_previews.get(token)
+        if not self.integration or not saved or saved[0] != id or time.monotonic() >= saved[1]:
+            raise ValueError("Preview the report again before publishing.")
+        _, _, text, request_id = self.report_previews.pop(token)
+        if request_id in self.publishing:
+            raise ValueError("This report is already being published.")
+        self.publishing.add(request_id)
+        try:
+            async with asyncio.timeout(10):
+                if await self.integration.invoke(text, request_id) is not None:
+                    raise ValueError
+        except Exception:  # noqa: BLE001 - delivery can precede a lost acknowledgement
+            raise ValueError(
+                "Delivery unconfirmed. Check the destination before retrying."
+            ) from None
+        finally:
+            self.publishing.discard(request_id)
+        return {"request_id": request_id}
+
     def schedule(self, run, work):
         id = run["id"]
         task = asyncio.create_task(work)
@@ -944,6 +1023,10 @@ class Workspace:
                         break
                 elif turn <= len(s.turns):
                     text = s.turns[turn - 1]
+                elif isinstance(self.caller, RolePlugin):
+                    text = await self.caller.apply(s.persona, events)
+                    if text is None:
+                        break
                 else:
                     text = await self.caller.complete(
                         [
@@ -1072,7 +1155,7 @@ class Workspace:
 
     async def grade(self, run, s):
         async with self.grading_slots:
-            result = await evaluate(run, s, self.judge)
+            result = await evaluate(run, s, self.judge, self.evaluator)
         run["grades"].append(result)
         run.update(verdict=result["verdict"], busy=False)
         run.pop("grading_error", None)
@@ -1099,8 +1182,11 @@ class Workspace:
         for run in runs:
             self.schedule(run, self.grade(run, scenarios[run["scenario"]["id"]]))
 
-    def rejudge(self, id):
-        scenarios = parse(self.path.read_text()).resolved
+    def rejudge(self, id, revision=None):
+        source = self.path.read_text()
+        if revision is not None and revision != self.rejudge_revision(source):
+            raise ValueError("Grading settings changed. Refresh and review the current providers.")
+        scenarios = parse(source).resolved
         self._queue_grades([self.get(id)], scenarios)
         return {"id": id}
 
@@ -1110,7 +1196,7 @@ class Workspace:
         scenarios = parse(source).resolved
         rows, runs, requests = [], [], []
         seen = set()
-        judge_checks = 0
+        judge_checks = evaluator_checks = 0
         for member in launch["ids"]:
             run = self.get(member)
             name = run["scenario"]["id"]
@@ -1120,6 +1206,9 @@ class Workspace:
             requests.append(run.get("grading_request"))
             scenario = scenarios.get(name)
             if scenario:
+                evaluator_checks += len(run["attempts"]) * sum(
+                    c.kind == "evaluator" for c in scenario.checks
+                )
                 judge_checks += len(run["attempts"]) * sum(
                     c.kind == "judge" for c in scenario.checks
                 )
@@ -1136,6 +1225,7 @@ class Workspace:
             )
             if revision is not None:
                 runs.append(run)
+        evaluator = self.evaluator.identity() if self.evaluator and evaluator_checks else None
         judge = self.judge.identity() if self.judge and judge_checks else None
         # Judge labels intentionally omit endpoint paths and may survive a routing change.
         token = digest(
@@ -1144,12 +1234,20 @@ class Workspace:
                 requests,
                 source,
                 rows,
+                evaluator,
                 judge,
                 self.inference_keys.get("judge", {}).get("revision"),
             ]
         )
         if revision is None:
-            return {"rows": rows, "judge": judge, "judge_checks": judge_checks, "revision": token}
+            return {
+                "rows": rows,
+                "judge": judge,
+                "judge_checks": judge_checks,
+                "evaluator": evaluator,
+                "evaluator_checks": evaluator_checks,
+                "revision": token,
+            }
         if revision != token:
             raise ValueError("The preview expired. Review the launch again.")
         self._queue_grades(runs, scenarios)

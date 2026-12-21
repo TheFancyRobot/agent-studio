@@ -41,6 +41,17 @@ Inconclusive or unjudged evaluations, interrupted grading and unsuccessful execu
 
 Each member keeps its original outcome. Rejudging changes the latest evaluation in history without rewriting the gate. Launch the suite again to verify new criteria. Older runs without launch membership have no gate and remain available for inspection.
 
+## Preview and publish a launch report
+
+Open a finished run and choose **Preview report** in Evaluation. Wait for every member of the launch to finish, even if a failure has already blocked the gate. The built-in preview shows the original decision, policy and four counts as JSON. Rejudging or adding a triage note leaves this report unchanged.
+
+By default there is no delivery option. A server operator can [enable a reporter or integration](/agent-studio/reference/plugins/#render-and-deliver-launch-reports). Review the exact text, the integration name and version, and the destination configured by the operator. A custom reporter can change or omit counts. Compare the reporter text with the original decision and counts above it. In the API, compare `text` against `gate`. Only the report text and request ID go to the integration.
+
+- Close the preview to leave without sending. Choose **Publish report** only when you intend to share this text. An acknowledgement means the integration accepted the request. Check the destination to verify delivery.
+- If the preview expired, reopen it and check the text again. If a request timed out or the connection was lost, check for the request ID at the destination **before** trying again. Studio never retries automatically.
+
+From a terminal run `.venv/bin/agent-studio preview_report RUN_ID`. When an integration is enabled the response includes a request ID and single-use token. To send a reviewed report use `.venv/bin/agent-studio publish_report RUN_ID TOKEN` with the same run ID. Keep the token private and out of CI logs. It expires after five minutes, on server restart, or when displaced by 100 newer previews. See the [automation reference](/agent-studio/guides/automation/#rest-reference) for REST and MCP.
+
 ## Configure incomplete evidence
 
 Set `STUDIO_GATE_POLICY` on the **server** before starting the project. The default blocks incomplete evidence. For example, to allow a warning only for an exploratory suite named `discovery`, start a new server like this.

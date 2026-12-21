@@ -3,8 +3,8 @@
   "version": "0.1.0",
   "sdk_min": 1,
   "sdk_max": 1,
-  "capabilities": ["target", "inference"],
+  "capabilities": ["target", "inference", "judge", "simulator", "evaluator", "reporter", "integration"],
   "settings": {},
   "dependencies": [],
-  "access": []
+  "access": ["evidence"]
 }
