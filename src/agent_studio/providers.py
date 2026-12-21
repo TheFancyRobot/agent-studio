@@ -48,12 +48,26 @@ class Hosted:
         response.raise_for_status()
         return response.json()
 
-    async def verify(self, path, expected):
+    async def verify(self, path, expected, *, limit=None):
         try:
-            response = await self.client.get(path)
-            response.raise_for_status()
-            target = response.json()
-        except (httpx.HTTPError, ValueError):
+            if limit is None:
+                response = await self.client.get(path)
+                response.raise_for_status()
+                target = response.json()
+            else:
+                async with self.client.stream(
+                    "GET", path, headers={"Accept-Encoding": "identity"}
+                ) as response:
+                    response.raise_for_status()
+                    if response.headers.get("content-encoding", "identity").lower() != "identity":
+                        raise ValueError
+                    data = bytearray()
+                    async for chunk in response.aiter_bytes():
+                        if len(data) + len(chunk) > limit:
+                            raise ValueError
+                        data.extend(chunk)
+                    target = json.loads(data)
+        except (httpx.HTTPError, ValueError, RecursionError):
             raise HostedTargetError(
                 "Cannot verify hosted target. Check the profile key, read access and ID."
             ) from None

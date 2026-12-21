@@ -666,3 +666,29 @@ def test_call_outputs_client_uses_saved_attempt_only(account, tmp_path, monkeypa
 
         monkeypatch.setattr(httpx, "request", route)
         assert cli.call_outputs(run_id, 2) == {"json": '{"confirmed":false}'}
+
+
+@pytest.mark.parametrize("encoding", ["identity", "gzip"])
+@pytest.mark.parametrize("method", ["details", "outputs"])
+async def test_call_stops_reading_oversized_or_encoded_record(
+    account, monkeypatch, encoding, method
+):
+    chunks = 0
+
+    class LargeRecord(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            nonlocal chunks
+            for _ in range(12):
+                chunks += 1
+                yield b" " * 1024 * 1024
+
+    async def respond(self, request):
+        assert request.headers["accept-encoding"] == "identity"
+        return httpx.Response(200, headers={"content-encoding": encoding}, stream=LargeRecord())
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", respond)
+    registry, _ = adapters()
+    call = registry["vapi-voice.qa"].factory()
+    with pytest.raises(ValueError, match="Cannot verify"):
+        await getattr(call, method)("call-1")
+    assert chunks == (5 if encoding == "identity" else 0)

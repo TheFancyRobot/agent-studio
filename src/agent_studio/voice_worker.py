@@ -230,10 +230,11 @@ class VapiCall(PcmCall):
                 call = await account.verify(
                     f"/call/{call_id}",
                     {"id": call_id, "orgId": account.lookup[1]["orgId"], **account.agent},
+                    limit=4 * 1024 * 1024,
                 )
         except (HostedTargetError, TimeoutError):
             raise ValueError(
-                "Cannot verify this call. Check the original Vapi account, target and call read access."
+                "Cannot verify this call. Check the original Vapi account, target, read access and 4 MiB call record limit."
             ) from None
         finally:
             await account.close()

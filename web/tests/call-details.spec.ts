@@ -70,6 +70,7 @@ for (const theme of ["light", "dark"] as const) {
     await page.screenshot({ path: "test-results/outputs-" + theme + ".png" });
     await page.keyboard.press("Escape");
     await expect(dialog).toHaveCount(0);
+    await expect(view).toBeFocused();
     await view.press("Enter");
     await expect(dialog.getByRole("alert")).toHaveText(
       "No structured outputs yet.",
