@@ -9,7 +9,8 @@ MIC = rtc.TrackSource.SOURCE_MICROPHONE
 
 
 class LiveKitAudio:
-    def __init__(self, agent, rate, sip_call=None):
+    def __init__(self, agent, rate, sip_call=None, carrier_attributes=None):
+        self.carrier_attributes = carrier_attributes or {}
         self.sip_call = sip_call
         self.agent = agent
         self.rate = rate
@@ -40,6 +41,7 @@ class LiveKitAudio:
             sip
             and peer.attributes.get("sip.callID") == self.sip_call
             and peer.attributes.get("sip.callStatus") == "active"
+            and all(peer.attributes.get(k) == v for k, v in self.carrier_attributes.items())
         )
 
     def subscribe(self, publication, participant):

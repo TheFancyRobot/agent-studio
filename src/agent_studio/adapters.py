@@ -766,6 +766,8 @@ def adapters():
             raise ValueError("Invalid WebSocket key")
         add_pcm(registry, speech, "websocket", socket_url, int(rate), greeting == "1", key)
     if room_url := os.getenv("STUDIO_LIVEKIT_URL"):
+        from .carrier import configured
+
         validate_url(room_url, "wss", "ws")
         if not re.fullmatch(r"wss?://[^/@\\?#\s]+/?", room_url):
             raise ValueError("Use a LiveKit server URL without path or credentials")
@@ -800,6 +802,7 @@ def adapters():
             greeting == "1",
             token,
             {"type": "livekit", "agent": agent, "sip_call": sip_call},
+            carrier=configured(sip_call),
         )
     if filename := os.getenv("STUDIO_DEEPGRAM_AGENT_SETTINGS"):
         from . import deepgram
@@ -854,7 +857,17 @@ def adapters():
 
 
 def add_pcm(
-    registry, speech, name, url, rate, greeting, key, settings=None, *, elevenlabs_agent=None
+    registry,
+    speech,
+    name,
+    url,
+    rate,
+    greeting,
+    key,
+    settings=None,
+    *,
+    elevenlabs_agent=None,
+    carrier=None,
 ):
     from .voice_worker import PcmCall
 
@@ -867,8 +880,11 @@ def add_pcm(
         raise ValueError("Install the voice extra for WebSocket audio") from None
     speech[name] = profiles
     registry[name] = Adapter(
-        lambda: PcmCall(url, rate, greeting, key, settings, elevenlabs_agent=elevenlabs_agent),
-        f"PCM16 · {rate} Hz · {'agent' if greeting else 'caller'} first",
+        lambda: PcmCall(
+            url, rate, greeting, key, settings, elevenlabs_agent=elevenlabs_agent, carrier=carrier
+        ),
+        f"PCM16 · {rate} Hz · {'agent' if greeting else 'caller'} first"
+        + (f" · {carrier.name} check" if carrier else ""),
         mode="telephony" if name == "livekit-sip" else "audio",
     )
 

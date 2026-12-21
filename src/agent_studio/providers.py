@@ -27,6 +27,17 @@ class HostedTargetError(ValueError):
     """A target verification failure safe to show in run history."""
 
 
+async def bounded_json(response, limit):
+    if response.headers.get("content-encoding", "identity").lower() != "identity":
+        raise ValueError
+    data = bytearray()
+    async for chunk in response.aiter_bytes():
+        if len(data) + len(chunk) > limit:
+            raise ValueError
+        data.extend(chunk)
+    return json.loads(data)
+
+
 class Hosted:
     def __init__(self, provider, field, agent, key, transport=None, *, lookup=None):
         self.provider = provider
@@ -59,14 +70,7 @@ class Hosted:
                     "GET", path, headers={"Accept-Encoding": "identity"}
                 ) as response:
                     response.raise_for_status()
-                    if response.headers.get("content-encoding", "identity").lower() != "identity":
-                        raise ValueError
-                    data = bytearray()
-                    async for chunk in response.aiter_bytes():
-                        if len(data) + len(chunk) > limit:
-                            raise ValueError
-                        data.extend(chunk)
-                    target = json.loads(data)
+                    target = await bounded_json(response, limit)
         except (httpx.HTTPError, ValueError, RecursionError):
             raise HostedTargetError(
                 "Cannot verify hosted target. Check the profile key, read access and ID."

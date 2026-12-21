@@ -99,7 +99,12 @@ class PcmSocket:
         if self.livekit:
             from .livekit_audio import LiveKitAudio
 
-            self.socket = LiveKitAudio(self.livekit["agent"], self.rate, self.livekit["sip_call"])
+            self.socket = LiveKitAudio(
+                self.livekit["agent"],
+                self.rate,
+                self.livekit["sip_call"],
+                self.livekit.get("carrier_attributes"),
+            )
             await self.socket.start(self.url, self.key)
         else:
             await self.start_websocket()
