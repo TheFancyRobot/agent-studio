@@ -401,7 +401,7 @@ def main():
             )
     subs.add_parser("keygen").add_argument("path", type=Path)
     team_keys.arguments(subs.add_parser("team-key", help="Manage service keys with psql"))
-    team.arguments(subs.add_parser("team", help="Manage team sign-in (requires the team extra)"))
+    team.arguments(subs.add_parser("team", help="Check team access or manage sign-in"))
     subs.add_parser("mcp")
     for fn in commands:
         p = subs.add_parser(fn.__name__, help=fn.__doc__)

@@ -1,4 +1,7 @@
+import asyncio
+import json
 import os
+import secrets
 import subprocess
 import sys
 import time
@@ -9,7 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 pytest.importorskip("webauthn")
-from agent_studio import passkeys, team
+from agent_studio import passkeys, team, team_client
 
 ORIGIN = "https://localhost:18788"
 USER = "00000000-0000-0000-0000-000000000001"
@@ -141,6 +144,8 @@ def test_team_passkey_lifecycle():
             "1",
             "-subj",
             "/CN=localhost",
+            "-addext",
+            "subjectAltName=DNS:localhost",
             "-keyout",
             lab / "key",
             "-out",
@@ -162,6 +167,7 @@ def test_team_passkey_lifecycle():
                 time.sleep(0.1)
         else:
             pytest.fail("Team server unavailable")
+        asyncio.run(verify_service_access(lab, studio, client))
         subprocess.run(
             ["node", "web/tests/passkeys.mjs", ORIGIN, lab / "code"], check=True, timeout=50
         )
@@ -201,6 +207,123 @@ def test_team_passkey_lifecycle():
             check=True,
             timeout=50,
         )
+
+        def history(org, principal=USER):
+            return json.loads(
+                subprocess.run(
+                    [*studio, "history", org, principal], check=True, capture_output=True, text=True
+                ).stdout
+            )
+
+        assert history("south") == []
+        assert history("north", USER[:-1] + "2") == []
+        events = history("north")
+        assert all(set(e) == {"id", "time", "login", "event"} for e in events)
+        assert [e["event"] for e in reversed(events)] == [
+            "invited",
+            "invited",
+            "invited",
+            "enrolled",
+            "signed_in",
+            "session_removed",
+            "signed_in",
+            "session_removed",
+            "invited",
+            "reset",
+            "invited",
+            "enrolled",
+            "signed_in",
+            "session_removed",
+            "signed_in",
+        ]
+        assert {e["login"] for e in events if e["event"] == "invited"} == {"provisioner"}
+        assert {e["login"] for e in events if e["event"] == "signed_in"} == {"runtime"}
+        with team.connect("agent-studio") as db:
+            rows = db.execute("""SELECT previous, replacement FROM studio.access_history
+            WHERE relation IN ('accounts','passkeys','sessions')""").fetchall()
+            assert len(rows) == len(events)
+            assert all(
+                (old or new) == {"org": "north", "principal": USER} and not (old and new)
+                for old, new in rows
+            )
+        subprocess.run([*studio, "reset", "north", USER, "--revoke-all"], check=True)
+        assert [e["event"] for e in history("north")] == ["reset", *[e["event"] for e in events]]
     finally:
         server.terminate()
         server.wait(timeout=10)
+
+
+async def verify_service_access(lab, studio, client):
+    from mcp import Client
+
+    file = lab / "service-key"
+    token = "ast_" + secrets.token_hex(16) + "_" + secrets.token_hex(32)
+    team.write_private(file, token.encode())
+    with team.connect("agent-studio") as db:
+        db.execute(
+            """INSERT INTO studio.service_keys (org,principal,digest,expires_at)
+        SELECT org,id,%s,now()+interval '1 hour' FROM studio.principals WHERE kind='service'""",
+            (team.digest(token),),
+        )
+        db.execute(
+            """INSERT INTO studio.grants SELECT org,id,'tester','demo','dev' FROM studio.principals WHERE kind='service'"""
+        )
+    route = "/v1/access/north/demo/dev/run.start"
+    assert client.get(route).status_code == 401
+    client.headers.pop("Origin")
+    auth = {"Authorization": "Bearer " + token}
+    assert client.get(route, headers=auth).status_code == 401  # flow cookie
+    client.cookies.clear()
+    assert client.get(route, headers={**auth, "Origin": ORIGIN}).status_code == 401
+    assert (
+        client.get(
+            route, headers={"Authorization": "Bearer " + team.digest(token).hex()}
+        ).status_code
+        == 401
+    )
+    response = client.get(route, headers=list(auth.items()) * 2)
+    assert response.status_code == 401 and response.headers["www-authenticate"] == "Bearer"
+    assert client.get(route, headers={"Authorization": "bearer " + token}).json() is True
+    assert client.get(route, headers=auth).json() is True
+    assert client.get(route.replace("north", "south"), headers=auth).json() is False
+    assert client.get(route.replace("dev", "prod"), headers=auth).json() is False
+    assert client.get(route.replace("run.start", "access.manage"), headers=auth).json() is False
+    client.headers["Origin"] = ORIGIN
+    cmd = [
+        *studio,
+        "check",
+        "north",
+        "demo",
+        "dev",
+        "run.start",
+        "--origin",
+        ORIGIN,
+        "--file",
+        file,
+        "--ca",
+        lab / "cert",
+    ]
+    result = await asyncio.to_thread(
+        subprocess.run, cmd, capture_output=True, check=True, text=True
+    )
+    assert result.stdout.strip() == "Allowed" and token not in result.stderr
+    server = team_client.mcp_server(ORIGIN, file, lab / "cert")
+    [tool] = await server.list_tools()
+    assert tool.name == "check_access"
+    scope = {
+        "organization": "north",
+        "project": "demo",
+        "environment": "dev",
+        "permission": "run.start",
+    }
+    async with Client(server) as agent:
+        result = await agent.call_tool("check_access", scope)
+        assert not result.is_error and result.content[0].text == "true"
+        with team.connect("agent-studio") as db:
+            db.execute("UPDATE studio.service_keys SET revoked_at=now()")
+        result = await agent.call_tool("check_access", scope)
+        assert not result.is_error and result.content[0].text == "false"
+    result = await asyncio.to_thread(
+        subprocess.run, cmd, capture_output=True, check=False, text=True
+    )
+    assert result.returncode == 1 and result.stdout.strip() == "Denied"
