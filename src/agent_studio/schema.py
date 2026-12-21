@@ -23,7 +23,9 @@ class Schema(BaseModel):
 
 class Check(Schema):
     name: Text
-    kind: Literal["contains", "tool", "argument", "result", "judge", "latency", "interruption"]
+    kind: Literal[
+        "contains", "tool", "argument", "result", "judge", "latency", "interruption", "manual"
+    ]
     expect: Text
     tool: Name | None = None
     field: Name | None = None

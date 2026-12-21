@@ -26,7 +26,7 @@ from .adapters import (
     preset_model,
     speech_profiles,
 )
-from .evaluation import calibration, evaluate, now
+from .evaluation import calibration, evaluate, now, score
 from .providers import Account, HostedTargetError, profile_names
 from .schema import Project, digest, parse
 from .sdk import MAX_EVENT_SIZE, Event
@@ -1167,6 +1167,39 @@ class Workspace:
                     text if len(text) <= 8000 and "\n" not in text and "\r" not in text else ""
                 )
         return {"id": "", "name": "", "target": "demo", "turns": turns or [""], "checks": checks}
+
+    def manual_grade(self, id, grade, attempt, check, outcome, reason, event, actor):
+        run = self.get(id)
+        if (
+            run["busy"]
+            or run.get("grading_error")
+            or not run["grades"]
+            or grade != len(run["grades"])
+        ):
+            raise ValueError("Choose the latest finished grade. Retry interrupted grading first.")
+        edition = deepcopy(run["grades"][-1])
+        if not 1 <= attempt <= len(edition["attempts"]):
+            raise ValueError("Choose a graded attempt")
+        checks = edition["attempts"][attempt - 1]["checks"]
+        result = next((c for c in checks if c["name"] == check and c["kind"] == "manual"), None)
+        if not result:
+            raise ValueError("Choose a manual check")
+        events = run["attempts"][attempt - 1]["events"]
+        if (event or outcome != "inconclusive") and not any(
+            e["id"] == event and (not result["turn"] or e["turn"] == result["turn"]) for e in events
+        ):
+            raise ValueError("Cite an event from this attempt within the check’s turn.")
+        result.update(
+            outcome=outcome, reason=reason, evidence=[event] if event else [], manual_client=actor
+        )
+        edition["at"] = now()
+        edition["verdict"] = score(
+            edition["attempts"], run["scenario"]["repeats"], edition["policy"]
+        )
+        run["grades"].append(edition)
+        run["verdict"] = edition["verdict"]
+        self.store(run)
+        return {"id": id, "grade": grade + 1, "verdict": run["verdict"]}
 
     def pin(self, id, grade=0):
         run = self.get(id)

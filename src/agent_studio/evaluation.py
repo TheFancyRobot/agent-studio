@@ -37,6 +37,8 @@ async def check(rule, attempt, tools_visible, judge):
             "evidence": [e["id"] for e in refs],
         }
 
+    if rule.kind == "manual":
+        return report("inconclusive", "Awaiting manual review.")
     if not events:
         return report("inconclusive", "No evidence for this turn.")
     replies = [e for e in events if e["kind"] == "agent"]
@@ -109,26 +111,27 @@ async def check(rule, attempt, tools_visible, judge):
     return report("pass", f"{rule.field} = {rule.expect}.", calls)
 
 
+def score(attempts, count, policy):
+    for attempt in attempts:
+        attempt["verdict"] = verdict([c["outcome"] for c in attempt["checks"] if c["required"]])
+    outcomes = [a["verdict"] for a in attempts]
+    needed = math.ceil(policy["threshold"] * count)
+    failures = outcomes.count("fail")
+    critical = [c["outcome"] for a in attempts for c in a["checks"] if c["critical"]]
+    if "fail" in critical or failures > count - needed:
+        return "fail"
+    if not any(c["required"] for c in policy["checks"]):
+        return "unjudged"
+    if "inconclusive" in critical or len(attempts) < count or outcomes.count("pass") < needed:
+        return "inconclusive"
+    return "pass"
+
+
 async def evaluate(run, scenario, judge):
     attempts = []
     for attempt in run["attempts"]:
         checks = [await check(c, attempt, run["tools_visible"], judge) for c in scenario.checks]
-        attempts.append(
-            {"checks": checks, "verdict": verdict([c["outcome"] for c in checks if c["required"]])}
-        )
-    outcomes = [a["verdict"] for a in attempts]
-    count = run["scenario"]["repeats"]
-    needed = math.ceil(scenario.threshold * count)
-    failures = outcomes.count("fail")
-    critical = [c["outcome"] for a in attempts for c in a["checks"] if c["critical"]]
-    if "fail" in critical or failures > count - needed:
-        overall = "fail"
-    elif not any(c.required for c in scenario.checks):
-        overall = "unjudged"
-    elif "inconclusive" in critical or len(attempts) < count or outcomes.count("pass") < needed:
-        overall = "inconclusive"
-    else:
-        overall = "pass"
+        attempts.append({"checks": checks})
     policy = {
         "checks": [c.model_dump() for c in scenario.checks],
         "threshold": scenario.threshold,
@@ -136,6 +139,7 @@ async def evaluate(run, scenario, judge):
         "engine": 1,
         "prompt": digest(JUDGE_PROMPT),
     }
+    overall = score(attempts, run["scenario"]["repeats"], policy)
     return {
         "at": now(),
         "revision": digest(policy),

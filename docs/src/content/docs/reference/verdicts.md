@@ -26,3 +26,26 @@ Optional observations do not change the verdict. A session with no evaluation is
 In the last case the run is still incomplete. Inspect execution before treating a passing judgment as a successful verification.
 
 [Try the scheduling example](/agent-studio/guides/write-a-test/).
+
+## Review a manual check
+
+Use a manual check when the answer requires a person to inspect saved evidence. A required manual check starts **inconclusive**. An optional one leaves the verdict alone. A verified failure still takes precedence.
+
+1. Open **Confirm an existing booking** in the demo project. In **Edit**, change its rule to **Manual review**. Keep the check name **Give the date and time** and enter `Does the agent state a specific time?` in **Grading instructions**.
+2. Save and run the scenario. In **Evaluation**, expand **Review manually** on the latest grading version. Read the caller and agent messages for the selected attempt.
+3. Choose **Pass**, select event **#2** and enter `The agent confirms Thursday at 10 AM.` Choose **Save judgment**. Expect version 2 to pass. Select version 1 to see the original inconclusive result.
+4. To correct a decision, select the latest grading version and choose **Revise judgment**. A pass or fail needs one supporting event from the selected attempt and, if specified, the check's turn. Choose **Inconclusive** and record why when evidence is insufficient. You may omit the event in this case.
+
+Each decision appends a grading version using the same policy, other results and recorded attempts. It calls no agent or judge. Thresholds and critical checks still apply. Existing pins, original gate results and execution state stay unchanged. The displayed client identifies the submitting interface. It cannot verify a person's identity. Anyone with local access can submit a judgment.
+
+**Rejudge** applies the current criteria and starts manual checks as inconclusive again. It may call a configured LLM judge. If another client already changed the grade, read the latest version before resubmitting. Retry interrupted grading before reviewing.
+
+### Automate a judgment
+
+Use `agent-studio manual_grade RUN_ID 1 1 "Give the date and time" pass "The agent confirms Thursday at 10 AM." --event 2` for the example above. Replace the run ID with the full ID from the URL. For REST, send the following body to `POST /api/runs/{id}/manual-grade`. MCP exposes `manual_grade` with the same fields plus `id`.
+
+```json
+{"grade":1,"attempt":1,"check":"Give the date and time","outcome":"pass","reason":"The agent confirms Thursday at 10 AM.","event":2}
+```
+
+Grades, attempts and event IDs start at one. Use `pass`, `fail` or `inconclusive`. The response includes the new grade number and overall verdict. Read the full version with `show`. Keep private details out of the reason and shell history.

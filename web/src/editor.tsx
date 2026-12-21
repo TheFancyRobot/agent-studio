@@ -588,6 +588,7 @@ export function Editor({
                         latency: "Reply within (ms)",
                         interruption: "Target reports interruption",
                         judge: "LLM judge",
+                        manual: "Manual review",
                       }).map(([v, t]) => (
                         <option key={v} value={v}>
                           {t}
@@ -640,7 +641,7 @@ export function Editor({
                 )}
                 {c.kind !== "tool" && c.kind !== "interruption" && (
                   <label className="field">
-                    {c.kind === "judge"
+                    {c.kind === "judge" || c.kind === "manual"
                       ? "Grading instructions"
                       : "Expected value"}
                     <input

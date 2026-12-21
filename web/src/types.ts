@@ -92,6 +92,7 @@ export type Item = {
   data?: Record<string, unknown>;
 };
 export type Result = Check & {
+  manual_client?: string;
   outcome: string;
   evidence: number[];
   reason: string;

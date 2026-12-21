@@ -246,6 +246,22 @@ def failure_draft(id: str, grade: int, attempt: int, include_caller: bool = Fals
     )
 
 
+def manual_grade(
+    id: str, grade: int, attempt: int, check: str, outcome: str, reason: str, event: int = 0
+):
+    """Record a manual check decision on the latest grade (1-based) and attempt. Pass or fail requires an event ID. Inconclusive can omit it. Appends a grade without changing the original gate."""
+    return call(
+        "POST",
+        path(id) + "/manual-grade",
+        grade=grade,
+        attempt=attempt,
+        check=check,
+        outcome=outcome,
+        reason=reason,
+        event=event,
+    )
+
+
 def calibrate(
     id: str, grade: int, attempt: int, check: str, expected: str, previous: str = "unset"
 ):
@@ -298,6 +314,7 @@ commands = [
     launch_grades,
     rejudge_launch,
     failure_draft,
+    manual_grade,
     calibrate,
     pin,
     compare,

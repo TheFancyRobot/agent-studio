@@ -119,6 +119,93 @@ function ReferenceOutcome({
   );
 }
 
+function ManualReview({
+  check,
+  events,
+  disabled,
+  onSave,
+}: {
+  check: Result;
+  events: Item[];
+  disabled: boolean;
+  onSave: (outcome: string, reason: string, event: number) => void;
+}) {
+  const [outcome, choose] = useState("");
+  return (
+    <details className="mt-2 text-sm wrap-anywhere">
+      <summary className="linkbtn cursor-pointer">
+        {check.manual_client ? "Revise judgment" : "Review manually"}
+      </summary>
+      <form
+        className="mt-2 space-y-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const data = new FormData(e.currentTarget);
+          onSave(
+            outcome,
+            String(data.get("reason")).trim(),
+            Number(data.get("event")),
+          );
+        }}
+      >
+        <p>
+          {check.turn ? "Turn " + check.turn + " · " : ""}
+          {check.expect}
+        </p>
+        <label className="field">
+          Decision
+          <select
+            className="select select-sm"
+            required
+            value={outcome}
+            onChange={(e) => choose(e.target.value)}
+          >
+            <option value="">Choose a decision</option>
+            <option value="pass">Pass</option>
+            <option value="fail">Fail</option>
+            <option value="inconclusive">Inconclusive</option>
+          </select>
+        </label>
+        <label className="field">
+          Supporting event
+          <select
+            className="select select-sm min-w-0"
+            name="event"
+            required={outcome !== "inconclusive"}
+          >
+            <option value="">
+              {outcome === "inconclusive" ? "No citation" : "Choose an event"}
+            </option>
+            {events
+              .filter((e) => !check.turn || e.turn === check.turn)
+              .map((e) => (
+                <option key={e.id} value={e.id}>
+                  #{e.id} · {e.kind} · {(e.name || e.text).slice(0, 60)}
+                </option>
+              ))}
+          </select>
+        </label>
+        <label className="field">
+          Reason
+          <textarea
+            required
+            name="reason"
+            maxLength={8000}
+            className="textarea"
+            rows={2}
+          />
+        </label>
+        <p className="muted">
+          Adds a grading version. The original merge gate stays unchanged.
+        </p>
+        <button className="btn btn-sm" type="submit" disabled={disabled}>
+          Save judgment
+        </button>
+      </form>
+    </details>
+  );
+}
+
 function Status({ v }: { v: string }) {
   const Icon =
     v === "fail"
@@ -771,7 +858,7 @@ function App() {
       const updated = await api<Run>("runs/" + id);
       if (generation !== navigation.current) return;
       if (path === "turn") write("");
-      if (path === "rejudge") {
+      if (path === "rejudge" || path === "manual-grade") {
         selectEdition(-1);
         inspect(undefined);
       }
@@ -1554,6 +1641,11 @@ function App() {
                                 </>
                               )}
                             </div>
+                            {r?.manual_client && (
+                              <span className="muted block text-sm">
+                                Manual review · {r.manual_client}
+                              </span>
+                            )}
                             {r && r.evidence.length > 0 && (
                               <span className="linkbtn mt-2 text-xs">
                                 Evidence{" "}
@@ -1562,6 +1654,32 @@ function App() {
                               </span>
                             )}
                           </button>
+                          {run &&
+                            r?.kind === "manual" &&
+                            version === run.grades.length &&
+                            !run.grading_error && (
+                              <ManualReview
+                                key={JSON.stringify([
+                                  run.id,
+                                  version,
+                                  attempt,
+                                  c.name,
+                                ])}
+                                check={r}
+                                events={events}
+                                disabled={loading || run.busy}
+                                onSave={(outcome, reason, event) =>
+                                  request("manual-grade", {
+                                    grade: version,
+                                    attempt: attempt + 1,
+                                    check: c.name,
+                                    outcome,
+                                    reason,
+                                    event,
+                                  })
+                                }
+                              />
+                            )}
                           {reference && run && r && (
                             <ReferenceOutcome
                               key={JSON.stringify([
