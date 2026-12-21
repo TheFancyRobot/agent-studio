@@ -70,6 +70,7 @@ async def emit(ws, kind, **fields):
 async def configure(ws):
     assert ws.request.headers["Authorization"] == "Bearer fixture"
     await emit(ws, "session.created")
+    await emit(ws, "conversation.created")
     data = json.loads(await ws.recv())
     assert data["type"] == "session.update"
     session = data["session"]
@@ -262,3 +263,28 @@ async def test_missing_or_mismatched_interruption_receipt(profile, monkeypatch, 
                 recognize.assert_not_awaited()
         finally:
             await session.close()
+
+
+@pytest.mark.parametrize("outcome", ["settings", "error", "tools", "vad", "rate"])
+async def test_realtime_setup_checks_ack_before_sending_audio(profile, outcome):
+    _, config = realtime.settings(profile, "fixture")
+    ack = json.loads(json.dumps(config["session"]))
+    if outcome == "tools":
+        ack["tools"] = [{"type": "function"}]
+    if outcome == "rate":
+        ack["audio"]["input"]["format"]["rate"] = 16000
+    if outcome == "vad":
+        ack["audio"]["input"]["turn_detection"] = {"type": "server_vad"}
+    session = pcm.PcmSocket("ws://localhost", False, None, 24000, settings=config)
+    session.socket = AsyncMock()
+    session.socket.recv.side_effect = [
+        json.dumps({"type": "session.created"}),
+        json.dumps({"type": "rate_limits.updated"}),
+        json.dumps({"type": "error" if outcome == "error" else "session.updated", "session": ack}),
+    ]
+    if outcome == "settings":
+        await session.realtime.configure()
+    else:
+        with pytest.raises(ConnectionError):
+            await session.realtime.configure()
+    assert session.socket.send.await_count == 1

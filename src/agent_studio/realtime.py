@@ -64,8 +64,11 @@ class Realtime:
             if json.loads(await socket.recv())["type"] != "session.created":
                 raise ConnectionError("Realtime session unavailable")
             await socket.send(json.dumps(self.session.settings, ensure_ascii=False))
-            event = json.loads(await socket.recv())
-            if event["type"] != "session.updated":
+            while True:
+                event = json.loads(await socket.recv())
+                if event["type"] not in {"conversation.created", "rate_limits.updated"}:
+                    break
+            if event["type"] != "session.updated" or event["session"].get("tools"):
                 raise ConnectionError("Realtime settings rejected")
             audio = event["session"]["audio"]
             if audio["input"].get("turn_detection") is not None or any(
