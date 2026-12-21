@@ -266,6 +266,7 @@ async def test_inference_plugin_rejects_invalid_output(monkeypatch):
     ("role", "failure", "message"),
     [
         ("target", "offline", "Cannot reach the target model"),
+        ("target", "corrupt", "Request to the target model failed"),
         ("target", 401, "Target model returned HTTP 401. Check credentials"),
         ("target", 400, "Target model returned HTTP 400. Check the endpoint"),
         ("caller", "timeout", "Caller model timed out"),
@@ -287,6 +288,13 @@ async def test_role_outage_and_recovery(tmp_path, monkeypatch, role, failure, me
         if name == role and failure:
             if failure == "offline":
                 raise httpx.ConnectError("private-response", request=request)
+            if failure == "corrupt":
+                return httpx.Response(
+                    200,
+                    request=request,
+                    headers={"Content-Encoding": "gzip"},
+                    content=b"private-response",
+                )
             if failure == "timeout":
                 raise httpx.ReadTimeout("private-response", request=request)
             return httpx.Response(failure, request=request, text="private-response")

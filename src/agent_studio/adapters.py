@@ -101,9 +101,13 @@ class Model(BaseModel):
                 raise InferenceError(
                     f"{label} model timed out. Check the service before retrying."
                 ) from None
-            except httpx.RequestError:
+            except httpx.ConnectError:
                 raise InferenceError(
                     f"Cannot reach the {label.lower()} model. Check the endpoint and service."
+                ) from None
+            except httpx.RequestError:
+                raise InferenceError(
+                    f"Request to the {label.lower()} model failed. Check the service logs."
                 ) from None
             choice = response.json()["choices"][0]
             if choice.get("finish_reason") in ("length", "content_filter"):
