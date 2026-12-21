@@ -253,12 +253,13 @@ def test_unreadable_neighbor_does_not_break_plugins(package, tmp_path, monkeypat
     assert (tmp_path / "studio_contract_test/loaded").exists()
 
 
-def test_unreadable_entries_do_not_unmask_shadowed_package(package, tmp_path, monkeypatch):
+@pytest.mark.parametrize("header", ["Name: studio_contract_test", "", "Name: incorrect"])
+def test_unreadable_entries_do_not_unmask_shadowed_package(package, tmp_path, monkeypatch, header):
     package()
     first = tmp_path / "first"
     info = first / "studio_contract_test-2.0.dist-info"
     info.mkdir(parents=True)
-    (info / "METADATA").write_text("Name: studio_contract_test\nVersion: 2.0\n")
+    (info / "METADATA").write_text(f"{header}\nVersion: 2.0\n")
     (info / "entry_points.txt").write_bytes(b"\xff")
     monkeypatch.syspath_prepend(str(first))
     assert not list(plugins.entry_points(group=plugins.GROUP, name="probe"))

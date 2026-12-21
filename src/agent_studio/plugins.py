@@ -12,7 +12,16 @@ from pathlib import Path
 from .sdk import SDK_VERSION, Manifest
 
 GROUP = "agent_studio.manifests"
-INVALID_METADATA = (ValueError, OSError, RecursionError, TypeError, ImportError, csv.Error)
+INVALID_METADATA = (
+    AttributeError,
+    KeyError,
+    ValueError,
+    OSError,
+    RecursionError,
+    TypeError,
+    ImportError,
+    csv.Error,
+)
 
 
 def entry_points(**filters):
@@ -25,8 +34,8 @@ def entry_points(**filters):
     points = []
     for dist in metadata.distributions():
         try:
-            # Reserve the first distribution even if its entries cannot be read.
-            name = re.sub(r"[-_.]+", "-", dist.metadata.get("Name")).lower()
+            # Match importlib.metadata's precedence even if METADATA omits or misstates Name.
+            name = dist._normalized_name
             if name not in seen:
                 seen.add(name)
                 points.extend(dist.entry_points.select(**filters))
