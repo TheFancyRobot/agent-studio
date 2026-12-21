@@ -278,3 +278,62 @@ async def test_download_protects_audio_until_response_finishes(root, monkeypatch
         assert attempts[0].status_code == 422
         assert (await client.post(url + "/delete", json={})).is_success
         assert (await client.get(url)).status_code == 422
+
+
+@pytest.mark.parametrize("failure", ["prepare", "restart", "unlink", "commit"])
+async def test_plain_recording_delete_survives_write_failure(root, key_store, monkeypatch, failure):
+    init(root, plaintext=True)
+    w = Workspace(root)
+    run_id = "d" * 32
+    wav = root / ".agent-studio" / f"{run_id}-1.wav"
+    wav.write_bytes(b"RIFF original")
+    w.store({"id": run_id, "busy": False, "grades": [], "attempts": [{"recording": "available"}]})
+    store = w.store
+    writes = 0
+
+    def fail(run):
+        nonlocal writes
+        writes += 1
+        if (failure, writes) in (("prepare", 1), ("commit", 2)):
+            raise OSError("interrupted")
+        store(run)
+        if failure == "restart" and writes == 1:
+            raise OSError("interrupted")
+
+    def stop_unlink(path):
+        assert path == wav
+        raise OSError("interrupted")
+
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(w, "store", fail)
+            if failure == "unlink":
+                patch.setattr(Path, "unlink", stop_unlink)
+            with pytest.raises(OSError, match="interrupted"):
+                w.recording(run_id, 1, delete=True)
+        if failure != "commit":
+            assert wav.read_bytes() == b"RIFF original"
+        else:
+            assert not wav.exists()
+    finally:
+        await w.stop()
+    backup = root.parent / "before"
+    if failure in ("restart", "commit"):
+        with pytest.raises(ValueError, match="Restart Studio"):
+            storage.encrypt(root, backup)
+    w = Workspace(root)
+    try:
+        w.recover()
+        expected = "deleted" if failure == "commit" else "available"
+        assert w.snapshot(run_id)["attempts"][0]["recording"] == expected
+        if expected == "available":
+            w.recording(run_id, 1, delete=True)
+    finally:
+        await w.stop()
+    storage.encrypt(root, backup)
+    w = Workspace(root)
+    try:
+        assert w.encrypted and w.get(run_id)["attempts"][0]["recording"] == "deleted"
+        assert not w.db.execute("SELECT 1 FROM recordings").fetchall()
+    finally:
+        await w.stop()

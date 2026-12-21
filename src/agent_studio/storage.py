@@ -237,8 +237,13 @@ def encrypt(root, backup):
         with closing(source):
             source.execute("PRAGMA locking_mode=EXCLUSIVE")
             source.execute("BEGIN EXCLUSIVE")
-            if source.execute("SELECT 1 FROM runs WHERE json_extract(body,'$.busy')=1").fetchone():
-                raise ValueError("Restart Studio to recover interrupted runs, then stop it")
+            if source.execute("""
+                SELECT 1 FROM runs WHERE json_extract(body,'$.busy')=1
+                OR json_extract(body,'$.deleting_recording') IS NOT NULL
+            """).fetchone():
+                raise ValueError(
+                    "Restart Studio to recover interrupted runs or deletions, then stop it"
+                )
             missing = source.execute("""
                 SELECT runs.id, part.key + 1 FROM runs, json_each(body, '$.attempts') AS part
                 WHERE json_extract(part.value, '$.recording')='available'
