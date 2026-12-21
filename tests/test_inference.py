@@ -513,6 +513,7 @@ async def test_hosted_incomplete_or_refused_turn(monkeypatch, provider, reason, 
         ["private"],
         [{"type": "text"}],
         [{"type": "text", "text": 17}],
+        [{"type": "text", "text": "private\ud800reply"}],
         [{"type": "text", "text": "private"}, None],
         [{"type": "thinking", "thinking": "private"}],
         "invalid-json",
@@ -532,7 +533,7 @@ async def test_malformed_anthropic_reply_preserves_role(monkeypatch, role, conte
             if content == "invalid-envelope"
             else {"role": "assistant", "stop_reason": "end_turn", "content": content}
         )
-        return httpx.Response(200, request=request, json=body)
+        return httpx.Response(200, request=request, content=json.dumps(body))
 
     monkeypatch.setattr(httpx.AsyncClient, "send", send)
     with pytest.raises(InferenceError) as error:

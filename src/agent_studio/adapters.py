@@ -183,6 +183,7 @@ class Model(BaseModel):
             reply = message["content"]
         if not isinstance(reply, str) or not reply.strip():
             raise ValueError("Empty completion")
+        reply.encode("utf-8")  # Reject lone JSON surrogates before saving evidence.
         return reply.strip()
 
 
