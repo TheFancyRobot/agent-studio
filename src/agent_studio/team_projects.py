@@ -5,7 +5,6 @@ import os
 import re
 from pathlib import Path
 
-import yaml
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
@@ -54,14 +53,19 @@ def open_version(cipher, scope, row):
         ) from None
 
 
+def editor_text(data):
+    # Local editing uses universal newlines. Preserve the original bytes in storage.
+    return data.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+
+
 def publish(db, cipher, scope, source, expected):
     if not 0 <= expected < 2**63 - 1:
         raise ValueError("Expected version must be zero or a positive integer.")
     with source.open("rb") as stream:
         data = stream.read(1024001)
     try:
-        parse(data.decode("utf-8"))
-    except (ValueError, yaml.YAMLError, RecursionError, OverflowError):
+        parse(editor_text(data))
+    except Exception:  # noqa: BLE001 - YAML constructors can echo source in non-YAMLError exceptions.
         raise ValueError(
             "Invalid project. Validate the definition locally before publishing."
         ) from None
@@ -131,6 +135,4 @@ def execute(operation, **args):
         raise ValueError(
             "Project operation unconfirmed. Check the database and latest version before retrying."
         ) from None
-    # Match the text-mode revision used by the local editor while exporting exact bytes.
-    text = data.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
-    print(json.dumps({"version": version, "revision": digest(text)}))
+    print(json.dumps({"version": version, "revision": digest(editor_text(data))}))

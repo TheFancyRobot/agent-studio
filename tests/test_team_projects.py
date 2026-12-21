@@ -63,6 +63,7 @@ def test_operator_project_history(monkeypatch):
         )
         assert result.returncode == expected, result.stderr
         assert "Appointment desk" not in result.stdout + result.stderr
+        assert "Traceback" not in result.stderr
         return json.loads(result.stdout) if result.stdout else None
 
     source = lab / "definition.yaml"
@@ -77,9 +78,9 @@ def test_operator_project_history(monkeypatch):
     assert first == {"version": 1, "revision": digest(data.decode())}
     assert run(*save, "0") == first
     run(*save, "3", expected=2)
-    source.write_bytes(data + b"\n# Appointment desk edit\n")
+    source.write_bytes(data.replace(b"\n", b"\r\n") + b"#\r\n" * 90000)
     run(*save, "0", expected=2)
-    assert run(*save, "1")["version"] == 2
+    assert run(*save, "1") == {"version": 2, "revision": digest(source.read_text())}
     assert run(*get, lab / "copy")["version"] == 2
     assert (lab / "copy").read_bytes() == source.read_bytes()
     run(*get, lab / "copy", "--version", "1", expected=2)
@@ -88,8 +89,9 @@ def test_operator_project_history(monkeypatch):
     assert (lab / "old").read_bytes() == data and (lab / "old").stat().st_mode & 0o077 == 0
     run("export", "lab", "desk", "prod", "--output", lab / "missing", expected=2)
     assert not (lab / "missing").exists()
-    source.write_text("invalid: Appointment desk")
-    run(*save, "2", expected=2)
+    for case in ("Appointment desk", "!!bool 'Appointment desk'", "!!int ''", "!!timestamp x"):
+        source.write_text("invalid: " + case)
+        run(*save, "2", expected=2)
     with team.connect("agent-studio") as db:
         rows = db.execute(
             "SELECT ciphertext FROM studio.project_versions ORDER BY version"
@@ -102,3 +104,25 @@ def test_operator_project_history(monkeypatch):
     assert not (lab / "unverified").exists()
     source.write_bytes(data)
     run(*save, "2", expected=2)
+
+    # Race two first writers against the same empty environment.
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    other = lab / "other.yaml"
+    other.write_bytes(data + b"\n# Second writer\n")
+    start = Barrier(2, timeout=10)
+
+    def publish(path):
+        with team.connect("agent-studio") as db:
+            start.wait()
+            try:
+                return team_projects.publish(
+                    db, team_projects.project_cipher(), ("lab", "desk", "prod"), path, 0
+                )[0]
+            except ValueError as error:
+                assert "changed" in str(error)
+                return 0
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert sorted(pool.map(publish, [source, other])) == [0, 1]
