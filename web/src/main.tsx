@@ -533,6 +533,7 @@ function Verification({
           close={() => compare(false)}
         >
           <Regressions
+            key={id}
             id={id}
             open={(member) => {
               compare(false);

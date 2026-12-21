@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { readFile } from "node:fs/promises";
 
 for (const theme of ["light", "dark"] as const) {
   test("review a suite gate in " + theme, async ({ page, request }) => {
@@ -92,7 +93,18 @@ for (const theme of ["light", "dark"] as const) {
     });
     await expect(dialog.getByText("regressed", { exact: true })).toBeVisible();
     await expect(dialog.getByRole("status")).toContainText(
-      "1 regressed · 0 recovered · 2 total",
+      "1 regressed · 0 recovered · 2 of 2 comparable",
+    );
+    const download = page.waitForEvent("download");
+    const exportButton = dialog.getByRole("button", { name: "Export JSON" });
+    await exportButton.press("Enter");
+    const file = await download;
+    expect(file.suggestedFilename()).toBe(
+      `regressions-${before[0].slice(0, 8)}-${after[0].slice(0, 8)}.json`,
+    );
+    const saved = JSON.parse(await readFile(await file.path(), "utf8"));
+    expect(saved).toEqual(
+      await (await request.get(`/api/runs/${after[1]}/regressions`)).json(),
     );
     await expect(dialog.getByText("unchanged", { exact: true })).toBeVisible();
     expect(
@@ -105,9 +117,19 @@ for (const theme of ["light", "dark"] as const) {
     await input.fill(after[0]);
     await input.press("Enter");
     await expect(dialog.getByRole("alert")).toContainText("different launch");
+    await expect(exportButton).toHaveCount(0);
     await expect(dialog.getByText("regressed", { exact: true })).toHaveCount(0);
     await input.fill(before[1]);
+    await page.route("**/regressions?baseline=" + before[1], async (route) => {
+      const report = structuredClone(saved);
+      Object.assign(report.rows[0].after, {
+        planned: 3,
+        attempts: ["pass", "fail"],
+      });
+      await route.fulfill({ json: report });
+    });
     await input.press("Enter");
+    await expect(dialog).toContainText("Mixed · 1 of 3 passed · 1 missing");
     await dialog
       .getByRole("button", {
         name: "Baseline for reschedule, demo-fixed, passed",

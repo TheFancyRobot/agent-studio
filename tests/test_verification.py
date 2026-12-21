@@ -182,8 +182,24 @@ async def test_launch_regressions_match_scenario_and_ignore_rejudging(tmp_path):
         assert [r["status"] for r in result["rows"]] == ["unchanged", "regressed"]
         row = result["rows"][1]
         assert row["scenario"] == "reschedule"
-        assert row["before"] == {"id": first[0], "target": "demo-fixed", "outcome": "passed"}
-        assert row["after"] == {"id": second[1], "target": "demo", "outcome": "failed"}
+        assert result["coverage"] == {"comparable": 2, "total": 2}
+        assert row["before"] == {
+            "id": first[0],
+            "target": "demo-fixed",
+            "outcome": "passed",
+            "project_revision": spec["revision"],
+            "planned": 1,
+            "attempts": ["pass"],
+        }
+        assert row["after"] == {
+            "id": second[1],
+            "target": "demo",
+            "outcome": "failed",
+            "project_revision": w.project()["revision"],
+            "planned": 1,
+            "attempts": ["fail"],
+        }
+        assert row["before"]["project_revision"] != row["after"]["project_revision"]
         for baseline in [second[1], other[0]]:
             with pytest.raises(ValueError, match="different launch"):
                 w.regression_report(second[0], baseline)
@@ -221,7 +237,9 @@ async def test_launch_regressions_expose_coverage_and_setup_differences(tmp_path
         w.save(project["revision"], None, project["definition"])
         second = w.launch("booking", "", "demo", False, None)
         await asyncio.gather(*w.jobs.values())
-        rows = w.regression_report(second[0])["rows"]
+        result = w.regression_report(second[0])
+        assert result["coverage"] == {"comparable": 0, "total": 2}
+        rows = result["rows"]
         assert [r["status"] for r in rows] == ["setup_changed", "removed"]
         assert rows[1]["after"] is None
         assert w.regression_report(first[0], second[0])["rows"][0]["status"] == "added"
@@ -237,6 +255,45 @@ async def test_launch_regressions_expose_coverage_and_setup_differences(tmp_path
         w.store(run)
         with pytest.raises(ValueError, match="membership"):
             w.regression_report(second[0])
+    finally:
+        await w.stop()
+
+
+async def test_regression_attempts_follow_original_grade_only(tmp_path):
+    from agent_studio.adapters import Demo
+    from agent_studio.sdk import Adapter
+
+    init(tmp_path)
+    w = Workspace(tmp_path)
+    try:
+        spec = w.project()
+        scenario = spec["definition"]["scenarios"][0]
+        scenario.update(repeats=2, threshold=0.5)
+        scenario["checks"][1]["critical"] = False
+        w.save(spec["revision"], None, spec["definition"])
+        sessions = iter([Demo(True), Demo(False)])
+        w.registry["mixed"] = Adapter(
+            lambda: next(sessions), "private", tools_visible=True, tool_policy="mock"
+        )
+        w.launch("reschedule", "", "demo-fixed", False, None)
+        (new,) = w.launch("reschedule", "private", "mixed", False, None)
+        await asyncio.gather(*w.jobs.values())
+        result = w.regression_report(new)
+        row = result["rows"][0]
+        assert "private" not in json.dumps(result)
+        assert row["status"] == "unchanged"
+        assert row["before"]["attempts"] == ["pass", "pass"]
+        assert row["after"]["attempts"] == ["pass", "fail"]
+        assert row["after"]["outcome"] == "passed"
+        run = w.get(new)
+        run["original_outcome"] = "incomplete"
+        for marker in (False, None):
+            if marker is None:
+                del run["original_graded"]
+            else:
+                run["original_graded"] = marker
+            w.store(run)
+            assert w.regression_report(new)["rows"][0]["after"]["attempts"] is None
     finally:
         await w.stop()
 

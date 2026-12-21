@@ -535,6 +535,7 @@ class Workspace:
     def store(self, run):
         if "launch" in run and not run["busy"] and "original_outcome" not in run:
             run["original_outcome"] = outcome(run)
+            run["original_graded"] = bool(run["grades"])
             if run.get("actor") == "team":
                 run["original_verdict"] = run["verdict"]
         with self.db:
@@ -833,6 +834,12 @@ class Workspace:
             "selection": launch["selection"],
             "baseline": previous["ids"][0],
             "current": first,
+            "coverage": {
+                "comparable": sum(
+                    row["status"] in {"regressed", "recovered", "unchanged"} for row in rows
+                ),
+                "total": len(rows),
+            },
             "rows": rows,
         }
 

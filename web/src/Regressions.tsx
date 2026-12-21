@@ -1,10 +1,18 @@
 import { useEffect, useState } from "react";
 import { api } from "./types";
 
-type Member = { id: string; target: string; outcome: string };
+type Member = {
+  id: string;
+  target: string;
+  outcome: string;
+  project_revision: string;
+  planned: number;
+  attempts: string[] | null;
+};
 type Report = {
   baseline: string;
   current: string;
+  coverage: { comparable: number; total: number };
   rows: {
     scenario: string;
     status: string;
@@ -12,6 +20,29 @@ type Report = {
     after: Member | null;
   }[];
 };
+
+function download(report: Report) {
+  const link = document.createElement("a");
+  link.download = `regressions-${report.baseline.slice(0, 8)}-${report.current.slice(0, 8)}.json`;
+  link.href = URL.createObjectURL(
+    new Blob([JSON.stringify(report, null, 2)], { type: "application/json" }),
+  );
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
+function attempts({ planned, attempts }: Member) {
+  if (!attempts) return "Original grades unavailable";
+  if (planned === 1 && attempts.length === 1) return null;
+  const mixed = new Set(attempts).size > 1;
+  return (
+    <div>
+      {mixed && <strong>Mixed · </strong>}
+      {attempts.filter((v) => v === "pass").length} of {planned} passed
+      {attempts.length < planned && ` · ${planned - attempts.length} missing`}
+    </div>
+  );
+}
 
 export function Regressions({
   id,
@@ -73,16 +104,30 @@ export function Regressions({
       {!report && !error && <p role="status">Loading results…</p>}
       {report && (
         <>
-          <p role="status" className="muted">
-            Baseline {report.baseline.slice(0, 8)} → Current{" "}
-            {report.current.slice(0, 8)}
-            <span className="block">
-              {report.rows.filter((row) => row.status === "regressed").length}{" "}
-              regressed ·{" "}
-              {report.rows.filter((row) => row.status === "recovered").length}{" "}
-              recovered · {report.rows.length} total
-            </span>
-          </p>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p role="status">
+              Baseline {report.baseline.slice(0, 8)} → Current{" "}
+              {report.current.slice(0, 8)}
+              <span className="block">
+                {report.rows.filter((row) => row.status === "regressed").length}{" "}
+                regressed ·{" "}
+                {report.rows.filter((row) => row.status === "recovered").length}{" "}
+                recovered · {report.coverage.comparable} of{" "}
+                {report.coverage.total} comparable
+              </span>
+            </p>
+            <button
+              className="btn btn-sm"
+              aria-describedby="export-details"
+              onClick={() => download(report)}
+            >
+              Export JSON
+            </button>
+            <p className="muted basis-full" id="export-details">
+              Downloads include IDs, target names and project revisions in plain
+              text.
+            </p>
+          </div>
           <ol className="space-y-2">
             {report.rows.map((row) => (
               <li className="cardline p-3" key={row.scenario}>
@@ -111,13 +156,19 @@ export function Regressions({
                     <div key={label} className="min-w-0">
                       <div className="muted">{label}</div>
                       {member ? (
-                        <button
-                          className="linkbtn text-left"
-                          aria-label={`${label} for ${row.scenario}, ${member.target}, ${member.outcome}`}
-                          onClick={() => open(member.id)}
-                        >
-                          {member.target} · {member.outcome}
-                        </button>
+                        <>
+                          <button
+                            className="linkbtn text-left"
+                            aria-label={`${label} for ${row.scenario}, ${member.target}, ${member.outcome}`}
+                            onClick={() => open(member.id)}
+                          >
+                            {member.target} · {member.outcome}
+                          </button>
+                          {attempts(member)}
+                          <div className="muted">
+                            Project {member.project_revision.slice(0, 8)}
+                          </div>
+                        </>
                       ) : (
                         "Absent"
                       )}
