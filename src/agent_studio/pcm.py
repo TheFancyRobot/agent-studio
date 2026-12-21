@@ -232,7 +232,7 @@ class PcmSocket:
             yield event
 
     async def listen(self, *, greeting=False, followup=None):
-        missed = {"status": "missed"}
+        deferred = None
         if greeting:
             self.segment = bytearray()
         deadline = time.monotonic() + (10 if greeting else 60)
@@ -275,14 +275,13 @@ class PcmSocket:
                 gap = QUIET if ended or self.audio_done else now - self.last_voice
                 speaking = gap < 0.15 and not self.ambiguous and not self.awaiting_old_end
                 if self.realtime and not ended and (self.live or followup):
-                    speaking = now < self.realtime.play_until
+                    speaking = deferred is None and now < self.realtime.play_until
                     if speaking:
                         wake = min(wake, self.realtime.play_until)
                         gap = 0
-                    elif self.clip and self.audio_done:
+                    elif self.clip:
                         # The window expired during delivery. Preserve both completed replies.
-                        followup = (prepared, 0)
-                        missed["duration_ms"] = self.clip["duration_ms"]
+                        deferred = prepared, self.clip["duration_ms"]
                         self.window = self.clip = None
                 if self.live and not greeting and speaking and not self.window:
                     self.window = uuid4().hex
@@ -360,9 +359,15 @@ class PcmSocket:
                         )
                         return
                     yield reply
-                    if not followup:
+                    missed = {"status": "missed"}
+                    if deferred:
+                        audio, missed["duration_ms"] = deferred
+                        deferred = None
+                    elif followup:
+                        audio = followup[0]
+                    else:
                         return
-                    await self.send(followup[0])
+                    await self.send(audio)
                     yield Event(
                         kind="interruption",
                         text="Sent as a regular turn.",

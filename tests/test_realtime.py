@@ -321,14 +321,18 @@ async def test_realtime_setup_checks_ack_before_sending_audio(profile, outcome):
     assert session.socket.send.await_count == 1
 
 
-@pytest.mark.parametrize("late", [False, True])
+@pytest.mark.parametrize("late", ["", "after", "gap"])
 async def test_realtime_completed_before_playback(profile, monkeypatch, late):
+    release = asyncio.Event()
     observed = []
 
     async def bot(ws):
         await configure(ws)
         await input_turn(ws, "first")
         await delta(ws, "first", b"bb" * 6)
+        if late == "gap":
+            await asyncio.wait_for(release.wait(), 3)
+            await delta(ws, "first", b"bb")
         await finish(ws, "first")
         if not late:
             receipt = json.loads(await ws.recv())
@@ -350,12 +354,18 @@ async def test_realtime_completed_before_playback(profile, monkeypatch, late):
         return "First" if b"bb" * 100 in wav else "Second"
 
     monkeypatch.setattr(pcm, "transcribe", recognize)
-    monkeypatch.setattr(pcm, "caller_audio", AsyncMock(return_value=b"ab" * 2400))
+
+    async def prepare(text, rate):
+        if isinstance(text, dict):
+            release.set()
+        return b"ab" * 2400
+
+    monkeypatch.setattr(pcm, "caller_audio", prepare)
     _, config = realtime.settings(profile, "fixture")
     async with serve(bot, "127.0.0.1", 0) as ws:
         session = pcm.PcmSocket(
             f"ws://127.0.0.1:{ws.sockets[0].getsockname()[1]}",
-            late,
+            bool(late),
             None,
             24000,
             key="fixture",
@@ -368,7 +378,7 @@ async def test_realtime_completed_before_playback(profile, monkeypatch, late):
                     turn = session.turn("Ask")
                     window = (await anext(turn))["window"]
                     await asyncio.sleep(0.7)
-                    assert session.audio_done
+                    assert session.audio_done == (late == "after")
                     await session.interrupt(
                         {"window": window, "duration_ms": 100, "pcm": "fixture"}
                     )
