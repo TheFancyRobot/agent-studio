@@ -1,0 +1,153 @@
+---
+title: Run a test on a team worker
+description: Queue a published scenario or suite, approve one job on an encrypted worker and recover a result after a disconnect.
+---
+
+This optional loopback preview lets a team member or a service queue a published test and see each scenario’s execution status and evaluation verdict. A worker operator reviews the selection, approves a specific job and chooses a configured target. **Queueing alone never contacts the target.** Use the fictional `demo-fixed` target for this exercise. No model, phone call or provider account is required.
+
+## Try the automated exercise
+
+Run the [passkey lab](/agent-studio/reference/passkeys/#try-it-without-a-personal-passkey) in a checkout with Docker. The five tests include a CLI submission, a retry through MCP, a worker running the two booking scenarios and a browser reading the outcomes. The lab also tests a lost response, cancellation and a revoked key. Run `.venv/bin/python -m pytest -q tests/test_team_jobs.py` to check recovery before dispatch and rejection of results for the wrong scope.
+
+## Prepare the queue
+
+Start with the [published booking catalog](/agent-studio/reference/team-projects/#show-the-published-catalog) and a separate database login named `studio_worker` without privileged memberships. Use different identities for provisioning, the HTTPS server and the worker. Stop the server. Run this once in `psql` as the schema owner from the repository root.
+
+```sql
+\set ON_ERROR_STOP on
+\set runtime studio_runtime
+\set worker studio_worker
+\i team/006_jobs.sql
+INSERT INTO studio.summary_policy VALUES ('clinic', 7);
+INSERT INTO studio.workers VALUES ('studio_worker', 'clinic', 'booking', 'sandbox');
+INSERT INTO studio.grants VALUES
+  ('clinic', '00000000-0000-0000-0000-000000000003', 'tester', 'booking', 'sandbox'),
+  ('clinic', '00000000-0000-0000-0000-000000000001', 'tester', 'booking', 'sandbox');
+```
+
+This lab opts in to sharing summaries for seven days. Omit the summary policy row for status only. The two grants cover Alice and the service account in the permission exercise. Enable the service before testing it. Each worker database login handles one environment. The worker needs a private PostgreSQL service file with an `[agent-studio-worker]` entry for this login. Never put provisioning credentials in the worker or server files.
+
+Restart the [team server](/agent-studio/reference/team-projects/#show-the-published-catalog) with `--jobs` added to the command. This enables the queue for **every organization with a project key on this server**. Omit the flag to disable queue endpoints. Restarting does not clear saved jobs.
+
+## Submit a test in the browser
+
+1. Sign in, open **Details** beside **booking / sandbox** and verify the revision. Choose the **booking** suite under **Scenario or suite**.
+2. Choose **Queue test**. Note the job ID. Give the worker operator the ID, scope, version and selection through a trusted channel. Keep the organization key and credentials private.
+3. Choose **Refresh queue** to reload the published catalog and see up to 20 recent jobs. For an older request, open **Find a job by ID** and enter the full UUID. A queued job is waiting for an operator. **Cancel queued** prevents pickup if the worker has not claimed the job. It cannot stop an active call.
+4. After the worker finishes, choose **Check status** on its row. Expect two results showing **completed** and **pass** with the demo target. A finished job can also contain failed or inconclusive evaluations. Check execution and verdict separately.
+
+You need `project.read` and `run.start` to submit, `run.cancel` to cancel, and `project.read` and `evidence.read` to see the environment’s results. A tester can cancel another tester’s queued job in that environment. If you can cancel but cannot read evidence, open **Find a job by ID** to cancel a queued job. Use **Refresh access** after permission changes.
+
+## Approve a job on the worker
+
+In a separate worker account, prepare a **dedicated** encrypted workspace. Use a trusted, reviewed checkout of the same project definition. The server never installs code or sends a workspace to the worker. Keep the worker key, organization key and database service file outside workspaces and Git. These example paths assume you already provisioned a private copy of the organization key and the worker service file.
+
+```sh
+studio=.venv/bin/agent-studio
+export PGSERVICEFILE="$HOME/.studio-worker.conf"
+export STUDIO_TEAM_KEY_FILE="$HOME/clinic.key"
+worker=$(mktemp -d)
+export STUDIO_KEY_FILE="$worker/workspace.key"
+"$studio" keygen "$STUDIO_KEY_FILE"
+"$studio" init "$worker/workspace"
+```
+
+The fresh workspace contains the original example. If you published edits, review the exact version in Git or a [private export](/agent-studio/reference/team-projects/#recover-a-previous-definition). Put the reviewed definition in the new worker’s `studio.yaml`. Keep the same workspace and keys for recovery. Do not open that workspace in another server.
+
+Replace the sample job ID with the one you approved. Check the selection, target and tool effects before running. The worker uses its own configured target for the entire selection. A real provider can charge for calls and invoke deployed tools.
+
+```sh
+job=00000000-0000-4000-8000-000000000000
+"$studio" team work "$job" --workspace "$worker/workspace" \
+  --organization clinic --project booking --environment sandbox \
+  --selection booking --target demo-fixed
+```
+
+The command processes one job. Expect a JSON receipt containing `finished` and the two outcomes. No transcript, prompts, audio, provider configuration or tool arguments go to the team server. The worker keeps local evidence in its encrypted workspace. Protect the workspace key separately for ongoing use.
+
+## Schedule one worker approval
+
+For a future run, submit a fresh job. Use the same operator approval command with both a start time and an exclusive deadline. The example derives a window from the worker’s clock, opening in one minute and closing in eleven minutes. The scheduled job stays queued on the server. It can still be cancelled there.
+
+```sh
+at=$(.venv/bin/python -c 'from datetime import UTC, datetime, timedelta; print((datetime.now(UTC) + timedelta(minutes=1)).isoformat(timespec="seconds"))')
+until=$(.venv/bin/python -c 'from datetime import UTC, datetime, timedelta; print((datetime.now(UTC) + timedelta(minutes=11)).isoformat(timespec="seconds"))')
+"$studio" team work "$job" --workspace "$worker/workspace" \
+  --organization clinic --project booking --environment sandbox \
+  --selection booking --target demo-fixed --at "$at" --until "$until"
+"$studio" team scheduled --workspace "$worker/workspace"
+"$studio" team dispatch --workspace "$worker/workspace"
+```
+
+Check the approved job ID, selection, target, revision and UTC times in the list. Before the start, dispatch prints **No job due.** Run that last command again within the window. Expect a receipt for the first due job. Each invocation handles at most one approval. Dispatch does not install a background process. For unattended operation, invoke it periodically from the worker’s own scheduler with the same trusted environment and private files. Keep the machine’s clock accurate. Use whole seconds and an explicit UTC offset. The worker checks the window before staging and after the database confirms the claim. A late confirmation leaves a running job for recovery without calling the target. The deadline limits dispatch of the job as a whole. An ongoing run may finish later.
+
+Approvals stay in the worker’s encrypted workspace. The approved target is a configured **name**. Changing its provider, destination, credentials or tools can change what happens. Remove the approval before any configuration changes. Keep unattended workers isolated from interactive workspaces.
+
+```sh
+"$studio" team unschedule "$job" --workspace "$worker/workspace"
+```
+
+This removes a pending local approval. It does not cancel the server job or stop a running worker. A second approval cannot replace an existing schedule in the same workspace. Another explicit manual approval can start a queued job sooner. Restrict access to worker accounts.
+
+Dispatch removes the approval before trying to start the job. It checks the server state, current grants, encrypted request, approved revision and local configuration again. An expired window, missing key, connection problem or mismatch can consume an approval without starting a run. Check the original job ID before scheduling again. Recover a running job using the procedure below. Never schedule a replacement simply because the worker disconnected.
+
+## Submit from a service
+
+Use a current [service credential](/agent-studio/reference/team-access/#rotate-a-service-key-with-the-cli) in the client terminal. Pause the rotation exercise after issuing the first key and before revoking it, or substitute another active key file below. Keep the origin and key file under operator control. Replace the version and revision with the current catalog values. Generate **one** new job UUID for each deliberately new test.
+
+```sh
+studio=.venv/bin/agent-studio
+origin=https://studio.test:8766
+file="$keys/old"
+"$studio" team catalog clinic booking sandbox --origin "$origin" --file "$file"
+job=$(.venv/bin/python -c 'import uuid; print(uuid.uuid4())')
+version=1
+revision=replace_with_catalog_revision
+"$studio" team submit clinic booking sandbox "$job" booking \
+  --version "$version" --revision "$revision" --origin "$origin" --file "$file"
+"$studio" team recent clinic booking sandbox --origin "$origin" --file "$file"
+"$studio" team status clinic booking sandbox "$job" --origin "$origin" --file "$file"
+```
+
+Expect `accepted` on submission. Use status to learn the current state. To withdraw the job before approval, use `team cancel` with the same arguments as `team status`. Exit 2 means the operation could not be confirmed. Recheck the scope, permissions, publication and server configuration.
+
+For [team MCP](/agent-studio/reference/team-access/#check-a-service-over-https), pass `organization`, `project` and `environment` to every tool. For HTTPS use the same service bearer credentials, no cookies or Origin header, and POST JSON with `Content-Type: application/json` under `/v1/jobs/clinic/booking/sandbox/`.
+
+| MCP tool | Additional arguments | HTTPS suffix and body |
+| --- | --- | --- |
+| `recent_jobs` | None | `recent` with `{}` |
+| `submit_job` | `job`, `selection`, `version`, `revision` | `{job}/submit` with selection, version and revision as JSON |
+| `job_status` | `job` | `{job}/status` with `{}` |
+| `cancel_job` | `job` | `{job}/cancel` with `{}` |
+
+## Set an organization’s sharing policy
+
+New organizations share job status and queue metadata only with authorized readers. To share a summary of selection, revision, target and scenario outcomes, the schema owner sets a period of 1 to 3,650 days. This applies to every environment in the organization. The worker checks at pickup and the database checks again when saving. The shorter of the pickup and publication periods sets a fixed expiry measured in 24-hour days from publication. A job claimed with sharing off stays private even if you enable sharing before recovery.
+
+```sql
+INSERT INTO studio.summary_policy VALUES ('clinic', 7)
+  ON CONFLICT (org) DO UPDATE SET days=excluded.days;
+```
+
+Use zero to disable sharing. This immediately hides saved summaries on subsequent reads. Re-enabling can reveal unexpired summaries again. Changing the period only affects future publications. An already downloaded summary cannot be recalled. The worker can still inspect its local results. If policy changes during a job and the upload is refused, use recovery under the current policy.
+
+An expired summary becomes unreadable through the server. To clear stored ciphertext, first check the affected rows as the schema owner. Confirm the organization and backup before running the update.
+
+```sql
+SELECT count(*) FROM studio.jobs
+ WHERE org='clinic' AND result IS NOT NULL AND expires_at<=now();
+UPDATE studio.jobs SET result=NULL
+ WHERE org='clinic' AND result IS NOT NULL AND expires_at<=now();
+```
+
+This leaves job IDs, selections and status in place for safe retries. It does not remove local worker history or backups. There is no background cleanup task.
+
+## Recover without repeating a call
+
+- **Test was not queued** — The server rejected this submission. Review the refreshed catalog and select a test again. If the catalog did not reload, choose **Refresh queue**.
+- **Submission unconfirmed** — Refresh the queue or query the same ID. Retry with the original ID and values. A changed selection cannot replace a saved request. If the catalog changed, check the original job before creating another.
+- **Queued** — Check worker permissions, the approved selection, the local revision and the target configuration. The worker checks the submitting principal’s current grants and any service key at pickup. A lost grant or revoked service key cancels the waiting job. Signing out of a browser does not cancel submitted work.
+- **Running after a crash** — Confirm the original worker stopped. Use the original worker login, encrypted workspace, ID, scope, selection and target. Remove `--at` and `--until` from the original `team work` command if present, then append `--recover`. This reads staged runs and publishes their original outcomes without invoking a target. A later local regrade does not change that summary. An interrupted execution can be marked error with an inconclusive verdict. A missing local launch needs investigation. Never infer that a provider call did not occur.
+- **Result unconfirmed** — Query status. If finished, use the saved result. If still running, use recovery. Do not delete the workspace or queue row to retry.
+
+See the [worker trust boundary](/agent-studio/reference/threat-model/#team-workers) before using anything beyond the disposable exercise. This preview has no bundled background service, automatic job cleanup or shared transcript viewer.

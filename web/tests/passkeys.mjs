@@ -88,6 +88,178 @@ try {
     );
     await expect(page.locator("dt")).toHaveText("booking");
     await expect(page.locator("dd")).toHaveText("reschedule, confirm");
+    const queue = page.getByRole("region", { name: "Team queue" });
+    const select = queue.getByLabel("Scenario or suite");
+    // Refresh the open panel, then simulate a new publication at submission.
+    await page.route(
+      "**/catalog/north/demo/dev",
+      async (route) => {
+        const latest = await route.fetch();
+        await route.fulfill({
+          response: latest,
+          json: { ...(await latest.json()), version: 0 },
+        });
+      },
+      { times: 1 },
+    );
+    await select.selectOption("confirm");
+    await button("Refresh queue").click();
+    await expect(page.getByText("Version 0 · Scenarios (2)")).toBeVisible();
+    await expect(select).toHaveValue("");
+    await select.selectOption("reschedule");
+    await button("Queue test").click();
+    await expect(queue.getByRole("alert")).toContainText("Test was not queued");
+    await expect(page.getByText("Version 1 · Scenarios (2)")).toBeVisible();
+    await expect(select).toBeEnabled();
+    await expect(select).toHaveValue("");
+    await expect(button("Queue test")).toBeDisabled();
+
+    await select.selectOption("reschedule");
+    let original;
+    await page.route(
+      "**/jobs/**/submit",
+      async (route) => {
+        original = [route.request().url(), route.request().postDataJSON()];
+        const result = await route.fetch();
+        expect(result.ok()).toBeTruthy();
+        await route.abort();
+      },
+      { times: 1 },
+    );
+    await button("Queue test").click();
+    await expect(queue.getByRole("alert")).toContainText(
+      "Submission unconfirmed",
+    );
+    // Keep an unconfirmed request pinned even if the catalog changes and recent jobs omit it.
+    await page.route(
+      "**/catalog/north/demo/dev",
+      async (route) => {
+        const latest = await route.fetch();
+        await route.fulfill({
+          response: latest,
+          json: {
+            ...(await latest.json()),
+            version: 2,
+            scenarios: ["confirm"],
+          },
+        });
+      },
+      { times: 1 },
+    );
+    await page.route(
+      "**/jobs/**/recent",
+      (route) =>
+        route.fulfill({
+          json: { can_read: true, can_start: true, can_cancel: true, jobs: [] },
+        }),
+      { times: 3 },
+    );
+    await button("Refresh queue").click();
+    await expect(page.getByText("Version 2 · Scenarios (1)")).toBeVisible();
+    await expect(
+      queue.getByText(/An operator reviews version 1/),
+    ).toBeVisible();
+    await expect(select).toBeDisabled();
+    await page.route(
+      "**/jobs/**/submit",
+      async (route) => {
+        expect([route.request().url(), route.request().postDataJSON()]).toEqual(
+          original,
+        );
+        await route.fulfill({
+          status: 404,
+          json: { detail: "Job unavailable." },
+        });
+      },
+      { times: 1 },
+    );
+    await button("Retry same request").click();
+    await expect(queue.getByRole("alert")).toContainText(
+      "Submission unconfirmed",
+    );
+    await expect(button("Retry same request")).toBeEnabled();
+    await expect(select).toBeDisabled();
+    const submittedId = original[0].split("/").at(-2);
+    await queue.getByText("Find a job by ID").click();
+    await queue.getByLabel("Job ID").fill(submittedId);
+    await button("Check by ID").click();
+    await expect(queue.getByRole("status")).toContainText("Job queued");
+    await expect(button("Retry same request")).toHaveCount(0);
+    await queue.getByText("Find a job by ID").click();
+    await button("Refresh queue").click();
+    const cancel = button(/^Cancel queued reschedule /);
+    await expect(cancel).toHaveCount(1);
+    await expect(select).toHaveValue("");
+    await cancel.click();
+    await expect(queue.getByRole("status")).toContainText("Job cancelled");
+    await expect(cancel).toHaveCount(0);
+    const hidden = queue
+      .locator("p")
+      .filter({ hasText: "confirm · v1 · finished" });
+    await hidden
+      .locator("..")
+      .getByRole("button", { name: /Check status/ })
+      .click();
+    await expect(queue.getByRole("status")).toContainText("No shared summary");
+    const finished = queue
+      .locator("p")
+      .filter({ hasText: "booking · v1 · finished" });
+    await expect(finished).toHaveCount(1);
+    await finished
+      .locator("..")
+      .getByRole("button", { name: /Check status/ })
+      .click();
+    await expect(queue.getByRole("status")).toContainText(
+      "confirm · completed · pass",
+    );
+    const lookup = queue.getByLabel("Job ID");
+    await queue.getByText("Find a job by ID").click();
+    await lookup.fill("../wrong");
+    await expect(button("Check by ID")).toBeDisabled();
+    await lookup.fill(await finished.locator("..").locator("code").innerText());
+    await button("Check by ID").click();
+    await expect(queue.getByRole("status")).toContainText(
+      "booking on demo-fixed",
+    );
+    await select.selectOption("confirm");
+    await button("Queue test").click();
+    await expect(queue.getByRole("status")).toContainText("Job accepted");
+    await expect(button("Refresh queue")).toBeEnabled();
+    const savedId = await queue.getByRole("status").locator("code").innerText();
+    await page.route(
+      "**/jobs/**/recent",
+      (route) =>
+        route.fulfill({
+          json: {
+            can_read: false,
+            can_start: true,
+            can_cancel: true,
+            jobs: [],
+          },
+        }),
+      { times: 1 },
+    );
+    await button("Refresh queue").click();
+    await expect(button("Check by ID")).toHaveCount(0);
+    await expect(
+      queue.getByText(/Ask your operator for evidence access/),
+    ).toBeVisible();
+    await lookup.fill(savedId);
+    const refresh = Promise.withResolvers();
+    await page.route(
+      "**/jobs/**/recent",
+      async (route) => {
+        await refresh.promise;
+        await route.continue();
+      },
+      { times: 1 },
+    );
+    await button("Cancel queued job by ID").click();
+    await expect(queue.getByRole("status")).toContainText("Job cancelled");
+    await details.focus();
+    refresh.resolve();
+    await expect(button("Refresh queue")).toBeEnabled();
+    await expect(details).toBeFocused();
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth),
     ).toBe(360);
@@ -136,7 +308,8 @@ try {
   await expect(page.getByText("alice@north")).toBeVisible();
   if (process.argv[4] !== "empty") {
     await button("Details for demo / dev").click();
-    await expect(page.locator("code")).toHaveText(/^[a-f0-9]{64}$/);
+    await expect(page.locator("code").first()).toHaveText(/^[a-f0-9]{64}$/);
+    await expect(button("Refresh queue")).toBeEnabled();
   }
 } finally {
   await browser.close();

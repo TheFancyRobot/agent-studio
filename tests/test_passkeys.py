@@ -6,6 +6,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from uuid import uuid4
 
 import httpx
 import pytest
@@ -113,7 +114,7 @@ def test_team_passkey_lifecycle():
           ('south','00000000-0000-0000-0000-000000000001','user'),
           ('north','00000000-0000-0000-0000-000000000002','service');
         INSERT INTO studio.grants VALUES
-          ('north','00000000-0000-0000-0000-000000000001','viewer','demo','dev'),
+          ('north','00000000-0000-0000-0000-000000000001','tester','demo','dev'),
           ('south','00000000-0000-0000-0000-000000000001','admin',NULL,NULL);
         """)
     for table in ["accounts", "sessions", "grants", "access_history", "service_keys"]:
@@ -166,7 +167,7 @@ def test_team_passkey_lifecycle():
                     db, team_projects.load_cipher(key), (org, "demo", env), source, 0
                 )
     client = TestClient(
-        passkeys.create_app(ORIGIN, keys), base_url=ORIGIN, headers={"Origin": ORIGIN}
+        passkeys.create_app(ORIGIN, keys, jobs=True), base_url=ORIGIN, headers={"Origin": ORIGIN}
     )
     client.cookies.set(passkeys.FLOW, "test")
     server = subprocess.Popen(
@@ -181,6 +182,7 @@ def test_team_passkey_lifecycle():
             lab / "cert",
             "--project-key",
             keys[0],
+            "--jobs",
         ]
     )
     try:
@@ -432,7 +434,14 @@ async def verify_service_access(lab, studio, client):
     )
     assert result.stdout.strip() == "Allowed" and token not in result.stderr
     server = team_client.mcp_server(ORIGIN, file, lab / "cert")
-    assert {t.name for t in await server.list_tools()} == {"check_access", "project_catalog"}
+    assert {t.name for t in await server.list_tools()} == {
+        "check_access",
+        "project_catalog",
+        "submit_job",
+        "job_status",
+        "cancel_job",
+        "recent_jobs",
+    }
     read = [*studio, "catalog", "north", "demo", "dev", *cmd[7:]]
     result = await asyncio.to_thread(
         subprocess.run, read, capture_output=True, check=True, text=True
@@ -450,8 +459,16 @@ async def verify_service_access(lab, studio, client):
         assert not result.is_error and result.structured_content == data
         result = await agent.call_tool("check_access", scope)
         assert not result.is_error and result.content[0].text == "true"
+        pending = await verify_jobs(agent, studio, cmd[7:], target, data, lab, client, auth)
         with team.connect("agent-studio") as db:
             db.execute("UPDATE studio.service_keys SET revoked_at=now()")
+        with team.connect("agent-studio-worker") as db:
+            assert not db.execute("SELECT * FROM studio.claim_job(%s,false)", (pending,)).fetchall()
+        with team.connect("agent-studio") as db:
+            assert db.execute(
+                "SELECT state FROM studio.jobs WHERE id=%s", (pending,)
+            ).fetchone() == ("cancelled",)
+        assert (await agent.call_tool("job_status", {**target, "job": pending})).is_error
         result = await agent.call_tool("check_access", scope)
         assert not result.is_error and result.content[0].text == "false"
         result = await agent.call_tool("project_catalog", target)
@@ -460,3 +477,195 @@ async def verify_service_access(lab, studio, client):
         subprocess.run, cmd, capture_output=True, check=False, text=True
     )
     assert result.returncode == 1 and result.stdout.strip() == "Denied"
+
+
+async def verify_jobs(agent, studio, flags, target, catalog, lab, client, auth):
+    import psycopg
+
+    from agent_studio.storage import keygen
+    from agent_studio.workspace import Workspace
+
+    for service in ("agent-studio-team", "agent-studio-worker"):
+        with pytest.raises(psycopg.errors.InsufficientPrivilege), team.connect(service) as db:
+            db.execute("SELECT * FROM studio.jobs")
+    with team.connect("agent-studio") as db:
+        db.execute("INSERT INTO studio.summary_policy VALUES ('north',7)")
+        db.execute("INSERT INTO studio.workers VALUES ('worker','north','demo','dev')")
+    job = uuid4().hex
+    spec = {"selection": "booking", "version": 1, "revision": catalog["revision"]}
+    path = f"/v1/jobs/north/demo/dev/{job}/submit"
+    assert client.post(path, json=spec, headers=auth).status_code == 403
+    client.headers.pop("Origin")
+    assert (
+        client.post(path, json=spec, headers={**auth, "Cookie": "session=invalid"}).status_code
+        == 401
+    )
+    assert client.post(path, json={**spec, "revision": "0" * 64}, headers=auth).status_code == 404
+    assert client.post(path, json={**spec, "target": "other"}, headers=auth).status_code == 404
+    assert client.post(path.replace("north", "south"), json=spec, headers=auth).status_code == 404
+    client.headers["Origin"] = ORIGIN
+    worker_key = lab / "workspace-key"
+    keygen(worker_key)
+    workspace = lab / "workspace"
+    env = {k: v for k, v in os.environ.items() if not k.startswith("STUDIO_")}
+    env.update(STUDIO_KEY_FILE=str(worker_key), STUDIO_TEAM_KEY_FILE=str(lab / "north.key"))
+
+    async def run(*cmd, expected=0):
+        r = await asyncio.to_thread(
+            subprocess.run,
+            [studio[0], *cmd],
+            capture_output=True,
+            timeout=20,
+            env=env,
+            text=True,
+            check=False,
+        )
+        assert r.returncode == expected, r.stderr
+        assert "Appointment desk" not in r.stdout + r.stderr
+        return r.stdout
+
+    await run("init", workspace)
+    submit = [
+        "team",
+        "submit",
+        "north",
+        "demo",
+        "dev",
+        job,
+        "booking",
+        "--version",
+        "1",
+        "--revision",
+        spec["revision"],
+        *flags,
+    ]
+    assert json.loads(await run(*submit))["state"] == "accepted"
+    args = {**target, "job": job}
+    repeat = await agent.call_tool("submit_job", {**args, **spec})
+    assert not repeat.is_error and repeat.structured_content["state"] == "accepted"
+    assert (await agent.call_tool("submit_job", {**args, **spec, "selection": "confirm"})).is_error
+    assert (await agent.call_tool("job_status", args)).structured_content["state"] == "queued"
+    work = [
+        "team",
+        "work",
+        job,
+        "--workspace",
+        workspace,
+        "--organization",
+        "north",
+        "--project",
+        "demo",
+        "--environment",
+        "dev",
+        "--target",
+        "demo-fixed",
+        "--selection",
+    ]
+    await run(*work, "confirm", expected=2)
+    await run(*work[:-2], "", "--selection", "booking", expected=2)
+    assert (await agent.call_tool("job_status", args)).structured_content["state"] == "queued"
+    schedule = [
+        *work,
+        "booking",
+        "--at",
+        "2090-01-01T08:00:00-06:00",
+        "--until",
+        "2090-01-01T15:00:00Z",
+    ]
+    assert "Scheduled" in await run(*schedule)
+    await run(*schedule, expected=2)
+    dispatch = ["team", "dispatch", "--workspace", workspace]
+    assert "No job due" in await run(*dispatch)
+    listing = ["team", "scheduled", "--workspace", workspace]
+    [approval] = json.loads(await run(*listing))
+    assert approval["job"] == job and approval["at"] == "2090-01-01T14:00:00+00:00"
+    await run("team", "unschedule", job, "--workspace", workspace)
+    assert json.loads(await run(*listing)) == []
+    await run(*schedule)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("STUDIO_KEY_FILE", str(worker_key))
+        w = Workspace(workspace)
+        try:
+            with w.db:
+                w.db.execute("UPDATE team_schedule SET due=0")
+        finally:
+            w.resources.close()
+    done = json.loads(await run(*dispatch))
+    assert "No job due" in await run(*dispatch)
+    assert done["state"] == "finished"
+    assert [(r["execution"], r["verdict"]) for r in done["summary"]["results"]] == [
+        ("completed", "pass")
+    ] * 2
+    assert (await agent.call_tool("job_status", args)).structured_content == done
+    recent = (await agent.call_tool("recent_jobs", target)).structured_content
+    assert recent["can_start"] and recent["can_cancel"] and recent["can_read"]
+    assert recent["jobs"][0]["id"] == job and recent["jobs"][0]["selection"] == "booking"
+    assert json.loads(await run("team", "recent", "north", "demo", "dev", *flags)) == recent
+    await run(*work, "booking", expected=2)
+    assert (await agent.call_tool("cancel_job", args)).is_error
+    with team.connect("agent-studio") as db:
+        spec_bytes, result_bytes = db.execute(
+            "SELECT spec,result FROM studio.jobs WHERE id=%s", (job,)
+        ).fetchone()
+        assert b"booking" not in spec_bytes + result_bytes and b"pass" not in result_bytes
+        # Simulate loss of the result transaction after local execution.
+        db.execute("UPDATE studio.jobs SET state='running',result=NULL WHERE id=%s", (job,))
+    assert json.loads(await run(*work, "booking", "--recover")) == done
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("STUDIO_KEY_FILE", str(worker_key))
+        w = Workspace(workspace)
+        try:
+            assert w.db.execute("SELECT count(*) FROM runs").fetchone() == (2,)
+        finally:
+            w.resources.close()
+    with team.connect("agent-studio") as db:
+        assert db.execute(
+            "SELECT expires_at>now()+interval '6 days' FROM studio.jobs WHERE id=%s", (job,)
+        ).fetchone() == (True,)
+        db.execute("UPDATE studio.summary_policy SET days=0 WHERE org='north'")
+    assert (await agent.call_tool("job_status", args)).structured_content.get("summary") is None
+    private = uuid4().hex
+    assert not (
+        await agent.call_tool(
+            "submit_job", {**args, **spec, "job": private, "selection": "confirm"}
+        )
+    ).is_error
+    with team.connect("agent-studio-worker") as db:
+        assert (
+            db.execute("SELECT * FROM studio.claim_job(%s,false)", (private,)).fetchone()[-1]
+            is False
+        )
+        assert db.execute(
+            "SELECT studio.finish_job(%s,%s)", (private, result_bytes)
+        ).fetchone() == (False,)
+        db.rollback()
+    private_run = [*work]
+    private_run[2] = private
+    assert json.loads(await run(*private_run, "confirm"))["state"] == "finished"
+    with team.connect("agent-studio") as db:
+        assert db.execute(
+            "SELECT state,result,expires_at FROM studio.jobs WHERE id=%s", (private,)
+        ).fetchone() == ("finished", None, None)
+        db.execute("UPDATE studio.summary_policy SET days=7 WHERE org='north'")
+        db.execute("UPDATE studio.jobs SET state='running' WHERE id=%s", (private,))
+        db.execute("UPDATE studio.jobs SET expires_at=now()-interval '1 hour' WHERE id=%s", (job,))
+    await run(*private_run, "confirm", "--recover")
+    with team.connect("agent-studio") as db:
+        assert db.execute(
+            "SELECT state,result,expires_at FROM studio.jobs WHERE id=%s", (private,)
+        ).fetchone() == ("finished", None, None)
+    assert (await agent.call_tool("job_status", args)).structured_content.get("summary") is None
+    with team.connect("agent-studio") as db:
+        db.execute("UPDATE studio.jobs SET expires_at=now()+interval '1 hour' WHERE id=%s", (job,))
+    with team.connect("agent-studio") as db:
+        db.execute("""INSERT INTO studio.roles VALUES ('north','submitter','{project.read,run.start,run.cancel}');
+            UPDATE studio.grants SET role='submitter' WHERE org='north' AND principal='00000000-0000-0000-0000-000000000002'""")
+    restricted = (await agent.call_tool("recent_jobs", target)).structured_content
+    assert restricted == {"can_start": True, "can_cancel": True, "can_read": False, "jobs": []}
+    assert (await agent.call_tool("job_status", args)).is_error
+    other = {**args, "job": uuid4().hex}
+    assert not (await agent.call_tool("submit_job", {**other, **spec})).is_error
+    assert (await agent.call_tool("cancel_job", other)).structured_content["state"] == "cancelled"
+    pending = uuid4().hex
+    assert not (await agent.call_tool("submit_job", {**args, **spec, "job": pending})).is_error
+    return pending

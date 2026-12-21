@@ -26,14 +26,17 @@ done
 port=$(docker port "$container" 5432/tcp | cut -d: -f2)
 owner=$(openssl rand -hex 32)
 runtime=$(openssl rand -hex 32)
+worker=$(openssl rand -hex 32)
 docker exec -i "$container" psql -Xq -v ON_ERROR_STOP=1 -U postgres <<SQL
 CREATE ROLE provisioner LOGIN PASSWORD '$owner';
 GRANT CREATE ON DATABASE postgres TO provisioner;
 CREATE ROLE runtime LOGIN PASSWORD '$runtime';
+CREATE ROLE worker LOGIN PASSWORD '$worker';
 SQL
 export PGSERVICEFILE="$lab/services"
-for service in agent-studio agent-studio-team; do
+for service in agent-studio agent-studio-team agent-studio-worker; do
     if [ "$service" = agent-studio ]; then user=provisioner; password=$owner
+    elif [ "$service" = agent-studio-worker ]; then user=worker; password=$worker
     else user=runtime; password=$runtime; fi
     cat >>"$PGSERVICEFILE" <<EOF
 [$service]
@@ -44,7 +47,7 @@ password=$password
 dbname=postgres
 EOF
 done
-for file in team/001_access.sql team/002_passkeys.sql team/003_access_history.sql team/004_project_versions.sql team/runtime.sql team/005_project_catalog.sql; do
-    docker exec -i "$container" psql -Xq -v ON_ERROR_STOP=1 -v runtime=runtime -U provisioner -d postgres <"$file"
+for file in team/001_access.sql team/002_passkeys.sql team/003_access_history.sql team/004_project_versions.sql team/runtime.sql team/005_project_catalog.sql team/006_jobs.sql; do
+    docker exec -i "$container" psql -Xq -v ON_ERROR_STOP=1 -v runtime=runtime -v worker=worker -U provisioner -d postgres <"$file"
 done
 STUDIO_PASSKEY_LAB="$lab" .venv/bin/python -m pytest -q tests/test_passkeys.py tests/test_team_projects.py

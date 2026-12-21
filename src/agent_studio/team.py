@@ -12,16 +12,18 @@ from .storage import sync_directory, write_private
 
 
 def arguments(parser):
-    from . import team_projects
+    from . import team_jobs, team_projects
 
     commands = parser.add_subparsers(required=True, dest="operation")
     team_projects.arguments(commands)
+    team_jobs.arguments(commands)
     serve = commands.add_parser("serve", help="Start the team sign-in server on loopback")
     serve.add_argument("--origin", required=True)
     serve.add_argument("--cert", required=True)
     serve.add_argument("--key", required=True)
     serve.add_argument("--project-key", action="append", default=[], metavar="ORG=PATH")
-    for name in ("check", "catalog", "mcp"):
+    serve.add_argument("--jobs", action="store_true", help="Enable the team job queue")
+    for name in ("check", "catalog", "mcp", "submit", "status", "cancel", "recent"):
         cmd = commands.add_parser(name)
         cmd.add_argument("--origin", required=True)
         cmd.add_argument("--file", type=Path, required=True)
@@ -31,6 +33,12 @@ def arguments(parser):
                 cmd.add_argument(field)
         if name == "check":
             cmd.add_argument("permission")
+        if name in ("submit", "status", "cancel"):
+            cmd.add_argument("job", type=UUID)
+        if name == "submit":
+            cmd.add_argument("selection")
+            cmd.add_argument("--version", type=int, required=True)
+            cmd.add_argument("--revision", required=True)
     prune = commands.add_parser(
         "prune-requests", allow_abbrev=False, help="Preview or delete old request decisions"
     )
@@ -66,9 +74,12 @@ def require_private_location(output):
 
 
 def execute(operation, **args):
-    if operation in ("check", "catalog", "mcp"):
+    if operation in ("check", "catalog", "mcp", "submit", "status", "cancel", "recent"):
         from . import team_client
 
+        if operation in ("submit", "status", "cancel", "recent"):
+            print(team_client.job_request(action=operation, **args).model_dump_json())
+            return
         if operation == "mcp":
             team_client.mcp_server(**args).run()
             return
@@ -88,6 +99,14 @@ def execute(operation, **args):
         from . import team_projects
 
         return team_projects.execute(operation, **args)
+    if operation in ("scheduled", "unschedule", "dispatch"):
+        from . import team_schedule
+
+        return team_schedule.execute(operation, **args)
+    if operation == "work":
+        from .team_jobs import work
+
+        return work(**args)
     if operation == "serve":
         from urllib.parse import urlsplit
 
@@ -98,7 +117,7 @@ def execute(operation, **args):
         if not args["cert"].strip() or not args["key"].strip():
             raise ValueError("Team sign-in requires a TLS certificate and private key.")
         uvicorn.run(
-            create_app(args["origin"], args["project_key"]),
+            create_app(args["origin"], args["project_key"], args["jobs"]),
             host="127.0.0.1",
             port=urlsplit(args["origin"]).port or 443,
             ssl_certfile=args["cert"],
