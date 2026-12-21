@@ -30,7 +30,8 @@ CREATE TABLE studio.principals (
     id uuid DEFAULT gen_random_uuid(),
     kind text NOT NULL CHECK (kind IN ('user', 'service')),
     disabled boolean NOT NULL DEFAULT false,
-    PRIMARY KEY (org, id)
+    PRIMARY KEY (org, id),
+    UNIQUE (org, id, kind)
 );
 CREATE TABLE studio.roles (
     org studio.slug REFERENCES studio.organizations,
@@ -85,6 +86,32 @@ BEGIN ATOMIC
     );
 END;
 
+-- Trusted service code hashes a high-entropy token before calling the database.
+CREATE TABLE studio.service_keys (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    org studio.slug NOT NULL,
+    principal uuid NOT NULL,
+    kind text GENERATED ALWAYS AS ('service'::text) STORED,
+    digest bytea NOT NULL UNIQUE CHECK (octet_length(digest) = 32),
+    expires_at timestamptz NOT NULL CHECK (isfinite(expires_at)),
+    revoked_at timestamptz,
+    FOREIGN KEY (org, principal, kind) REFERENCES studio.principals (org, id, kind)
+);
+
+CREATE FUNCTION studio.service_allowed(
+    fingerprint bytea, tenant text, target_project text, target_environment text, action text
+) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+BEGIN ATOMIC
+    SELECT EXISTS (
+        SELECT FROM studio.service_keys k
+        WHERE k.digest = fingerprint AND k.org = tenant
+          AND k.revoked_at IS NULL AND k.expires_at > statement_timestamp()
+          AND studio.allowed(k.principal, tenant, target_project, target_environment, action)
+    );
+END;
+
 -- Provisioning history stays operator-only. Keep future credential fields out of it.
 CREATE TABLE studio.access_history (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -102,7 +129,7 @@ SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE
     fields text[] := ARRAY['org','id','kind','disabled','principal','role','permissions',
-                           'project','environment'];
+                           'project','environment','expires_at','revoked_at'];
 BEGIN
     INSERT INTO studio.access_history (relation, operation, previous, replacement)
     VALUES (TG_TABLE_NAME, TG_OP,
@@ -116,6 +143,9 @@ CREATE TRIGGER log_principal AFTER INSERT OR UPDATE OR DELETE ON studio.principa
 CREATE TRIGGER log_grant AFTER INSERT OR UPDATE OR DELETE ON studio.grants
     FOR EACH ROW EXECUTE FUNCTION studio.record_access_change();
 CREATE TRIGGER log_role AFTER INSERT OR UPDATE OR DELETE ON studio.roles
+    FOR EACH ROW EXECUTE FUNCTION studio.record_access_change();
+
+CREATE TRIGGER log_service_key AFTER INSERT OR UPDATE OR DELETE ON studio.service_keys
     FOR EACH ROW EXECUTE FUNCTION studio.record_access_change();
 
 REVOKE ALL ON ALL TABLES IN SCHEMA studio FROM PUBLIC;

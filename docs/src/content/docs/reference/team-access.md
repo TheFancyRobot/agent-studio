@@ -55,7 +55,23 @@ SELECT occurred_at, login, previous, replacement
  ORDER BY id DESC;
 ```
 
-Check that `disabled` changed from false to true. The operator-only history includes inserts, updates and deletes on principals, roles and grants. It records the database session login, which may be shared. It contains internal IDs and scope names. Protect this data and its backups. Changes rolled back with the transaction leave no entry. Reads, failed attempts and table truncation are outside this history. A privileged owner can alter it.
+Check that `disabled` changed from false to true. The operator-only history includes inserts, updates and deletes on principals, roles, grants and service key metadata. It records the database session login, which may be shared. It contains internal IDs and scope names. Protect this data and its backups. Changes rolled back with the transaction leave no entry. Reads, failed attempts and table truncation are outside this history. A privileged owner can alter it.
+
+## Check rotation and revocation
+
+The Docker exercise registers two fictional service key fingerprints for the same service account. It revokes the old one, checks that only the replacement still works and confirms an expired key cannot start a run. The same principal ID in a second organization cannot use the first organization’s key. A user principal cannot hold a service key.
+
+The schema stores a unique 32-byte SHA-256 digest, key ID, organization, principal ID, expiry and optional revocation time. The permission history omits the digest. Treat digests as sensitive because the internal database check accepts them directly. The fixed test inputs are public. Never deploy them.
+
+In the disposable database, revoke an individual key by its ID and organization. Replace the sample IDs with the internal identifiers for your test. A row count of zero means no active matching key was changed.
+
+```sql
+UPDATE studio.service_keys SET revoked_at = clock_timestamp()
+ WHERE org = 'clinic' AND id = '00000000-0000-0000-0000-000000000002'
+   AND revoked_at IS NULL;
+```
+
+Check in a new transaction after commit. The decision uses the [start time of the statement](https://www.postgresql.org/docs/current/functions-datetime.html#FUNCTIONS-DATETIME-CURRENT) for expiry. Revocation does not stop work already in progress. Disabling and re-enabling a principal restores unexpired, unrevoked keys. Revoke compromised keys individually before re-enabling access.
 
 Drop the disposable database after testing. Reapplying the migration to an existing schema fails and leaves the existing tables intact.
 
@@ -72,6 +88,6 @@ Each organization starts with four roles. Roles can be edited within an organiza
 
 A grant with both project and environment omitted covers the organization, including future projects. A project grant with no environment covers all its environments. A grant with an environment must include its project. Always pass a specific, existing environment to `studio.allowed`. Missing scopes, unknown permissions and disabled principals deny access.
 
-The schema owner controls provisioning. Keep that credential private. The [permission function](https://www.postgresql.org/docs/current/sql-createfunction.html#SQL-CREATEFUNCTION-SECURITY) trusts the caller to supply a verified principal and organization. A UUID alone proves nothing about identity. No application login receives privileges during installation. The test harness gives a separate checker access only to the decision function. It verifies that the checker cannot read the grants table or create organizations.
+The schema owner controls provisioning. Keep that credential private. The [permission function](https://www.postgresql.org/docs/current/sql-createfunction.html#SQL-CREATEFUNCTION-SECURITY) trusts the caller to supply a verified principal and organization. A UUID alone proves nothing about identity. No application login receives privileges during installation. The test harness gives a separate checker access only to `studio.service_allowed`. It verifies that the checker cannot supply an arbitrary actor ID to `studio.allowed`, read grants, service keys or history, or create organizations. Only a trusted service may compute the digest from a high-entropy token. Never accept a digest from a client as proof of possession.
 
 Authentication, session revocation, enforcement on shared runs, evidence policy and application auditing remain open. See the [threat model](/agent-studio/reference/threat-model/) before planning a deployment.

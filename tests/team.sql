@@ -67,7 +67,7 @@ BEGIN
 END $$;
 
 GRANT USAGE ON SCHEMA studio TO checker;
-GRANT EXECUTE ON FUNCTION studio.allowed TO checker;
+GRANT EXECUTE ON FUNCTION studio.service_allowed TO checker;
 
 DO $$
 BEGIN
@@ -90,5 +90,42 @@ BEGIN
     ASSERT NOT EXISTS (
         SELECT FROM studio.access_history
         WHERE relation = 'grants' AND replacement @> '{"org":"south","role":"admin"}'
+    );
+END $$;
+
+-- Fixed synthetic fingerprints exercise the internal decision boundary only.
+DO $$
+DECLARE
+    bot uuid := '00000000-0000-0000-0000-000000000002';
+    valid_until timestamptz := statement_timestamp() + interval '1 hour';
+BEGIN
+    BEGIN
+        INSERT INTO studio.service_keys (org, principal, digest, expires_at)
+        VALUES ('north','00000000-0000-0000-0000-000000000001',sha256('user'),valid_until);
+        RAISE EXCEPTION 'service key issued to a user';
+    EXCEPTION WHEN foreign_key_violation THEN NULL;
+    END;
+    INSERT INTO studio.service_keys (org, principal, digest, expires_at) VALUES
+        ('north',bot,sha256('first'),valid_until),
+        ('north',bot,sha256('replacement'),valid_until),
+        ('north',bot,sha256('expired'),statement_timestamp());
+    ASSERT studio.service_allowed(sha256('first'),'north','demo','dev','run.start');
+    ASSERT NOT studio.service_allowed(sha256('first'),'south','demo','dev','evidence.share');
+    ASSERT NOT studio.service_allowed(sha256('first'),'north','demo','prod','run.start');
+    ASSERT NOT studio.service_allowed(sha256('unknown'),'north','demo','dev','run.start');
+    ASSERT NOT studio.service_allowed(sha256('expired'),'north','demo','dev','run.start');
+    UPDATE studio.service_keys SET revoked_at = clock_timestamp() WHERE digest = sha256('first');
+    ASSERT NOT studio.service_allowed(sha256('first'),'north','demo','dev','run.start');
+    ASSERT studio.service_allowed(sha256('replacement'),'north','demo','dev','run.start');
+    UPDATE studio.principals SET disabled = true WHERE org = 'north' AND id = bot;
+    ASSERT NOT studio.service_allowed(sha256('replacement'),'north','demo','dev','run.start');
+    UPDATE studio.principals SET disabled = false WHERE org = 'north' AND id = bot;
+    ASSERT NOT studio.service_allowed(sha256('first'),'north','demo','dev','run.start');
+    ASSERT EXISTS (
+        SELECT FROM studio.access_history WHERE relation = 'service_keys' AND operation = 'UPDATE'
+          AND previous->>'revoked_at' IS NULL AND replacement->>'revoked_at' IS NOT NULL
+    );
+    ASSERT NOT EXISTS (
+        SELECT FROM studio.access_history WHERE previous ? 'digest' OR replacement ? 'digest'
     );
 END $$;
