@@ -4,13 +4,44 @@ import csv
 import json
 import re
 from collections import Counter
-from importlib.metadata import PackageNotFoundError, distribution, entry_points
+from importlib import metadata
+from importlib.metadata import PackageNotFoundError, distribution
 from importlib.util import find_spec
+from pathlib import Path
 
 from .sdk import SDK_VERSION, Manifest
 
 GROUP = "agent_studio.manifests"
-INVALID_METADATA = (ValueError, OSError, RecursionError, TypeError, ImportError, csv.Error)
+INVALID_METADATA = (
+    AttributeError,
+    KeyError,
+    ValueError,
+    OSError,
+    RecursionError,
+    TypeError,
+    ImportError,
+    csv.Error,
+)
+
+
+def entry_points(**filters):
+    """Read plugins separately so an unreadable neighbor cannot hide healthy plugins."""
+    try:
+        return metadata.entry_points(**filters)
+    except INVALID_METADATA:
+        pass
+    seen = set()
+    points = []
+    for dist in metadata.distributions():
+        try:
+            # Match importlib.metadata's precedence even if METADATA omits or misstates Name.
+            name = dist._normalized_name
+            if name not in seen:
+                seen.add(name)
+                points.extend(dist.entry_points.select(**filters))
+        except INVALID_METADATA:
+            continue
+    return points
 
 
 def _unique_fields(pairs):
@@ -27,7 +58,12 @@ def _read(entry):
     if not any(str(file) == relative for file in entry.dist.files or []):
         raise ValueError
     path = entry.dist.locate_file(relative)
-    if not path.is_file() or path.is_symlink() or path.parent.is_symlink():
+    if (
+        not isinstance(path, Path)
+        or not path.is_file()
+        or path.is_symlink()
+        or path.parent.is_symlink()
+    ):
         raise ValueError
     # Only resolve a top-level name. Looking up a submodule would import its parent.
     spec = find_spec(entry.value)

@@ -4,14 +4,14 @@ import os
 import re
 import time
 from dataclasses import dataclass
-from importlib.metadata import PackageNotFoundError, entry_points, version
+from importlib.metadata import PackageNotFoundError, version
 from urllib.parse import urlsplit
 from uuid import uuid4
 
 import httpx
 from pydantic import BaseModel, Field, SecretStr
 
-from .plugins import check_plugin
+from .plugins import check_plugin, entry_points
 from .providers import hosted, profile_names, recognition_service, speak, synthesize
 from .sdk import SDK_VERSION, Adapter, Event, Inference
 
