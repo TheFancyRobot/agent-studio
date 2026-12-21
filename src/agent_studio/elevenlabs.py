@@ -79,6 +79,9 @@ async def packets(session):
             data = await message(session.socket)
         except ConnectionClosedOK:
             return
+        # Queued calls may ignore the first caller turn and send ordinary audio while on hold.
+        if data["type"] == "queue_status" and data["queue_status_event"]["status"] != "admitted":
+            raise ConnectionError("ElevenLabs call queued. Retry after capacity is available.")
         if data["type"] == "interruption":
             cutoff = data["interruption_event"]["event_id"]
             if type(cutoff) is not int:

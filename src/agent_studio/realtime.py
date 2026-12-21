@@ -4,6 +4,7 @@ import asyncio
 import base64
 import json
 import re
+import time
 from pathlib import Path
 from uuid import uuid4
 
@@ -57,6 +58,7 @@ class Realtime:
         self.session = session
         self.expected = False
         self.cancel_ids = set()
+        self.play_until = self.received = 0
         self.response = self.item = self.truncating = None
         self.cancelling = False
 
@@ -96,17 +98,17 @@ class Realtime:
         self.expected = True
         await self.send("response.create")
 
-    async def interrupt(self, elapsed):
-        if not self.response or not self.item:
-            raise ConnectionError("Realtime response already ended")
-        self.cancelling = True
-        cancel_id = uuid4().hex
-        # A completed response can produce a late cancellation error on a later turn.
-        self.cancel_ids.add(cancel_id)
+    async def interrupt(self):
         item, index = self.item
-        duration = min(elapsed, len(self.session.segment) * 500 // RATE)
+        remaining = max(0, self.play_until - time.monotonic())
+        duration = max(0, int((self.received - remaining) * 1000))
         self.truncating = item, index, duration
-        await self.send("response.cancel", event_id=cancel_id, response_id=self.response)
+        if self.response:
+            self.cancelling = True
+            cancel_id = uuid4().hex
+            # A completed response can produce a late cancellation error on a later turn.
+            self.cancel_ids.add(cancel_id)
+            await self.send("response.cancel", event_id=cancel_id, response_id=self.response)
         await self.send(
             "conversation.item.truncate", item_id=item, content_index=index, audio_end_ms=duration
         )
@@ -139,6 +141,7 @@ class Realtime:
                 self.expected = False
                 self.response = event["response"]["id"]
                 self.item = None
+                self.play_until = self.received = 0
             elif kind == "response.output_audio.delta":
                 if not self.response or event["response_id"] != self.response:
                     raise ConnectionError("Unexpected Realtime audio")
@@ -148,7 +151,12 @@ class Realtime:
                 if self.item and item != self.item:
                     raise ConnectionError("Unexpected Realtime item")
                 self.item = item
-                yield base64.b64decode(event["delta"], validate=True)
+                chunk = base64.b64decode(event["delta"], validate=True)
+                duration = len(chunk) / (2 * RATE)
+                # The server can finish generating before the last sample would play.
+                self.play_until = max(self.play_until, time.monotonic()) + duration
+                self.received += duration
+                yield chunk
             elif kind == "response.done":
                 result = event["response"]
                 if not self.response or result["id"] != self.response:

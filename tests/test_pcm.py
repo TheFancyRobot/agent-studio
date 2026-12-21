@@ -625,7 +625,7 @@ async def test_elevenlabs_no_caller_audio_before_format_check(unexpected):
 
 
 @pytest.mark.parametrize(
-    "mode", ["buffered", "transcribing", "error", "partial", "gap", "approval"]
+    "mode", ["buffered", "transcribing", "error", "partial", "gap", "approval", "queue"]
 )
 async def test_elevenlabs_grades_only_completed_current_audio(monkeypatch, mode):
     from unittest.mock import AsyncMock
@@ -649,6 +649,10 @@ async def test_elevenlabs_grades_only_completed_current_audio(monkeypatch, mode)
         await ws.recv()
         await ws.send(metadata())
         await ws.recv()
+        if mode == "queue":
+            await ws.send('{"type":"queue_status","queue_status_event":{"status":"waiting"}}')
+            await ws.send(audio_event(7, b"bb" * 1600))
+            return
         fragment = json.loads(audio_event(7, b"bb" * 1600))
         fragment["audio_event"]["is_final"] = mode == "transcribing"
         await ws.send(json.dumps(fragment))
@@ -685,7 +689,11 @@ async def test_elevenlabs_grades_only_completed_current_audio(monkeypatch, mode)
         await session.start()
         try:
             turn = session.turn("Confirm")
-            if mode in {"error", "partial", "approval"}:
+            if mode == "queue":
+                with pytest.raises(ConnectionError, match="queue"):
+                    await asyncio.wait_for(anext(turn), 5)
+                assert not transcribing.is_set()
+            elif mode in {"error", "partial", "approval"}:
                 expected = (
                     "before completing"
                     if mode == "partial"

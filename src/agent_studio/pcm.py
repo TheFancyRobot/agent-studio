@@ -192,7 +192,7 @@ class PcmSocket:
     async def send(self, pcm, *, interrupt=False):
         if self.realtime:
             if interrupt:
-                await self.realtime.interrupt(round((time.monotonic() - self.started) * 1000))
+                await self.realtime.interrupt()
             # A manual Realtime commit requires at least 100 ms of input.
             pcm = pcm.ljust(self.rate // 5, b"\0")
         # The peer can answer before the caller's send coroutine resumes.
@@ -232,6 +232,7 @@ class PcmSocket:
             yield event
 
     async def listen(self, *, greeting=False, followup=None):
+        missed = {"status": "missed"}
         if greeting:
             self.segment = bytearray()
         deadline = time.monotonic() + (10 if greeting else 60)
@@ -242,6 +243,9 @@ class PcmSocket:
                 self.close_window = False
                 yield {"window": None}
                 continue
+            prepared = None
+            if self.realtime and self.clip:
+                prepared = await caller_audio(self.clip, self.rate)
             ended = self.reader.done()
             if ended:
                 self.reader.result()
@@ -270,20 +274,35 @@ class PcmSocket:
                     raise ConnectionError("Voice session ended before completing the reply")
                 gap = QUIET if ended or self.audio_done else now - self.last_voice
                 speaking = gap < 0.15 and not self.ambiguous and not self.awaiting_old_end
+                if self.realtime and not ended and (self.live or followup):
+                    speaking = now < self.realtime.play_until
+                    if speaking:
+                        wake = min(wake, self.realtime.play_until)
+                        gap = 0
+                    elif self.clip and self.audio_done:
+                        # The window expired during delivery. Preserve both completed replies.
+                        followup = (prepared, 0)
+                        missed["duration_ms"] = self.clip["duration_ms"]
+                        self.window = self.clip = None
                 if self.live and not greeting and speaking and not self.window:
                     self.window = uuid4().hex
                     yield {"window": self.window}
+                    if self.realtime:
+                        continue
                 if self.window and not speaking:
                     self.window = self.clip = None
                     yield {"window": None}
                 if speaking:
-                    wake = min(wake, self.last_voice + 0.15)
+                    if not self.realtime:
+                        wake = min(wake, self.last_voice + 0.15)
                     if followup:
                         wake = min(wake, self.started + followup[1])
                 if speaking and (self.clip or (followup and now >= self.started + followup[1])):
                     data = {"status": "sent", "elapsed_ms": round((now - self.started) * 1000)}
                     if self.clip:
-                        pcm = await caller_audio(self.clip, self.rate)
+                        pcm = (
+                            prepared if self.realtime else await caller_audio(self.clip, self.rate)
+                        )
                         data["duration_ms"] = self.clip["duration_ms"]
                     else:
                         pcm = followup[0]
@@ -347,7 +366,7 @@ class PcmSocket:
                     yield Event(
                         kind="interruption",
                         text="Sent as a regular turn.",
-                        data={"status": "missed"},
+                        data=missed,
                     )
                     followup = None
                     deadline = time.monotonic() + 60

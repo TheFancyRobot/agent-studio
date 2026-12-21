@@ -40,7 +40,9 @@ Open **Confirm an existing booking** and select **openai-realtime**. Check that 
 
 Studio uses 24 kHz PCM in both directions. Each scripted line, microphone capture or WAV clip becomes a separate caller turn. Studio disables automatic turn detection and requests a response after sending the complete clip. It waits for the matching response to finish successfully before transcribing it. Cancelled, failed, incomplete and mismatched responses cannot supply a verified reply.
 
-For an [interruption test](/agent-studio/guides/connect/#test-an-interruption), Studio requests cancellation and truncates the interrupted response at the estimated elapsed audio duration, capped at the received audio length. It checks the truncation acknowledgement before accepting a new response. Network timing can differ from speaker playback. Consult the [Realtime conversation guide](https://developers.openai.com/api/docs/guides/realtime-conversations/) for protocol details.
+For an [interruption test](/agent-studio/guides/connect/#test-an-interruption), Studio estimates playback from the arrival time and duration of each received audio chunk. A fast response can finish generating while the interruption window is still open. Studio cancels generation if it is still running, truncates the conversation item at the estimated playback position and waits for acknowledgement before requesting another response. This estimate cannot measure what reached a physical speaker.
+
+If playback ends before the scheduled interruption or while an accepted live clip is being prepared, Studio keeps the first reply and sends the clip as a regular turn. Look for **missed** in the interruption event. An expired window can also reject a late upload. Check the saved transcript before trying again. Consult the [Realtime conversation guide](https://developers.openai.com/api/docs/guides/realtime-conversations/) for protocol details.
 
 ## Recover from a failed session
 

@@ -103,7 +103,9 @@ class VoiceProcess:
                     self.partial = ""
                 if event.kind == "interruption" and event.data.get("status") in ("sent", "missed"):
                     self.partial = ""
-                    if self.live and event.data["status"] == "sent":
+                    if self.live and (
+                        event.data["status"] == "sent" or "duration_ms" in event.data
+                    ):
                         self.set_window(None, sent=True)
                 yield event
         finally:

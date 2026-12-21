@@ -40,6 +40,7 @@ Studio separates the greeting from graded turns. It transcribes received audio w
 ## Troubleshoot a failed call
 
 - **Startup failed.** Check the ID and key permissions, the greeting setting and the audio formats. Both formats must be `pcm_16000`. The agent must start speaking within ten seconds when greeting is enabled. Only the standard `api.elevenlabs.io` endpoint is supported.
+- **Call queued.** Studio stops on a [waiting status](https://elevenlabs.io/docs/eleven-agents/guides/call-queueing) so hold messages cannot count as answers. Check available agent capacity before retrying.
 - **Call ended during a turn.** Check provider errors, timeouts and client tool requests. A client tool request or a request for MCP approval ends the session without executing or approving the tool. Check provider activity and charges before deciding to run again.
 - **Wrong transcript.** Check the recording, speech language and recognizer. Rejudging reuses saved evidence. A fresh call incurs a new session.
 

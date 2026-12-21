@@ -117,6 +117,9 @@ async def finish(ws, identity, status="completed"):
     "outcome", ["completed", "cancelled", "failed", "incomplete", "disconnect", "error", "wrong-id"]
 )
 async def test_realtime_requires_completed_response(profile, monkeypatch, outcome):
+    release = asyncio.Event()
+    received = asyncio.Event()
+
     async def bot(ws):
         await configure(ws)
         await input_turn(ws, "first")
@@ -124,7 +127,8 @@ async def test_realtime_requires_completed_response(profile, monkeypatch, outcom
         await emit(ws, "response.output_audio.done", response_id="first")
         await emit(ws, "response.output_audio_transcript.done", transcript="Untrusted")
         if outcome == "completed":
-            await asyncio.sleep(0.9)
+            received.set()
+            await release.wait()
             await finish(ws, "first")
         elif outcome == "error":
             await emit(ws, "error", error={"message": "private provider error"})
@@ -151,7 +155,9 @@ async def test_realtime_requires_completed_response(profile, monkeypatch, outcom
             turn = session.turn("Hello")
             if outcome == "completed":
                 task = asyncio.create_task(anext(turn))
-                await asyncio.sleep(0.85)
+                await asyncio.wait_for(received.wait(), 3)
+                await asyncio.sleep(pcm.QUIET + 0.15)
+                release.set()
                 recognize.assert_not_awaited()
                 assert (await asyncio.wait_for(task, 4)).text == "Friday"
             else:
@@ -160,6 +166,7 @@ async def test_realtime_requires_completed_response(profile, monkeypatch, outcom
                 assert "private" not in str(err.value)
                 recognize.assert_not_awaited()
         finally:
+            release.set()
             await session.close()
 
 
@@ -312,3 +319,90 @@ async def test_realtime_setup_checks_ack_before_sending_audio(profile, outcome):
         with pytest.raises(ConnectionError):
             await session.realtime.configure()
     assert session.socket.send.await_count == 1
+
+
+@pytest.mark.parametrize("late", [False, True])
+async def test_realtime_completed_before_playback(profile, monkeypatch, late):
+    observed = []
+
+    async def bot(ws):
+        await configure(ws)
+        await input_turn(ws, "first")
+        await delta(ws, "first", b"bb" * 6)
+        await finish(ws, "first")
+        if not late:
+            receipt = json.loads(await ws.recv())
+            observed.append(receipt)
+            assert receipt["type"] == "conversation.item.truncate"
+            await emit(
+                ws,
+                "conversation.item.truncated",
+                item_id="msg-first",
+                content_index=0,
+                audio_end_ms=receipt["audio_end_ms"],
+            )
+        await input_turn(ws, "second")
+        await delta(ws, "second", b"cc")
+        await finish(ws, "second")
+        await ws.wait_closed()
+
+    async def recognize(wav):
+        return "First" if b"bb" * 100 in wav else "Second"
+
+    monkeypatch.setattr(pcm, "transcribe", recognize)
+    monkeypatch.setattr(pcm, "caller_audio", AsyncMock(return_value=b"ab" * 2400))
+    _, config = realtime.settings(profile, "fixture")
+    async with serve(bot, "127.0.0.1", 0) as ws:
+        session = pcm.PcmSocket(
+            f"ws://127.0.0.1:{ws.sockets[0].getsockname()[1]}",
+            late,
+            None,
+            24000,
+            key="fixture",
+            settings=config,
+        )
+        await session.start()
+        try:
+            async with asyncio.timeout(5):
+                if late:
+                    turn = session.turn("Ask")
+                    window = (await anext(turn))["window"]
+                    await asyncio.sleep(0.7)
+                    assert session.audio_done
+                    await session.interrupt(
+                        {"window": window, "duration_ms": 100, "pcm": "fixture"}
+                    )
+                else:
+                    turn = session.turn({"text": "Ask", "interrupt": "Instead", "after_ms": 200})
+                events = [e async for e in turn if not isinstance(e, dict)]
+                if late:
+                    assert [e.kind for e in events] == ["agent", "interruption", "agent"]
+                    assert events[0].text == "First"
+                    assert events[1].data == {"status": "missed", "duration_ms": 100}
+                else:
+                    assert [e.kind for e in events] == ["interruption", "agent"]
+                    assert events[0].data["status"] == "sent"
+                    assert 190 <= observed[0]["audio_end_ms"] < 600
+                assert events[-1].text == "Second"
+        finally:
+            await session.close()
+
+
+async def test_missed_live_clip_acknowledged_after_delivery():
+    from agent_studio.voice_worker import PcmCall
+
+    session = PcmCall("ws://localhost", 24000)
+    session.live = True
+    session.write = AsyncMock()
+    event = {
+        "kind": "interruption",
+        "text": "Sent as a regular turn.",
+        "data": {"status": "missed", "duration_ms": 100},
+    }
+    session.set_window("live")
+    session.read = AsyncMock(side_effect=[event, None])
+    turn = session.turn("Ask")
+    session.receipt = receipt = asyncio.get_running_loop().create_future()
+    assert (await anext(turn)).data == event["data"]
+    assert receipt.result() and session.window is None
+    await turn.aclose()
