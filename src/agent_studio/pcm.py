@@ -76,10 +76,7 @@ class PcmSocket:
         return None
 
     def finish_audio(self):
-        if self.settling:
-            # The interrupted utterance ended while caller audio was in flight.
-            self.segment.clear()
-            self.started = None
+        if self.settling and self.started is None:
             self.settling = False
             self.ambiguous = True
         elif self.segment is not None and self.started:
@@ -105,9 +102,15 @@ class PcmSocket:
                     raise ValueError("Invalid or excessive audio")
                 if self.recorder:
                     self.recorder.add_bot(packet, self.rate)
+                silent = is_silence(packet)
                 if self.audio_done and self.segment is not None:
-                    continue
-                if not is_silence(packet):
+                    if not self.settling or silent:
+                        continue
+                    # A new utterance followed the interrupted one's completion.
+                    self.segment.clear()
+                    self.started = None
+                    self.audio_done = self.settling = False
+                if not silent:
                     now = time.monotonic()
                     if self.settling or (self.ambiguous and self.started is None):
                         # PCM has no turn IDs. Keep possible overlap until a clear break.
@@ -205,7 +208,9 @@ class PcmSocket:
             if self.started:
                 if self.settings and ended and not self.audio_done:
                     raise ConnectionError("Deepgram ended before completing the reply")
-                gap = QUIET if ended or self.audio_done else now - self.last_voice
+                # A lone completion during overlap may belong to either utterance.
+                complete = self.audio_done and not self.settling
+                gap = QUIET if ended or complete else now - self.last_voice
                 speaking = gap < 0.15 and not self.ambiguous
                 if self.live and not greeting and speaking and not self.window:
                     self.window = uuid4().hex
@@ -232,7 +237,7 @@ class PcmSocket:
                         kind="interruption", text="Caller interrupted during audio.", data=data
                     )
                     continue
-                if self.audio_done or (not self.settings and gap >= QUIET):
+                if gap >= QUIET and (not self.settings or self.audio_done):
                     audio, self.segment = self.segment, None
                     self.settling = False
                     # Extended trailing silence can produce an empty macOS final transcript.
@@ -282,7 +287,7 @@ class PcmSocket:
                     deadline = time.monotonic() + 60
                     silence_until = time.monotonic() + 1.2
                     continue
-                if not self.settings:
+                if not self.settings or self.audio_done:
                     wake = min(wake, self.last_voice + QUIET)
             try:
                 await asyncio.wait_for(self.changed.wait(), wake - time.monotonic())

@@ -384,7 +384,7 @@ async def test_deepgram_closing_without_completion_does_not_grade_partial_audio(
 
 
 @pytest.mark.parametrize("gap", [0.0, 0.3])
-@pytest.mark.parametrize("tail", [True, False])
+@pytest.mark.parametrize("tail", ["audio", "marker", "cancelled"])
 async def test_interrupted_deepgram_completion_does_not_end_new_reply(
     agent, monkeypatch, gap, tail
 ):
@@ -398,12 +398,16 @@ async def test_interrupted_deepgram_completion_does_not_end_new_reply(
             if packet == b"aa" * 320:
                 await ws.send(b"xx" * 320)
             if packet == b"bb" * 320:
-                if tail:
+                if tail == "audio":
                     await ws.send(b"xx" * 320)
-                await ws.send('{"type":"AgentAudioDone"}')
+                if tail != "cancelled":
+                    await ws.send('{"type":"AgentAudioDone"}')
                 await asyncio.sleep(gap)
                 await ws.send(b"yy" * 320)
                 await ws.send('{"type":"AgentAudioDone"}')
+                if tail == "cancelled":
+                    async for _ in ws:
+                        pass
                 return
 
     monkeypatch.setattr(pcm, "caller_audio", AsyncMock(side_effect=[b"bb" * 320, b"aa" * 320]))
