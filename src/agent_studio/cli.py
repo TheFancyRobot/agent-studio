@@ -128,6 +128,7 @@ def run(
     commit: str | None = None,
     edits: str | None = None,
     deployment: str | None = None,
+    required_policy: str | None = None,
 ):
     """Start a scenario or suite. Pick tts/stt profiles from project. Only enable record to retain two-way speech locally. Use the project revision to guard tool settings and a unique key for safe retries. Optional full Git commit, edits (clean or modified) and deployment label appear in exports. External tools can cause side effects."""
     return call(
@@ -145,6 +146,7 @@ def run(
         commit=commit,
         edits=edits,
         deployment=deployment,
+        required_policy=required_policy,
     )
 
 
@@ -410,7 +412,7 @@ def wait_gate(id, approval=None, size=None):
 
 
 def github_check():
-    from .schema import digest
+    from .schema import Project, digest
     from .verification import GatePolicy, GitHubApproval
 
     approval = GitHubApproval.model_validate_json(os.getenv("STUDIO_GITHUB_APPROVAL", ""))
@@ -424,10 +426,13 @@ def github_check():
     ):
         raise ValueError("Unapproved workflow context")
     info = project()
+    if not isinstance(info, dict) or not info:
+        raise ValueError("Invalid project")
+    members = Project.model_validate(info.get("definition")).suites.get(approval.suite)
     policy = GatePolicy.model_validate(info.get("gate_policy"))
     if (
         info.get("revision") != approval.revision
-        or approval.suite not in info["definition"]["suites"]
+        or not members
         or policy.suites.get(approval.suite, policy.incomplete) != approval.incomplete
     ):
         raise ValueError("Unapproved test definition or gate policy")
@@ -440,8 +445,17 @@ def github_check():
         revision=approval.revision,
         commit=approval.commit,
         change=approval.commit,
+        required_policy=approval.incomplete,
     )
-    return wait_gate(launch["ids"][0], approval, len(info["definition"]["suites"][approval.suite]))
+    ids = launch.get("ids") if isinstance(launch, dict) else None
+    if (
+        not isinstance(ids, list)
+        or len(ids) != len(members)
+        or not all(isinstance(i, str) and re.fullmatch("[0-9a-f]{32}", i) for i in ids)
+        or len(set(ids)) != len(ids)
+    ):
+        raise ValueError("Invalid launch receipt")
+    return wait_gate(ids[0], approval, len(members))
 
 
 def ags():

@@ -83,7 +83,7 @@ Use `agent-studio github-check` in a trusted GitHub.com Actions job when the sam
 
 1. Review the repository, exact commit under test, suite, target configuration and tool effects. For a [pull request event](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request), GitHub normally sets `GITHUB_SHA` to the test merge commit. Use the full lowercase 40 or 64 character ID. A commit label cannot verify a running deployment.
 2. In a private terminal, inspect the reviewed workspace with `agent-studio project`. Copy the top-level `revision` for the test definition. Check `gate_policy` for the suite override or project default. Keep the full project output out of CI logs.
-3. Store an approval as a protected environment variable called `STUDIO_GITHUB_APPROVAL` in your trusted workflow environment. Replace the sample repository ID and commit. The revision below matches the unedited booking example. The default policy requires complete evidence and the default report prints nothing.
+3. Store an approval as a protected environment secret called `STUDIO_GITHUB_APPROVAL` in your trusted workflow environment. Replace the sample repository ID and commit. The revision below matches the unedited booking example. The default policy requires complete evidence and the default report prints nothing.
 
 ```json
 {
@@ -102,7 +102,7 @@ Use this step after starting the reviewed service in a job with the protected en
 ```yaml
 - name: Check approved suite
   env:
-    STUDIO_GITHUB_APPROVAL: ${{ vars.STUDIO_GITHUB_APPROVAL }}
+    STUDIO_GITHUB_APPROVAL: ${{ secrets.STUDIO_GITHUB_APPROVAL }}
   run: .venv/bin/agent-studio github-check >> "$GITHUB_STEP_SUMMARY"
 ```
 

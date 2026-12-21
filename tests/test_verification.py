@@ -121,6 +121,16 @@ def test_actions_approval(tmp_path, monkeypatch, capsys, length):
         ]:
             assert not check(2, **change)
         assert not cli.runs()
+        with monkeypatch.context() as broken:
+            actual = cli.project()
+            for invalid in [None, {}, {**actual, "definition": {}}]:
+                broken.setattr(cli, "project", lambda invalid=invalid: invalid)
+                assert not check(2)
+            broken.setattr(cli, "project", lambda: actual)
+            for receipt in [None, {}, {"ids": []}, {"ids": ["a" * 32]}, {"ids": ["a" * 32] * 2}]:
+                broken.setattr(cli, "run", lambda *a, receipt=receipt, **kw: receipt)
+                assert not check(2)
+        assert not cli.runs()
         assert not check(0)
         monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "2")
         assert json.loads(check(0, report="counts")) == report(["passed"] * 2, "block")
@@ -134,6 +144,25 @@ def test_actions_approval(tmp_path, monkeypatch, capsys, length):
         (tmp_path / "studio.yaml").write_text(cli.project()["source"] + "\n# changed")
         assert not check(2, target="demo")
         assert len(cli.runs()) == 4
+
+
+def test_required_policy_checked_at_dispatch_and_on_retry(tmp_path, monkeypatch):
+    init(tmp_path)
+    monkeypatch.setenv("STUDIO_GATE_POLICY", '{"incomplete":"block"}')
+    with TestClient(create_app(tmp_path), base_url="http://127.0.0.1") as client:
+        revision = client.get("/api/project").json()["revision"]
+        data = {
+            "selection": "booking",
+            "revision": revision,
+            "required_policy": "block",
+            "key": "saved",
+        }
+        ids = client.post("/api/runs", json=data).json()["ids"]
+    monkeypatch.setenv("STUDIO_GATE_POLICY", '{"incomplete":"warn"}')
+    with TestClient(create_app(tmp_path), base_url="http://127.0.0.1") as client:
+        for key in ["saved", "fresh"]:
+            assert client.post("/api/runs", json={**data, "key": key}).status_code == 422
+        assert {r["id"] for r in client.get("/api/runs").json()} == set(ids)
 
 
 def test_counts_only_rejects_unknown_or_inconsistent_fields(monkeypatch, capsys):
