@@ -9,6 +9,8 @@ This optional loopback preview lets a team member or a service queue a published
 
 Run the [passkey lab](/agent-studio/reference/passkeys/#try-it-without-a-personal-passkey) in a checkout with Docker. The five tests include a CLI submission, a retry through MCP, a worker running the two booking scenarios and a browser reading the outcomes. The lab also tests a lost response, cancellation and a revoked key. Run `.venv/bin/python -m pytest -q tests/test_team_jobs.py` to check recovery before dispatch and rejection of results for the wrong scope.
 
+A separate rehearsal created a virtual passkey and encrypted catalog with the #57 catalog-only build on a disposable PostgreSQL 19 cluster. Applying migration 006 and starting the #60 build preserved the catalog, the existing browser session, sign-in and service access restrictions. The same user then queued a fictional booking suite that the scoped worker completed. This verifies the tested migration path with fictional data.
+
 ## Prepare the queue
 
 Start with the [published booking catalog](/agent-studio/reference/team-projects/#show-the-published-catalog) and a separate database login named `studio_worker` without privileged memberships. Use different identities for provisioning, the HTTPS server and the worker. Stop the server. Run this once in `psql` as the schema owner from the repository root.

@@ -33,7 +33,7 @@ export STUDIO_PORT=18767
 .venv/bin/agent-studio verification KNOWN_RUN_ID
 ```
 
-Use a run with launch tracking for the `verification` command. Compare its gate with the recorded decision. Stop and restart the new server and check again. Before reconnecting clients, verify the target configuration, plugin versions and any pending work with the operator. Designate one copy as the active workspace so old and new installations cannot both process the same work.
+Use a run with launch tracking for the `verification` command. Compare its gate with the recorded decision. If the workspace has a call recording, open its original attempt, play it and seek within the audio. Repeat this check on the restored backup before using it. Stop and restart the new server and check again. Before reconnecting clients, verify the target configuration, plugin versions and any pending work with the operator. Designate one copy as the active workspace so old and new installations cannot both process the same work.
 
 ## Roll back from the backup
 
