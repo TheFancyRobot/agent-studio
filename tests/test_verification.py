@@ -74,6 +74,77 @@ def test_gate_rejects_unsafe_options(monkeypatch, option):
         cli.main()
 
 
+@pytest.mark.parametrize("length", [40, 64])
+def test_actions_approval(tmp_path, monkeypatch, capsys, length):
+    init(tmp_path)
+    monkeypatch.setenv("STUDIO_GATE_POLICY", '{"incomplete":"warn","suites":{"booking":"block"}}')
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("GITHUB_SERVER_URL", "https://github.com")
+    monkeypatch.setenv("GITHUB_REPOSITORY_ID", "123")
+    monkeypatch.setenv("GITHUB_RUN_ID", "456")
+    monkeypatch.setenv("GITHUB_SHA", "a" * length)
+    monkeypatch.setattr("sys.argv", ["agent-studio", "github-check"])
+
+    with TestClient(create_app(tmp_path), base_url="http://127.0.0.1") as client:
+
+        def request(method, url, *, json, headers, **kwargs):
+            return client.request(
+                method, cli.httpx.URL(url).raw_path.decode(), json=json, headers=headers
+            )
+
+        monkeypatch.setattr(cli.httpx, "request", request)
+        approval = {
+            "commit": "a" * length,
+            "revision": cli.project()["revision"],
+            "repository_id": "123",
+            "suite": "booking",
+            "target": "demo-fixed",
+        }
+
+        def check(code, **changes):
+            monkeypatch.setenv("STUDIO_GITHUB_APPROVAL", json.dumps({**approval, **changes}))
+            assert cli.main() == code
+            captured = capsys.readouterr()
+            if code == 2:
+                assert captured.err == "Verification unavailable. Check the local service.\n"
+            else:
+                assert not captured.err
+            return captured.out
+
+        for change in [
+            {"commit": "b" * length},
+            {"revision": "0" * 64},
+            {"repository_id": "111"},
+            {"suite": "confirm"},
+            {"report": "private"},
+            {"incomplete": "warn"},
+        ]:
+            assert not check(2, **change)
+        assert not cli.runs()
+        assert not check(0)
+        monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "2")
+        assert json.loads(check(0, report="counts")) == report(["passed"] * 2, "block")
+        assert not check(2, target="demo")
+        assert len(cli.runs()) == 2
+        monkeypatch.setenv("GITHUB_RUN_ID", "457")
+        assert json.loads(check(1, target="demo", report="counts")) == report(
+            ["failed", "passed"], "block"
+        )
+        assert len(cli.runs()) == 4
+        (tmp_path / "studio.yaml").write_text(cli.project()["source"] + "\n# changed")
+        assert not check(2, target="demo")
+        assert len(cli.runs()) == 4
+
+
+def test_counts_only_rejects_unknown_or_inconsistent_fields(monkeypatch, capsys):
+    valid = report(["incomplete"], "warn")
+    for fields in [{"extra": "sensitive"}, {"decision": "pass"}, {"incomplete": -1}]:
+        monkeypatch.setattr(cli, "verification", lambda _, fields=fields: {**valid, **fields})
+        with pytest.raises(ValueError):
+            cli.wait_gate("test")
+    assert not capsys.readouterr().out
+
+
 async def test_gate_isolates_launch_and_survives_restart(tmp_path, monkeypatch):
     init(tmp_path)
     monkeypatch.setenv("STUDIO_GATE_POLICY", '{"incomplete":"warn","suites":{"booking":"block"}}')

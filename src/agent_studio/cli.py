@@ -387,6 +387,63 @@ def mcp_server():
     return mcp
 
 
+def wait_gate(id, approval=None, size=None):
+    from .verification import GateResult, decision
+
+    while True:
+        result = GateResult.model_validate(verification(id))
+        if result.decision != decision(
+            result.failed, result.pending, result.incomplete, result.policy
+        ):
+            raise ValueError("Inconsistent gate")
+        total = result.passed + result.failed + result.incomplete + result.pending
+        if not total or (approval and (result.policy != approval.incomplete or total != size)):
+            raise ValueError("Unexpected policy or suite size")
+        if not result.pending:
+            break
+        time.sleep(0.35)
+    if not approval or approval.report == "counts":
+        print(result.model_dump_json())
+    if result.failed:
+        return 1
+    return 0 if result.decision in ("pass", "warn") else 2
+
+
+def github_check():
+    from .schema import digest
+    from .verification import GatePolicy, GitHubApproval
+
+    approval = GitHubApproval.model_validate_json(os.getenv("STUDIO_GITHUB_APPROVAL", ""))
+    workflow = os.getenv("GITHUB_RUN_ID", "")
+    if (
+        os.getenv("GITHUB_ACTIONS") != "true"
+        or os.getenv("GITHUB_SERVER_URL") != "https://github.com"
+        or os.getenv("GITHUB_REPOSITORY_ID") != approval.repository_id
+        or os.getenv("GITHUB_SHA") != approval.commit
+        or not re.fullmatch("[1-9][0-9]*", workflow)
+    ):
+        raise ValueError("Unapproved workflow context")
+    info = project()
+    policy = GatePolicy.model_validate(info.get("gate_policy"))
+    if (
+        info.get("revision") != approval.revision
+        or approval.suite not in info["definition"]["suites"]
+        or policy.suites.get(approval.suite, policy.incomplete) != approval.incomplete
+    ):
+        raise ValueError("Unapproved test definition or gate policy")
+    # A rerun keeps the same run ID. Conflicting launch inputs must hit the same key.
+    key = "gha-" + digest([approval.repository_id, workflow, approval.suite])
+    launch = run(
+        approval.suite,
+        target=approval.target,
+        key=key,
+        revision=approval.revision,
+        commit=approval.commit,
+        change=approval.commit,
+    )
+    return wait_gate(launch["ids"][0], approval, len(info["definition"]["suites"][approval.suite]))
+
+
 def ags():
     return main(quick_start=True)
 
@@ -415,6 +472,7 @@ def main(*, quick_start=False):
     team_keys.arguments(subs.add_parser("team-key", help="Manage service keys with psql"))
     team.arguments(subs.add_parser("team", help="Check team access or manage sign-in"))
     subs.add_parser("mcp")
+    subs.add_parser("github-check", help="Check an approved suite in a trusted GitHub Actions job")
     for fn in commands:
         p = subs.add_parser(fn.__name__, help=fn.__doc__)
         for arg, param in inspect.signature(fn).parameters.items():
@@ -444,6 +502,8 @@ def main(*, quick_start=False):
     cmd = args.pop("cmd")
     gate = args.pop("gate", False)
     try:
+        if cmd == "github-check":
+            return github_check()
         if cmd == "team":
             return team.execute(**args)
         if cmd == "team-key":
@@ -511,15 +571,7 @@ def main(*, quick_start=False):
             parser.error("Interactive sessions cannot use --wait")
         result = next(f for f in commands if f.__name__ == cmd)(**args)
         if gate:
-            while True:
-                summary = verification(result["ids"][0])
-                if not summary["pending"]:
-                    break
-                time.sleep(0.35)
-            print(json.dumps(summary))
-            if summary["failed"]:
-                return 1
-            return 0 if summary["decision"] in ("pass", "warn") else 2
+            return wait_gate(result["ids"][0])
         if wait:
             while True:
                 results = [show(i) for i in result["ids"]]
@@ -544,7 +596,9 @@ def main(*, quick_start=False):
         UnsupportedAlgorithm,
     ) as e:
         print(
-            "Verification unavailable. Check the local service." if gate else str(e),
+            "Verification unavailable. Check the local service."
+            if gate or cmd == "github-check"
+            else str(e),
             file=sys.stderr,
         )
         return 2

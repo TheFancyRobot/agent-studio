@@ -76,3 +76,38 @@ For your own trusted job with Studio already running, select the suite and a tar
 ```
 
 Configure your repository rules to require the job if it should block merging. A change label does not attest which code a remote agent ran. Never expose live accounts, private evidence, trusted workers or credentials to an untrusted pull request. Keep the workflow, gate policy and target configuration under trusted control. See [GitHub's secure use guidance](https://docs.github.com/en/actions/reference/security/secure-use).
+
+## Check an approved revision
+
+Use `agent-studio github-check` in a trusted GitHub.com Actions job when the same workflow may retry against a persistent workspace. The command requires a running local Studio service and a reviewed approval in `STUDIO_GITHUB_APPROVAL`. It needs no GitHub token. It returns a process exit code for the calling job. It does not create a separate GitHub check, change repository rules or send a comment.
+
+1. Review the repository, exact commit under test, suite, target configuration and tool effects. For a [pull request event](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request), GitHub normally sets `GITHUB_SHA` to the test merge commit. Use the full lowercase 40 or 64 character ID. A commit label cannot verify a running deployment.
+2. In a private terminal, inspect the reviewed workspace with `agent-studio project`. Copy the top-level `revision` for the test definition. Check `gate_policy` for the suite override or project default. Keep the full project output out of CI logs.
+3. Store an approval as a protected environment variable called `STUDIO_GITHUB_APPROVAL` in your trusted workflow environment. Replace the sample repository ID and commit. The revision below matches the unedited booking example. The default policy requires complete evidence and the default report prints nothing.
+
+```json
+{
+  "repository_id": "123456",
+  "commit": "0123456789abcdef0123456789abcdef01234567",
+  "revision": "c326bdc7d4d53e10d8c0a46071999f227ae6376ca9218171a5fefbf6f5a3b73b",
+  "suite": "booking",
+  "target": "demo-fixed",
+  "incomplete": "block",
+  "report": "status"
+}
+```
+
+Use this step after starting the reviewed service in a job with the protected environment selected and a timeout. To share only the decision, policy and counts, set `report` to `counts`. To allow a warning, set `incomplete` to `warn` in both the approval and the server policy for the suite.
+
+```yaml
+- name: Check approved suite
+  env:
+    STUDIO_GITHUB_APPROVAL: ${{ vars.STUDIO_GITHUB_APPROVAL }}
+  run: .venv/bin/agent-studio github-check >> "$GITHUB_STEP_SUMMARY"
+```
+
+Expect exit 0 on pass or an allowed warning, 1 on a verified failure and 2 for a blocked incomplete evaluation or an unavailable check. On an approval error, verify the repository ID, commit, project revision, suite and policy before retrying. Check the workspace for an existing launch after a lost response.
+
+The [GitHub run ID](https://docs.github.com/en/actions/reference/workflows-and-actions/variables) stays the same across attempts. Studio uses the repository ID, workflow run ID and suite name as the retry key. A repeated request reads the original decision in the same workspace. A changed target or commit conflicts with the saved request. A new workflow run, separate workspace or fresh hosted runner can start new calls. Use one target per suite per workflow run. Keep the target and credentials stable throughout the run.
+
+The repository demo automatically supplies the current commit only for an isolated, credential-free target. It retries within one job and checks that exactly two runs exist. For real approvals, keep the approval and workflow outside the control of the code being tested. Environment values are assertions by the runner. Anyone controlling the runner or local API can bypass this CLI check.

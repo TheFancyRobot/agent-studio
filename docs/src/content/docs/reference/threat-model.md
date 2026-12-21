@@ -73,6 +73,8 @@ A [custom judge, evaluator or simulated caller](/agent-studio/reference/plugins/
 
 [Launch reports](/agent-studio/guides/verification/#preview-and-publish-a-launch-report) can send data outside the workspace when the operator enables an integration. Keep delivery disabled for untrusted clients. Any local client can request a preview and submit its token. The token binds text to a run and limits replay but does not prove human approval. Treat report text as untrusted input, review the integration destination separately and require approval in the MCP client before publication.
 
+The [GitHub Actions check](/agent-studio/guides/verification/#check-an-approved-revision) assumes a trusted runner, workflow, approval source and local Studio service. Its environment checks detect mismatches. A pull request that can change the workflow or runner can forge those values or skip the command. Never use this check to grant untrusted code credentials, access to a persistent runner or permission to contact a deployed agent. The target label cannot attest to deployment contents. Reusing a workflow run ID protects against replay only in the same intact workspace.
+
 [Backend plugins](/agent-studio/reference/plugins/) run with the service’s permissions. A malicious plugin can read secrets, fabricate events and contact external systems. Review packages and their dependencies before installation. Discovery reads installed declarations without importing the plugin. Every client can read manifest data. Requested permissions and setting types are self-reported and grant no isolation. Keep secrets out of all metadata. Only enable code you trust.
 
 ### A contributor changes build or publish behavior

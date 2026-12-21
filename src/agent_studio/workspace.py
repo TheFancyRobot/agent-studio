@@ -451,6 +451,7 @@ class Workspace:
             "integration_revision": self.integration_revision(),
             "speech_issue": self.speech_issue,
             "integrations": self.integrations,
+            "gate_policy": self.gate.model_dump(),
             "accounts": list(self.accounts.values()),
             "inference_keys": self.inference_keys,
             "source": source,
