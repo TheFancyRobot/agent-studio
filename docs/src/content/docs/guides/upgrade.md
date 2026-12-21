@@ -12,7 +12,7 @@ Keep the old application and its workspace together until you have verified the 
 1. Record the installed build or Git commit, enabled plugins and required provider settings. Keep the old installation available. Install the new build in a separate environment. See the [quickstart](/agent-studio/guides/quickstart/) for build steps.
 2. Record a known run ID, a pinned baseline, an expected evaluation result and, if relevant, a recording you can play. Wait for active runs, grading and publications to finish. Stop the server and any other writer.
 3. Back up the entire workspace on protected storage, including hidden files, `studio.yaml` and the complete `.agent-studio` directory. Preserve file permissions. A Git clone alone omits local evidence. For an encrypted workspace, [back up the recovery key](/agent-studio/guides/encryption/#back-up-and-recover) separately with the old build.
-4. Make a second, writable copy for the upgrade. Keep the original backup offline. Do not combine an application upgrade with a change of encryption settings.
+4. Make a second, writable copy for the upgrade. Keep the original backup offline. Verify the application upgrade before changing how the workspace unlocks. Preserve the original key header for rollback, especially if the previous build predates passphrase support.
 
 ## Check the new build
 
@@ -24,7 +24,7 @@ export STUDIO_PORT=18767
 .venv/bin/agent-studio serve ../booking-upgrade
 ```
 
-For a plaintext workspace, omit the key setting. Open `http://127.0.0.1:18767` in a new browser profile. Check the project name, run history, baseline pin, grading versions and any saved recording. In a second terminal, use the same port and check the project's encryption status. Expect `True` for an encrypted workspace. Keep the output private.
+For a plaintext workspace, omit the key setting. For a passphrase workspace, you can unset `STUDIO_KEY_FILE` and unlock in the terminal if the new build supports startup passphrases. Open `http://127.0.0.1:18767` in a new browser profile. Check the project name, run history, baseline pin, grading versions and any saved recording. In a second terminal, use the same port and check the project's encryption status. Expect `True` for an encrypted workspace. Keep the output private.
 
 ```sh
 export STUDIO_PORT=18767
@@ -49,4 +49,4 @@ Contributors can run this check from the new source checkout with Python 3.11–
 python3 scripts/check_upgrade.py ../old-env/bin/python ../new-env/bin/python
 ```
 
-Expect `original passed`, `candidate passed` and `rollback passed`. The script creates its own temporary directory and key. It compares the saved runs, definition revision and pins, checks a retry, adds a passing launch, reopens the upgraded copy and restores the original snapshot with the previous build. A failure exits nonzero. It never opens your workspace. This exercise does not cover recordings, third-party providers or PostgreSQL.
+Expect `original passed`, `candidate passed` and `rollback passed`. The script creates its own temporary directory and uses private key files so it can exercise builds that predate startup passphrases. It compares the saved runs, definition revision and pins, checks a retry, adds a passing launch, reopens the upgraded copy and restores the original snapshot with the previous build. A failure exits nonzero. It never opens your workspace. This exercise does not cover recordings, third-party providers or PostgreSQL.
