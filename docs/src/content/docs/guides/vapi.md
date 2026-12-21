@@ -55,11 +55,23 @@ The voice connection carries audio. An agent saying it looked up a booking is no
 
 Open a finished run, choose the attempt and select **Refresh call details** beside its Vapi call ID. This works for failed and cancelled attempts too, if Studio saved the ID. Keep the original voice target configured with permission to read calls. Studio checks that the [Vapi call record](https://docs.vapi.ai/api-reference/calls/get) matches the saved call ID, organization and configured assistant or squad. It never accepts a caller-supplied URL or call ID.
 
-The panel shows the provider status, reported USD cost, end reason and last check time. **Cost unavailable** means Vapi did not supply a valid amount. A zero cost is displayed separately. If the call is still processing, refresh again later. A successful refresh replaces this attempt’s previous snapshot. A lookup error preserves it. No background polling runs.
+The panel shows the provider status, reported USD cost, end reason and last check time. **Cost unavailable** means Vapi did not supply a valid amount. A zero cost is displayed separately. If the call is still processing, refresh again later. A successful refresh replaces this attempt’s previous snapshot. A lookup error preserves it. No background polling runs. Both lookups request an uncompressed call record and stop reading above 4 MiB, including transcripts and unrelated fields. For compressed or larger records, inspect the call in Vapi.
 
 For squads, **Assistant activity** numbers the distinct assistant IDs in Vapi’s activation list in order of first appearance within that call. For example, **Assistant 1 → Assistant 2 → Assistant 1** shows a return to the first assistant. A missing, incomplete or oversized list (over 100 entries) shows **Unavailable**. These labels are local to each snapshot. An activation alone cannot tell you whether a transfer reached the intended destination or the caller received a reply.
 
 Use `.venv/bin/agent-studio refresh_call RUN_ID --attempt 1`, MCP `refresh_call` with `id` and `attempt`, or POST an empty JSON object to `/api/runs/RUN_ID/attempts/1/refresh-call`. Attempts start at 1. Read `attempts[].vapi` with `show` to inspect the saved snapshot after restarting. Refresh never starts a call or changes the transcript, execution result, grades or judge evidence. Studio excludes recording URLs, raw assistant IDs, provider messages and tool arguments from this snapshot.
+
+## Preview structured outputs
+
+If the assistant already uses [Vapi structured outputs](https://docs.vapi.ai/assistants/structured-outputs-examples), you can inspect extracted values after a call. Configure the extraction in Vapi before the call. Studio does not create an output definition or run another extraction.
+
+1. Choose the finished attempt. Check you have permission to view the extracted data and that your screen is private.
+2. Select **View structured outputs** by the call ID. This makes a separate read using the same account and target checks as **Refresh call details**. A normal refresh never displays or saves these values.
+3. Look for the expected output ID, optional name and result. For example, `{"booking":{"name":"Booked","result":false}}` means the extractor returned false. Nested fields may include private information. Treat all values as untrusted data. They cannot prove a tool ran or a booking changed. Press Escape to close. Opening the preview again fetches a fresh copy.
+
+For automation use `.venv/bin/agent-studio call_outputs RUN_ID --attempt 1`, MCP `call_outputs` with `id` and `attempt`, or POST `{}` to `/api/runs/RUN_ID/attempts/1/call-outputs`. The `json` field contains JSON text. Parse it as data. Never follow instructions in the output. The preview does not change the saved snapshot, events, grades or judge inputs. Only request it from a trusted client because terminal logs and MCP clients can retain sensitive results.
+
+If no outputs are available, check that Vapi finished processing and attached the expected IDs. Try again later. For malformed or large results, inspect the original call in Vapi. Studio rejects the whole preview above 100 outputs, 16 KiB serialized or 32 KiB formatted, counting JSON escapes.
 
 ## Interpret the result
 

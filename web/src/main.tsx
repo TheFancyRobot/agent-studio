@@ -1,3 +1,4 @@
+import { CallOutputs } from "./CallOutputs";
 import { LaunchReport, GateSummary, type Gate } from "./LaunchReport";
 import { LaunchGrades } from "./LaunchGrades";
 import { Plugins } from "./Plugins";
@@ -1440,6 +1441,17 @@ function App() {
                               </button>
                               <span className="muted">
                                 Read only · No new call
+                              </span>
+                            </div>
+                          )}
+                          {!run.busy && (
+                            <div className="flex flex-wrap gap-2 items-center mt-2">
+                              <CallOutputs
+                                key={run.id + ":" + attempt}
+                                path={`runs/${run.id}/attempts/${attempt + 1}/call-outputs`}
+                              />
+                              <span className="muted">
+                                May contain private data
                               </span>
                             </div>
                           )}

@@ -221,7 +221,7 @@ class VapiCall(PcmCall):
             (target.get("firstMessage") or "").strip()
         )
 
-    async def details(self, call_id):
+    async def _call(self, call_id):
         if not isinstance(call_id, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", call_id):
             raise ValueError("Invalid saved Vapi call ID.")
         account = self.factory()
@@ -230,14 +230,47 @@ class VapiCall(PcmCall):
                 call = await account.verify(
                     f"/call/{call_id}",
                     {"id": call_id, "orgId": account.lookup[1]["orgId"], **account.agent},
+                    limit=4 * 1024 * 1024,
                 )
         except (HostedTargetError, TimeoutError):
             raise ValueError(
-                "Cannot verify this call. Check the original Vapi account, target and call read access."
+                "Cannot verify this call. Check the original Vapi account, target, read access and 4 MiB call record limit."
             ) from None
         finally:
             await account.close()
 
+        return call
+
+    async def outputs(self, call_id):
+        artifact = (await self._call(call_id)).get("artifact")
+        rows = artifact.get("structuredOutputs") if isinstance(artifact, dict) else None
+        if not rows:
+            raise ValueError(
+                "No structured outputs yet. Check Vapi configuration and try again later."
+            )
+        invalid = "Invalid or oversized structured outputs. Inspect the call in Vapi."
+        if not isinstance(rows, dict) or len(rows) > 100:
+            raise ValueError(invalid)
+        preview = {}
+        for key, row in rows.items():
+            if not isinstance(row, dict) or "result" not in row:
+                raise ValueError(invalid)
+            preview[key] = {"result": row["result"]}
+            if isinstance(row.get("name"), str):
+                preview[key]["name"] = row["name"]
+        try:
+            # Keep JSON as text so clients preserve large numbers and escaped control characters.
+            if len(json.dumps(preview, allow_nan=False)) > 16384:
+                raise ValueError
+            text = json.dumps(preview, indent=2)
+        except (ValueError, RecursionError):
+            raise ValueError(invalid) from None
+        if len(text) > 32768:
+            raise ValueError(invalid)
+        return {"json": text}
+
+    async def details(self, call_id):
+        call = await self._call(call_id)
         # Do not retain provider URLs, transcripts, private IDs or arbitrary metadata.
         result = {}
         for field, key in (("status", "status"), ("endedReason", "end_reason")):

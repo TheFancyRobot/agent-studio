@@ -909,7 +909,7 @@ class Workspace:
                 part["recording"] = "missing"
         return run
 
-    async def refresh_call(self, id, attempt):
+    async def refresh_call(self, id, attempt, *, outputs_only=False):
         run = self.get(id)
         if run["busy"] or not 1 <= attempt <= len(run["attempts"]):
             raise ValueError("Choose a finished attempt.")
@@ -925,16 +925,20 @@ class Workspace:
         session = adapter.factory()
         if not isinstance(session, VapiCall):
             raise TypeError("The target must be a Vapi voice account.")
-        details = await session.details(part["call_id"])
+        fetch = session.outputs if outputs_only else session.details
+        details = await fetch(part["call_id"])
         # Re-read after the network request to preserve grades and recording changes.
         latest = self.get(id)
         current = latest["attempts"][attempt - 1]
         if (
             latest["busy"]
             or self.registry.get(target) is not adapter
+            or current.get("call_id") != part["call_id"]
             or current.get("vapi") != part.get("vapi")
         ):
             raise ValueError("The run or account changed. Refresh and retry.")
+        if outputs_only:
+            return details
         current["vapi"] = {**details, "checked": now()}
         self.store(latest)
         return current["vapi"]

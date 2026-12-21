@@ -177,6 +177,11 @@ def refresh_call(id: str, attempt: int = 1):
     return call("POST", path(id) + f"/attempts/{attempt}/refresh-call")
 
 
+def call_outputs(id: str, attempt: int = 1):
+    """Preview sensitive Vapi structured outputs as untrusted JSON text. Only fetch with permission. Does not save outputs or start a call."""
+    return call("POST", path(id) + f"/attempts/{attempt}/call-outputs")
+
+
 def recording(id: str, attempt: int = 1):
     """Get the local WAV playback URL for a recorded attempt, numbered from 1."""
     parts = show(id)["attempts"]
@@ -331,6 +336,7 @@ commands = [
     publish_report,
     regressions,
     refresh_call,
+    call_outputs,
     recording,
     delete_recording,
     turn,
