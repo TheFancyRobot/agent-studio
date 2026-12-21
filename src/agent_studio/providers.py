@@ -229,8 +229,11 @@ class Account(AccountRef):
             ) from exc
 
 
+MAX_CALLER_PCM = 60 * 16000 * 2
+
+
 def _caller_wav(pcm):
-    if not pcm or len(pcm) % 2 or len(pcm) > 60 * 16000 * 2:
+    if not pcm or len(pcm) % 2 or len(pcm) > MAX_CALLER_PCM:
         raise ValueError("Expected up to 60 seconds of mono PCM16")
     audio = BytesIO()
     with wave.open(audio, "wb") as wav:
@@ -269,9 +272,13 @@ async def synthesize(text, transport=None):
         model = os.environ["STUDIO_TTS_MODEL"]
         async with httpx.AsyncClient(trust_env=False, timeout=45, transport=transport) as client:
             if base == "deepgram":
-                res = await client.post(
+                stream = client.stream(
+                    "POST",
                     "https://api.deepgram.com/v1/speak",
-                    headers={"Authorization": f"Token {os.environ['STUDIO_TTS_KEY']}"},
+                    headers={
+                        "Accept-Encoding": "identity",
+                        "Authorization": f"Token {os.environ['STUDIO_TTS_KEY']}",
+                    },
                     params={
                         "model": model,
                         "encoding": "linear16",
@@ -282,9 +289,13 @@ async def synthesize(text, transport=None):
                 )
             elif base == "elevenlabs":
                 voice = os.environ["STUDIO_TTS_VOICE"]
-                res = await client.post(
+                stream = client.stream(
+                    "POST",
                     f"https://api.elevenlabs.io/v1/text-to-speech/{voice}",
-                    headers={"xi-api-key": os.environ["STUDIO_TTS_KEY"]},
+                    headers={
+                        "Accept-Encoding": "identity",
+                        "xi-api-key": os.environ["STUDIO_TTS_KEY"],
+                    },
                     params={"output_format": "pcm_16000"},
                     json={"text": text, "model_id": model},
                 )
@@ -300,10 +311,18 @@ async def synthesize(text, transport=None):
                         "response_format": "wav",
                     },
                 )
-            res.raise_for_status()
-            if base in {"deepgram", "elevenlabs"}:
-                return _caller_wav(res.content)
-            return BytesIO(res.content)
+                res.raise_for_status()
+                return BytesIO(res.content)
+            async with stream as res:
+                res.raise_for_status()
+                if res.headers.get("content-encoding", "identity").lower() != "identity":
+                    raise ValueError("Unexpected caller audio encoding")
+                pcm = bytearray()
+                async for chunk in res.aiter_bytes():
+                    if len(pcm) + len(chunk) > MAX_CALLER_PCM:
+                        raise ValueError("Expected up to 60 seconds of mono PCM16")
+                    pcm.extend(chunk)
+                return _caller_wav(pcm)
 
 
 async def speak(client, text, boundary):

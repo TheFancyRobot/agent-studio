@@ -160,6 +160,81 @@ async def test_squad_member_requires_same_organization(account, monkeypatch):
         await adapters()[0]["vapi-squad-voice.qa"].factory().create()
 
 
+async def test_voice_profiles_bind_calls_and_receipts_to_one_organization(account, monkeypatch):
+    monkeypatch.setenv("STUDIO_VAPI_PROFILES", "qa,lab")
+    monkeypatch.setenv("STUDIO_VAPI_VOICE_PROFILES", "qa,lab")
+    monkeypatch.setenv("STUDIO_VAPI_LAB_ORG_ID", "lab-org")
+    monkeypatch.setenv("STUDIO_VAPI_LAB_ASSISTANT_ID", "test-agent")
+    monkeypatch.setenv("STUDIO_VAPI_LAB_KEY", "lab-key")
+    calls = []
+
+    async def respond(self, request):
+        assert request.url.host == "api.vapi.ai"
+        org = {"Bearer secret-test-key": "test-org", "Bearer lab-key": "lab-org"}[
+            request.headers["authorization"]
+        ]
+        if request.url.path == "/assistant/test-agent":
+            return httpx.Response(200, json={"id": "test-agent", "orgId": org})
+        if request.method == "POST":
+            assert request.url.path == "/call"
+            assert json.loads(request.content)["assistantId"] == "test-agent"
+            calls.append(org)
+            return httpx.Response(
+                200,
+                json={
+                    "orgId": org,
+                    "id": org,
+                    "assistantId": "test-agent",
+                    "transport": {
+                        "provider": "vapi.websocket",
+                        "websocketCallUrl": f"wss://api.vapi.ai/{org}/transport",
+                    },
+                },
+            )
+        call = request.url.path.removeprefix("/call/")
+        return httpx.Response(
+            200, json={"id": call, "orgId": call, "assistantId": "test-agent", "status": "ended"}
+        )
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", respond)
+    registry, _ = adapters()
+    qa, lab = (registry[f"vapi-voice.{name}"].factory() for name in ("qa", "lab"))
+    ids = await asyncio.gather(qa.create(), lab.create())
+    assert ids == ["test-org", "lab-org"]
+    for session, own, other in [(qa, ids[0], ids[1]), (lab, ids[1], ids[0])]:
+        assert await session.details(own) == {"status": "ended"}
+        with pytest.raises(ValueError, match="Cannot verify"):
+            await session.details(other)
+    assert sorted(calls) == ["lab-org", "test-org"]
+
+
+async def check_missing_tool_on_rejudge(studio, row):
+    project = studio.project()
+    scenario = next(
+        s for s in project["definition"]["scenarios"] if s["id"] == row["scenario"]["id"]
+    )
+    scenario["checks"].append(
+        {
+            "name": "Look up booking",
+            "kind": "tool",
+            "tool": "lookup",
+            "expect": "called",
+        }
+    )
+    studio.save(project["revision"], None, project["definition"])
+    studio.rejudge(row["id"])
+    await studio.jobs[row["id"]]
+    revised = studio.get(row["id"])
+    original, current = revised["grades"]
+    assert original["verdict"] == "pass"
+    assert current["verdict"] == revised["verdict"] == "inconclusive"
+    spoken, missing = current["attempts"][0]["checks"]
+    assert spoken["outcome"] == "pass"
+    assert missing["reason"] == "No observable tool for lookup."
+    assert missing["evidence"] == []
+    assert revised["attempts"] == row["attempts"]
+
+
 @pytest.mark.parametrize(
     "mode",
     ["script", "empty_greeting", "empty_reply", "hangup", "cancel", "final", "late", "broken"],
@@ -260,6 +335,13 @@ async def test_call_through_worker(account, tmp_path, monkeypatch, mode):
                         assert row["attempts"][0]["recording"] == (
                             "available" if mode == "final" else "unavailable"
                         )
+                        if mode == "final":
+                            await check_missing_tool_on_rejudge(studio, row)
+                            assert requests == [
+                                "/squad/test-team",
+                                "/assistant/test-agent",
+                                "/call",
+                            ]
                         return
                     if mode == "hangup":
                         hangup.set()

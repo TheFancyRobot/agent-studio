@@ -652,6 +652,29 @@ async def test_hosted_caller_profile(monkeypatch, provider):
     pcm = b"x"
     with pytest.raises(ValueError, match="PCM16"):
         await synthesize("Thursday", httpx.MockTransport(service))
+    chunks = []
+
+    class LongAudio(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            for n in range(8):
+                chunks.append(n)
+                yield b"x" * 1_000_000
+
+    def oversized(request):
+        return httpx.Response(200, stream=LongAudio())
+
+    with pytest.raises(ValueError, match="PCM16"):
+        await synthesize("Thursday", httpx.MockTransport(oversized))
+    assert chunks == [0, 1]
+    chunks.clear()
+
+    def compressed(request):
+        assert request.headers["accept-encoding"] == "identity"
+        return httpx.Response(200, headers={"Content-Encoding": "gzip"}, stream=LongAudio())
+
+    with pytest.raises(ValueError, match="encoding"):
+        await synthesize("Thursday", httpx.MockTransport(compressed))
+    assert not chunks
     monkeypatch.delenv("STUDIO_TTS_LOCAL_KEY")
     with pytest.raises(ValueError, match="LOCAL_KEY"):
         speech_profiles("TTS")

@@ -190,7 +190,7 @@ async def test_deepgram_voice_worker(agent, monkeypatch):
         headers = await reader.readuntil(b"\r\n\r\n")
         count = int(headers.lower().split(b"content-length: ")[1].split(b"\r")[0])
         data = await reader.readexactly(count)
-        phrase = "Welcome" if b"gg" * 30 in data else "Friday"
+        phrase = "Welcome" if b"gg" * 30 in data else "Friday" if b"cc" * 30 in data else "Partial"
         writer.write(
             b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n" + json.dumps({"text": phrase}).encode()
         )
@@ -203,12 +203,15 @@ async def test_deepgram_voice_worker(agent, monkeypatch):
         observed.append(json.loads(await ws.recv()))
         await ws.send('{"type":"SettingsApplied"}')
         await ws.send(b"gg" * 1600)
+        await ws.send('{"type":"AgentAudioDone"}')
         async for packet in ws:
             if not any(packet):
                 break
             observed.append(len(packet))
         await ws.send('{"type":"ConversationText","role":"assistant","content":"false text"}')
         await ws.send(b"bb" * 1600)
+        await asyncio.sleep(0.95)
+        await ws.send(b"cc" * 1600)
         await ws.send('{"type":"AgentAudioDone"}')
 
     async with (
@@ -300,6 +303,7 @@ async def test_deepgram_function_request_during_final_transcription(agent, monke
         await ws.send('{"type":"SettingsApplied"}')
         await ws.recv()
         await ws.send(b"xy" * 1600)
+        await ws.send('{"type":"AgentAudioDone"}')
         await asyncio.wait_for(transcribing.wait(), 3)
         await ws.send('{"type":"FunctionCallRequest","functions":[{"client_side":true}]}')
 
@@ -318,5 +322,112 @@ async def test_deepgram_function_request_during_final_transcription(agent, monke
             turn = session.turn({"pcm": base64.b64encode(b"ab" * 320).decode()})
             with pytest.raises(ConnectionError, match="Client-side functions"):
                 await asyncio.wait_for(anext(turn), 5)
+        finally:
+            await session.close()
+
+
+@pytest.mark.parametrize("reply_frame", [1, 3])
+async def test_reply_during_caller_send(monkeypatch, reply_frame):
+    from unittest.mock import AsyncMock
+
+    packets = asyncio.Queue()
+    sent = 0
+
+    class Socket:
+        async def __aiter__(self):
+            while (data := await packets.get()) is not None:
+                yield data
+
+        async def send(self, chunk):
+            nonlocal sent
+            sent += 1
+            if sent == reply_frame:
+                await packets.put(b"bb" * 320)
+            if sent == 3:
+                await packets.put(None)
+            await asyncio.sleep(0)
+
+    session = pcm.PcmSocket("ws://localhost", False, None, 16000)
+    session.socket = Socket()
+    session.reader = asyncio.create_task(session.receive())
+    monkeypatch.setattr(pcm, "caller_audio", AsyncMock(return_value=b"aa" * 960))
+    recognize = AsyncMock(return_value="Friday")
+    monkeypatch.setattr(pcm, "transcribe", recognize)
+    replies = [event.text async for event in session.turn("Confirm")]
+    assert replies == ["Friday"] and sent == 3
+    assert b"bb" * 320 in recognize.await_args.args[0]
+
+
+async def test_deepgram_closing_without_completion_does_not_grade_partial_audio(agent, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    async def bot(ws):
+        await ws.send('{"type":"Welcome"}')
+        await ws.recv()
+        await ws.send('{"type":"SettingsApplied"}')
+        await ws.recv()
+        await ws.send(b"ab" * 1600)
+
+    recognize = AsyncMock(return_value="Partial")
+    monkeypatch.setattr(pcm, "transcribe", recognize)
+    async with serve(bot, "127.0.0.1", 0) as server:
+        url = f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}"
+        session = pcm.PcmSocket(url, False, None, 16000, settings=agent[1])
+        await session.start()
+        try:
+            turn = session.turn({"pcm": base64.b64encode(b"ab" * 320).decode()})
+            with pytest.raises(ConnectionError, match="before completing"):
+                await asyncio.wait_for(anext(turn), 5)
+            recognize.assert_not_awaited()
+        finally:
+            await session.close()
+
+
+@pytest.mark.parametrize("gap", [0.0, 0.3])
+@pytest.mark.parametrize("tail", ["audio", "delayed", "marker", "cancelled"])
+async def test_interrupted_deepgram_completion_does_not_end_new_reply(
+    agent, monkeypatch, gap, tail
+):
+    from unittest.mock import AsyncMock
+
+    async def bot(ws):
+        await ws.send('{"type":"Welcome"}')
+        await ws.recv()
+        await ws.send('{"type":"SettingsApplied"}')
+        async for packet in ws:
+            if packet == b"aa" * 320:
+                await ws.send(b"xx" * 320)
+            if packet == b"bb" * 320:
+                if tail == "delayed":
+                    await asyncio.sleep(0.3)
+                if tail in ("audio", "delayed"):
+                    await ws.send(b"xx" * 320)
+                if tail != "cancelled":
+                    await ws.send('{"type":"AgentAudioDone"}')
+                await asyncio.sleep(gap)
+                await ws.send(b"yy" * 320)
+                await ws.send('{"type":"AgentAudioDone"}')
+                if tail == "cancelled":
+                    async for _ in ws:
+                        pass
+                return
+
+    monkeypatch.setattr(pcm, "caller_audio", AsyncMock(side_effect=[b"bb" * 320, b"aa" * 320]))
+    recognize = AsyncMock(return_value="Monday")
+    monkeypatch.setattr(pcm, "transcribe", recognize)
+    async with serve(bot, "127.0.0.1", 0) as server:
+        url = f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}"
+        session = pcm.PcmSocket(url, False, None, 16000, settings=agent[1])
+        await session.start()
+        try:
+            async with asyncio.timeout(4):
+                pair = {"text": "Friday", "interrupt": "Monday", "after_ms": 0}
+                sent, reply = [event async for event in session.turn(pair)]
+            assert sent.data["status"] == "sent"
+            assert b"yy" * 320 in recognize.await_args.args[0]
+            if gap and tail != "cancelled":
+                assert reply.kind == "agent" and b"xx" * 320 not in recognize.await_args.args[0]
+            else:
+                assert reply.kind == "interruption" and reply.data["status"] == "ambiguous"
         finally:
             await session.close()
