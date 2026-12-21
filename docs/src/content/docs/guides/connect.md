@@ -65,7 +65,7 @@ By default Studio asks Pipecat for tool arguments only. An argument shows what t
 4. Look for “Let me check.”, the tool call, a result about 1.2 seconds later and “Friday at ten.” on the same turn. The result check should pass. This example uses text. It cannot confirm what was audible.
 5. Restart Studio with `STUDIO_PIPECAT_RESULTS=0` or unset it. Run again. The argument check should still pass and the result check should be **Inconclusive**. Previously recorded results remain available.
 
-Studio preserves named, non-null results from completed tool calls. For a JSON object, use the top-level field name. For a string, number, boolean or array, use `value`. A cancelled call, absent result or bot that withholds results provides no evidence for that result check. Enabling capture does not replace tool handlers or undo their actions.
+Studio preserves named, non-null results when the call ID and tool name match an in-progress call. A repeated completion cannot supply a second result. For a JSON object, use the top-level field name. For a string, number, boolean or array, use `value`. A cancelled call, absent result or bot that withholds results provides no evidence for that result check. Enabling capture does not replace tool handlers or undo their actions.
 
 ### Use your microphone
 

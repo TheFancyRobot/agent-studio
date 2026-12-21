@@ -83,6 +83,23 @@ async def test_pipecat(source, results, cancelled, monkeypatch):
                     arguments={"day": "Friday"},
                     tool_call_id="test",
                 )
+                if results and not cancelled:
+                    await send_event(
+                        "llm-function-call-in-progress",
+                        function_name="book",
+                        tool_call_id="test",
+                        arguments={"day": "Friday"},
+                    )
+                    # Neither a late result from another turn nor an unrelated tool
+                    # with this call ID can satisfy the current result check.
+                    for name, call_id in [("book", "old"), ("different", "test")]:
+                        await send_event(
+                            "llm-function-call-stopped",
+                            function_name=name,
+                            tool_call_id=call_id,
+                            cancelled=False,
+                            result={"saved": "stale"},
+                        )
                 await asyncio.sleep(1)
                 await send_event(
                     "llm-function-call-stopped",
@@ -90,6 +107,13 @@ async def test_pipecat(source, results, cancelled, monkeypatch):
                     tool_call_id="test",
                     cancelled=cancelled,
                     result=False if source == "tts" else {"saved": True},
+                )
+                await send_event(
+                    "llm-function-call-stopped",
+                    function_name="book",
+                    tool_call_id="test",
+                    cancelled=False,
+                    result={"saved": "duplicate"},
                 )
                 await send_event("bot-llm-started")
                 await send_event(
@@ -130,6 +154,7 @@ async def test_pipecat(source, results, cancelled, monkeypatch):
                 assert events[-1].text == "Friday"
                 assert events[0].text == "Let me check."
                 assert events[1].data["day"] == "Friday"
+                assert sum(e.kind == "tool" for e in events) == 1
         finally:
             await agent.close()
 

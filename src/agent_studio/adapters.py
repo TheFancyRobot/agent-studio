@@ -156,9 +156,13 @@ class Pipecat:
                         self.partial_text = text.strip()[:8000]
                         self.partial_event = {"type": "studio_partial"}
                         return self.partial_event
+                    case {"type": "llm-function-call-in-progress", "data": data}:
+                        event = super().rtvi_message_to_event(message)
+                        event["call_id"] = data.get("tool_call_id")
+                        return event
                     case {"type": "llm-function-call-stopped", "data": data} if results:
                         event = super().rtvi_message_to_event(message)
-                        if not event["args"]["cancelled"] and data.get("result") is not None:
+                        if data.get("cancelled") is False and data.get("result") is not None:
                             event["result"] = data["result"]
                         return event
                     case _:
@@ -216,7 +220,8 @@ class Pipecat:
         # An LLM stop is only an inference boundary. A short quiet window
         # collects follow-ups, but never expires while a known tool is running.
         quiet_at = None
-        pending = 0
+        pending = {}
+        seen_calls = set()
         started = interrupt_at = dispatch = None
         responding = False
         awaiting_report = False
@@ -314,12 +319,23 @@ class Pipecat:
                         data={"status": "reported"},
                     )
             elif kind == "function_call":
-                pending += 1
+                call_id = event.get("call_id")
+                if not isinstance(call_id, str) or not call_id or call_id in seen_calls:
+                    continue
+                seen_calls.add(call_id)
+                pending[call_id] = event.get("name")
                 quiet_at = None
                 if event.get("name"):
                     yield Event(kind="tool", name=event["name"], data=event["args"])
             elif kind == "function_call_stopped":
-                pending = max(0, pending - 1)
+                call_id = event["args"]["tool_call_id"]
+                if (
+                    not isinstance(call_id, str)
+                    or call_id not in pending
+                    or pending[call_id] != event.get("name")
+                ):
+                    continue
+                del pending[call_id]
                 if event.get("name") and "result" in event:
                     value = event["result"]
                     yield Event(
