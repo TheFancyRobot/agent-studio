@@ -294,7 +294,9 @@ async def test_greeting_during_synthesis_is_discarded(monkeypatch):
     assert [e.text async for e in bot.turn("Hello")] == ["Current answer"]
 
 
-@pytest.mark.parametrize("mode", ["reported", "unconfirmed", "missed", "restart", "late"])
+@pytest.mark.parametrize(
+    "mode", ["reported", "unconfirmed", "missed", "restart", "late", "slow_tts"]
+)
 async def test_interruption_evidence(mode, monkeypatch):
     from unittest.mock import AsyncMock
 
@@ -310,6 +312,11 @@ async def test_interruption_evidence(mode, monkeypatch):
     bot.client = AsyncMock()
     played = []
     missed = mode in ("missed", "restart")
+    slow = mode == "slow_tts"
+
+    async def delayed_speech():
+        await asyncio.sleep(1.1)
+        await emit("bot-started-speaking")
 
     if mode == "restart":
         append = bot.stream.append
@@ -331,6 +338,12 @@ async def test_interruption_evidence(mode, monkeypatch):
         if line == "first":
             await emit("bot-interrupted")
             await emit("bot-llm-started")
+            if slow:
+                await emit("bot-llm-text", text="First reply")
+                await emit("bot-llm-stopped")
+                await emit("bot-llm-started")
+                await emit("bot-llm-stopped")
+                return
             if not missed:
                 await bot.stream.append(
                     {"type": "function_call", "call_id": "a", "name": "book", "args": {}}
@@ -341,7 +354,7 @@ async def test_interruption_evidence(mode, monkeypatch):
             if missed:
                 await emit("bot-stopped-speaking")
         else:
-            if not missed:
+            if not missed and not slow:
                 await bot.stream.append(
                     {
                         "type": "function_call_stopped",
@@ -362,10 +375,12 @@ async def test_interruption_evidence(mode, monkeypatch):
     monkeypatch.setattr("agent_studio.providers.synthesize", AsyncMock(return_value="first"))
     monkeypatch.setattr("agent_studio.adapters.synthesize", AsyncMock(return_value="second"))
     pair = {"text": "first", "interrupt": "second", "after_ms": 0 if mode == "unconfirmed" else 10}
-    async with asyncio.timeout(5):
+    async with asyncio.timeout(5), asyncio.TaskGroup() as tasks:
+        if slow:
+            tasks.create_task(delayed_speech())
         events = [e.model_dump() async for e in bot.turn(pair)]
     assert played == ["first", "second"]
-    if not missed:
+    if not missed and not slow:
         [completed] = [e for e in events if e["kind"] == "result"]
         assert completed["turns_back"] == 1
     signals = [e for e in events if e["kind"] == "interruption"]

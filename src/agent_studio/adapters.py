@@ -387,16 +387,15 @@ class Pipecat:
                     quiet_at = None
             elif kind == "user_transcription" and event.get("transcript"):
                 yield Event(kind="recognition", text=event["transcript"])
-            elif kind == "llm_response" and not event["text"].strip():
-                # A tool-only inference can follow the only reply to this caller.
-                if answered:
-                    quiet_at = time.monotonic() + 0.8
             elif kind == "llm_response":
-                if self.listen:
-                    yield Event(kind="generated", text=event["text"])
-                else:
+                if event["text"].strip():
+                    if self.listen:
+                        yield Event(kind="generated", text=event["text"])
+                        continue
                     answered = True
                     yield Event(kind="agent", text=event["text"])
+                # A tool-only inference can follow the only reply to this caller.
+                if answered:
                     # Allow speech to start after the model has finished generating.
                     quiet_at = time.monotonic() + (
                         3 if (self.live or followup is not None) and started is None else 0.8
