@@ -1,0 +1,77 @@
+---
+title: Test team sign-in with passkeys
+description: Enroll a team user, check which environments they can see, and recover from a lost passkey.
+---
+
+Use this optional preview to verify a team member’s identity and see their project access. The regular `agent-studio serve` command stays login-free. Team sign-in runs separately on loopback. It cannot start runs or open workstation evidence. Keep both servers private. SSO is deferred.
+
+## Try it without a personal passkey
+
+From the repository root with Docker, OpenSSL, uv, Python 3.14 and Node 26 available, run
+
+```sh
+uv sync --locked --extra team
+npm ci --prefix web
+npm run build --prefix web
+(cd web && npx playwright install chromium --only-shell)
+./scripts/test-passkeys.sh
+```
+
+Expect **3 passed**. The script uses a disposable PostgreSQL 19 cluster with a random loopback port and Chromium with a virtual authenticator. It tests enrollment, invalid signatures, sign-in, sign-out, access changes, revocation and account recovery. Only this test context accepts the temporary certificate. No system certificate or personal passkey is installed. If startup fails, check Docker and port 18788, rebuild the web app and retry. A skipped test does not confirm browser support.
+
+## Prepare a test team
+
+1. Complete [Try a grant](/agent-studio/reference/team-access/#try-a-grant) to create the fictional clinic database. Keep the database. As its administrator, provision a separate login named `studio_runtime` with no privileged memberships, schema ownership or database creation rights.
+2. In `psql` as the original schema owner, run the following once from the checkout. The user receives access only to the booking sandbox.
+
+```sql
+\set ON_ERROR_STOP on
+\i team/002_passkeys.sql
+\set runtime studio_runtime
+\i team/runtime.sql
+INSERT INTO studio.principals (org, id, kind)
+  VALUES ('clinic', '00000000-0000-0000-0000-000000000003', 'user');
+INSERT INTO studio.grants VALUES
+  ('clinic', '00000000-0000-0000-0000-000000000003', 'viewer', 'booking', 'sandbox');
+```
+
+3. Use separate private [PostgreSQL service files](/agent-studio/reference/team-access/#rotate-a-service-key-with-the-cli) for the operator and server. The operator needs `[agent-studio]` as schema owner. Give the server only `[agent-studio-team]` as `studio_runtime` with the same database and socket path. Use a private password file or local peer authentication. Never run the server with operator credentials.
+4. Use a dedicated HTTPS hostname resolving to loopback, with a trusted TLS certificate and private key. Reserve that hostname for one team server across all ports. The example assumes `studio.test` already resolves to `127.0.0.1`. Substitute your own hostname and files. Keep the origin lowercase with no trailing slash. Changing the hostname can require fresh enrollment.
+
+```sh
+PGSERVICEFILE="$HOME/.studio-runtime.conf" .venv/bin/agent-studio team serve \
+  --origin https://studio.test:8766 --cert "$HOME/studio.crt" --key "$HOME/studio.key"
+```
+
+Open the configured origin in a current browser with WebAuthn JSON support. Stop if the browser reports a certificate error. Use the automated exercise if you lack a trusted test hostname.
+
+## Invite a user
+
+In a second terminal as the operator, use an owner-only directory outside workspaces and Git. The account label must start with a lowercase letter and contain at most 63 lowercase letters, digits, underscores or hyphens. The label and organization appear in the passkey picker. Use fictional identifiers for tests.
+
+```sh
+export PGSERVICEFILE="$HOME/.studio-operator.conf"
+person=00000000-0000-0000-0000-000000000003
+private=$(mktemp -d)
+.venv/bin/agent-studio team invite clinic "$person" alice --output "$private/invite"
+```
+
+The command confirms issuance without printing the code. Deliver the file privately to the verified recipient. Anyone with the code can register a credential within 15 minutes. Remove the file after use. A new invitation for the same user and label replaces an unused code and preserves enrolled keys. Use a fresh output path. If issuance is uncertain, issue a replacement before handing out any code.
+
+1. Choose **Use an invitation code**, enter the private code, and choose **Create passkey**. Check that the device prompt identifies the expected site and `alice@clinic`. Complete device verification within two minutes.
+2. After **Passkey saved**, choose **Sign in with a passkey**. Expect **Team access** with only `booking / sandbox`. Choose **Refresh access** after a grant changes. A user without project read permission sees no environments.
+3. Choose **Sign out**, then reload to confirm the session ended. Sign-in times out after eight hours. To add a backup, issue another invitation with the same label and enroll a different authenticator.
+
+If Studio cannot confirm the session, choose **Retry** or **Sign out**. A lost connection alone does not end a session. If a prompt is cancelled, start again. Use one tab for enrollment. Starting a second request replaces the pending challenge. If the browser saved a key but Studio never confirmed it, try signing in first. Check the hostname and operator account before requesting another invitation.
+
+## Recover a lost or exposed passkey
+
+Verify the person independently. The following operator command invalidates **all** their passkeys, unredeemed invitations and sessions in this organization. It retains the principal and its grants. Check the organization and principal before proceeding.
+
+```sh
+.venv/bin/agent-studio team reset clinic "$person" --revoke-all
+```
+
+Issue a fresh invitation and confirm sign-in again. Remove obsolete passkeys from the device or password manager. To suspend access temporarily, [disable the principal](/agent-studio/reference/team-access/#try-a-grant) using the user’s ID. This ends sessions and cancels invitations. Re-enabling allows existing passkeys to sign in again. Reset compromised credentials before re-enabling.
+
+Stop the server and drop the disposable database after testing. See the [team threat model](/agent-studio/reference/threat-model/#team-sign-in-preview) for trust assumptions and deployment limits.

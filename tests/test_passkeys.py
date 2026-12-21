@@ -1,0 +1,206 @@
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+pytest.importorskip("webauthn")
+from agent_studio import passkeys, team
+
+ORIGIN = "https://localhost:18788"
+USER = "00000000-0000-0000-0000-000000000001"
+
+
+def test_ceremony_boundary(monkeypatch):
+    with pytest.raises(ValueError, match="TLS"):
+        team.execute("serve", origin=ORIGIN, cert="", key="")
+    for origin in ["http://localhost", "https://user@localhost", ORIGIN + "/", ORIGIN + "?next"]:
+        with pytest.raises(ValueError):
+            passkeys.create_app(origin)
+    client = TestClient(passkeys.create_app(ORIGIN), base_url=ORIGIN)
+    assert client.get("/api/project").status_code == 404
+    assert client.post("/begin", json={}).status_code == 403
+    client.headers["Origin"] = ORIGIN
+    assert client.post("/begin", json={}, headers={"Host": "other"}).status_code == 403
+    assert (
+        client.post("/begin", json={}, headers={"Origin": "https://localhost:1234"}).status_code
+        == 403
+    )
+    assert client.post("/begin", json={"code": "x" * 65536}).status_code == 413
+    assert client.post("/finish", json={}).status_code == 401
+    response = client.post("/begin", json={})
+    assert response.json()["userVerification"] == "required"
+    assert response.json()["rpId"] == "localhost"
+    assert response.headers["cache-control"] == "no-store"
+    assert all(
+        x in response.headers["set-cookie"]
+        for x in ("HttpOnly", "SameSite=strict", "Secure", "Path=/")
+    )
+    calls = []
+    monkeypatch.setattr(passkeys, "finish", lambda *args: calls.append(args))
+    cookie = client.cookies.get(passkeys.FLOW)
+    assert client.post("/finish", json={}).status_code == 200
+    client.cookies.set(passkeys.FLOW, cookie, domain="localhost.local", path="/")
+    assert client.post("/finish", json={}).status_code == 401
+    assert len(calls) == 1
+    client.post("/begin", json={})
+    monkeypatch.setattr(
+        passkeys, "time", type("Clock", (), {"monotonic": lambda: time.monotonic() + 121})
+    )
+    assert client.post("/finish", json={}).status_code == 401
+    assert len(calls) == 1
+
+
+def test_sign_in_capacity_preserves_pending_invitation(monkeypatch):
+    from uuid import uuid4
+
+    monkeypatch.setattr(passkeys, "FLOW_LIMIT", 1)
+    monkeypatch.setattr(
+        passkeys, "registration", lambda code: (b"test", uuid4(), "alice@north", [])
+    )
+    monkeypatch.setattr(passkeys, "finish", lambda *args: None)
+    app = passkeys.create_app(ORIGIN)
+
+    def browser():
+        return TestClient(app, base_url=ORIGIN, headers={"Origin": ORIGIN})
+
+    enrollment, first, second = browser(), browser(), browser()
+    assert enrollment.post("/begin", json={"code": "test"}).status_code == 200
+    assert first.post("/begin", json={}).status_code == 200
+    assert second.post("/begin", json={}).status_code == 200
+    assert first.post("/finish", json={}).status_code == 401
+    assert second.post("/finish", json={}).status_code == 200
+    assert enrollment.post("/finish", json={}).status_code == 200
+
+
+@pytest.mark.skipif(not os.getenv("STUDIO_PASSKEY_LAB"), reason="Use scripts/test-passkeys.sh")
+def test_team_passkey_lifecycle():
+    import psycopg
+
+    lab = Path(os.environ["STUDIO_PASSKEY_LAB"])
+    assert Path(os.environ["PGSERVICEFILE"]) == lab / "services"
+    studio = [str(Path(sys.executable).with_name("agent-studio")), "team"]
+
+    def invite(path, person=USER, expected=0):
+        result = subprocess.run(
+            [*studio, "invite", "north", person, "alice", "--output", lab / path],
+            capture_output=True,
+            check=False,
+            text=True,
+        )
+        assert result.returncode == expected, result.stderr
+        if not expected:
+            code = (lab / path).read_text()
+            assert code not in result.stdout + result.stderr
+            assert (lab / path).stat().st_mode & 0o077 == 0
+            return code
+
+    with team.connect("agent-studio") as db:
+        db.execute("""
+        SELECT studio.create_organization('north');
+        SELECT studio.create_organization('south');
+        INSERT INTO studio.projects VALUES ('north','demo'),('south','demo');
+        INSERT INTO studio.environments VALUES ('north','demo','dev'),('north','demo','prod'),('south','demo','dev');
+        INSERT INTO studio.principals (org,id,kind) VALUES
+          ('north','00000000-0000-0000-0000-000000000001','user'),
+          ('south','00000000-0000-0000-0000-000000000001','user'),
+          ('north','00000000-0000-0000-0000-000000000002','service');
+        INSERT INTO studio.grants VALUES
+          ('north','00000000-0000-0000-0000-000000000001','viewer','demo','dev'),
+          ('south','00000000-0000-0000-0000-000000000001','admin',NULL,NULL);
+        """)
+    for table in ["accounts", "sessions", "grants", "access_history", "service_keys"]:
+        with pytest.raises(psycopg.errors.InsufficientPrivilege), team.connect() as db:
+            db.execute(f"SELECT * FROM studio.{table}")
+    invite("service", USER[:-1] + "2", 2)
+    expired = invite("expired")
+    with team.connect("agent-studio") as db:
+        db.execute("UPDATE studio.accounts SET expires_at=now()-interval '1 minute'")
+        assert not db.execute(
+            "SELECT * FROM studio.invited(%s)", (team.digest(expired),)
+        ).fetchall()
+    old = invite("first")
+    code = invite("code")
+    invite("code", expected=2)
+    client = TestClient(passkeys.create_app(ORIGIN), base_url=ORIGIN, headers={"Origin": ORIGIN})
+    assert client.post("/begin", json={"code": old}).status_code == 401
+    assert client.post("/begin", json={"code": code}).json()["user"]["name"] == "alice@north"
+    subprocess.run(
+        [
+            "openssl",
+            "req",
+            "-x509",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-days",
+            "1",
+            "-subj",
+            "/CN=localhost",
+            "-keyout",
+            lab / "key",
+            "-out",
+            lab / "cert",
+        ],
+        check=True,
+        capture_output=True,
+    )
+    server = subprocess.Popen(
+        [*studio, "serve", "--origin", ORIGIN, "--key", lab / "key", "--cert", lab / "cert"]
+    )
+    try:
+        for _ in range(80):
+            assert server.poll() is None
+            try:
+                httpx.get(ORIGIN, verify=False, trust_env=False, timeout=1).raise_for_status()
+                break
+            except httpx.ConnectError:
+                time.sleep(0.1)
+        else:
+            pytest.fail("Team server unavailable")
+        subprocess.run(
+            ["node", "web/tests/passkeys.mjs", ORIGIN, lab / "code"], check=True, timeout=50
+        )
+        assert client.post("/begin", json={"code": code}).status_code == 401
+        with team.connect("agent-studio") as db:
+            (token,) = db.execute("SELECT digest FROM studio.sessions").fetchone()
+            assert db.execute("SELECT * FROM studio.visible_scopes(%s)", (token,)).fetchall() == [
+                ("north", "alice", "demo", "dev")
+            ]
+            db.execute("DELETE FROM studio.grants WHERE org='north'")
+            assert db.execute("SELECT * FROM studio.visible_scopes(%s)", (token,)).fetchall() == [
+                ("north", "alice", None, None)
+            ]
+            db.execute("SAVEPOINT before_expiry")
+            db.execute("UPDATE studio.sessions SET expires_at=now()-interval '1 minute'")
+            assert not db.execute("SELECT * FROM studio.visible_scopes(%s)", (token,)).fetchall()
+            db.execute("ROLLBACK TO before_expiry")
+            assert db.execute("SELECT * FROM studio.visible_scopes(%s)", (token,)).fetchall()
+            db.execute("UPDATE studio.principals SET disabled=true WHERE org='north'")
+            db.execute("UPDATE studio.principals SET disabled=false WHERE org='north'")
+            assert not db.execute("SELECT * FROM studio.sessions").fetchall()
+        with team.connect("agent-studio") as db:
+            db.execute("UPDATE studio.principals SET disabled=true WHERE org='north'")
+        invite("disabled", expected=2)
+        with team.connect("agent-studio") as db:
+            db.execute("UPDATE studio.principals SET disabled=false WHERE org='north'")
+        backup = invite("backup")
+        assert len(client.post("/begin", json={"code": backup}).json()["excludeCredentials"]) == 1
+        subprocess.run([*studio, "reset", "north", USER, "--revoke-all"], check=True)
+        with team.connect("agent-studio") as db:
+            assert not db.execute("SELECT * FROM studio.passkeys").fetchall()
+        assert client.post("/begin", json={"code": backup}).status_code == 401
+        recovery = invite("recovery")
+        assert client.post("/begin", json={"code": recovery}).json()["excludeCredentials"] == []
+        subprocess.run(
+            ["node", "web/tests/passkeys.mjs", ORIGIN, lab / "recovery", "empty"],
+            check=True,
+            timeout=50,
+        )
+    finally:
+        server.terminate()
+        server.wait(timeout=10)
