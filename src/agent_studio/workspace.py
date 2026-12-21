@@ -123,6 +123,12 @@ class Workspace:
             for provider in ("vapi", "retell")
             for name in profile_names(f"STUDIO_{provider.upper()}_")
         }
+        reporter = os.getenv("STUDIO_REPORTER_PLUGIN")
+        integration = os.getenv("STUDIO_INTEGRATION_PLUGIN")
+        self.reporter = load_role(reporter, "reporter") if reporter else None
+        self.integration = load_role(integration, "integration") if integration else None
+        self.report_previews = {}
+        self.publishing = set()
         evaluator = os.getenv("STUDIO_EVALUATOR_PLUGIN")
         self.evaluator = load_role(evaluator, "evaluator") if evaluator else None
         self.judge = configured_model("JUDGE")
@@ -721,6 +727,56 @@ class Workspace:
         if len(rows) != len(launch["ids"]):
             raise ValueError("Missing evidence for this launch.")
         return report((row[0] for row in rows), launch["incomplete"])
+
+    async def preview_report(self, id):
+        gate = self.verification(id)
+        if gate["pending"]:
+            raise ValueError("Wait for every original launch result before reporting.")
+        if self.reporter:
+            try:
+                async with asyncio.timeout(10):
+                    text = await self.reporter.invoke([gate.copy()])
+                if type(text) is not str or not text.strip() or len(text) > 16000:
+                    raise ValueError
+                text.encode("utf-8")
+            except Exception:  # noqa: BLE001 - keep plugin exceptions private
+                raise ValueError("Reporter failed or returned invalid text.") from None
+        else:
+            text = json.dumps(gate, indent=2)
+        preview = {
+            "text": text,
+            "reporter": self.reporter.identity() if self.reporter else None,
+            "integration": self.integration.identity() if self.integration else None,
+        }
+        if self.integration:
+            # Bind the exact rendered text to a short-lived, single-use preview.
+            request_id = digest([self._membership(id)["ids"], preview])
+            token = uuid4().hex
+            if len(self.report_previews) >= 100:
+                self.report_previews.pop(next(iter(self.report_previews)))
+            self.report_previews[token] = (id, time.monotonic() + 300, text, request_id)
+            preview.update(token=token, request_id=request_id)
+        return preview
+
+    async def publish_report(self, id, token):
+        saved = self.report_previews.get(token)
+        if not self.integration or not saved or saved[0] != id or time.monotonic() >= saved[1]:
+            raise ValueError("Preview the report again before publishing.")
+        _, _, text, request_id = self.report_previews.pop(token)
+        if request_id in self.publishing:
+            raise ValueError("This report is already being published.")
+        self.publishing.add(request_id)
+        try:
+            async with asyncio.timeout(10):
+                if await self.integration.invoke(text, request_id) is not None:
+                    raise ValueError
+        except Exception:  # noqa: BLE001 - delivery can precede a lost acknowledgement
+            raise ValueError(
+                "Delivery unconfirmed. Check the destination before retrying."
+            ) from None
+        finally:
+            self.publishing.discard(request_id)
+        return {"request_id": request_id}
 
     def schedule(self, run, work):
         id = run["id"]

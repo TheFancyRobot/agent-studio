@@ -188,7 +188,13 @@ def load_role(name, capability):
         provider = entry.load()()
         method = getattr(
             provider,
-            {"judge": "judge", "simulator": "next_turn", "evaluator": "evaluate"}[capability],
+            {
+                "judge": "judge",
+                "simulator": "next_turn",
+                "evaluator": "evaluate",
+                "reporter": "render",
+                "integration": "publish",
+            }[capability],
         )
         if (
             type(provider.api) is not int

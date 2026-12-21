@@ -22,6 +22,8 @@ async def main():
         "judge",
         "simulator",
         "evaluator",
+        "reporter",
+        "integration",
     ]
     with tempfile.TemporaryDirectory() as directory:
         key = Path(directory) / "key"
@@ -32,6 +34,8 @@ async def main():
         os.environ.pop("STUDIO_TARGET_KEY", None)
         os.environ["STUDIO_TARGET_URL"] = "plugin:echo"
         os.environ["STUDIO_TARGET_MODEL"] = "echo"
+        os.environ["STUDIO_REPORTER_PLUGIN"] = "echo"
+        os.environ["STUDIO_INTEGRATION_PLUGIN"] = "echo"
         os.environ["STUDIO_EVALUATOR_PLUGIN"] = "echo"
         for role in ("JUDGE", "CALLER"):
             for key in ("MODEL", "KEY", "KEY_SOURCE", "URL"):
@@ -68,6 +72,11 @@ async def main():
             await w.jobs[id]
             assert w.get(id)["attempts"] == original["attempts"]
             assert w.get(id)["grades"][1]["verdict"] == "pass"
+            preview = await w.preview_report(id)
+            assert preview["text"] == "Decision pass. Passed 1. Failed 0. Incomplete 0."
+            assert await w.publish_report(id, preview["token"]) == {
+                "request_id": preview["request_id"]
+            }
         finally:
             await w.stop()
 

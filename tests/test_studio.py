@@ -950,3 +950,18 @@ def test_triage_rejects_active_session(client):
     assert reject.status_code == 422 and "Wait for" in reject.text
     client.post(path + "/cancel", json={})
     assert not wait(client, id).get("triage")
+
+
+def test_report_http_requires_server_preview_and_forbids_destination(client):
+    id = client.post("/api/runs", json={"selection": "confirm"}).json()["ids"][0]
+    wait(client, id)
+    path = f"/api/runs/{id}/"
+    preview = client.post(path + "report-preview", json={}).json()
+    assert "token" not in preview and json.loads(preview["text"])["decision"] == "pass"
+    for data in [
+        {"token": "a" * 32, "destination": "private"},
+        {"token": "private"},
+        {"token": "a" * 32},
+    ]:
+        response = client.post(path + "publish-report", json=data)
+        assert response.status_code == 422 and "private" not in response.text

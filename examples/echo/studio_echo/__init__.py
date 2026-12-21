@@ -66,3 +66,25 @@ class EchoEvaluator:
             reason=f"Counted {len(replies)} replies.",
             evidence=[e["id"] for e in replies],
         )
+
+
+class EchoReporter:
+    api = 1
+    version = "0.1.0"
+
+    async def render(self, results):
+        (gate,) = results
+        return f"Decision {gate['decision']}. Passed {gate['passed']}. Failed {gate['failed']}. Incomplete {gate['incomplete']}."
+
+
+class EchoIntegration:
+    """In-memory example. A real destination must persistently deduplicate by request ID."""
+
+    api = 1
+    version = "0.1.0"
+
+    def __init__(self):
+        self.deliveries = {}
+
+    async def publish(self, report, request_id):
+        self.deliveries.setdefault(request_id, report)

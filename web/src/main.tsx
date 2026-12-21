@@ -1,3 +1,4 @@
+import { LaunchReport } from "./LaunchReport";
 import { LaunchGrades } from "./LaunchGrades";
 import { Plugins } from "./Plugins";
 import { Regressions } from "./Regressions";
@@ -542,6 +543,7 @@ function Verification({
             {gate ? "Refresh verification" : "Check merge gate"}
           </button>
         )}
+        <LaunchReport id={id} selection={selection} />
         <button className="linkbtn" onClick={() => compare(true)}>
           Compare launches
         </button>

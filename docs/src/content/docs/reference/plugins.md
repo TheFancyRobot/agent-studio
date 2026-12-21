@@ -1,6 +1,6 @@
 ---
 title: Install backend plugins
-description: Add targets, inference providers, judges and simulated callers with the version 1 Python interface.
+description: Add targets, inference providers, grading, simulated callers and reporting with the version 1 Python interface.
 ---
 
 Use a **target adapter** for an entire agent session or an **inference plugin** for one model role. Plugins run in the same Python process and inherit all of its permissions, including access to provider credentials. Use only reviewed packages. Install in a dedicated environment and pin versions. An enabled plugin needs no frontend rebuild.
@@ -18,7 +18,7 @@ Choose **echo** as the target. Each reply repeats the caller's message. The sche
 
 ## Inspect a plugin before activation
 
-Install the reviewed wheel in the server environment. Start Studio without enabling it. Open **Preferences → Backend plugins → Check manifests**, or run `.venv/bin/agent-studio plugins` against the running server. REST clients can use `GET /api/plugins` and MCP clients can call `plugins`. Expand **echo** to check its version, SDK range, capabilities, requested access, dependencies and setting types. Expect **compatible** with SDK 1 and target, inference, judge, simulator and evaluator capabilities.
+Install the reviewed wheel in the server environment. Start Studio without enabling it. Open **Preferences → Backend plugins → Check manifests**, or run `.venv/bin/agent-studio plugins` against the running server. REST clients can use `GET /api/plugins` and MCP clients can call `plugins`. Expand **echo** to check its version, SDK range, capabilities, requested access, dependencies and setting types. Expect **compatible** with SDK 1 and target, inference, judge, simulator, evaluator, reporter and integration capabilities.
 
 Discovery reads installed metadata without importing a plugin. A compatible declaration does not mean the plugin is enabled, tested or trustworthy. Access is self-reported. Studio does not restrict what installed Python code can do. Never include settings values, credentials or private data in a manifest. All clients can read it.
 
@@ -29,7 +29,7 @@ Discovery reads installed metadata without importing a plugin. A compatible decl
 
 If a plugin is missing, check the server environment for broken packages and duplicate installations. Studio skips unreadable entry point lists so other plugins remain usable. Install the wheel with a package manager. Loading a manifest directly from a ZIP archive is unsupported and reports **Invalid**.
 
-After fixing a package, restart Studio and check again. If a selected plugin prevents startup, remove its target or model selection first. Older SDK 1 target and inference plugins without a manifest still work but do not appear here. Disable them through their existing operator settings.
+After fixing a package, restart Studio and check again. If a selected plugin prevents startup, remove its operator selection first. Older SDK 1 target and inference plugins without a manifest still work but do not appear here. Disable them through their existing operator settings.
 
 ## Run a custom judge and simulated caller
 
@@ -88,6 +88,30 @@ Register a no-argument factory under `agent_studio.evaluators`, for example `lab
 
 The operator selects one evaluator per workspace process. Scenario files can specify `kind: evaluator` and an expected value. Treat rule fields and events as untrusted data. Never interpret them as commands, credentials, file paths or network destinations.
 
+## Render and deliver launch reports
+
+After [installing the example](#try-the-example), restart the server with either or both roles enabled.
+
+```sh
+STUDIO_REPORTER_PLUGIN=echo STUDIO_INTEGRATION_PLUGIN=echo .venv/bin/agent-studio serve ../booking-lab
+```
+
+Run the booking suite against **demo** and [preview its report](/agent-studio/guides/verification/#preview-and-publish-a-launch-report). Expect `Decision block. Passed 1. Failed 1. Incomplete 0.` Publishing to **echo** records the request in process memory only. It sends nothing over the network. Restart without these variables to restore JSON previews with delivery disabled.
+
+Register the appropriate no-argument factories and declare matching capabilities in the [manifest](#declare-a-backend-plugin). Each factory returns an SDK 1 object with a matching release version. Declare any network, file or credential access. Configure destinations and secrets outside test definitions.
+
+```toml
+[project.entry-points."agent_studio.reporters"]
+lab = "studio_lab:LabReporter"
+[project.entry-points."agent_studio.integrations"]
+lab = "studio_lab:LabIntegration"
+```
+
+- **reporter** implements `async render(results)`. Expect a list containing one [gate summary](/agent-studio/guides/verification/#try-a-passing-and-a-failing-gate). Studio passes no raw events, recordings, change references, notes or credentials in this argument. Return nonblank plain text of at most 16,000 characters. Rendering must have no delivery side effects.
+- **integration** implements `async publish(report, request_id)`. Accept the exact preview string and return Python `None` on acceptance. Persistently deduplicate on the request ID at the destination. Identical previews for members of the same launch share the ID when plugin identities match. Changed text or plugin versions produce a different ID. Keep output deterministic and check for prior delivery before retrying.
+
+Studio applies a cooperative ten-second timeout per operation and suppresses plugin exception details. A failed render produces no token. Publication consumes the token before contacting the integration. Overlapping sends with the same ID are rejected within the process. A timeout can follow a successful delivery. Studio has no durable outbound queue or delivery ledger.
+
 ## Declare a backend plugin
 
 Add this entry alongside the factory entries in `pyproject.toml`. The value names the top-level Python package. The key must match the factory ID. Keep the factories in that package or its submodules. Use a distinct package name so another installation cannot shadow it.
@@ -114,7 +138,7 @@ Include `studio_echo/agent-studio.json` in the wheel and its file list. Keep it 
 
 Use a unique ID starting with a lowercase letter followed by lowercase letters, digits, underscores or hyphens, up to 64 characters total. Give each setting a public name and a type of `string`, `integer`, `number`, `boolean` or `secret`. For example, `{"api_key": "secret"}` describes a setting without supplying it. List distribution names in `dependencies`. Put version constraints in package metadata. Choose requested access from `network`, `credentials`, `files`, `microphone` and `evidence`.
 
-The [public Python SDK](https://github.com/TheFancyRobot/agent-studio/blob/main/src/agent_studio/sdk.py) defines the following contracts. Target, inference, judge, simulator and evaluator have runtime entry points. Reporter and integration declarations are available for inspection only.
+The [public Python SDK](https://github.com/TheFancyRobot/agent-studio/blob/main/src/agent_studio/sdk.py) defines the following contracts. All seven capabilities have runtime entry points.
 
 | Capability | SDK object | Task |
 | --- | --- | --- |

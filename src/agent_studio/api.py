@@ -64,6 +64,10 @@ class ManualGrade(Schema):
     event: int = Field(default=0, ge=0)
 
 
+class Publish(Schema):
+    token: str = Field(pattern=r"^[0-9a-f]{32}$")
+
+
 class Triage(Schema):
     revision: int = Field(ge=0)
     grade: int = Field(ge=0)
@@ -226,6 +230,14 @@ def create_app(root: Path):
     @app.get("/api/runs/{id}/regressions")
     async def regressions(id: str, baseline: str = ""):
         return w.regression_report(id, baseline)
+
+    @app.post("/api/runs/{id}/report-preview")
+    async def preview_report(id: str):
+        return await w.preview_report(id)
+
+    @app.post("/api/runs/{id}/publish-report")
+    async def publish_report(id: str, body: Publish):
+        return await w.publish_report(id, body.token)
 
     @app.get("/api/runs/{id}/verification")
     async def verification(id: str):
