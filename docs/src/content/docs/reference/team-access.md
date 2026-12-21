@@ -1,0 +1,93 @@
+---
+title: Test team permissions
+description: Check organization, project and environment boundaries in an isolated PostgreSQL database.
+---
+
+This developer preview lets you test the permission rules for the planned team server. The local app, CLI, REST API and MCP still run as one trusted user. They do **not** enforce these rules. Keep Agent Studio on loopback. Do not import workspace data or expose the database to clients.
+
+## Run the isolation checks
+
+From a checkout with Docker running, use `./scripts/test-team.sh`. The first run pulls a pinned PostgreSQL 19.0 image. The script creates a disposable cluster with no network, runs the access migration as a non-superuser and checks two fictional organizations with matching project and environment names. It removes the container on exit.
+
+Expect **Team permission checks passed.** If startup fails, check Docker access and available memory. If an assertion fails, read the printed SQL context and rerun the script in a fresh checkout. No local database or workspace needs to be reset.
+
+## Try a grant
+
+For interactive experiments, use an empty, disposable PostgreSQL 19 database and a dedicated non-superuser owner with database CREATE permission. In `psql` from the repository root, apply the schema once. This example uses a fictional, internal service account ID.
+
+```sql
+\set ON_ERROR_STOP on
+\i team/001_access.sql
+SELECT studio.create_organization('clinic');
+INSERT INTO studio.projects VALUES ('clinic', 'booking');
+INSERT INTO studio.environments VALUES
+  ('clinic', 'booking', 'sandbox'), ('clinic', 'booking', 'prod');
+INSERT INTO studio.principals (org, id, kind)
+  VALUES ('clinic', '00000000-0000-0000-0000-000000000001', 'service');
+INSERT INTO studio.roles VALUES ('clinic', 'runner', '{run.start}');
+INSERT INTO studio.grants VALUES
+  ('clinic', '00000000-0000-0000-0000-000000000001', 'runner', 'booking', 'sandbox');
+SELECT environment,
+       studio.allowed('00000000-0000-0000-0000-000000000001',
+                      org, project, environment, 'run.start') AS can_start
+  FROM studio.environments
+ WHERE org = 'clinic' AND project = 'booking';
+```
+
+Only `sandbox` should return true. Try `evidence.read` in the same query. Both rows should return false. Disable the principal below and repeat the first query in a new transaction. Both environments should deny the request.
+
+```sql
+UPDATE studio.principals SET disabled = true
+ WHERE org = 'clinic' AND id = '00000000-0000-0000-0000-000000000001';
+```
+
+Disabling a principal retains the grants. Re-enabling restores them. Delete the specific grant to remove that access permanently.
+
+## Inspect permission changes
+
+As the schema owner, look for the account change you just made.
+
+```sql
+SELECT occurred_at, login, previous, replacement
+  FROM studio.access_history
+ WHERE relation = 'principals' AND operation = 'UPDATE'
+   AND replacement->>'org' = 'clinic'
+ ORDER BY id DESC;
+```
+
+Check that `disabled` changed from false to true. The operator-only history includes inserts, updates and deletes on principals, roles, grants and service key metadata. It records the database session login, which may be shared. It contains internal IDs and scope names. Protect this data and its backups. Changes rolled back with the transaction leave no entry. Reads, failed attempts and table truncation are outside this history. A privileged owner can alter it.
+
+## Check rotation and revocation
+
+The Docker exercise registers two fictional service key fingerprints for the same service account. It revokes the old one, checks that only the replacement still works and confirms an expired key cannot start a run. The same principal ID in a second organization cannot use the first organization’s key. A user principal cannot hold a service key.
+
+The schema stores a unique 32-byte SHA-256 digest, key ID, organization, principal ID, expiry and optional revocation time. The permission history omits the digest. Treat digests as sensitive because the internal database check accepts them directly. The fixed test inputs are public. Never deploy them.
+
+In the disposable database, revoke an individual key by its ID and organization. Replace the sample IDs with the internal identifiers for your test. A row count of zero means no active matching key was changed.
+
+```sql
+UPDATE studio.service_keys SET revoked_at = clock_timestamp()
+ WHERE org = 'clinic' AND id = '00000000-0000-0000-0000-000000000002'
+   AND revoked_at IS NULL;
+```
+
+Check in a new transaction after commit. The decision uses the [start time of the statement](https://www.postgresql.org/docs/current/functions-datetime.html#FUNCTIONS-DATETIME-CURRENT) for expiry. Revocation does not stop work already in progress. Disabling and re-enabling a principal restores unexpired, unrevoked keys. Revoke compromised keys individually before re-enabling access.
+
+Drop the disposable database after testing. Reapplying the migration to an existing schema fails and leaves the existing tables intact.
+
+## Understand a decision
+
+Each organization starts with four roles. Roles can be edited within an organization. A user or service can hold multiple grants. Any matching grant can allow a request.
+
+| Role | Initial permissions |
+| --- | --- |
+| viewer | Read project settings |
+| reviewer | Read project settings and evidence, grade evaluations |
+| tester | Read project settings and evidence, start and cancel runs |
+| admin | All seven permissions, including sharing evidence and managing access |
+
+A grant with both project and environment omitted covers the organization, including future projects. A project grant with no environment covers all its environments. A grant with an environment must include its project. Always pass a specific, existing environment to `studio.allowed`. Missing scopes, unknown permissions and disabled principals deny access.
+
+The schema owner controls provisioning. Keep that credential private. The [permission function](https://www.postgresql.org/docs/current/sql-createfunction.html#SQL-CREATEFUNCTION-SECURITY) trusts the caller to supply a verified principal and organization. A UUID alone proves nothing about identity. No application login receives privileges during installation. The test harness gives a separate checker access only to `studio.service_allowed`. It verifies that the checker cannot supply an arbitrary actor ID to `studio.allowed`, read grants, service keys or history, or create organizations. Only a trusted service may compute the digest from a high-entropy token. Never accept a digest from a client as proof of possession.
+
+Authentication, session revocation, enforcement on shared runs, evidence policy and application auditing remain open. See the [threat model](/agent-studio/reference/threat-model/) before planning a deployment.

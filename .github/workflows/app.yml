@@ -31,6 +31,8 @@ jobs:
           .venv/bin/ruff check src tests examples
           .venv/bin/ruff format --check src tests examples
           .venv/bin/python -m pytest -q
+      - name: Check team permissions in an isolated PostgreSQL container
+        run: ./scripts/test-team.sh
       - name: Check the browser application
         working-directory: web
         run: |

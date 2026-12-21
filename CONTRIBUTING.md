@@ -108,3 +108,7 @@ With the voice extra installed, run `.venv/bin/python -m pytest -q tests/test_pc
 ## Check Deepgram Voice Agent locally
 
 With the voice extra installed, run `.venv/bin/python -m pytest tests/test_pcm.py -k deepgram -q`. Expect authentication, setup ordering, a greeting, an audio turn, idle traffic, error handling and configuration checks on loopback. No external credentials are needed. The [live setup](docs/src/content/docs/guides/deepgram.md) can incur charges. Keep settings and test credentials outside the checkout.
+
+## Check team permissions
+
+With Docker running, execute `./scripts/test-team.sh` from the repository root. CI uses the same script. Expect `Team permission checks passed.` The script uses a disposable PostgreSQL 19.0 container with no network or host mounts. The [team permissions guide](docs/src/content/docs/reference/team-access.md) includes a grant and revocation exercise. Keep the local server on loopback.
