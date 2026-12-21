@@ -13,6 +13,7 @@ from websockets.asyncio.client import connect
 
 from . import deepgram, elevenlabs
 from .providers import synthesize, transcribe
+from .realtime import Realtime
 from .sdk import Event
 
 QUIET = 0.8
@@ -56,6 +57,9 @@ class PcmSocket:
         self.frame = rate * 2 // 50  # 20 ms of mono PCM16.
         self.key = key
         self.settings = settings
+        self.realtime = (
+            Realtime(self) if settings and settings["type"] == "session.update" else None
+        )
         self.eleven = eleven
         self.close_window = False
         self.eleven_first = None
@@ -73,7 +77,7 @@ class PcmSocket:
         self.changed = asyncio.Event()
 
     async def start(self):
-        scheme = "Token " if self.settings else "Bearer "
+        scheme = "Token " if self.settings and not self.realtime else "Bearer "
         self.socket = await DirectSocket(
             self.url,
             additional_headers={"Authorization": scheme + self.key} if self.key else None,
@@ -81,9 +85,11 @@ class PcmSocket:
             compression=None,
             open_timeout=10,
             close_timeout=2,
-            max_size=256000 if self.eleven else 64000,
+            max_size=512000 if self.realtime else 256000 if self.eleven else 64000,
         )
-        if self.settings:
+        if self.realtime:
+            await self.realtime.configure()
+        elif self.settings:
             await deepgram.configure(self.socket, self.settings)
         elif self.eleven:
             await elevenlabs.configure(self.socket)
@@ -107,8 +113,12 @@ class PcmSocket:
     async def receive(self):
         total = 0
         try:
-            source = deepgram.packets(self) if self.settings else self.socket
-            if self.eleven:
+            source = self.socket
+            if self.realtime:
+                source = self.realtime.packets()
+            elif self.settings:
+                source = deepgram.packets(self)
+            elif self.eleven:
                 source = elevenlabs.packets(self)
             async for packet in source:
                 if isinstance(packet, str):
@@ -169,19 +179,29 @@ class PcmSocket:
             self.changed.set()
 
     async def send_audio(self, chunk):
+        if self.realtime:
+            await self.realtime.send(
+                "input_audio_buffer.append", audio=base64.b64encode(chunk).decode()
+            )
+            return
         if self.eleven:
             chunk = json.dumps({"user_audio_chunk": base64.b64encode(chunk).decode()})
         await self.socket.send(chunk)
         self.last_sent = asyncio.get_running_loop().time()
 
     async def send(self, pcm, *, interrupt=False):
+        if self.realtime:
+            if interrupt:
+                await self.realtime.interrupt(round((time.monotonic() - self.started) * 1000))
+            # A manual Realtime commit requires at least 100 ms of input.
+            pcm = pcm.ljust(self.rate // 5, b"\0")
         # The peer can answer before the caller's send coroutine resumes.
         self.started, self.segment = None, bytearray()
         self.eleven_first = None
         self.eleven_pending = False
-        self.awaiting_old_end = interrupt and bool(self.settings)
+        self.awaiting_old_end = interrupt and bool(self.settings) and not self.realtime
         self.overlap_until = None
-        self.settling = interrupt
+        self.settling = interrupt and not self.realtime
         self.ambiguous = self.audio_done = False
         for offset in range(0, len(pcm), self.frame):
             if self.reader.done():
@@ -193,6 +213,8 @@ class PcmSocket:
                 self.recorder.add_user(chunk, self.rate)
             if offset + self.frame < len(pcm):
                 await asyncio.sleep(0.02)
+        if self.realtime:
+            await self.realtime.commit()
 
     async def turn(self, text):
         followup = None
@@ -232,7 +254,7 @@ class PcmSocket:
                 raise TimeoutError("No complete spoken reply")
             wake = deadline
             # Send trailing silence so the remote detector can close the caller turn.
-            if not self.started and now < silence_until:
+            if not self.realtime and not self.started and now < silence_until:
                 await self.send_audio(bytes(self.frame))
                 wake = now + 0.02
             if self.started:
@@ -245,7 +267,7 @@ class PcmSocket:
                 if ended and self.eleven_pending:
                     raise ConnectionError("ElevenLabs ended before completing the reply")
                 if self.settings and ended and not self.audio_done:
-                    raise ConnectionError("Deepgram ended before completing the reply")
+                    raise ConnectionError("Voice session ended before completing the reply")
                 gap = QUIET if ended or self.audio_done else now - self.last_voice
                 speaking = gap < 0.15 and not self.ambiguous and not self.awaiting_old_end
                 if self.live and not greeting and speaking and not self.window:

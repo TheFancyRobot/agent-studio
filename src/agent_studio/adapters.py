@@ -669,6 +669,12 @@ def adapters():
         key = os.getenv("STUDIO_DEEPGRAM_AGENT_KEY", "")
         config, rate, greeting = deepgram.settings(filename, key)
         add_pcm(registry, speech, "deepgram", deepgram.ENDPOINT, rate, greeting, key, config)
+    if filename := os.getenv("STUDIO_OPENAI_REALTIME_SETTINGS"):
+        from . import realtime
+
+        key = os.getenv("STUDIO_OPENAI_REALTIME_KEY", "")
+        endpoint, config = realtime.settings(filename, key)
+        add_pcm(registry, speech, "openai-realtime", endpoint, realtime.RATE, False, key, config)
     if agent := os.getenv("STUDIO_ELEVENLABS_AGENT_ID"):
         greeting = os.getenv("STUDIO_ELEVENLABS_AGENT_GREETING", "1")
         key = os.getenv("STUDIO_ELEVENLABS_AGENT_KEY", "")
