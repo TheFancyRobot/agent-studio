@@ -685,7 +685,8 @@ class Workspace:
         params = [selection, change, target, manual]
         if revision is not None:
             params.append({"revision": revision})
-        if integration_revision is not None:
+        # Approved checks snapshot current integrations again after a server restart.
+        if integration_revision is not None and required_policy is None:
             params.append({"integration_revision": integration_revision})
         if overrides:
             params.append(overrides)
@@ -724,8 +725,13 @@ class Workspace:
         if selection in project.suites:
             policy = self.gate.suites.get(selection, policy)
         if required_policy is not None:
-            if revision is None or selection not in project.suites or required_policy != policy:
-                raise ValueError("Check the approved suite, revision and gate policy.")
+            if (
+                revision is None
+                or integration_revision is None
+                or selection not in project.suites
+                or required_policy != policy
+            ):
+                raise ValueError("Check the approved suite, revisions and gate policy.")
             if saved is not None:
                 return saved
         choices = project.resolved

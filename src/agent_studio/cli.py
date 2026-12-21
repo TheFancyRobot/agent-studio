@@ -129,8 +129,9 @@ def run(
     edits: str | None = None,
     deployment: str | None = None,
     required_policy: str | None = None,
+    integration_revision: str | None = None,
 ):
-    """Start a scenario or suite. Pick tts/stt profiles from project. Only enable record to retain two-way speech locally. Use the project revision to guard tool settings and a unique key for safe retries. Optional full Git commit, edits (clean or modified) and deployment label appear in exports. External tools can cause side effects."""
+    """Start a scenario or suite. Pick tts/stt profiles from project. Only enable record to retain two-way speech locally. Use revision and integration_revision from project to guard the test definition and providers. A unique key supports safe retries. Optional full Git commit, edits (clean or modified) and deployment label appear in exports. External tools can cause side effects."""
     return call(
         "POST",
         "runs",
@@ -147,6 +148,7 @@ def run(
         edits=edits,
         deployment=deployment,
         required_policy=required_policy,
+        integration_revision=integration_revision,
     )
 
 
@@ -428,6 +430,11 @@ def github_check():
     info = project()
     if not isinstance(info, dict) or not info:
         raise ValueError("Invalid project")
+    integration_revision = info.get("integration_revision")
+    if not isinstance(integration_revision, str) or not re.fullmatch(
+        "[0-9a-f]{64}", integration_revision
+    ):
+        raise ValueError("Invalid integration revision")
     members = Project.model_validate(info.get("definition")).suites.get(approval.suite)
     policy = GatePolicy.model_validate(info.get("gate_policy"))
     if (
@@ -446,6 +453,7 @@ def github_check():
         commit=approval.commit,
         change=approval.commit,
         required_policy=approval.incomplete,
+        integration_revision=integration_revision,
     )
     ids = launch.get("ids") if isinstance(launch, dict) else None
     if (

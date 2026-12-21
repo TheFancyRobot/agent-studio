@@ -31,6 +31,8 @@ Expect two completed runs with passing verdicts. Without `--wait` you get run ID
 | 2 | No failure was verified, but execution or grading was incomplete, or a verdict was inconclusive or unjudged. CLI and connection errors also return 2. |
 | 0 | All runs completed and passed. |
 
+Automation can pass `integration_revision` from `project` to `run` or `POST /api/runs` alongside the definition’s `revision`. Include `--integration_revision` for the CLI. A new request with stale settings is rejected before selecting a provider.
+
 For CI, [use `--gate`](/agent-studio/guides/verification/) to return only counts and a decision under the project or suite policy.
 
 ## Read partial recognition
