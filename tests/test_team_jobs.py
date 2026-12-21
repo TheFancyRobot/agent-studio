@@ -40,6 +40,8 @@ def test_uncertain_claim_never_dispatches(tmp_path, monkeypatch):
 
     try:
         monkeypatch.setattr(w, "schedule", lambda *a: pytest.fail("dispatch before durable claim"))
+        with pytest.raises(ValueError, match="explicit worker target"):
+            asyncio.run(team_jobs.execute(w, "team/key", spec, "", False, disconnect))
         with pytest.raises(OSError, match="unconfirmed"):
             asyncio.run(team_jobs.execute(w, "team/key", spec, "demo", False, disconnect))
     finally:
@@ -57,5 +59,32 @@ def test_uncertain_claim_never_dispatches(tmp_path, monkeypatch):
             assert [(r.execution, r.verdict) for r in summary.results] == [
                 ("error", "inconclusive")
             ] * 2
+    finally:
+        w.resources.close()
+
+
+def test_recovery_keeps_first_verdict_after_rejudge(tmp_path, monkeypatch):
+    key = tmp_path / "secret"
+    storage.keygen(key)
+    monkeypatch.setenv("STUDIO_KEY_FILE", str(key))
+    path = tmp_path / "workspace"
+    init(path)
+    w = Workspace(path)
+    spec = team_jobs.Submission(version=1, revision=w.project()["revision"], selection="confirm")
+
+    async def run():
+        first = await team_jobs.execute(w, "team/key", spec, "demo-fixed", False, lambda: None)
+        assert first.results[0].verdict == "pass"
+        (id,) = w.db.execute("SELECT id FROM runs").fetchone()
+        w.path.write_text(w.path.read_text().replace("Thursday at 10", "never matches"))
+        w.rejudge(id)
+        await w.jobs[id]
+        assert w.get(id)["verdict"] == "fail"
+        assert (
+            await team_jobs.execute(w, "team/key", spec, "demo-fixed", True, lambda: None) == first
+        )
+
+    try:
+        asyncio.run(run())
     finally:
         w.resources.close()

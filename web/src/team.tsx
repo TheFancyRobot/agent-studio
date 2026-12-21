@@ -56,10 +56,19 @@ type Receipt = {
 function TeamQueue({ path, catalog }: { path: string; catalog: Catalog }) {
   const [queue, setQueue] = useState<Queue>();
   const [selection, setSelection] = useState("");
+  const [lookup, setLookup] = useState("");
+  const validId =
+    /^(?:[a-f0-9]{32}|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$/i.test(
+      lookup,
+    );
+  const confirmation = useRef<HTMLDivElement>(null);
   const [pending, setPending] = useState("");
   const [receipt, setReceipt] = useState<Receipt>();
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
+  useEffect(() => {
+    if (!busy && (receipt || error)) confirmation.current?.focus();
+  }, [busy, receipt, error]);
   async function act(
     action: "submit" | "status" | "cancel" | "recent",
     id = "",
@@ -118,11 +127,6 @@ function TeamQueue({ path, catalog }: { path: string; catalog: Catalog }) {
           Refresh queue
         </button>
       </div>
-      {error && (
-        <p role="alert" className="text-error">
-          {error}
-        </p>
-      )}
       {pending && (
         <p>
           Request ID <code className="select-all">{pending}</code>
@@ -173,37 +177,95 @@ function TeamQueue({ path, catalog }: { path: string; catalog: Catalog }) {
           </button>
         </form>
       )}
-      {receipt && (
-        <div className="space-y-1" role="status">
-          <p>
-            Job {receipt.state} ·{" "}
-            <code className="select-all">{receipt.id}</code>
-          </p>
-          {receipt.summary && (
-            <>
+      {queue && (queue.can_read || queue.can_cancel) && (
+        <details>
+          <summary className="cursor-pointer py-1 font-medium">
+            Find a job by ID
+          </summary>
+          <label className="block">
+            Job ID
+            <input
+              className="input w-full font-mono"
+              value={lookup}
+              autoComplete="off"
+              onChange={(e) => setLookup(e.target.value.trim())}
+            />
+          </label>
+          {lookup && !validId && (
+            <p className="text-error">Enter a full job UUID.</p>
+          )}
+          <div className="mt-2 flex flex-wrap gap-2">
+            {queue.can_read && (
+              <button
+                className="btn btn-sm"
+                disabled={busy || !validId}
+                onClick={() => act("status", lookup)}
+              >
+                Check by ID
+              </button>
+            )}
+            {queue.can_cancel && (
+              <button
+                className="btn btn-ghost btn-sm"
+                disabled={busy || !validId}
+                onClick={() => act("cancel", lookup)}
+              >
+                Cancel queued job by ID
+              </button>
+            )}
+          </div>
+        </details>
+      )}
+      {(error || receipt) && (
+        <div
+          ref={confirmation}
+          tabIndex={-1}
+          className="rounded-field bg-base-200 p-3"
+        >
+          {error && (
+            <p role="alert" className="text-error">
+              {error}
+            </p>
+          )}
+          {receipt && (
+            <div className="space-y-1" role="status">
               <p>
-                {receipt.summary.selection} on {receipt.summary.target}
+                Job {receipt.state} ·{" "}
+                <code className="select-all">{receipt.id}</code>
               </p>
-              <p>
-                Revision{" "}
-                <code className="select-all">{receipt.summary.revision}</code>
-              </p>
-              {receipt.summary.results.map((r) => (
-                <p key={r.scenario}>
-                  {r.scenario} · {r.execution} · {r.verdict}
-                </p>
-              ))}
-            </>
+              {receipt.summary && (
+                <>
+                  <p>
+                    {receipt.summary.selection} on {receipt.summary.target}
+                  </p>
+                  <p>
+                    Revision{" "}
+                    <code className="select-all">
+                      {receipt.summary.revision}
+                    </code>
+                  </p>
+                  {receipt.summary.results.map((r) => (
+                    <p key={r.scenario}>
+                      {r.scenario} · {r.execution} · {r.verdict}
+                    </p>
+                  ))}
+                </>
+              )}
+            </div>
           )}
         </div>
       )}
       {queue?.can_read ? (
         <div className="divide-y divide-base-300">
+          <h4 className="py-2 font-medium">Recent jobs</h4>
           {queue.jobs.length === 0 ? (
             <p>No recent jobs.</p>
           ) : (
             queue.jobs.map((j) => (
-              <div className="space-y-1 py-3" key={j.id}>
+              <div
+                className="grid items-center gap-x-3 gap-y-1 py-3 sm:grid-cols-[minmax(0,1fr)_auto]"
+                key={j.id}
+              >
                 <p>
                   <strong>{j.selection}</strong> · v{j.version} · {j.state}
                 </p>
@@ -211,7 +273,7 @@ function TeamQueue({ path, catalog }: { path: string; catalog: Catalog }) {
                   {new Date(j.submitted).toLocaleString()}
                 </p>
                 <code className="block select-all">{j.id}</code>
-                <div className="flex flex-wrap gap-2">
+                <div className="flex flex-wrap gap-2 sm:col-start-2 sm:row-start-1 sm:row-span-3 sm:flex-col lg:flex-row">
                   <button
                     className="btn btn-sm"
                     disabled={busy}
@@ -363,7 +425,9 @@ function Team() {
   }, [invite, session]);
   return (
     <main className="grid min-h-dvh place-items-center bg-base-200 p-4">
-      <section className="w-full min-w-0 max-w-md rounded-box border border-base-300 bg-base-100 p-6 sm:p-9">
+      <section
+        className={`w-full min-w-0 rounded-box border border-base-300 bg-base-100 p-6 sm:p-9 ${session?.jobs ? "max-w-3xl" : "max-w-md"}`}
+      >
         <div className="mb-7 flex items-center gap-2 font-semibold">
           <AudioLines className="text-primary" aria-hidden />
           Agent Studio

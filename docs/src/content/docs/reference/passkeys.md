@@ -3,7 +3,7 @@ title: Test team sign-in with passkeys
 description: Enroll a team user, check which environments they can see, and recover from a lost passkey.
 ---
 
-Use this optional preview to verify a team member’s identity and see their project access. The regular `agent-studio serve` command stays login-free. Team sign-in runs separately on loopback. It cannot start runs or open workstation evidence. Keep both servers private. SSO is deferred.
+Use this optional preview to verify a team member’s identity and see their project access. The regular `agent-studio serve` command stays login-free. Team sign-in runs separately on loopback. Operators can opt into a separate [team queue](/agent-studio/reference/team-jobs/) for worker-approved runs. The sign-in server cannot open workstation evidence. Keep both servers private. SSO is deferred.
 
 ## Try it without a personal passkey
 

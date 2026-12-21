@@ -561,6 +561,7 @@ async def verify_jobs(agent, studio, flags, target, catalog, lab, client, auth):
         "--selection",
     ]
     await run(*work, "confirm", expected=2)
+    await run(*work[:-2], "", "--selection", "booking", expected=2)
     assert (await agent.call_tool("job_status", args)).structured_content["state"] == "queued"
     done = json.loads(await run(*work, "booking"))
     assert done["state"] == "finished"

@@ -1,0 +1,103 @@
+---
+title: Run a test on a team worker
+description: Queue a published scenario or suite, approve one job on an encrypted worker and recover a result after a disconnect.
+---
+
+This optional loopback preview lets a team member or a service queue a published test and see each scenario’s execution status and evaluation verdict. A worker operator reviews the selection, approves a specific job and chooses a configured target. **Queueing alone never contacts the target.** Use the fictional `demo-fixed` target for this exercise. No model, phone call or provider account is required.
+
+## Try the automated exercise
+
+Run the [passkey lab](/agent-studio/reference/passkeys/#try-it-without-a-personal-passkey) in a checkout with Docker. The five tests include a CLI submission, a retry through MCP, a worker running the two booking scenarios and a browser reading the outcomes. The lab also tests a lost response, cancellation and a revoked key. Run `.venv/bin/python -m pytest -q tests/test_team_jobs.py` to check recovery before dispatch and rejection of results for the wrong scope.
+
+## Prepare the queue
+
+Start with the [published booking catalog](/agent-studio/reference/team-projects/#show-the-published-catalog) and a separate database login named `studio_worker` without privileged memberships. Use different identities for provisioning, the HTTPS server and the worker. Stop the server. Run this once in `psql` as the schema owner from the repository root.
+
+```sql
+\set ON_ERROR_STOP on
+\set runtime studio_runtime
+\set worker studio_worker
+\i team/006_jobs.sql
+INSERT INTO studio.workers VALUES ('studio_worker', 'clinic', 'booking', 'sandbox');
+INSERT INTO studio.grants VALUES
+  ('clinic', '00000000-0000-0000-0000-000000000003', 'tester', 'booking', 'sandbox'),
+  ('clinic', '00000000-0000-0000-0000-000000000001', 'tester', 'booking', 'sandbox');
+```
+
+The two grants cover Alice and the service account in the permission exercise. Enable the service before testing it. Each worker database login handles one environment. The worker needs a private PostgreSQL service file with an `[agent-studio-worker]` entry for this login. Never put provisioning credentials in the worker or server files.
+
+Restart the [team server](/agent-studio/reference/team-projects/#show-the-published-catalog) with `--jobs` added to the command. This enables the queue for **every organization with a project key on this server**. Omit the flag to disable queue endpoints. Restarting does not clear saved jobs.
+
+## Submit a test in the browser
+
+1. Sign in, open **Details** beside **booking / sandbox** and verify the revision. Choose the **booking** suite under **Scenario or suite**.
+2. Choose **Queue test**. Note the job ID. Give the worker operator the ID, scope, version and selection through a trusted channel. Keep the organization key and credentials private.
+3. Choose **Refresh queue** for up to 20 recent jobs. For an older request, open **Find a job by ID** and enter the full UUID. A queued job is waiting for an operator. **Cancel queued** prevents pickup if the worker has not claimed the job. It cannot stop an active call.
+4. After the worker finishes, choose **Check status** on its row. Expect two results showing **completed** and **pass** with the demo target. A finished job can also contain failed or inconclusive evaluations. Check execution and verdict separately.
+
+You need `project.read` and `run.start` to submit, `run.cancel` to cancel, and `project.read` and `evidence.read` to see the environment’s results. A tester can cancel another tester’s queued job in that environment. If you can cancel but cannot read evidence, open **Find a job by ID** to cancel a queued job. Use **Refresh access** after permission changes.
+
+## Approve a job on the worker
+
+In a separate worker account, prepare a **dedicated** encrypted workspace. Use a trusted, reviewed checkout of the same project definition. The server never installs code or sends a workspace to the worker. Keep the worker key, organization key and database service file outside workspaces and Git. These example paths assume you already provisioned a private copy of the organization key and the worker service file.
+
+```sh
+studio=.venv/bin/agent-studio
+export PGSERVICEFILE="$HOME/.studio-worker.conf"
+export STUDIO_TEAM_KEY_FILE="$HOME/clinic.key"
+worker=$(mktemp -d)
+export STUDIO_KEY_FILE="$worker/workspace.key"
+"$studio" keygen "$STUDIO_KEY_FILE"
+"$studio" init "$worker/workspace"
+```
+
+The fresh workspace contains the original example. If you published edits, review the exact version in Git or a [private export](/agent-studio/reference/team-projects/#recover-a-previous-definition). Put the reviewed definition in the new worker’s `studio.yaml`. Keep the same workspace and keys for recovery. Do not open that workspace in another server.
+
+Replace the sample job ID with the one you approved. Check the selection, target and tool effects before running. The worker uses its own configured target for the entire selection. A real provider can charge for calls and invoke deployed tools.
+
+```sh
+job=00000000-0000-4000-8000-000000000000
+"$studio" team work "$job" --workspace "$worker/workspace" \
+  --organization clinic --project booking --environment sandbox \
+  --selection booking --target demo-fixed
+```
+
+The command processes one job. Expect a JSON receipt containing `finished` and the two outcomes. No transcript, prompts, audio, provider configuration or tool arguments go to the team server. The worker keeps local evidence in its encrypted workspace. Protect the workspace key separately for ongoing use.
+
+## Submit from a service
+
+Use a current [service credential](/agent-studio/reference/team-access/#rotate-a-service-key-with-the-cli) in the client terminal. Keep the origin and key file under operator control. Replace the version and revision with the current catalog values. Generate **one** new job UUID for each deliberately new test.
+
+```sh
+studio=.venv/bin/agent-studio
+origin=https://studio.test:8766
+file="$keys/old"
+"$studio" team catalog clinic booking sandbox --origin "$origin" --file "$file"
+job=$(.venv/bin/python -c 'import uuid; print(uuid.uuid4())')
+version=1
+revision=replace_with_catalog_revision
+"$studio" team submit clinic booking sandbox "$job" booking \
+  --version "$version" --revision "$revision" --origin "$origin" --file "$file"
+"$studio" team recent clinic booking sandbox --origin "$origin" --file "$file"
+"$studio" team status clinic booking sandbox "$job" --origin "$origin" --file "$file"
+```
+
+Expect `accepted` on submission. Use status to learn the current state. To withdraw the job before approval, use `team cancel` with the same arguments as `team status`. Exit 2 means the operation could not be confirmed. Recheck the scope, permissions, publication and server configuration.
+
+For [team MCP](/agent-studio/reference/team-access/#check-a-service-over-https), pass `organization`, `project` and `environment` to every tool. For HTTPS use the same service bearer credentials, no cookies or Origin header, and POST JSON with `Content-Type: application/json` under `/v1/jobs/clinic/booking/sandbox/`.
+
+| MCP tool | Additional arguments | HTTPS suffix and body |
+| --- | --- | --- |
+| `recent_jobs` | None | `recent` with `{}` |
+| `submit_job` | `job`, `selection`, `version`, `revision` | `{job}/submit` with selection, version and revision as JSON |
+| `job_status` | `job` | `{job}/status` with `{}` |
+| `cancel_job` | `job` | `{job}/cancel` with `{}` |
+
+## Recover without repeating a call
+
+- **Submission unconfirmed** — Refresh the queue or query the same ID. Retry with the original ID and values. A changed selection cannot replace a saved request. If the catalog changed, check the original job before creating another.
+- **Queued** — Check worker permissions, the approved selection, the local revision and the target configuration. The worker checks the submitting principal’s current grants and any service key at pickup. A lost grant or revoked service key cancels the waiting job. Signing out of a browser does not cancel submitted work.
+- **Running after a crash** — Confirm the original worker stopped. Use the original worker login, encrypted workspace, ID, scope, selection and target. Append `--recover` to the original `team work` command. This reads staged runs and publishes their original outcomes without invoking a target. A later local regrade does not change that summary. An interrupted execution can be marked error with an inconclusive verdict. A missing local launch needs investigation. Never infer that a provider call did not occur.
+- **Result unconfirmed** — Query status. If finished, use the saved result. If still running, use recovery. Do not delete the workspace or queue row to retry.
+
+See the [worker trust boundary](/agent-studio/reference/threat-model/#team-workers) before using anything beyond the disposable exercise. This preview has no background scheduler, automatic job cleanup or shared transcript viewer.

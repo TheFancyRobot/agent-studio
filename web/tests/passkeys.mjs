@@ -122,6 +122,40 @@ try {
     await expect(queue.getByRole("status")).toContainText(
       "confirm · completed · pass",
     );
+    const lookup = queue.getByLabel("Job ID");
+    await queue.getByText("Find a job by ID").click();
+    await lookup.fill("../wrong");
+    await expect(button("Check by ID")).toBeDisabled();
+    await lookup.fill(await finished.locator("..").locator("code").innerText());
+    await button("Check by ID").click();
+    await expect(queue.getByRole("status")).toContainText(
+      "booking on demo-fixed",
+    );
+    await select.selectOption("confirm");
+    await button("Queue test").click();
+    await expect(queue.getByRole("status")).toContainText("Job accepted");
+    const savedId = await queue.getByRole("status").locator("code").innerText();
+    await page.route(
+      "**/jobs/**/recent",
+      (route) =>
+        route.fulfill({
+          json: {
+            can_read: false,
+            can_start: true,
+            can_cancel: true,
+            jobs: [],
+          },
+        }),
+      { times: 1 },
+    );
+    await button("Refresh queue").click();
+    await expect(button("Check by ID")).toHaveCount(0);
+    await expect(
+      queue.getByText(/Ask your operator for evidence access/),
+    ).toBeVisible();
+    await lookup.fill(savedId);
+    await button("Cancel queued job by ID").click();
+    await expect(queue.getByRole("status")).toContainText("Job cancelled");
     await details.focus();
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth),

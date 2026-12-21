@@ -439,6 +439,8 @@ class Workspace:
     def store(self, run):
         if "launch" in run and not run["busy"] and "original_outcome" not in run:
             run["original_outcome"] = outcome(run)
+            if run.get("actor") == "team":
+                run["original_verdict"] = run["verdict"]
         with self.db:
             self.db.execute(
                 "INSERT INTO runs VALUES (?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body",

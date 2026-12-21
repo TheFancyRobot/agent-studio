@@ -49,7 +49,7 @@ Expect version 2 for the change and version 1 for the recovery. Review the recov
 
 ## Show the published catalog
 
-This optional view gives people and services with `project.read` the latest version, revision, scenario IDs and suite membership. Use it to check which tests are published before comparing versions. Names, prompts, checks and the YAML file stay out of responses. Use fictional IDs and keep sensitive data out of them.
+This optional view gives people and services with `project.read` the latest version, revision, scenario IDs and suite membership. Use it to check which tests are published before comparing versions or [queueing a test for a worker](/agent-studio/reference/team-jobs/). Names, prompts, checks and the YAML file stay out of responses. Use fictional IDs and keep sensitive data out of them.
 
 1. Stop the preview server. As the schema owner in the same test database, grant access to the lookup function once.
 

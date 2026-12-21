@@ -8,7 +8,7 @@ from typing import Literal
 from uuid import UUID
 
 from cryptography.exceptions import InvalidTag
-from pydantic import Field
+from pydantic import Field, TypeAdapter
 
 from . import team_projects
 from .schema import Name, Schema, digest
@@ -170,6 +170,7 @@ def work(workspace, job, organization, project, environment, selection, target, 
 
     from .workspace import Workspace
 
+    TypeAdapter(Name).validate_python(target, strict=True)
     scope = (organization, project, environment)
     cipher = team_projects.project_cipher()
     try:
@@ -203,11 +204,11 @@ def work(workspace, job, organization, project, environment, selection, target, 
 
 
 async def execute(w, key, spec, target, recover, commit):
+    if not target:
+        raise ValueError("Choose an explicit worker target.")
     saved = w.db.execute("SELECT ids FROM requests WHERE key=?", (key,)).fetchone()
     if saved:
         ids = json.loads(saved[0])
-        # A previous crash may have left staged evidence, even before claim confirmation.
-        commit()
     elif recover:
         raise ValueError("No saved launch in this workspace. Never restart an uncertain job.")
     else:
@@ -236,7 +237,9 @@ async def execute(w, key, spec, target, recover, commit):
             run = w.get(run_id)
         results.append(
             Outcome(
-                scenario=run["scenario"]["id"], execution=run["execution"], verdict=run["verdict"]
+                scenario=run["scenario"]["id"],
+                execution=run["execution"],
+                verdict=run["original_verdict"],
             )
         )
     return Summary(selection=spec.selection, revision=spec.revision, target=target, results=results)
