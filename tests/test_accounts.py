@@ -2,6 +2,7 @@ import json
 import os
 import time
 from datetime import datetime
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -219,6 +220,9 @@ def test_save_voice_before_speech_keeps_discovered_chat(tmp_path, monkeypatch):
 
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", catalog)
     monkeypatch.setattr("agent_studio.adapters.version", lambda name: "fixture")
+    monkeypatch.setattr("agent_studio.transcription.find_spec", lambda name: object())
+    listener = AsyncMock(return_value=True)
+    monkeypatch.setattr("agent_studio.transcription._listening", listener)
     init(tmp_path)
     with serve(tmp_path) as client:
         body = {"provider": "vapi", "name": "qa", "key": VAPI["key"], "voice": True}
@@ -245,6 +249,7 @@ def test_save_voice_before_speech_keeps_discovered_chat(tmp_path, monkeypatch):
         assert "Reply transcription" in issues and "Caller voice" not in issues
         assert client.post("/api/integrations", json={**speech, "role": "stt"}).is_success
         project = client.get("/api/project").json()
+        listener.assert_awaited_once_with("127.0.0.1", 10300)
         assert not project["settings_issues"]
         assert target.replace("vapi.", "vapi-voice.") in project["targets"]
         role = {"role": "tts", "revision": tts.json()["revision"]}

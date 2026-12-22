@@ -309,6 +309,8 @@ def test_browser_launch_rejects_stale_recipient_and_preserves_retries(tmp_path):
 
 
 def test_restored_apple_recognition_can_be_replaced(tmp_path, monkeypatch):
+    from unittest.mock import AsyncMock
+
     pytest.importorskip("pipecat")
     from agent_studio import apple
 
@@ -323,6 +325,7 @@ def test_restored_apple_recognition_can_be_replaced(tmp_path, monkeypatch):
         raise ValueError("missing tools")
 
     monkeypatch.setattr(apple, "build", unavailable)
+    monkeypatch.setattr("agent_studio.transcription._listening", AsyncMock(return_value=False))
     with server(tmp_path) as client:
         project = client.get("/api/project").json()
         assert project["speech_issue"] and project["settings_issues"] == [project["speech_issue"]]
@@ -341,4 +344,6 @@ def test_restored_apple_recognition_can_be_replaced(tmp_path, monkeypatch):
                 "provider": "wyoming://127.0.0.1:10300",
             },
         )
-        assert fixed.is_success and not client.get("/api/project").json()["speech_issue"]
+        updated = client.get("/api/project").json()
+        assert fixed.is_success and not updated["speech_issue"]
+        assert len(updated["settings_issues"]) == 1 and "Wyoming" in updated["settings_issues"][0]
