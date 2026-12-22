@@ -175,7 +175,9 @@ test("the recording prompt identifies the original provider account", async ({
   await page.goto("/#" + ids[0]);
   await page.getByRole("button", { name: "Record", exact: true }).click();
   await expect(
-    page.getByText(/Voice to vapi\.qa · Booking desk · Voice · 34567890/),
+    page.getByText(
+      /Voice to vapi\.qa · Booking desk · Assistant · Voice · 34567890/,
+    ),
   ).toBeVisible();
 });
 

@@ -1,4 +1,23 @@
 import { test, expect } from "@playwright/test";
+import { recordedTarget } from "../src/Targets";
+
+test("matching Vapi assistant and squad aliases stay distinct in run history", () => {
+  for (const mode of ["text", "audio"]) {
+    const run = {
+      target_account: "vapi.qa",
+      target_label: "Booking desk",
+      mode,
+    };
+    const suffix = mode === "audio" ? "-voice.qa" : ".qa";
+    const channel = mode === "audio" ? "Voice" : "Chat";
+    expect(recordedTarget({ ...run, target: "vapi" + suffix })).toBe(
+      "vapi.qa · Booking desk · Assistant · " + channel,
+    );
+    expect(recordedTarget({ ...run, target: "vapi-squad" + suffix })).toBe(
+      "vapi.qa · Booking desk · Squad · " + channel,
+    );
+  }
+});
 
 for (const theme of ["light", "dark"] as const) {
   test(

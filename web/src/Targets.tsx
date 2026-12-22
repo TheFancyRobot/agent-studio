@@ -25,11 +25,18 @@ export function recordedTarget(
 ) {
   if (!run.target_label) return run.target;
   if (!run.target_account) return run.target + " · " + run.target_label;
+  const [prefix, , id] = run.target.split(".");
+  const kind: Record<string, string> = {
+    vapi: "Assistant",
+    "vapi-squad": "Squad",
+    retell: "Agent",
+  };
   return [
     run.target_account,
     run.target_label,
+    kind[prefix.replace(/-voice$/, "")],
     run.mode === "audio" ? "Voice" : "Chat",
-    run.target.split(".")[2]?.slice(-8),
+    id?.slice(-8),
   ]
     .filter(Boolean)
     .join(" · ");
