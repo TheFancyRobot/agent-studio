@@ -91,9 +91,13 @@ async def test_saved_profile_retry_and_handoffs(tmp_path, catalog, monkeypatch, 
         with pytest.raises(RuntimeError, match="monitorPlan"):
             await deploy.deploy(account)
         plan[field] = False
+    transcriber = members[0]["transcriber"]
+    transcriber["fallbackPlan"] = {"version": 1}
+    assert await deploy.deploy(account) == sid
     for group, field, value in (
         ("monitorPlan", "monitorIds", ["extra"]),
         ("voice", "fallbackPlan", {"voices": ["extra"]}),
+        ("transcriber", "fallbackPlan", {"transcribers": [{"provider": "deepgram"}]}),
         ("transcriber", "realtimeUrl", "https://example.invalid"),
         ("artifactPlan", "structuredOutputIds", ["extra"]),
         ("analysisPlan", "structuredDataPlan", {"enabled": True}),

@@ -73,7 +73,10 @@ def verify_integrations(saved, name):
     )
     reject(saved.get("monitorPlan") or {}, "monitorIds")
     reject(saved.get("voice") or {}, "fallbackPlan")
-    reject(saved.get("transcriber") or {}, "fallbackPlan", "realtimeUrl")
+    transcriber = saved.get("transcriber") or {}
+    reject(transcriber, "realtimeUrl")
+    # Vapi can return a fallback plan without any configured transcribers.
+    reject(transcriber.get("fallbackPlan") or {}, "transcribers")
     reject(
         saved.get("artifactPlan") or {},
         "structuredOutputIds",
