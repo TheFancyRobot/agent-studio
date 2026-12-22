@@ -1,4 +1,4 @@
-import { type ReactNode, useRef, useState } from "react";
+import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { api, type Project } from "./types";
 import { Accounts } from "./Accounts";
 import { Plugins } from "./Plugins";
@@ -24,6 +24,9 @@ export function Settings({
   const [editing, edit] = useState<Role>();
   const [message, report] = useState("");
   const opener = useRef<HTMLButtonElement | null>(null);
+  useLayoutEffect(() => {
+    if (editing === undefined) opener.current?.focus();
+  }, [editing]);
   const storage = {
     file: "Private key file",
     passphrase: "Startup passphrase",
@@ -33,7 +36,6 @@ export function Settings({
   function done(status = "") {
     edit(undefined);
     report(status);
-    requestAnimationFrame(() => opener.current?.focus());
   }
   return (
     <Modal title="Settings" close={close} page>
@@ -52,6 +54,7 @@ export function Settings({
                   (section === name ? "btn-primary" : "btn-ghost")
                 }
                 onClick={() => {
+                  opener.current = null;
                   select(name);
                   edit(undefined);
                   report("");
@@ -266,7 +269,7 @@ function Security({ project, update, storage }: Props & { storage: string }) {
 
 const models = {
   ollama: "Ollama",
-  local: "Local OpenAI compatible",
+  local: "OpenAI-compatible endpoint",
   openai: "OpenAI",
   anthropic: "Anthropic",
   gemini: "Gemini",
@@ -276,11 +279,13 @@ const models = {
 };
 const speech = {
   apple: "Apple (macOS)",
-  local: "Local OpenAI compatible",
+  local: "OpenAI-compatible endpoint",
   wyoming: "Wyoming",
   deepgram: "Deepgram",
   elevenlabs: "ElevenLabs",
 };
+
+const httpEndpoint = /^https?:\/\//i;
 
 function IntegrationForm({
   project,
@@ -298,7 +303,7 @@ function IntegrationForm({
       ? { ...speech, openai: "OpenAI" }
       : models;
   const original = saved?.provider ?? "";
-  const initial = original.startsWith("http:")
+  const initial = httpEndpoint.test(original)
     ? "local"
     : original.split(":")[0];
   const [provider, choose] = useState(initial || (audio ? "local" : "ollama"));
@@ -306,7 +311,7 @@ function IntegrationForm({
   const [busy, lock] = useState(false);
   const [error, fail] = useState("");
   const device = provider === "apple" || provider === "wyoming";
-  const local = provider === "local";
+  const custom = provider === "local";
   const azure = provider === "azure";
   const regional = azure || provider === "bedrock";
   const originalValues = provider === initial ? saved : undefined;
@@ -314,15 +319,15 @@ function IntegrationForm({
     lock(true);
     fail("");
     const data = new FormData(form);
-    const endpoint = String(data.get("endpoint"));
+    const endpoint = String(data.get("endpoint")).trim();
     if (
       !removing &&
-      ((local && !endpoint.startsWith("http://127.0.0.1:")) ||
+      ((custom && !httpEndpoint.test(endpoint)) ||
         (provider === "wyoming" && !endpoint.startsWith("wyoming://")))
     ) {
       fail(
-        local
-          ? "Use http://127.0.0.1:PORT with an optional /v1."
+        custom
+          ? "Enter a base URL starting with http:// or https://."
           : "Enter a loopback wyoming:// address.",
       );
       lock(false);
@@ -338,8 +343,8 @@ function IntegrationForm({
             ...ref,
             provider: regional
               ? provider + ":" + data.get("location")
-              : local || provider === "wyoming"
-                ? data.get("endpoint")
+              : custom || provider === "wyoming"
+                ? endpoint
                 : provider,
             model: data.get("model") ?? "",
             voice: data.get("voice") ?? "",
@@ -407,21 +412,28 @@ function IntegrationForm({
                   />
                 </label>
               )}
-              {(local || provider === "wyoming") && (
+              {(custom || provider === "wyoming") && (
                 <label className="field">
-                  Local endpoint
+                  {custom ? "Base URL" : "Wyoming address"}
                   <input
                     name="endpoint"
                     className="input"
                     required
+                    aria-describedby={custom ? "endpoint-help" : undefined}
                     defaultValue={
                       originalValues?.provider ??
-                      (local
+                      (custom
                         ? "http://127.0.0.1:8080/v1"
                         : "wyoming://127.0.0.1:10300")
                     }
                   />
                 </label>
+              )}
+              {custom && (
+                <p id="endpoint-help" className="muted">
+                  HTTP sends API keys and test data without transport
+                  encryption.
+                </p>
               )}
               {!(tts && device) && (
                 <label className="field">
@@ -458,12 +470,12 @@ function IntegrationForm({
               )}
               {!device && provider !== "ollama" && (
                 <label className="field">
-                  API key{local ? " (optional)" : ""}
+                  API key{custom ? " (optional)" : ""}
                   <input
                     type="password"
                     className="input"
                     name="key"
-                    required={!local}
+                    required={!custom}
                     maxLength={4096}
                     autoComplete="new-password"
                   />

@@ -61,7 +61,7 @@ To force a rebuild, stop all Studio services on this Mac, move the helper cache 
 
 ## Use local HTTP services
 
-Configure only services you already run. Replace the example addresses, models and voice with values accepted by those services. Start Studio from the same shell after setting the variables. On any supported platform, these settings can replace the Apple example entirely.
+Set a default for each speech role in [Settings](/agent-studio/guides/settings/#connect-speech-and-an-agent), or use the variables below to define additional named profiles. Replace the example addresses, models and voice with values accepted by your services. Use an HTTP or HTTPS base URL the Studio machine can reach. Start Studio from the same shell after setting the variables. On any supported platform, these settings can replace the Apple example entirely.
 
 ```sh
 export STUDIO_PIPECAT_URL=ws://127.0.0.1:8766
@@ -80,7 +80,7 @@ export STUDIO_STT_ACCURATE_MODEL=whisper-large-v3
 Synthesis requires a compatible `/audio/speech` endpoint returning WAV. Transcription requires `/audio/transcriptions` and a bot that returns audio. Use the corresponding `_KEY` variable, such as `STUDIO_STT_FAST_KEY`, if authentication is required. Inject secrets through the server environment. Never put keys in profile names, URLs, model names, voice labels or scenarios.
 
 :::caution[Where speech goes]
-The synthesis service receives caller text. The transcription service receives recorded bot speech. Check whether your local service forwards requests elsewhere. There is no automatic fallback if a service fails.
+The synthesis service receives caller text. The transcription service receives recorded bot speech. HTTP sends this data and any API key without transport encryption. Check whether your service forwards requests elsewhere. There is no automatic fallback if a service fails.
 :::
 
 ## Transcribe replies with a hosted service

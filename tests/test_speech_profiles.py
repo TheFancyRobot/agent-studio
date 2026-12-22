@@ -43,7 +43,7 @@ def profiles(monkeypatch):
         ("STUDIO_TTS_PROFILES", "default"),
         ("STUDIO_TTS_PROFILES", "local,local"),
         ("STUDIO_TTS_PROFILES", "not.valid"),
-        ("STUDIO_TTS_LOCAL_URL", "http://external.example/v1"),
+        ("STUDIO_TTS_LOCAL_URL", "http://external.example/v1#"),
         ("STUDIO_TTS_LOCAL_URL", "http://localhost:999999/v1"),
         ("STUDIO_STT_OFFLINE_URL", "http://localhost:bad/v1"),
         ("STUDIO_TTS_LOCAL_VOICE", ""),

@@ -1,12 +1,15 @@
+import json
 import os
 import time
 
 import httpx
 import pytest
+import yaml
 from fastapi.testclient import TestClient
 
 from agent_studio import storage
 from agent_studio.api import create_app
+from agent_studio.providers import synthesize, transcribe
 from agent_studio.workspace import Workspace, init
 
 SAVE = "/api/integrations"
@@ -131,17 +134,110 @@ def test_bad_settings_never_echo_input(tmp_path):
     with server(tmp_path) as c:
         for provider in (
             "plugin:test",
-            "https://example.com",
+            "file:///tmp/models",
             "http://127.0.0.1:1@host/v1",
+            "http://@host/v1",
             "http://127.0.0.1:8080/v1?" + KEY,
+            "http://model.local/v1?",
+            "https://model.local/v1#",
+            "http://model.local\\v1",
+            "http://model.local/\nv1",
+            "http:///v1",
             "wyoming://example.com:99",
             "http://127.0.0.1:99999",
+            "http://model.local:0",
+            "http://model.local:/v1",
+            "http://[" + KEY + "]/v1",
         ):
             for role in ("judge", "stt"):
                 r = c.post(SAVE, json={**TARGET, "role": role, "provider": provider})
                 assert r.status_code == 422 and KEY not in r.text
         assert c.post(SAVE, json=TARGET | {"key": KEY * 600}).status_code == 413
         assert c.get("/api/project").json()["integrations"] == {}
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "host", "key"),
+    [
+        ("http://10.0.0.42:8011/v1", "10.0.0.42", KEY),
+        ("https://inference.mesh.test/team/models/v1/", "inference.mesh.test", ""),
+        ("http://[fd12::3]:8011", "fd12::3", ""),
+    ],
+)
+async def test_custom_judge_runs_with_saved_endpoint(tmp_path, monkeypatch, endpoint, host, key):
+    sent = []
+
+    async def reply(self, request):
+        sent.append((str(request.url), request.headers.get("authorization")))
+        assert json.loads(request.content)["model"] == "sample"
+        judgment = {"outcome": "pass", "reason": "Gave the appointment time.", "evidence": [2]}
+        return httpx.Response(
+            200, json={"choices": [{"message": {"content": json.dumps(judgment)}}]}
+        )
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", reply)
+    init(tmp_path)
+    with server(tmp_path) as client:
+        saved = client.post(
+            SAVE, json={**TARGET, "role": "judge", "provider": endpoint, "key": key}
+        )
+        assert saved.is_success and KEY not in saved.text
+        assert not sent
+    path = tmp_path / "studio.yaml"
+    project = yaml.safe_load(path.read_text())
+    project["scenarios"][1]["checks"][0]["kind"] = "judge"
+    path.write_text(yaml.safe_dump(project))
+    w = Workspace(tmp_path)
+    try:
+        project = w.project()
+        assert project["integrations"]["judge"]["provider"] == endpoint
+        assert project["judge"]["host"] == host
+        assert KEY not in json.dumps(project)
+        (run_id,) = w.launch("confirm", "", None, False, None)
+        await w.jobs[run_id]
+        run = w.get(run_id)
+        assert run["verdict"] == "pass" and KEY not in json.dumps(run)
+        assert sent == [
+            (endpoint.rstrip("/") + "/chat/completions", f"Bearer {key}" if key else None)
+        ]
+    finally:
+        await w.stop()
+
+
+@pytest.mark.parametrize(
+    ("role", "endpoint", "route"),
+    [
+        ("tts", "https://speech.mesh.test/synthesis/v1/", "/audio/speech"),
+        ("stt", "http://192.168.1.20:8080/recognition/v1", "/audio/transcriptions"),
+    ],
+)
+async def test_custom_speech_profiles_reopen(tmp_path, monkeypatch, role, endpoint, route):
+    init(tmp_path)
+    with server(tmp_path) as client:
+        setting = {**TARGET, "role": role, "provider": endpoint}
+        if role == "tts":
+            setting["voice"] = "sample-voice"
+        saved = client.post(SAVE, json=setting)
+        assert saved.is_success and KEY not in saved.text
+    w = Workspace(tmp_path)
+    try:
+        for name, value in w.active[role].environment(role).items():
+            monkeypatch.setenv(name, value)
+
+        def reply(request):
+            assert str(request.url) == endpoint.rstrip("/") + route
+            assert request.headers["authorization"] == f"Bearer {KEY}"
+            if role == "tts":
+                return httpx.Response(200, content=b"fixture audio")
+            return httpx.Response(200, json={"text": "fixture transcript"})
+
+        transport = httpx.MockTransport(reply)
+        if role == "tts":
+            assert (await synthesize("Thursday", transport)).read() == b"fixture audio"
+        else:
+            assert await transcribe(b"fixture audio", transport) == "fixture transcript"
+    finally:
+        await w.stop()
 
 
 async def test_speech_roles_feed_vapi_and_recover(tmp_path, monkeypatch):
