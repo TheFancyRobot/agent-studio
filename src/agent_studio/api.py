@@ -18,6 +18,7 @@ from .integrations import Integration, IntegrationRef
 from .plugins import discover
 from .providers import KEY_ROLE, Account, AccountRef
 from .schema import Name, Schema, Text
+from .verification import Incomplete
 from .workspace import Workspace
 
 
@@ -38,6 +39,7 @@ class RejudgeLaunch(Schema):
 
 class Launch(Schema):
     integration_revision: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    required_policy: Incomplete | None = None
     revision: str | None = Field(default=None, max_length=128)
     selection: Name
     change: str = Field(default="", max_length=200)

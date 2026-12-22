@@ -451,6 +451,7 @@ class Workspace:
             "integration_revision": self.integration_revision(),
             "speech_issue": self.speech_issue,
             "integrations": self.integrations,
+            "gate_policy": self.gate.model_dump(),
             "accounts": list(self.accounts.values()),
             "inference_keys": self.inference_keys,
             "source": source,
@@ -676,6 +677,7 @@ class Workspace:
         commit=None,
         edits=None,
         deployment=None,
+        required_policy=None,
         before_dispatch=None,
         integration_revision=None,
     ):
@@ -683,7 +685,8 @@ class Workspace:
         params = [selection, change, target, manual]
         if revision is not None:
             params.append({"revision": revision})
-        if integration_revision is not None:
+        # Approved checks snapshot current integrations again after a server restart.
+        if integration_revision is not None and required_policy is None:
             params.append({"integration_revision": integration_revision})
         if overrides:
             params.append(overrides)
@@ -696,6 +699,9 @@ class Workspace:
         }
         if any(provenance.values()):
             params.append(provenance)
+        if required_policy is not None:
+            params.append({"required_policy": required_policy})
+        saved = None
         fingerprint = digest(params)
         if key:
             row = self.db.execute(
@@ -704,7 +710,9 @@ class Workspace:
             if row:
                 if row[0] != fingerprint:
                     raise ValueError("Request key already used with different parameters")
-                return json.loads(row[1])
+                saved = json.loads(row[1])
+                if required_policy is None:
+                    return saved
         if integration_revision is not None and integration_revision != self.integration_revision():
             raise ValueError("Integrations changed. Check provider settings before launching.")
         source = self.path.read_text()
@@ -713,6 +721,19 @@ class Workspace:
                 "The project changed. Refresh and check tool settings before launching."
             )
         project = parse(source)
+        policy = self.gate.incomplete
+        if selection in project.suites:
+            policy = self.gate.suites.get(selection, policy)
+        if required_policy is not None:
+            if (
+                revision is None
+                or integration_revision is None
+                or selection not in project.suites
+                or required_policy != policy
+            ):
+                raise ValueError("Check the approved suite, revisions and gate policy.")
+            if saved is not None:
+                return saved
         choices = project.resolved
         ids = project.suites.get(selection, [selection])
         if not set(ids) <= choices.keys() or len(ids) + len(self.jobs) > 100:
@@ -796,9 +817,6 @@ class Workspace:
                 }
             )
         result = [r["id"] for r in runs]
-        policy = self.gate.incomplete
-        if selection in project.suites:
-            policy = self.gate.suites.get(selection, policy)
         for run in runs:
             run["launch"] = {"selection": selection, "ids": result, "incomplete": policy}
         with self.db:

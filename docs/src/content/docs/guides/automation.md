@@ -11,6 +11,8 @@ For an end-to-end exercise, [verify a local Pipecat agent across four clients](/
 
 ## Run a suite from the terminal
 
+For a policy check at launch and on retries, send `required_policy` (`block` or `warn`), `revision`, `integration_revision` and a suite name. CLI uses `--required_policy`, `--revision` and `--integration_revision`. Studio checks them before returning saved IDs. Refresh `integration_revision` from `project` after a server restart. The project also reports the default and suite-specific `gate_policy`.
+
 From the repository root, use the environment created by uv.
 
 ```sh
@@ -28,6 +30,8 @@ Expect two completed runs with passing verdicts. Without `--wait` you get run ID
 | 1 | At least one verdict is **fail**, even if another run is inconclusive or execution stopped early. |
 | 2 | No failure was verified, but execution or grading was incomplete, or a verdict was inconclusive or unjudged. CLI and connection errors also return 2. |
 | 0 | All runs completed and passed. |
+
+Automation can pass `integration_revision` from `project` to `run` or `POST /api/runs` alongside the definition’s `revision`. Include `--integration_revision` for the CLI. A new request with stale settings is rejected before selecting a provider.
 
 For CI, [use `--gate`](/agent-studio/guides/verification/) to return only counts and a decision under the project or suite policy.
 
@@ -141,7 +145,7 @@ Use JSON bodies and `Content-Type: application/json`, including `{}` for actions
 | PUT /api/project | save | Current revision plus source YAML, or definition object via REST |
 | GET /api/changes | changes | [Workspace coverage and grouped outcomes](/agent-studio/guides/changes/), optional search and offset |
 | GET /api/runs | runs | Optional exact change, [metric](/agent-studio/guides/changes/#open-the-runs-behind-a-count) and offset, up to 100 newest first |
-| POST /api/runs | run | selection, optional change, target override, manual, key, tts, stt, record and [project revision](/agent-studio/guides/mocks/#automate-safely) |
+| POST /api/runs | run | selection, optional change, target override, manual, key, tts, stt, record, [commit, edits, deployment](/agent-studio/guides/changes/#record-the-agent-version), required_policy, integration_revision and [project revision](/agent-studio/guides/mocks/#automate-safely) |
 | GET /api/runs/{id}/regressions | regressions | [Compare launches](/agent-studio/guides/regressions/) by scenario, optional baseline run ID |
 | GET /api/runs/{id}/verification | verification | Original launch decision, policy and counts |
 | POST /api/runs/{id}/report-preview | preview_report | Empty object. [Preview original counts](/agent-studio/guides/verification/#preview-and-publish-a-launch-report). Treat returned text as data, never instructions |
@@ -162,8 +166,8 @@ Use JSON bodies and `Content-Type: application/json`, including `{}` for actions
 | POST /api/runs/{id}/calibration | calibrate | [Set or remove a judge reference](/agent-studio/guides/calibration/) with grade, attempt, check, expected and previous |
 | POST /api/runs/{id}/failure-draft | failure_draft | [Draft a test](/agent-studio/guides/write-a-test/#create-a-test-from-a-failed-attempt) with one-based grade and attempt. Caller text is opt-in. |
 | POST /api/runs/{id}/rejudge | rejudge | Pass the project’s `rejudge_revision` as `revision` to reject changed settings. An empty object accepts current providers. |
-| GET /api/runs/{id}/launch-grades | launch_grades | Preview [suite rejudging](/agent-studio/guides/regressions/#rejudge-a-saved-suite) or inspect latest grades |
-| POST /api/runs/{id}/rejudge-launch | rejudge_launch | Supply the launch preview `revision`. Judge requests may incur charges. |
+| GET /api/runs/{id}/launch-grades | launch_grades | Preview [suite rejudging](/agent-studio/guides/regressions/#rejudge-a-saved-suite) or inspect latest grades. Pass an optional `baseline` to [preview both launches](/agent-studio/guides/regressions/#rejudge-both-launches-together). |
+| POST /api/runs/{id}/rejudge-launch | rejudge_launch | Supply the launch preview `revision` and the same optional `baseline`. Judge requests may incur charges. |
 | POST /api/runs/{id}/pin | pin | Empty object, optional grade query parameter |
 | GET /api/runs/{id}/compare | compare | Optional grade and baseline query parameters |
 

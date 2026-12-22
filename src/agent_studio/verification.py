@@ -17,6 +17,25 @@ class GatePolicy(Schema):
     suites: dict[Name, Incomplete] = Field(default_factory=dict)
 
 
+class GitHubApproval(Schema):
+    repository_id: str = Field(pattern=r"^[1-9][0-9]*$")
+    commit: str = Field(pattern=r"^[0-9a-f]{40}([0-9a-f]{24})?$")
+    revision: str = Field(pattern=r"^[0-9a-f]{64}$")
+    suite: Name
+    target: Name
+    incomplete: Incomplete = "block"
+    report: Literal["status", "counts"] = "status"
+
+
+class GateResult(Schema):
+    decision: Literal["pass", "warn", "block", "pending"]
+    policy: Incomplete
+    passed: int = Field(ge=0)
+    failed: int = Field(ge=0)
+    incomplete: int = Field(ge=0)
+    pending: int = Field(ge=0)
+
+
 def outcome(run):
     if run["verdict"] == "fail":
         return "failed"
@@ -29,20 +48,20 @@ def outcome(run):
     return "incomplete"
 
 
+def decision(failed, pending, incomplete, policy):
+    if failed:
+        return "block"
+    if pending:
+        return "pending"
+    return policy if incomplete else "pass"
+
+
 def report(results, policy):
     counts = Counter(results)
     if not counts or set(counts) - {"failed", "passed", "incomplete", None}:
         raise ValueError("Invalid launch evidence.")
-    if counts["failed"]:
-        decision = "block"
-    elif counts[None]:
-        decision = "pending"
-    elif counts["incomplete"]:
-        decision = policy
-    else:
-        decision = "pass"
     return {
-        "decision": decision,
+        "decision": decision(counts["failed"], counts[None], counts["incomplete"], policy),
         "policy": policy,
         "passed": counts["passed"],
         "failed": counts["failed"],
