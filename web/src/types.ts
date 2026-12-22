@@ -90,6 +90,7 @@ export type Project = {
       account?: string;
       label?: string;
       kind?: "assistant" | "squad" | "agent";
+      alias?: boolean;
     }
   >;
   evaluator?: { model: string; version: string } | null;
@@ -107,6 +108,7 @@ export type Summary = {
   verdict: string;
   change: string;
   target: string;
+  target_label?: string | null;
   busy: boolean;
   grading_error?: string | null;
   owner?: string | null;

@@ -13,10 +13,17 @@ export function targetLabel(key: string, targets: Project["targets"]) {
     .join(" · ");
 }
 
-export function TargetChoices({ targets }: { targets: Project["targets"] }) {
+export function TargetChoices({
+  targets,
+  selected,
+}: {
+  targets: Project["targets"];
+  selected: string;
+}) {
   const accounts = new Map<string, string[]>();
   const local: string[] = [];
   for (const [key, target] of Object.entries(targets)) {
+    if (target.alias && key !== selected) continue;
     if (target.account) {
       if (!accounts.has(target.account)) accounts.set(target.account, []);
       accounts.get(target.account)!.push(key);

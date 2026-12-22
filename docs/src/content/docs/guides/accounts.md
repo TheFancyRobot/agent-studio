@@ -31,7 +31,7 @@ Keys and discovered targets use the workspace's [storage policy](/agent-studio/g
 
 ## Replace or remove
 
-- For rotation, create a replacement key with the provider. Select **Replace**, enter the new key and confirm the voice setting. If you are changing only the voice setting, leave the key blank to keep it. Verify and save, then revoke the old key with the provider. A failed verification leaves the old account in place. Use a separate profile for a different Vapi organization.
+- For rotation, create a replacement key with the provider. Select **Manage**, enter the new key and confirm the voice setting. If you are changing only the voice setting, leave the key blank to keep it. Verify and save, then revoke the old key with the provider. A failed verification leaves the old account in place. Use a separate profile for a different Vapi organization.
 - To disconnect Studio, select **Remove** and confirm **Remove account**. This preserves existing evidence and YAML. Update scenarios that still use the removed target. Remove or revoke the credential with the provider separately. A restored backup can contain older credentials.
 - Wait for runs using the account to finish before making changes. If another client updated the account, reload the list and review the latest settings before submitting again.
 

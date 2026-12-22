@@ -338,6 +338,25 @@ const speechRoles = ["tts", "stt"] as const;
 const speechLabels = { tts: "Caller voice", stt: "Reply transcription" };
 type SpeechChoices = Partial<Record<SpeechRole, string>> & { record?: boolean };
 
+function keepSpeech(
+  choices: SpeechChoices,
+  targets: (Project["targets"][string] | undefined)[],
+) {
+  const result: SpeechChoices = {};
+  for (const role of speechRoles) {
+    const value = choices[role];
+    if (
+      value &&
+      targets.length &&
+      targets.every((target) =>
+        target?.speech?.[role]?.some(({ name }) => name === value),
+      )
+    )
+      result[role] = value;
+  }
+  return result;
+}
+
 function describeProfile(p: SpeechProfile) {
   return [p.name, p.voice, p.model, p.provider].filter(Boolean).join(" · ");
 }
@@ -620,7 +639,7 @@ function FailureDraft({
 function App() {
   const [theme, setTheme] = useState(localStorage.theme ?? "System");
   const [home, setHome] = useState(localStorage.home ?? "Scenarios");
-  const [project, update] = useState<Project>();
+  const [project, setProject] = useState<Project>();
   const [history, list] = useState<Summary[]>([]);
   const [selected, pick] = useState<string>(
     () => window.history.state?.scenario ?? "",
@@ -661,8 +680,13 @@ function App() {
   const first = useRef(true);
   const serial = useRef(0);
   const runUpdates = useRef(0);
+  const projectUpdates = useRef(0);
   const navigation = useRef(0);
   const narrow = () => window.innerWidth <= 780;
+  function update(next: Project) {
+    projectUpdates.current++;
+    setProject(next);
+  }
   function reset() {
     inspect(undefined);
     selectAttempt(0);
@@ -735,6 +759,7 @@ function App() {
     const poll = async () => {
       const ticket = ++serial.current;
       const before = runUpdates.current;
+      const beforeProject = projectUpdates.current;
       try {
         const [p, rows, current] = await Promise.all([
           api<Project>("project"),
@@ -748,7 +773,7 @@ function App() {
         )
           return;
         refreshFailed("");
-        update(p);
+        if (beforeProject === projectUpdates.current) setProject(p);
         list(rows);
         // Discard snapshots older than a stream event or a completed mutation.
         if (before === runUpdates.current) view(current);
@@ -1108,6 +1133,7 @@ function App() {
                     r.name,
                     r.change,
                     r.target,
+                    r.target_label,
                     r.verdict,
                     r.id,
                     r.owner,
@@ -1140,6 +1166,7 @@ function App() {
                             : r.verdict}
                       </span>
                       <small className="truncate">
+                        {r.target_label && `${r.target_label} · `}
                         {r.change || date(r.started)}
                       </small>
                     </div>
@@ -1308,14 +1335,18 @@ function App() {
                             className="select"
                             value={name}
                             onChange={(e) => {
-                              choose(e.target.value);
-                              setSpeech({});
+                              const value = e.target.value;
+                              choose(value);
+                              setSpeech(keepSpeech(speech, [p.targets[value]]));
                             }}
                           >
                             {!adapter && (
                               <option value={name}>Unavailable · {name}</option>
                             )}
-                            <TargetChoices targets={p.targets} />
+                            <TargetChoices
+                              targets={p.targets}
+                              selected={name}
+                            />
                           </select>
                         </label>
                         {providerAccounts.length > 0 && (
@@ -1476,8 +1507,8 @@ function App() {
                       </div>
                       <div className="muted flex items-center flex-wrap gap-2 mt-3">
                         <Bot />
-                        {run.target} · {run.actor} · {run.mode} ·{" "}
-                        {run.tool_policy} tools{" "}
+                        {run.target_label || run.target} · {run.actor} ·{" "}
+                        {run.mode} · {run.tool_policy} tools{" "}
                         {run.change && (
                           <>
                             <GitBranch />
@@ -2167,8 +2198,14 @@ function App() {
                   className="select"
                   value={suiteTarget}
                   onChange={(e) => {
-                    chooseSuiteTarget(e.target.value);
-                    setSuiteSpeech({});
+                    const value = e.target.value;
+                    chooseSuiteTarget(value);
+                    setSuiteSpeech(
+                      keepSpeech(
+                        suiteSpeech,
+                        members.map((a) => p.targets[value || a.target]),
+                      ),
+                    );
                   }}
                 >
                   <option value="">Use scenario defaults</option>
@@ -2177,7 +2214,7 @@ function App() {
                       Unavailable · {suiteTarget}
                     </option>
                   )}
-                  <TargetChoices targets={p.targets} />
+                  <TargetChoices targets={p.targets} selected={suiteTarget} />
                 </select>
               </label>
             )}

@@ -58,12 +58,15 @@ for (const [colorScheme, endpoint] of [
       await expect(key).toHaveAttribute("type", "password");
       await expect(key).toHaveValue("");
       if (colorScheme === "light") await key.fill("fictional-settings-secret");
-      await panel.getByLabel("Filter models").fill("fixture");
+      const modelFilter = panel.getByLabel("Filter models");
+      await modelFilter.fill("fixture");
       const model = panel.getByRole("combobox", { name: "Model", exact: true });
       await expect(model.getByRole("option", { name: /^Other/ })).toHaveCount(
         0,
       );
       await model.selectOption({ label: "Fixture model · fixture:model" });
+      await modelFilter.press("Enter");
+      await expect(model).toHaveValue("fixture:model");
       await model.scrollIntoViewIfNeeded();
       await page.screenshot({
         path: "test-results/configure-" + colorScheme + ".png",

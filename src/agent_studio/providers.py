@@ -332,20 +332,19 @@ class Account(AccountRef):
                     break
             else:
                 raise ValueError("Unexpected target in this account's catalog.")
-            profile = self.name
-            if entry.id != getattr(self, entry.kind + "_id"):
-                profile += "." + digest([self.org_id, entry.id])[:24]
-            targets[f"{name}.{profile}"] = (
-                hosted_adapter(
-                    self.label,
-                    profile,
-                    field,
-                    entry.id,
-                    self.key.get_secret_value(),
-                    self.org_id or None,
-                ),
-                {"label": entry.name, "kind": entry.kind, "account": self.label},
+            profile = f"{self.name}.{digest([self.org_id, entry.id])[:24]}"
+            adapter = hosted_adapter(
+                self.label,
+                profile,
+                field,
+                entry.id,
+                self.key.get_secret_value(),
+                self.org_id or None,
             )
+            meta = {"label": entry.name, "kind": entry.kind, "account": self.label}
+            targets[f"{name}.{profile}"] = adapter, meta
+            if entry.id == getattr(self, entry.kind + "_id"):
+                targets[f"{name}.{self.name}"] = adapter, {**meta, "alias": True}
         return targets
 
     async def discover(self):

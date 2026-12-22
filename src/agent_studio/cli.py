@@ -31,7 +31,7 @@ def call(method, path, **body):
         json=body if method != "GET" else None,
         headers={"X-Studio-Client": CLIENT},
         trust_env=False,
-        timeout=35 if path in ("accounts", "accounts/refresh") else 15,
+        timeout=45 if path in ("accounts", "accounts/refresh") else 15,
     )
     if r.is_client_error:
         raise StudioInputError(r.json()["detail"])

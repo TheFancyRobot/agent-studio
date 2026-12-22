@@ -455,7 +455,7 @@ export function Editor({
                     Unavailable · {s.target}
                   </option>
                 )}
-                <TargetChoices targets={project.targets} />
+                <TargetChoices targets={project.targets} selected={s.target} />
               </select>
             </label>
             {(tools.length > 0 || useMocks) && (

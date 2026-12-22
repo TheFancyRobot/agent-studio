@@ -90,6 +90,13 @@ export function ModelPicker({
   }
   return (
     <div className="space-y-2">
+      <p role="status" className="sr-only">
+        {waiting
+          ? "Loading models…"
+          : models.length > 0
+            ? `${models.length} models available.`
+            : ""}
+      </p>
       {!fallback && !manual && models.length > 12 && (
         <label className="field">
           Filter models
@@ -98,6 +105,9 @@ export function ModelPicker({
             type="search"
             value={filter}
             onChange={(e) => search(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") e.preventDefault();
+            }}
           />
         </label>
       )}

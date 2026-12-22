@@ -1,6 +1,32 @@
 import { expect, test } from "@playwright/test";
 import type { Project } from "../src/types";
 
+const assistant = "vapi.qa." + "a".repeat(24);
+const squad = "vapi-squad.qa." + "b".repeat(24);
+const newAssistant = "vapi.qa." + "c".repeat(24);
+const registered: Project["targets"][string] = {
+  account: "vapi.qa",
+  mode: "text",
+  tools: "external",
+  mock_tools: [],
+  speech: {},
+  version: "fixture",
+};
+
+function savedAccount(revision: string, targets: string[], voice = false) {
+  return {
+    provider: "vapi",
+    name: "qa",
+    revision,
+    checked: "2026-01-01T00:00:00Z",
+    targets,
+    catalog_loaded: true,
+    catalog_count: targets.length,
+    voice,
+    overridden: false,
+  };
+}
+
 for (const theme of ["Dark", "Light"]) {
   test(
     "connect and choose discovered provider targets in " + theme,
@@ -10,17 +36,6 @@ for (const theme of ["Dark", "Light"]) {
       const button = (name: string) =>
         page.getByRole("button", { name, exact: true });
       const account = page.getByRole("region", { name: "Provider accounts" });
-      const assistant = "vapi.qa." + "a".repeat(24);
-      const squad = "vapi-squad.qa." + "b".repeat(24);
-      const newAssistant = "vapi.qa." + "c".repeat(24);
-      const registered: Project["targets"][string] = {
-        account: "vapi.qa",
-        mode: "text",
-        tools: "external",
-        mock_tools: [],
-        speech: {},
-        version: "fixture",
-      };
       const catalog: Project["targets"] = {
         [assistant]: {
           ...registered,
@@ -73,16 +88,10 @@ for (const theme of ["Dark", "Light"]) {
             key: saved ? "" : "fictional-key",
           });
         }
-        saved = {
-          ...ref,
-          revision: String(Number(ref.revision) + 1),
-          checked: "2026-01-01T00:00:00Z",
-          targets: Object.keys(catalog),
-          catalog_loaded: true,
-          catalog_count: Object.keys(catalog).length,
-          voice: false,
-          overridden: false,
-        };
+        saved = savedAccount(
+          String(Number(ref.revision) + 1),
+          Object.keys(catalog),
+        );
         await route.fulfill({ json: saved });
       });
       await page.route("**/api/runs", async (route) => {
@@ -193,3 +202,150 @@ for (const theme of ["Dark", "Light"]) {
     },
   );
 }
+
+test("keep common speech profiles and reset recording when switching voice targets", async ({
+  page,
+  request,
+}) => {
+  const project: Project = await (await request.get("/api/project")).json();
+  const assistantVoice = assistant.replace("vapi.", "vapi-voice.");
+  const squadVoice = squad.replace("vapi-squad.", "vapi-squad-voice.");
+  const profile = (name: string) => ({
+    name,
+    provider: "fixture",
+    model: "",
+    voice: "",
+  });
+  project.accounts = [savedAccount("1", [assistantVoice, squadVoice], true)];
+  project.targets[assistantVoice] = {
+    ...registered,
+    mode: "audio",
+    kind: "assistant",
+    label: "Scheduling desk",
+    speech: {
+      tts: [profile("desk-voice"), profile("shared-voice")],
+      stt: [profile("desk-stt"), profile("shared-stt")],
+    },
+  };
+  project.targets[squadVoice] = {
+    ...registered,
+    mode: "audio",
+    kind: "squad",
+    label: "Support team",
+    speech: {
+      tts: [profile("squad-voice"), profile("shared-voice")],
+      stt: [profile("squad-stt"), profile("shared-stt")],
+    },
+  };
+  await page.route("**/api/project", (route) =>
+    route.fulfill({ json: project }),
+  );
+  await page.route("**/api/runs", (route) =>
+    route.request().method() === "POST"
+      ? route.fulfill({
+          status: 422,
+          json: { detail: "Stopped before provider execution" },
+        })
+      : route.continue(),
+  );
+
+  await page.goto("/");
+  const target = page.getByRole("combobox", { name: "Target", exact: true });
+  const voice = page.getByLabel("Caller voice");
+  const recognition = page.getByLabel("Reply transcription");
+  const record = page.getByRole("checkbox", { name: /Save call audio/ });
+  await target.selectOption({ label: "Scheduling desk · Assistant · Voice" });
+  await voice.selectOption("shared-voice");
+  await recognition.selectOption("shared-stt");
+  await record.check();
+  await target.selectOption({ label: "Support team · Squad · Voice" });
+  await expect(voice).toHaveValue("shared-voice");
+  await expect(recognition).toHaveValue("shared-stt");
+  await expect(record).not.toBeChecked();
+
+  const launch = page.waitForRequest(
+    (r) => r.method() === "POST" && r.url().endsWith("/api/runs"),
+  );
+  await page.getByRole("button", { name: "Run test", exact: true }).click();
+  expect((await launch).postDataJSON()).toMatchObject({
+    target: squadVoice,
+    tts: "shared-voice",
+    stt: "shared-stt",
+    record: false,
+  });
+});
+
+test("a delayed poll cannot restore targets removed by a refresh", async ({
+  page,
+  request,
+}) => {
+  const project: Project = await (await request.get("/api/project")).json();
+  const oldProject = {
+    ...project,
+    accounts: [savedAccount("1", [assistant])],
+    targets: {
+      ...project.targets,
+      [assistant]: { ...registered, kind: "assistant", label: "Old assistant" },
+    },
+  };
+  const refreshedAccount = savedAccount("2", [newAssistant]);
+  const newProject = {
+    ...project,
+    accounts: [refreshedAccount],
+    targets: {
+      ...project.targets,
+      [newAssistant]: {
+        ...registered,
+        kind: "assistant",
+        label: "New assistant",
+      },
+    },
+  };
+  let reads = 0;
+  let refreshed = false;
+  const oldPollStarted = Promise.withResolvers<void>();
+  const releaseOldPoll = Promise.withResolvers<void>();
+  const nextPollStarted = Promise.withResolvers<void>();
+  const releaseNextPoll = Promise.withResolvers<void>();
+  await page.route("**/api/project", async (route) => {
+    ++reads;
+    if (reads === 2) {
+      oldPollStarted.resolve();
+      await releaseOldPoll.promise;
+      return route.fulfill({ json: oldProject });
+    }
+    // Hold the next poll so its fresh response cannot conceal a stale update.
+    if (reads === 4) {
+      nextPollStarted.resolve();
+      await releaseNextPoll.promise;
+    }
+    return route.fulfill({ json: refreshed ? newProject : oldProject });
+  });
+  await page.route("**/api/accounts/refresh", (route) => {
+    expect(route.request().postDataJSON()).toEqual({
+      provider: "vapi",
+      name: "qa",
+      revision: "1",
+    });
+    refreshed = true;
+    return route.fulfill({ json: refreshedAccount });
+  });
+
+  try {
+    await page.goto("/");
+    const target = page.getByRole("combobox", { name: "Target", exact: true });
+    const oldOption = target.getByRole("option", { name: /Old assistant/ });
+    const newOption = target.getByRole("option", { name: /New assistant/ });
+    await expect(oldOption).toHaveCount(1);
+    await oldPollStarted.promise;
+    await page.getByRole("button", { name: "Refresh targets" }).click();
+    await expect(newOption).toHaveCount(1);
+    releaseOldPoll.resolve();
+    await nextPollStarted.promise;
+    await expect(newOption).toHaveCount(1);
+    await expect(oldOption).toHaveCount(0);
+  } finally {
+    releaseOldPoll.resolve();
+    releaseNextPoll.resolve();
+  }
+});

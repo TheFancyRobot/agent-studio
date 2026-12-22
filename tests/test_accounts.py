@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 
 from agent_studio import cli, providers, storage
 from agent_studio.api import create_app
-from agent_studio.workspace import init
+from agent_studio.workspace import Workspace, init
 
 VAPI = {
     "provider": "vapi",
@@ -246,6 +246,19 @@ def test_discovered_vapi_targets_persist_and_switch(tmp_path, monkeypatch):
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", handle)
     init(tmp_path)
     body = {"provider": "vapi", "name": "qa", "key": key}
+
+    def launch(client, **overrides):
+        answer = client.post("/api/runs", json={"selection": "confirm", **overrides})
+        assert answer.is_success, answer.text
+        run = answer.json()["ids"][0]
+        for _ in range(100):
+            row = client.get("/api/runs/" + run).json()
+            if not row["busy"]:
+                break
+            time.sleep(0.01)
+        assert row["verdict"] == "pass"
+        return row
+
     with serve(tmp_path) as client:
         response = client.post("/api/accounts", json=body)
         assert response.is_success, response.text
@@ -265,20 +278,35 @@ def test_discovered_vapi_targets_persist_and_switch(tmp_path, monkeypatch):
         assert project["targets"][targets["squad"]]["label"] == "Support"
         for value in (key, org, "fixture-assistant", "fixture-squad"):
             assert value not in json.dumps(project)
-        for target in targets.values():
-            answer = client.post("/api/runs", json={"selection": "confirm", "target": target})
-            assert answer.is_success, answer.text
-            run = answer.json()["ids"][0]
-            for _ in range(100):
-                row = client.get("/api/runs/" + run).json()
-                if not row["busy"]:
-                    break
-                time.sleep(0.01)
-            assert row["verdict"] == "pass"
+        definition = project["definition"]
+        next(s for s in definition["scenarios"] if s["id"] == "confirm")["target"] = targets[
+            "assistant"
+        ]
+        assert client.put(
+            "/api/project", json={"definition": definition, "revision": project["revision"]}
+        ).is_success
+        original = launch(client, key="saved-selector")
+        assert (
+            original["target"] == targets["assistant"] and original["target_label"] == "Reception"
+        )
+        launched_squad = launch(client, target=targets["squad"])
+        assert launched_squad["target_label"] == "Support"
         assert launches[0]["assistantId"] == "fixture-assistant" and "squadId" not in launches[0]
         assert launches[1]["squadId"] == "fixture-squad" and "assistantId" not in launches[1]
 
         ref = {"provider": "vapi", "name": "qa", "revision": saved["revision"]}
+        explicit = client.post(
+            "/api/accounts", json={**ref, "org_id": org, "assistant_id": "fixture-assistant"}
+        )
+        assert explicit.is_success, explicit.text
+        saved = explicit.json()
+        ref["revision"] = saved["revision"]
+        current_targets = client.get("/api/project").json()["targets"]
+        assert current_targets["vapi.qa"]["alias"] is True
+        assert "alias" not in current_targets[targets["assistant"]]
+        assert launch(client)["target"] == targets["assistant"]
+        assert launch(client, target="vapi.qa")["target_label"] == "Reception"
+
         lists["/squad"][0]["orgId"] = "different-org"
         response = client.post("/api/accounts/refresh", json=ref)
         assert response.status_code == 422 and "organization" in response.text
@@ -290,9 +318,20 @@ def test_discovered_vapi_targets_persist_and_switch(tmp_path, monkeypatch):
         assert refreshed["catalog_count"] == 1 and refreshed["revision"] != saved["revision"]
         assert current["targets"][targets["assistant"]]["label"] == "Reception renamed"
         assert targets["squad"] not in current["targets"]
+        assert client.get("/api/runs/" + launched_squad["id"]).json()["target_label"] == "Support"
+        row = next(row for row in client.get("/api/runs").json() if row["id"] == original["id"])
+        assert row["target_label"] == "Reception"
         count = len(requests)
         assert client.post("/api/accounts/refresh", json=ref).status_code == 422
+        assert launch(client, key="saved-selector")["id"] == original["id"]
         assert len(requests) == count
+
+    with serve(tmp_path) as client:
+        current = client.get("/api/project").json()["targets"]
+        assert current["vapi.qa"]["alias"] is True
+        assert current[targets["assistant"]]["label"] == "Reception renamed"
+        assert launch(client)["target"] == targets["assistant"]
+        assert launch(client, target="vapi.qa")["target_label"] == "Reception renamed"
 
 
 def test_vapi_catalog_filters_full_timestamp_windows(tmp_path, monkeypatch):
@@ -394,7 +433,7 @@ def test_retell_catalog_pages_and_migrates(tmp_path, monkeypatch):
         }
 
 
-def test_refresh_preserves_legacy_voice_aliases(tmp_path, monkeypatch):
+def test_replace_and_refresh_preserve_discovered_voice_selectors(tmp_path, monkeypatch):
     pytest.importorskip("pipecat")
     monkeypatch.setenv("STUDIO_TTS_URL", "http://127.0.0.1:5050")
     monkeypatch.setenv("STUDIO_TTS_MODEL", "fixture")
@@ -426,22 +465,47 @@ def test_refresh_preserves_legacy_voice_aliases(tmp_path, monkeypatch):
 
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", handle)
     init(tmp_path)
+
+    # Validate voice launch dispatch without opening a call or audio worker.
+    async def complete(self, run, scenario):
+        run.update(busy=False, execution="completed")
+        self.store(run)
+
+    monkeypatch.setattr(Workspace, "execute", complete)
     with serve(tmp_path) as client:
-        saved = client.post("/api/accounts", json={**VAPI, "voice": True}).json()
-        assert not saved["catalog_loaded"]
+        body = {k: VAPI[k] for k in ("provider", "name", "key")}
+        saved = client.post("/api/accounts", json={**body, "voice": True}).json()
+        assert saved["catalog_loaded"] and len(saved["targets"]) == 8
+        targets = client.get("/api/project").json()["targets"]
+        canonical = next(
+            name
+            for name, target in targets.items()
+            if target.get("label") == "Legacy assistant" and target["mode"] == "audio"
+        )
         ref = {"provider": "vapi", "name": "qa", "revision": saved["revision"]}
-        # Editing settings with a blank key keeps the verified credential and legacy selectors.
-        edited = client.post("/api/accounts", json={**ref, "key": "", "voice": True})
+        edited = client.post("/api/accounts", json={**VAPI, **ref, "key": "", "voice": True})
         assert edited.is_success, edited.text
         account = edited.json()
-        assert account["catalog_count"] == 4 and len(account["targets"]) == 8
+        assert account["catalog_count"] == 4 and len(account["targets"]) == 12
         targets = client.get("/api/project").json()["targets"]
-        assert targets["vapi.qa"]["label"] == "Legacy assistant"
-        assert targets["vapi-squad-voice.qa"]["label"] == "Legacy squad"
-        voices = [
-            (name, t)
-            for name, t in targets.items()
-            if t.get("label") == "Another assistant" and t["mode"] == "audio"
-        ]
-        assert len(voices) == 1 and voices[0][0].startswith("vapi-voice.qa.")
-        assert set(voices[0][1]["speech"]) == {"stt", "tts"}
+        assert targets["vapi-squad-voice.qa"]["alias"] is True
+        assert (
+            targets[canonical]["label"] == "Legacy assistant" and "alias" not in targets[canonical]
+        )
+        assert client.post(
+            "/api/accounts/refresh", json={**ref, "revision": account["revision"]}
+        ).is_success
+
+    with serve(tmp_path) as client:
+        targets = client.get("/api/project").json()["targets"]
+        assert targets["vapi-voice.qa"]["alias"] is True and "alias" not in targets[canonical]
+        for name in (canonical, "vapi-voice.qa"):
+            assert set(targets[name]["speech"]) == {"stt", "tts"}
+            reply = client.post("/api/runs", json={"target": name, "selection": "confirm"})
+            assert reply.is_success, reply.text
+            run = client.get("/api/runs/" + reply.json()["ids"][0]).json()
+            assert (
+                run["target"] == name
+                and run["mode"] == "audio"
+                and run["target_label"] == "Legacy assistant"
+            )

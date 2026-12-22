@@ -703,6 +703,7 @@ class Workspace:
                 json_extract(body,'$.verdict') AS verdict,
                 json_extract(body,'$.change') AS change, json_extract(body,'$.actor') AS actor,
                 json_extract(body,'$.target') AS target, json_extract(body,'$.busy') AS busy,
+                json_extract(body,'$.target_label') AS target_label,
                 json_extract(body,'$.grading_error') AS grading_error,
                 json_extract(body,'$.triage[#-1].owner') AS owner,
                 json_extract(body,'$.triage[#-1].disposition') AS disposition
@@ -914,6 +915,8 @@ class Workspace:
                     "busy": True,
                 }
             )
+            if name in self.target_labels:
+                runs[-1]["target_label"] = self.target_labels[name]["label"]
         result = [r["id"] for r in runs]
         for run in runs:
             run["launch"] = {"selection": selection, "ids": result, "incomplete": policy}
