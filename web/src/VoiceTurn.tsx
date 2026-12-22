@@ -187,7 +187,7 @@ export function VoiceTurn({
     <>
       {status}
       <p className="w-full muted">
-        Voice to <strong>{run.target}</strong> ·{" "}
+        Voice to <strong>{run.target_label || run.target}</strong> ·{" "}
         {run.record ? "Call recording on" : "Call recording off"}
       </p>
       {clip ? (

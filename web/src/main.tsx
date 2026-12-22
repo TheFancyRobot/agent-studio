@@ -53,6 +53,7 @@ import {
 } from "./types";
 import { Triage } from "./Triage";
 import { Changes } from "./Changes";
+import { TargetChoices, targetLabel } from "./Targets";
 
 import { Editor, Modal, passRate, Seg } from "./editor";
 import "./style.css";
@@ -337,6 +338,25 @@ const speechRoles = ["tts", "stt"] as const;
 const speechLabels = { tts: "Caller voice", stt: "Reply transcription" };
 type SpeechChoices = Partial<Record<SpeechRole, string>> & { record?: boolean };
 
+function keepSpeech(
+  choices: SpeechChoices,
+  targets: (Project["targets"][string] | undefined)[],
+) {
+  const result: SpeechChoices = {};
+  for (const role of speechRoles) {
+    const value = choices[role];
+    if (
+      value &&
+      targets.length &&
+      targets.every((target) =>
+        target?.speech?.[role]?.some(({ name }) => name === value),
+      )
+    )
+      result[role] = value;
+  }
+  return result;
+}
+
 function describeProfile(p: SpeechProfile) {
   return [p.name, p.voice, p.model, p.provider].filter(Boolean).join(" · ");
 }
@@ -619,7 +639,7 @@ function FailureDraft({
 function App() {
   const [theme, setTheme] = useState(localStorage.theme ?? "System");
   const [home, setHome] = useState(localStorage.home ?? "Scenarios");
-  const [project, update] = useState<Project>();
+  const [project, setProject] = useState<Project>();
   const [history, list] = useState<Summary[]>([]);
   const [selected, pick] = useState<string>(
     () => window.history.state?.scenario ?? "",
@@ -627,6 +647,7 @@ function App() {
   const [id, open] = useState(location.hash.slice(1));
   const [run, view] = useState<Run>();
   const [target, choose] = useState("");
+  const [suiteTarget, chooseSuiteTarget] = useState("");
   const [speech, setSpeech] = useState<SpeechChoices>({});
   const [suiteSpeech, setSuiteSpeech] = useState<SpeechChoices>({});
   const [suiteRevision, setSuiteRevision] = useState<{
@@ -647,6 +668,9 @@ function App() {
   const [refreshError, refreshFailed] = useState("");
   const [text, write] = useState("");
   const [loading, lock] = useState(false);
+  const [refreshingTargets, setRefreshingTargets] = useState(false);
+  const [targetStatus, setTargetStatus] = useState("");
+  const attemptedCatalogs = useRef(new Set<string>());
   const [attempt, selectAttempt] = useState(0);
   const [edition, selectEdition] = useState(-1);
   const [selectedCheck, inspect] = useState<number>();
@@ -656,8 +680,15 @@ function App() {
   const first = useRef(true);
   const serial = useRef(0);
   const runUpdates = useRef(0);
+  const projectRequests = useRef(0);
+  const appliedProject = useRef(0);
   const navigation = useRef(0);
   const narrow = () => window.innerWidth <= 780;
+  function update(next: Project, ticket = ++projectRequests.current) {
+    if (ticket <= appliedProject.current) return;
+    appliedProject.current = ticket;
+    setProject(next);
+  }
   function reset() {
     inspect(undefined);
     selectAttempt(0);
@@ -730,6 +761,7 @@ function App() {
     const poll = async () => {
       const ticket = ++serial.current;
       const before = runUpdates.current;
+      const projectTicket = ++projectRequests.current;
       try {
         const [p, rows, current] = await Promise.all([
           api<Project>("project"),
@@ -743,7 +775,7 @@ function App() {
         )
           return;
         refreshFailed("");
-        update(p);
+        update(p, projectTicket);
         list(rows);
         // Discard snapshots older than a stream event or a completed mutation.
         if (before === runUpdates.current) view(current);
@@ -767,6 +799,55 @@ function App() {
       clearTimeout(timer);
     };
   }, [id, selected, follow]);
+  async function refreshTargets(
+    accounts: Project["accounts"],
+    encrypted: boolean,
+  ) {
+    setRefreshingTargets(true);
+    setTargetStatus("");
+    try {
+      const results = await Promise.allSettled(
+        accounts.map(({ provider, name, revision }) =>
+          api(
+            "accounts/refresh",
+            { provider, name, revision },
+            "POST",
+            !encrypted,
+          ),
+        ),
+      );
+      const projectTicket = ++projectRequests.current;
+      update(await api<Project>("project"), projectTicket);
+      const failed = accounts.filter(
+        (_, i) => results[i].status === "rejected",
+      );
+      setTargetStatus(
+        failed.length
+          ? `Could not refresh ${failed.map((a) => `${a.provider} · ${a.name}`).join(", ")}. Check the account in Settings and retry.`
+          : "Target list updated.",
+      );
+    } catch (e) {
+      setTargetStatus((e as Error).message);
+    } finally {
+      setRefreshingTargets(false);
+    }
+  }
+  const discoverTargets = useEffectEvent(refreshTargets);
+  useEffect(() => {
+    if (!project?.credentials_enabled || refreshingTargets) return;
+    const accounts = project.accounts.filter((a) => {
+      const key = `${a.provider}.${a.name}:${a.revision}`;
+      if (
+        a.overridden ||
+        a.catalog_loaded !== false ||
+        attemptedCatalogs.current.has(key)
+      )
+        return false;
+      attemptedCatalogs.current.add(key);
+      return true;
+    });
+    if (accounts.length) void discoverTargets(accounts, project.encrypted);
+  }, [project, refreshingTargets]);
   async function action(fn: () => Promise<void>) {
     if (loading) return;
     const generation = navigation.current;
@@ -812,6 +893,9 @@ function App() {
       </div>
     );
   const p = project;
+  const providerAccounts = p.credentials_enabled
+    ? p.accounts.filter((a) => !a.overridden)
+    : [];
   const scenarios = p.definition.scenarios.map((v) => ({
     ...v,
     turns:
@@ -851,12 +935,19 @@ function App() {
   const suite = p.definition.suites[dialog.slice(6)];
   const setup = speechSetup(p, [adapter], speech, setSpeech);
   const members = suite?.map((k) => scenarios.find((s) => s.id === k)!) ?? [];
+  const unavailableTargets = members.filter(
+    (m) => !Object.hasOwn(p.targets, suiteTarget || m.target),
+  );
   const incompatible = members.filter(
-    (m) => !mocksSupported(m.mocks, p.targets[m.target]),
+    (m) => !mocksSupported(m.mocks, p.targets[suiteTarget || m.target]),
+  );
+  const needsCallerVoice = members.filter(
+    (m) =>
+      m.interrupt && !p.targets[suiteTarget || m.target]?.speech?.tts?.length,
   );
   const batch = speechSetup(
     p,
-    members.map((s) => p.targets[s.target]),
+    members.map((s) => p.targets[suiteTarget || s.target]),
     suiteSpeech,
     setSuiteSpeech,
   );
@@ -884,7 +975,7 @@ function App() {
         commit: version.get("commit") || null,
         edits: version.get("edits") || null,
         deployment: version.get("deployment") || null,
-        target: suite ? null : name,
+        target: suite ? suiteTarget || null : name,
         ...(suite ? batch : setup).values,
         manual: !suite && mode === "Interactive",
         key: crypto.randomUUID(),
@@ -1007,6 +1098,7 @@ function App() {
                     className="row"
                     key={k}
                     onClick={() => {
+                      chooseSuiteTarget("");
                       setSuiteSpeech({});
                       setSuiteRevision({
                         definition: p.revision,
@@ -1048,6 +1140,7 @@ function App() {
                     r.name,
                     r.change,
                     r.target,
+                    r.target_label,
                     r.verdict,
                     r.id,
                     r.owner,
@@ -1080,6 +1173,7 @@ function App() {
                             : r.verdict}
                       </span>
                       <small className="truncate">
+                        {r.target_label && `${r.target_label} · `}
                         {r.change || date(r.started)}
                       </small>
                     </div>
@@ -1241,23 +1335,41 @@ function App() {
                           choose={modeSet}
                         />
                       </div>
-                      <div className="flex gap-3 flex-wrap mt-5">
+                      <div className="flex gap-3 flex-wrap items-end mt-5">
                         <label className="field min-w-52">
                           Target
                           <select
                             className="select"
                             value={name}
                             onChange={(e) => {
-                              choose(e.target.value);
-                              setSpeech({ ...speech, record: false });
+                              const value = e.target.value;
+                              choose(value);
+                              setSpeech(keepSpeech(speech, [p.targets[value]]));
                             }}
                           >
-                            {!adapter && <option>{name}</option>}
-                            {Object.keys(p.targets).map((v) => (
-                              <option key={v}>{v}</option>
-                            ))}
+                            {!adapter && (
+                              <option value={name}>Unavailable · {name}</option>
+                            )}
+                            <TargetChoices
+                              targets={p.targets}
+                              selected={name}
+                            />
                           </select>
                         </label>
+                        {providerAccounts.length > 0 && (
+                          <button
+                            className="btn"
+                            disabled={refreshingTargets}
+                            onClick={() =>
+                              void refreshTargets(providerAccounts, p.encrypted)
+                            }
+                          >
+                            <RefreshCw />{" "}
+                            {refreshingTargets
+                              ? "Refreshing targets…"
+                              : "Refresh targets"}
+                          </button>
+                        )}
                         <label className="field min-w-36">
                           Change reference
                           <input
@@ -1268,6 +1380,11 @@ function App() {
                           />
                         </label>
                       </div>
+                      {targetStatus && (
+                        <p className="muted mt-2" role="status">
+                          {targetStatus}
+                        </p>
+                      )}
                       <VersionFields
                         key={JSON.stringify([
                           s.id,
@@ -1397,8 +1514,8 @@ function App() {
                       </div>
                       <div className="muted flex items-center flex-wrap gap-2 mt-3">
                         <Bot />
-                        {run.target} · {run.actor} · {run.mode} ·{" "}
-                        {run.tool_policy} tools{" "}
+                        {run.target_label || run.target} · {run.actor} ·{" "}
+                        {run.mode} · {run.tool_policy} tools{" "}
                         {run.change && (
                           <>
                             <GitBranch />
@@ -2081,13 +2198,46 @@ function App() {
                 running.
               </p>
             )}
+            {suite && Object.keys(p.targets).length > 0 && (
+              <label className="field">
+                Target override
+                <select
+                  className="select"
+                  value={suiteTarget}
+                  onChange={(e) => {
+                    const value = e.target.value;
+                    chooseSuiteTarget(value);
+                    setSuiteSpeech(
+                      keepSpeech(
+                        suiteSpeech,
+                        members.map((a) => p.targets[value || a.target]),
+                      ),
+                    );
+                  }}
+                >
+                  <option value="">Use scenario defaults</option>
+                  {suiteTarget && !Object.hasOwn(p.targets, suiteTarget) && (
+                    <option value={suiteTarget}>
+                      Unavailable · {suiteTarget}
+                    </option>
+                  )}
+                  <TargetChoices targets={p.targets} selected={suiteTarget} />
+                </select>
+              </label>
+            )}
             {members.map((a) => {
+              const key = suiteTarget || a.target;
+              const adapter = p.targets[key];
               return (
                 <p key={a.id}>
-                  {a.name} · {a.target} ·{" "}
-                  {a.mocks ? "mock" : p.targets[a.target]?.tools} tools
+                  {a.name} · {targetLabel(key, p.targets)} ·{" "}
+                  {adapter
+                    ? a.mocks
+                      ? "mock tools"
+                      : adapter.tools + " tools"
+                    : "Target unavailable"}
                   {speechRoles.map((role) => {
-                    const fallback = p.targets[a.target]?.speech?.[role]?.[0];
+                    const fallback = adapter?.speech?.[role]?.[0];
                     return (
                       fallback &&
                       !batch.values[role] && (
@@ -2106,6 +2256,12 @@ function App() {
                 {incompatible.map((m) => m.name).join(", ")}.
               </p>
             )}
+            {needsCallerVoice.length > 0 && (
+              <p role="alert">
+                Select an audio target with caller synthesis for{" "}
+                {needsCallerVoice.map((m) => m.name).join(", ")}.
+              </p>
+            )}
             {batch.fields}
             <p className="muted">External targets may perform real actions.</p>
             <label className="field">
@@ -2116,7 +2272,7 @@ function App() {
                 onChange={(e) => ref(e.target.value)}
               />
             </label>
-            <VersionFields ref={suiteVersionForm} />
+            <VersionFields key={suiteTarget} ref={suiteVersionForm} />
             <button
               className="btn btn-primary"
               disabled={
@@ -2124,7 +2280,9 @@ function App() {
                 suiteChanged ||
                 loading ||
                 batch.missing ||
-                incompatible.length > 0
+                unavailableTargets.length > 0 ||
+                incompatible.length > 0 ||
+                needsCallerVoice.length > 0
               }
               onClick={() => launch(dialog.slice(6), true)}
             >

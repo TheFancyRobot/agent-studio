@@ -33,6 +33,8 @@ Expect two completed runs with passing verdicts. Without `--wait` you get run ID
 
 Automation can pass `integration_revision` from `project` to `run` or `POST /api/runs` alongside the definition’s `revision`. Include `--integration_revision` for the CLI. A new request with stale settings is rejected before selecting a provider.
 
+To run against a discovered Vapi or Retell target, find its account and display name in `project.targets`. Pass the exact target key as `--target` or `target`. A target passed to a suite launch applies to all members for that launch. See [account refresh commands](/agent-studio/guides/accounts/#automate-setup) to retrieve a changed catalog.
+
 For CI, [use `--gate`](/agent-studio/guides/verification/) to return only counts and a decision under the project or suite policy.
 
 ## Read partial recognition
@@ -57,7 +59,7 @@ Save the [interruption scenario](/agent-studio/reference/definitions/#scripted-i
 
 ## Send a WAV file
 
-Configure [Pipecat audio](/agent-studio/guides/connect/#pipecat) or [Vapi voice](/agent-studio/guides/vapi/) first. For Vapi, replace `--target pipecat-audio` below with `--target vapi-voice.qa` or `--target vapi-squad-voice.qa`, using your profile name. Use a fictional caller clip in mono, 16 kHz, signed 16-bit PCM WAV, up to 30 seconds. The CLI reads the file locally. If the CLI rejects the header or sample format, export a fresh PCM WAV from the original recording. Keep it outside the repository.
+Configure [Pipecat audio](/agent-studio/guides/connect/#pipecat) or [Vapi voice](/agent-studio/guides/vapi/) first. For Vapi, replace `pipecat-audio` below with the voice target key from `project.targets`. Use a fictional caller clip in mono, 16 kHz, signed 16-bit PCM WAV, up to 30 seconds. The CLI reads the file locally. If the CLI rejects the header or sample format, export a fresh PCM WAV from the original recording. Keep it outside the repository.
 
 ```sh
 .venv/bin/agent-studio run confirm --target pipecat-audio --manual
@@ -91,7 +93,7 @@ If the window closes, the turn changes or a second client sends first, expect a 
 
 ## Record a two-way test
 
-With [two-way Pipecat speech](/agent-studio/guides/connect/#review-call-audio) or [Vapi voice](/agent-studio/guides/vapi/) configured, enable recording for one launch. For Vapi, replace `--target pipecat-speech` below with `--target vapi-voice.qa` or `--target vapi-squad-voice.qa`, using your profile name. Use the returned run ID in place of `RUN_ID`.
+With [two-way Pipecat speech](/agent-studio/guides/connect/#review-call-audio) or [Vapi voice](/agent-studio/guides/vapi/) configured, enable recording for one launch. For Vapi, replace `pipecat-speech` below with the voice target key from `project.targets`. Use the returned run ID in place of `RUN_ID`.
 
 ```sh
 .venv/bin/agent-studio run confirm --target pipecat-speech --record --wait

@@ -12,6 +12,25 @@ for (const [colorScheme, endpoint] of [
       await page.emulateMedia({ colorScheme });
       const button = (name: string) =>
         page.getByRole("button", { name, exact: true });
+      await page.route("**/api/integrations/models", (route) => {
+        const body = route.request().postDataJSON();
+        if (body.provider === endpoint) {
+          expect(body.role).toBe("judge");
+          return route.fulfill({
+            json: {
+              status: "available",
+              models: [
+                { id: "fixture:model", name: "Fixture model" },
+                ...Array.from({ length: 13 }, (_, i) => ({
+                  id: `other-${i}`,
+                  name: `Other ${i}`,
+                })),
+              ],
+            },
+          });
+        }
+        return route.fulfill({ json: { status: "unsupported", models: [] } });
+      });
       await page.goto("/");
       await button("Settings").press("Enter");
       const panel = page.getByRole("dialog", { name: "Settings" });
@@ -38,8 +57,17 @@ for (const [colorScheme, endpoint] of [
       const key = panel.getByLabel("API key (optional)", { exact: true });
       await expect(key).toHaveAttribute("type", "password");
       await expect(key).toHaveValue("");
-      await panel.getByLabel("Model ID").fill("fixture:model");
-      await key.fill("fictional-settings-secret");
+      if (colorScheme === "light") await key.fill("fictional-settings-secret");
+      const modelFilter = panel.getByLabel("Filter models");
+      await modelFilter.fill("fixture");
+      const model = panel.getByRole("combobox", { name: "Model", exact: true });
+      await expect(model.getByRole("option", { name: /^Other/ })).toHaveCount(
+        0,
+      );
+      await model.selectOption({ label: "Fixture model · fixture:model" });
+      await modelFilter.press("Enter");
+      await expect(model).toHaveValue("fixture:model");
+      await model.scrollIntoViewIfNeeded();
       await page.screenshot({
         path: "test-results/configure-" + colorScheme + ".png",
       });
@@ -61,9 +89,18 @@ for (const [colorScheme, endpoint] of [
       ).not.toContain("fictional-settings-secret");
       await page.reload();
       await button("Settings").press("Enter");
+      const discover = page.waitForRequest((req) =>
+        req.url().endsWith("/api/integrations/models"),
+      );
       await button("Manage Judge").press("Enter");
       await expect(url).toHaveValue(endpoint);
       await expect(key).toHaveValue("");
+      expect((await discover).postDataJSON()).toMatchObject({
+        provider: endpoint,
+        use_saved_key: colorScheme === "light",
+        key: "",
+      });
+      await expect(model).toHaveValue("fixture:model");
       await button("Remove").press("Enter");
       await button("Confirm removal").press("Enter");
       await expect(button("Configure Judge")).toBeFocused();
@@ -73,8 +110,50 @@ for (const [colorScheme, endpoint] of [
   );
 }
 
+test("a late model list cannot replace a different endpoint's choices", async ({
+  page,
+}) => {
+  const oldEndpoint = "http://first.example.test/v1";
+  const endpoint = "http://second.example.test/v1";
+  const release = Promise.withResolvers<void>();
+  await page.route("**/api/integrations/models", async (route) => {
+    const old = route.request().postDataJSON().provider === oldEndpoint;
+    if (old) await release.promise;
+    const id = old ? "old:model" : "current:model";
+    await route.fulfill({
+      json: { status: "available", models: [{ id, name: id }] },
+    });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("button", { name: "Configure Judge" }).click();
+  await page.getByRole("combobox", { name: "Provider" }).selectOption("local");
+  const oldRequest = page.waitForRequest(
+    (req) =>
+      req.url().endsWith("/api/integrations/models") &&
+      req.postDataJSON().provider === oldEndpoint,
+  );
+  const url = page.getByLabel("Base URL");
+  await url.fill(oldEndpoint);
+  const previous = await oldRequest;
+  const model = page.getByRole("combobox", { name: "Model", exact: true });
+  try {
+    await url.fill(endpoint);
+    await model.selectOption("current:model");
+  } finally {
+    release.resolve();
+  }
+  expect(await previous.response()).toBeNull();
+  expect(previous.failure()?.errorText).toMatch(/abort|cancel/i);
+  await expect(model).toHaveValue("current:model");
+  await expect(model.getByRole("option", { name: "old:model" })).toHaveCount(0);
+});
+
 test("plaintext requires explicit consent in Security", async ({ page }) => {
   let enabled = false;
+  await page.route("**/api/integrations/models", (route) =>
+    route.fulfill({ json: { status: "unsupported", models: [] } }),
+  );
   await page.route("**/api/project", async (route) => {
     const response = await route.fetch();
     return route.fulfill({
@@ -120,23 +199,30 @@ test("plaintext requires explicit consent in Security", async ({ page }) => {
 test("endpoint aliases cannot switch providers and late saves leave new edits alone", async ({
   page,
 }) => {
+  let writes = 0;
+  await page.route("**/api/integrations/models", (route) => {
+    expect(route.request().postDataJSON().provider).not.toBe("openai");
+    return route.fulfill({ json: { status: "unsupported", models: [] } });
+  });
   await page.goto("/");
   const button = (name: string) =>
     page.getByRole("button", { name, exact: true });
   await button("Settings").click();
   await button("Configure Judge").click();
   await page.getByRole("combobox", { name: "Provider" }).selectOption("local");
-  await page.getByLabel("Base URL").fill("openai");
-  await page.getByLabel("Model ID").fill("sample");
-  await page.getByLabel("API key (optional)").fill("fictional-local-key");
-  await button("Save integration").click();
-  await expect(page.getByRole("alert")).toContainText("http:// or https://");
-  await page.getByLabel("Base URL").fill("http://127.0.0.1:8080/v1");
   const response = Promise.withResolvers<void>();
   await page.route("**/api/integrations", async (route) => {
+    writes++;
     await response.promise;
     await route.fulfill({ json: {} });
   });
+  await page.getByLabel("Base URL").fill("openai");
+  await page.getByLabel("API key (optional)").fill("fictional-local-key");
+  await button("Save integration").click();
+  expect(writes).toBe(0);
+  await page.getByLabel("Base URL").fill("http://127.0.0.1:8080/v1");
+  await expect(page.getByLabel("API key (optional)")).toHaveValue("");
+  await page.getByLabel("Model ID").fill("sample");
   const saved = page.waitForResponse("**/api/integrations");
   await button("Save integration").click();
   await button("Configure Chat target").click();

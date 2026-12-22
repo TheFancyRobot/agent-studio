@@ -9,8 +9,8 @@ sidebar:
 
 ## Try a local model
 
-1. Start your own Ollama service on this machine. Copy an installed model tag from `ollama list`.
-2. Next to **Chat target**, select **Configure**. Choose **Ollama**, paste the tag into **Model ID** and select **Save integration**. Studio uses `http://127.0.0.1:11434/v1`. No key is needed.
+1. Start Ollama on this machine with at least one installed model.
+2. Next to **Chat target**, select **Configure**. Choose **Ollama** and pick an installed model from **Model**. Select **Save integration**. Studio uses `http://127.0.0.1:11434/v1` without a key.
 3. Return to the workspace. Choose **chat** under **Target**, select **Interactive** and start a session. Send a short question and check the reply in the transcript. End the session.
 4. Repeat the setup for **Simulated caller** to generate turns from a persona, or **Judge** to grade rubric checks. Review which provider will receive each conversation before running it.
 
@@ -18,28 +18,34 @@ sidebar:
 
 1. Configure **Chat target**, **Simulated caller** or **Judge** and choose **OpenAI-compatible endpoint**.
 2. Enter the service's **Base URL** as seen from the machine running Studio. Use its IP address or hostname and include any API prefix. For example, use `http://10.0.0.42:8011/v1` or `https://models.example.org/inference/v1`. Omit the final `/chat/completions` route.
-3. Enter the exact **Model ID** and add an **API key** if the service requires one. Select **Save integration**, then run a fictional test using that role to verify access.
+3. Add an **API key** if the service requires one. Choose a model when the catalog loads. Select **Save integration**, then run a fictional test using that role to verify access.
 
-Saving applies the settings immediately without contacting the service. HTTP sends API keys and test data without transport encryption. Use a service you trust and check that the Studio machine can reach it if a run fails.
+Studio lists models at the base URL plus `/models`. HTTP sends API keys and test data without transport encryption. Use a service you trust and check that the Studio machine can reach it if lookup fails.
 
 ## Connect speech and an agent
 
 - Set **Caller voice** to synthesize caller text and **Reply transcription** to recognize replies. Choose an installed Apple voice or locale on macOS, a loopback Wyoming service, an OpenAI-compatible endpoint, Deepgram or ElevenLabs. OpenAI is also available for transcription. See [speech prerequisites and examples](/agent-studio/guides/speech-profiles/).
-- For Deepgram synthesis, enter the voice model as the model ID. For ElevenLabs synthesis, provide both the model and voice IDs. For Wyoming, use the actual bridge address, such as `wyoming://127.0.0.1:10300`.
+- For Deepgram synthesis, choose the model that corresponds to the voice. For ElevenLabs and compatible synthesis endpoints, choose a model and enter the separate **Voice ID**. For Apple or Wyoming recognition, set **Locale** when needed. For Wyoming, use the actual bridge address, such as `wyoming://127.0.0.1:10300`.
 - Install the voice extra for audio targets. Under **Provider accounts**, [add a test Vapi or Retell account](/agent-studio/guides/accounts/). For Vapi, select **Enable voice calls** after setting both speech roles. **Verify and save** makes a read-only provider request. Starting a call can cost money and trigger tools.
 
 ## Use a hosted model
 
-Choose an [inference preset](/agent-studio/guides/inference/), enter a model ID and a dedicated test key. Azure OpenAI needs the resource name and deployment name. Bedrock needs a region. Synthetic uses the full `hf:` model ID. Changing providers clears the key field. Model IDs, provider labels and voice names appear in project metadata and evidence. Never put secrets in those fields.
+Choose an [inference preset](/agent-studio/guides/inference/) and enter a dedicated test key. Include a resource name for Azure OpenAI or a region for Bedrock. Studio loads model choices after you enter the connection details. Use **Filter models** when shown to search by name or ID. Use **Refresh model list** after changing models at the provider or **Retry model list** after a failed lookup.
+
+If the provider returns no models or the key lacks list access, enter the model ID directly. You can also use **Enter model ID manually** to enter an ID absent from the list. Azure OpenAI needs the deployment name from Azure because its resource key cannot use the [Azure Resource Manager deployment list](https://learn.microsoft.com/en-us/rest/api/aiservices/accountmanagement/deployments/list).
+
+Model lookup makes a read-only request with the connection details. It sends no prompts and runs no inference. The list shows what the provider reports. Test the selected model to verify it can perform the role. Model IDs, base URLs, provider labels and voice names can appear in project metadata. Use the key field for credentials.
 
 **Managed by server** means environment settings or a configured target plugin take precedence. The saved settings stay inactive while that override exists. To return control to Settings, stop Studio, remove the relevant role variables from the server environment and restart. Use [server configuration](/agent-studio/guides/connect/) for transport endpoints, additional named speech profiles or plugins. A server preset using [workspace keys](/agent-studio/guides/inference-keys/) has separate key controls below the role list.
 
 ## Manage access
 
-Use **Manage** to replace a role or confirm removal. Re-enter any key you want to keep. Studio does not display saved secrets. Removing a speech role can make a voice target unavailable until both roles are configured again. If a server transport requires the role, remove that transport configuration before removing the role. Removing credentials preserves past runs. Revoke old keys with the provider.
+Use **Manage** to change a role or confirm removal. Leave the key field blank to keep the saved key for the same provider and endpoint. A different provider, address or region clears the key. For a compatible endpoint that no longer needs a key, select **Remove saved API key** and save. Removing a speech role can make a voice target unavailable until both roles are configured again. If a server transport requires the role, remove that transport configuration before removing the role. Removing credentials preserves past runs. Revoke old keys with the provider.
 
 New workspaces use a [startup passphrase](/agent-studio/guides/encryption/). Anyone who can reach the unlocked local service can change settings or run tests using its credentials. Never expose that service on a shared network. For a disposable unencrypted lab, review the [plaintext opt-in](/agent-studio/guides/encryption/#plaintext-labs) before saving anything sensitive.
 
 If a restored workspace reports **Apple recognition unavailable**, check the macOS Command Line Tools or replace **Reply transcription** with a compatible local service. Studio blocks affected launches until recognition is available.
 
 The browser includes the current `integration_revision` from `GET /api/project` when posting a run. API callers can include it to reject a new launch if the provider configuration changed. Identical retries with an existing request key still return the original IDs. If settings changed in another tab, reload and review the current role before trying again. If the service is unreachable, check whether the save succeeded before resubmitting. To change the starting view or theme, open **Settings → Preferences**. Inspect backend extensions under **Settings → Plugins**.
+
+For REST, `POST /api/integrations/models` takes `role`, `provider` and an optional `key`. Use the endpoint URL or the complete preset string, for example `bedrock:us-west-2`. To use a saved key, send its exact integration `revision` and `use_saved_key: true` with a blank `key`. The response contains `models` with `id` and `name`, and a `status` of `available`, `unsupported` or `needs_key`. A failed request returns a diagnostic. This operation saves no configuration. Use the selected ID with `POST /api/integrations` and pass the same `use_saved_key` flag and revision to retain that key on save.

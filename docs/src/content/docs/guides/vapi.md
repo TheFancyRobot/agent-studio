@@ -17,7 +17,9 @@ Use a dedicated test organization with isolated tools and no phone transfers. Ea
 
 For a squad, choose members that support squad calls. [Vapi lists GPT-Live squads and handoffs as unsupported](https://docs.vapi.ai/gpt-live/configuration) and says these calls are rejected at creation. A connection or greeting alone does not establish compatibility. Use GPT-Live with a standalone assistant.
 
-To save credentials locally, [add a Vapi account](/agent-studio/guides/accounts/) and enable voice. For the environment-only setup below, install the voice extra. Configure a [named Vapi account](/agent-studio/guides/connect/#use-separate-hosted-accounts) with a private key that can read the target, read the opening assistant for a squad and create calls. Inject `STUDIO_VAPI_QA_KEY` through your secret manager. Keep keys out of YAML and shell history. Replace the example IDs and omit the assistant or squad line if you only need one.
+Install the voice extra and configure both speech roles. To save credentials locally, [add a Vapi account](/agent-studio/guides/accounts/) with its private key and enable voice. Studio finds the assistants and squads you can select in **Test setup**. The key must be able to read the targets, read the opening assistant for a squad and create calls.
+
+For the environment-only setup below, configure a [named Vapi account](/agent-studio/guides/connect/#use-separate-hosted-accounts). Inject `STUDIO_VAPI_QA_KEY` through your secret manager. Keep keys out of YAML and shell history. Replace the example IDs and omit the assistant or squad line if you only need one.
 
 ```sh
 export STUDIO_VAPI_PROFILES=qa
@@ -34,13 +36,13 @@ This example uses [on-device English recognition on macOS](/agent-studio/guides/
 
 ## Run one short test
 
-1. Choose **New scenario**. Set the target to `vapi-voice.qa` for the assistant or `vapi-squad-voice.qa` for the squad. The shorter names `vapi.qa` and `vapi-squad.qa` use text chat.
+1. Choose **New scenario**. For a saved account, choose the assistant or squad by name and select its **Voice** option. Change **Target** in **Test setup** to switch for the next run. For an environment profile named `qa`, use `vapi-voice.qa` for the assistant or `vapi-squad-voice.qa` for the squad.
 2. Start with one attempt and one line such as “This is a test. Please say Friday. Don’t book anything.” Add an **Agent says** check for “Friday” and save. Use a test agent permitted to answer that request.
 3. Check the target and speech profiles, then select **Run test**. To send a clip instead, use [interactive microphone input](/agent-studio/guides/connect/#use-your-microphone) or [a WAV file](/agent-studio/guides/automation/#send-a-wav-file). End the interaction promptly.
 4. Look for the **Vapi call ID** on the attempt. Check that the transcript contains a caller turn followed by **Agent · transcribed audio**. Only the spoken reply can satisfy the check. A matching word in the greeting does not count.
 5. Select **Refresh call details** before retrying. Check the end reason and charges. Rejudge saved evidence to try new checks without placing another call.
 
-For automation use the same target name with REST or MCP `run`. For a saved scenario with ID `short`, the equivalent CLI command is `.venv/bin/agent-studio run short --target vapi-voice.qa --wait`. Inspect `attempts[].call_id` and the optional `greeting` or `greeting_unavailable` through `show`. Use a unique request key for each intentional launch and reuse it when retrying an uncertain submission.
+For automation, use the target key from `project.targets` with REST or MCP `run`. For a scenario with ID `short` and the `qa` environment profile, the equivalent CLI command is `.venv/bin/agent-studio run short --target vapi-voice.qa --wait`. Inspect `attempts[].call_id` and the optional `greeting` or `greeting_unavailable` through `show`. Use a unique request key for each intentional launch and reuse it when retrying an uncertain submission.
 
 ## Check a missing tool without a second call
 

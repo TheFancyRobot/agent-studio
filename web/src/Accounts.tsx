@@ -133,8 +133,7 @@ export function Accounts({
                 <>
                   {selected ? (
                     <p className="muted">
-                      Re-enter the private key and all IDs to keep. This
-                      replaces the entire saved account.
+                      Leave the key blank to keep the current one.
                     </p>
                   ) : (
                     <div className="grid sm:grid-cols-2 gap-2 sm:gap-3">
@@ -172,49 +171,26 @@ export function Accounts({
                         type="password"
                         autoComplete="new-password"
                         autoFocus={!!selected}
-                        required
+                        required={!selected}
                         maxLength={4096}
                       />
                     </label>
-                    {provider === "vapi" ? (
-                      <>
-                        <label className="field">
-                          Organization ID
-                          <input className="input" name="org_id" required />
-                        </label>
-                        <p className="muted">
-                          Enter an assistant ID, a squad ID, or both.
-                        </p>
-                        <div className="grid sm:grid-cols-2 gap-2 sm:gap-3">
-                          <label className="field">
-                            Assistant ID
-                            <input className="input" name="assistant_id" />
-                          </label>
-                          <label className="field">
-                            Squad ID
-                            <input className="input" name="squad_id" />
-                          </label>
-                        </div>
-                        <label className="flex gap-2 items-start">
-                          <input
-                            className="checkbox checkbox-sm"
-                            type="checkbox"
-                            name="voice"
-                            defaultChecked={selected?.voice}
-                          />
-                          Enable voice calls. Requires TTS and STT. Charges may
-                          apply.
-                        </label>
-                      </>
-                    ) : (
-                      <label className="field">
-                        Chat agent ID
-                        <input className="input" name="agent_id" required />
+                    {provider === "vapi" && (
+                      <label className="flex gap-2 items-start">
+                        <input
+                          className="checkbox checkbox-sm"
+                          type="checkbox"
+                          name="voice"
+                          defaultChecked={selected?.voice}
+                        />
+                        Enable voice calls. Requires caller voice and reply
+                        transcription. Calls may incur charges.
                       </label>
                     )}
                   </div>
                   <p className="muted">
-                    Studio verifies access without starting a session.{" "}
+                    Studio finds the targets you can choose in Test setup
+                    without starting a session.{" "}
                     {project.encrypted
                       ? "Saved credentials are encrypted."
                       : "Credentials will be saved in plaintext."}
@@ -266,7 +242,12 @@ export function Accounts({
                       ? "Using environment settings"
                       : "Verified " + new Date(a.checked).toLocaleString()}
                   </p>
-                  <p className="muted break-all">{a.targets.join(", ")}</p>
+                  {!a.overridden && a.catalog_loaded && (
+                    <p className="muted">
+                      {a.catalog_count}{" "}
+                      {a.catalog_count === 1 ? "target" : "targets"} discovered
+                    </p>
+                  )}
                   {a.voice &&
                     !a.overridden &&
                     !a.targets.some((t) => t.includes("-voice.")) && (
@@ -282,7 +263,7 @@ export function Accounts({
                       className="btn btn-sm"
                       onClick={() => edit("replace", a)}
                     >
-                      Replace
+                      Manage
                     </button>
                   )}
                   <button
