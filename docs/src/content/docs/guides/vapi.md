@@ -42,7 +42,7 @@ This example uses [on-device English recognition on macOS](/agent-studio/guides/
 4. Look for the **Vapi call ID** on the attempt. Check that the transcript contains a caller turn followed by **Agent · transcribed audio**. Only the spoken reply can satisfy the check. A matching word in the greeting does not count.
 5. Select **Refresh call details** before retrying. Check the end reason and charges. Rejudge saved evidence to try new checks without placing another call.
 
-For automation, use the target key from `project.targets` with REST or MCP `run`. For a scenario named `short` and the `qa` environment profile, the equivalent CLI command is `.venv/bin/agent-studio run short --target vapi-voice.qa --wait`. Inspect `attempts[].call_id` and the optional `greeting` or `greeting_unavailable` through `show`. Use a unique request key for each intentional launch and reuse it when retrying an uncertain submission.
+For automation, use the target key from `project.targets` with REST or MCP `run`. For a scenario with ID `short` and the `qa` environment profile, the equivalent CLI command is `.venv/bin/agent-studio run short --target vapi-voice.qa --wait`. Inspect `attempts[].call_id` and the optional `greeting` or `greeting_unavailable` through `show`. Use a unique request key for each intentional launch and reuse it when retrying an uncertain submission.
 
 ## Check a missing tool without a second call
 

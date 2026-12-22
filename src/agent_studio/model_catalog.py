@@ -110,7 +110,14 @@ async def list_models(setting):
                     elif provider == "openai":
                         transcription = "transcrib" in model_id or model_id == "whisper-1"
                         if (role == "stt") != transcription or model_id.startswith(
-                            ("text-embedding-", "dall-e-", "gpt-image-", "tts-", "omni-moderation-")
+                            (
+                                "text-embedding-",
+                                "dall-e-",
+                                "gpt-image-",
+                                "tts-",
+                                "gpt-4o-mini-tts",
+                                "omni-moderation-",
+                            )
                         ):
                             continue
                     elif (provider == "synthetic" and not model_id.startswith("hf:")) or (

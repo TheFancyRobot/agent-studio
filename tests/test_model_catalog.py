@@ -34,8 +34,8 @@ def client(tmp_path):
             "http://10.0.0.42:9000/api/v1/models",
             "authorization",
             None,
-            {"data": [{"id": "local/text"}]},
-            "local/text",
+            {"data": [{"id": "gpt-4o-mini-tts"}]},
+            "gpt-4o-mini-tts",
         ),
         (
             "tts",
@@ -45,6 +45,21 @@ def client(tmp_path):
             f"Bearer {SECRET}",
             {"data": [{"id": "caller-voice"}]},
             "caller-voice",
+        ),
+        (
+            "target",
+            "openai",
+            "https://api.openai.com/v1/models",
+            "authorization",
+            f"Bearer {SECRET}",
+            {
+                "data": [
+                    {"id": "gpt-4o-mini"},
+                    {"id": "gpt-4o-mini-tts"},
+                    {"id": "gpt-4o-mini-tts-2025-12-15"},
+                ]
+            },
+            "gpt-4o-mini",
         ),
         (
             "stt",

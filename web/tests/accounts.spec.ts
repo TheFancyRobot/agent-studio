@@ -349,3 +349,130 @@ test("a delayed poll cannot restore targets removed by a refresh", async ({
     releaseNextPoll.resolve();
   }
 });
+
+test("suite overrides include server targets and require audio for interruptions", async ({
+  page,
+  request,
+}) => {
+  const project: Project = await (await request.get("/api/project")).json();
+  project.accounts = [];
+  project.definition.scenarios[0].interrupt = { turn: 2, after_ms: 100 };
+  project.targets["vapi.qa"] = { ...registered, account: undefined };
+  project.targets["vapi-voice.qa"] = {
+    ...registered,
+    account: undefined,
+    mode: "audio",
+    speech: {
+      tts: [{ name: "qa-voice", provider: "fixture", model: "", voice: "" }],
+    },
+  };
+  await page.route("**/api/project", (route) =>
+    route.fulfill({ json: project }),
+  );
+  await page.goto("/");
+  await page.getByRole("button", { name: /^booking/ }).click();
+  const suite = page.getByRole("dialog", { name: "Run suite · booking" });
+  const target = suite.getByLabel("Target override");
+  const run = suite.getByRole("button", { name: "Run suite", exact: true });
+  await target.selectOption("vapi.qa");
+  await expect(run).toBeDisabled();
+  await expect(
+    suite.getByText(/Select an audio target with caller synthesis/),
+  ).toBeVisible();
+  await target.selectOption("vapi-voice.qa");
+  await expect(run).toBeEnabled();
+});
+
+test("an old refresh cannot overwrite a newer account save", async ({
+  page,
+  request,
+}) => {
+  const project: Project = await (await request.get("/api/project")).json();
+  const original = savedAccount("1", [assistant]);
+  const refreshed = savedAccount("2", [assistant]);
+  const secondAccount = {
+    ...savedAccount("1", [newAssistant]),
+    name: "backup",
+  };
+  const oldProject = {
+    ...project,
+    accounts: [original],
+    targets: {
+      ...project.targets,
+      [assistant]: {
+        ...registered,
+        kind: "assistant",
+        label: "First assistant",
+      },
+    },
+  };
+  const refreshedProject = { ...oldProject, accounts: [refreshed] };
+  const savedProject = {
+    ...refreshedProject,
+    accounts: [refreshed, secondAccount],
+    targets: {
+      ...oldProject.targets,
+      [newAssistant]: {
+        ...registered,
+        account: "vapi.backup",
+        kind: "assistant",
+        label: "Backup assistant",
+      },
+    },
+  };
+  const pollStarted = Promise.withResolvers<void>();
+  const releasePoll = Promise.withResolvers<void>();
+  const refreshRead = Promise.withResolvers<void>();
+  const releaseRefresh = Promise.withResolvers<void>();
+  let reads = 0;
+  let refreshing = false;
+  let saved = false;
+  await page.route("**/api/project", async (route) => {
+    if (++reads === 2) {
+      pollStarted.resolve();
+      await releasePoll.promise;
+      return route.fulfill({ json: oldProject });
+    }
+    if (refreshing) {
+      refreshing = false;
+      refreshRead.resolve();
+      await releaseRefresh.promise;
+      return route.fulfill({ json: refreshedProject });
+    }
+    return route.fulfill({ json: saved ? savedProject : oldProject });
+  });
+  await page.route("**/api/accounts/refresh", (route) => {
+    refreshing = true;
+    return route.fulfill({ json: refreshed });
+  });
+  await page.route("**/api/accounts", (route) => {
+    expect(route.request().postDataJSON().name).toBe("backup");
+    saved = true;
+    return route.fulfill({ json: secondAccount });
+  });
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  try {
+    await page.goto("/");
+    await pollStarted.promise;
+    await button("Refresh targets").click();
+    await refreshRead.promise;
+    await button("Settings").click();
+    await button("Add account").click();
+    await page.getByLabel("Profile name").fill("backup");
+    await page.getByLabel("Private API key").fill("fictional-backup-key");
+    await button("Verify and save").click();
+    await expect(page.getByText("vapi.backup", { exact: true })).toBeVisible();
+    await button("Back to workspace").click();
+    releaseRefresh.resolve();
+    await expect(page.getByText("Target list updated.")).toBeVisible();
+    await expect(
+      page
+        .getByRole("combobox", { name: "Target", exact: true })
+        .getByRole("option", { name: /Backup assistant/ }),
+    ).toHaveCount(1);
+  } finally {
+    releaseRefresh.resolve();
+    releasePoll.resolve();
+  }
+});

@@ -135,14 +135,16 @@ test("a late model list cannot replace a different endpoint's choices", async ({
   );
   const url = page.getByLabel("Base URL");
   await url.fill(oldEndpoint);
-  await oldRequest;
-  await url.fill(endpoint);
+  const previous = await oldRequest;
   const model = page.getByRole("combobox", { name: "Model", exact: true });
   try {
+    await url.fill(endpoint);
     await model.selectOption("current:model");
   } finally {
     release.resolve();
   }
+  expect(await previous.response()).toBeNull();
+  expect(previous.failure()?.errorText).toMatch(/abort|cancel/i);
   await expect(model).toHaveValue("current:model");
   await expect(model.getByRole("option", { name: "old:model" })).toHaveCount(0);
 });

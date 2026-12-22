@@ -814,7 +814,9 @@ function App() {
           ),
         ),
       );
-      update(await api<Project>("project"));
+      const beforeProject = projectUpdates.current;
+      const refreshed = await api<Project>("project");
+      if (beforeProject === projectUpdates.current) update(refreshed);
       const failed = accounts.filter(
         (_, i) => results[i].status === "rejected",
       );
@@ -937,6 +939,10 @@ function App() {
   );
   const incompatible = members.filter(
     (m) => !mocksSupported(m.mocks, p.targets[suiteTarget || m.target]),
+  );
+  const needsCallerVoice = members.filter(
+    (m) =>
+      m.interrupt && !p.targets[suiteTarget || m.target]?.speech?.tts?.length,
   );
   const batch = speechSetup(
     p,
@@ -2191,7 +2197,7 @@ function App() {
                 running.
               </p>
             )}
-            {suite && providerAccounts.length > 0 && (
+            {suite && Object.keys(p.targets).length > 0 && (
               <label className="field">
                 Target override
                 <select
@@ -2249,6 +2255,12 @@ function App() {
                 {incompatible.map((m) => m.name).join(", ")}.
               </p>
             )}
+            {needsCallerVoice.length > 0 && (
+              <p role="alert">
+                Select an audio target with caller synthesis for{" "}
+                {needsCallerVoice.map((m) => m.name).join(", ")}.
+              </p>
+            )}
             {batch.fields}
             <p className="muted">External targets may perform real actions.</p>
             <label className="field">
@@ -2268,7 +2280,8 @@ function App() {
                 loading ||
                 batch.missing ||
                 unavailableTargets.length > 0 ||
-                incompatible.length > 0
+                incompatible.length > 0 ||
+                needsCallerVoice.length > 0
               }
               onClick={() => launch(dialog.slice(6), true)}
             >
