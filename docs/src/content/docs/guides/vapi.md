@@ -36,13 +36,22 @@ This example uses [on-device English recognition on macOS](/agent-studio/guides/
 
 ## Run one short test
 
-1. Choose **New scenario**. For a saved account, choose the assistant or squad by name and select its **Voice** option. Change **Target** in **Test setup** to switch for the next run. For an environment profile named `qa`, use `vapi-voice.qa` for the assistant or `vapi-squad-voice.qa` for the squad.
+1. Choose **Create scenario** in an empty workspace or **New scenario** beside **Scenarios**. Enter a name and a unique ID. For a saved account, choose the assistant or squad by name and select its **Voice** option under **Default target**. For an environment profile named `qa`, use `vapi-voice.qa` for the assistant or `vapi-squad-voice.qa` for the squad.
 2. Start with one attempt and one line such as “This is a test. Please say Friday. Don’t book anything.” Add an **Agent says** check for “Friday” and save. Use a test agent permitted to answer that request.
 3. Check the target and speech profiles, then select **Run test**. To send a clip instead, use [interactive microphone input](/agent-studio/guides/connect/#use-your-microphone) or [a WAV file](/agent-studio/guides/automation/#send-a-wav-file). End the interaction promptly.
 4. Look for the **Vapi call ID** on the attempt. Check that the transcript contains a caller turn followed by **Agent · transcribed audio**. Only the spoken reply can satisfy the check. A matching word in the greeting does not count.
 5. Select **Refresh call details** before retrying. Check the end reason and charges. Rejudge saved evidence to try new checks without placing another call.
 
 For automation, use the target key from `project.targets` with REST or MCP `run`. For a scenario with ID `short` and the `qa` environment profile, the equivalent CLI command is `.venv/bin/agent-studio run short --target vapi-voice.qa --wait`. Inspect `attempts[].call_id` and the optional `greeting` or `greeting_unavailable` through `show`. Use a unique request key for each intentional launch and reuse it when retrying an uncertain submission.
+
+## Diagnose an audio connection error
+
+**Execution error** means the test could not finish normally. If the call stopped before the first turn, **Transcript** explains that no conversation was captured. A required reply check is then **Inconclusive**. Rejudging cannot supply a missing reply.
+
+1. Read the error above the target. Studio checks the returned WebSocket provider, audio format, secure host and call-specific path before opening the audio connection. Supported hosts include `api.vapi.ai` and Vapi’s numbered regional and `vapi-prod` WebSocket backends.
+2. If a **Vapi call ID** appears, choose **Refresh call details**. Studio keeps the ID after verifying the call, organization and target even if the audio connection fails. Vapi can create a call and report that the transport never connected.
+3. If no ID appears, check Vapi's call and API logs for the target and time. This includes older runs where Studio rejected the connection details without saving the ID. A missing ID does not rule out a charge.
+4. For an unsupported host or format, check for a Studio update and report the error without sharing call URLs, keys or logs. Studio never retries a rejected connection automatically. Review the previous call before starting another.
 
 ## Check a missing tool without a second call
 
@@ -77,7 +86,7 @@ If no outputs are available, check that Vapi finished processing and attached th
 
 ## Interpret the result
 
-- Studio checks the organization and target before creating a call. It accepts a matching call ID on the Vapi API or a supported regional WebSocket host. If the transport is rejected, check the Vapi dashboard before retrying. A call may already exist.
+- Studio checks the organization and target before creating a call. For a failed connection, [check whether Vapi created a call](#diagnose-an-audio-connection-error) before retrying.
 - The connection uses raw mono PCM16 at 24 kHz as required by [GPT-Live](https://docs.vapi.ai/gpt-live/configuration). Studio resamples 16 kHz caller clips locally. Vapi receives caller audio. Typed lines also go to the selected synthesis service and incoming speech goes to the selected recognition service.
 - Studio checks the opening assistant’s first message settings, including squad overrides. If the caller speaks first, Studio starts the turn immediately. If a greeting is expected and does not start within ten seconds, the attempt stops to avoid grading a late greeting. A greeting transcription failure leaves the greeting unavailable. A missing graded reply is an execution error. Studio never substitutes generated text. Studio can capture a reply while caller audio is still being sent. Use a quiet background and clear pauses. Studio separates replies after 800 ms of quiet, so a long pause can split a response. Latency includes synthesis, transmission, the quiet interval and recognition.
 - A normal hangup finishes transcription of buffered speech. A failed connection or a hangup with no reply leaves that reply unavailable.

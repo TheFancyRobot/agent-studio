@@ -128,7 +128,7 @@ class Project(Schema):
     project: Text
     fixtures: dict[Name, Turns] = {}
     rubrics: dict[Name, Annotated[Checks, Field(min_length=1)]] = {}
-    scenarios: list[ScenarioDefinition] = Field(min_length=1, max_length=100)
+    scenarios: list[ScenarioDefinition] = Field(max_length=100)
     suites: dict[Name, list[Name]] = {}
 
     @cached_property

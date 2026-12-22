@@ -23,8 +23,11 @@ from .verification import Incomplete
 from .workspace import Workspace
 
 
-class Write(Schema):
+class ProjectRevision(Schema):
     revision: str
+
+
+class Write(ProjectRevision):
     source: str | None = None
     definition: dict | None = None
 
@@ -185,6 +188,10 @@ def create_app(root: Path, *, created_key=None):
     @app.post("/api/project/preview")
     async def preview(body: Write):
         return w.preview(**body.model_dump())
+
+    @app.post("/api/project/examples")
+    async def examples(body: ProjectRevision):
+        return w.add_examples(body.revision)
 
     @app.put("/api/project")
     async def save(body: Write):

@@ -231,6 +231,13 @@ function ManualReview({
   );
 }
 
+function historyStatus(run: Summary) {
+  if (run.busy) return "Running";
+  if (run.grading_error) return "Grading interrupted";
+  if (run.execution === "error") return "Execution error";
+  return run.verdict;
+}
+
 function Status({ v }: { v: string }) {
   const Icon =
     v === "fail"
@@ -948,15 +955,17 @@ function App() {
       typeof v.checks === "string" ? p.definition.rubrics[v.checks] : v.checks,
   }));
   const s =
-    run?.scenario ?? scenarios.find((s) => s.id === selected) ?? scenarios[0];
-  const current = scenarios.find((v) => v.id === s.id);
-  const name = target || current?.target || s.target;
+    run?.scenario ??
+    scenarios.find((s) => s.id === selected) ??
+    scenarios.at(0);
+  const current = scenarios.find((v) => v.id === s?.id);
+  const name = target || current?.target || s?.target || "";
   const adapter = Object.hasOwn(p.targets, name) ? p.targets[name] : undefined;
-  const missingMocks = !mocksSupported(s.mocks, adapter);
+  const missingMocks = !mocksSupported(s?.mocks, adapter);
   const grade = run?.grades.at(edition);
-  const threshold = grade?.policy.threshold ?? s.threshold ?? 1;
+  const threshold = grade?.policy.threshold ?? s?.threshold ?? 1;
   const gradePart = grade?.attempts[attempt];
-  const checks = gradePart?.checks ?? s.checks;
+  const checks = gradePart?.checks ?? s?.checks ?? [];
   const events = run?.attempts[attempt]?.events ?? [];
   const part = run?.attempts[attempt];
   const recordingPath = "recordings/" + (attempt + 1);
@@ -964,12 +973,12 @@ function App() {
     selectedCheck !== undefined
       ? gradePart?.checks[selectedCheck]
       : gradePart?.checks.find((c) => c.outcome === "fail");
-  const pin = p.pins[s.id];
+  const pin = s && p.pins[s.id];
   const version = edition === -1 ? (run?.grades.length ?? 0) : edition + 1;
   const calibration = run?.calibration?.[version - 1];
   const suggestion = history.find(
     (r) =>
-      r.scenario === s.id &&
+      r.scenario === s?.id &&
       r.id !== id &&
       r.verdict === "pass" &&
       !r.grading_error &&
@@ -1002,6 +1011,31 @@ function App() {
     reviewed &&
     (reviewed.revision !== p.revision ||
       reviewed.integration_revision !== p.integration_revision);
+
+  function saved(next: Project, key: string) {
+    update(next);
+    if (!setupChanged && p.integration_revision === next.integration_revision)
+      review(next);
+    scenario(key);
+  }
+
+  function addExamples() {
+    if (
+      p.source.includes("#") &&
+      !window.confirm(
+        "Adding examples reformats studio.yaml and removes comments. Continue?",
+      )
+    )
+      return;
+    const generation = navigation.current;
+    void action(async () => {
+      const next = await api<Project>("project/examples", {
+        revision: p.revision,
+      });
+      if (generation === navigation.current)
+        saved(next, next.definition.scenarios[0].id);
+    });
+  }
 
   function clearLaunch() {
     sessionStorage.removeItem("pendingLaunch");
@@ -1044,7 +1078,7 @@ function App() {
   }
 
   function launch(selection: string, suite = false) {
-    if (pending || (suite ? suiteChanged : setupChanged)) return;
+    if (!s || pending || (suite ? suiteChanged : setupChanged)) return;
     const form = (suite ? suiteVersionForm : versionForm).current;
     if (!form) return;
     if (!form.checkValidity()) {
@@ -1128,8 +1162,6 @@ function App() {
         <strong className="text-[17px] tracking-tight whitespace-nowrap">
           Agent Studio
         </strong>
-        <span className="max-sm:hidden muted">/</span>
-        <span className="max-sm:hidden truncate">{p.definition.project}</span>
         <div className="ml-auto flex items-center gap-1">
           <span className="muted hidden sm:flex items-center gap-2 mr-4">
             <span className="size-2 bg-success rounded-full" />
@@ -1181,12 +1213,18 @@ function App() {
                 <Plus />
               </button>
             </div>
+            {!scenarios.length && id && (
+              <button className="row" onClick={() => scenario("")}>
+                <FlaskConical />
+                Set up scenarios
+              </button>
+            )}
             {scenarios
               .filter((s) => includes(s.name + " " + s.id))
               .map((a) => (
                 <button
                   key={a.id}
-                  className={"row " + (!id && a.id === s.id ? "selected" : "")}
+                  className={"row " + (!id && a.id === s?.id ? "selected" : "")}
                   onClick={() => scenario(a.id)}
                 >
                   <FlaskConical />
@@ -1249,6 +1287,7 @@ function App() {
                     r.target_label,
                     r.target_account,
                     r.verdict,
+                    historyStatus(r),
                     r.id,
                     r.owner,
                     r.disposition,
@@ -1270,14 +1309,14 @@ function App() {
                       <span
                         className={
                           "meta shrink-0 font-medium capitalize " +
-                          (r.grading_error ? "inconclusive" : r.verdict)
+                          (r.grading_error
+                            ? "inconclusive"
+                            : r.execution === "error"
+                              ? "error"
+                              : r.verdict)
                         }
                       >
-                        {r.busy
-                          ? "Running"
-                          : r.grading_error
-                            ? "Grading interrupted"
-                            : r.verdict}
+                        {historyStatus(r)}
                       </span>
                       <small className="truncate">
                         {r.change || date(r.started)}
@@ -1354,6 +1393,39 @@ function App() {
           )}
           {id && !run ? (
             <p className="p-6">Opening run…</p>
+          ) : !s ? (
+            <section className="pane flex-1">
+              <div className="scenario-start max-w-lg mx-auto my-[clamp(1rem,12vh,9rem)]">
+                <div>
+                  <h1>Create your first scenario</h1>
+                  <p className="mt-3 text-base text-pretty">
+                    Choose an agent, write a message and set checks for the
+                    reply.
+                  </p>
+                  <button
+                    className="btn btn-primary min-h-11 mt-5"
+                    disabled={loading}
+                    onClick={() => modal("new")}
+                  >
+                    <Plus aria-hidden="true" /> Create scenario
+                  </button>
+                </div>
+                <div className="mt-8 pt-6 border-t border-base-300">
+                  <h2>Explore with examples</h2>
+                  <p className="muted mt-2 text-pretty">
+                    Add two booking scenarios and a suite for the built-in demo
+                    agent. Nothing runs until you start a test.
+                  </p>
+                  <button
+                    className="btn min-h-11 mt-4"
+                    disabled={loading}
+                    onClick={addExamples}
+                  >
+                    <Layers aria-hidden="true" /> Add example scenarios
+                  </button>
+                </div>
+              </div>
+            </section>
           ) : (
             <>
               <div className="px-5 lg:px-8 py-5 border-b border-base-300 flex flex-wrap items-center justify-between gap-4">
@@ -1367,6 +1439,12 @@ function App() {
                     </span>
                   </div>
                   <h1>{s.name}</h1>
+                  {run && !current && (
+                    <p className="muted mt-2">
+                      This scenario is no longer in the project. Restore it to
+                      rejudge or run again.
+                    </p>
+                  )}
                 </div>
                 <div className="flex gap-2 flex-wrap">
                   {run ? (
@@ -1704,15 +1782,37 @@ function App() {
                   ) : (
                     <>
                       <div className="flex flex-wrap gap-2 items-center">
+                        {run.execution === "error" && (
+                          <>
+                            <span className="pill error">
+                              <AlertTriangle aria-hidden="true" /> Execution
+                              error
+                            </span>
+                            <small>Agent verdict</small>
+                          </>
+                        )}
                         <Status v={grade?.verdict ?? run.verdict} />
-                        <small className="capitalize">
-                          {run.execution}
-                          {run.busy && run.execution === "completed"
-                            ? " · grading"
-                            : ""}
-                        </small>
+                        {run.execution !== "error" && (
+                          <small className="capitalize">
+                            {run.execution}
+                            {run.busy && run.execution === "completed"
+                              ? " · grading"
+                              : ""}
+                          </small>
+                        )}
                         <small className="ml-auto">{date(run.started)}</small>
                       </div>
+                      {run.error && (
+                        <div
+                          role="alert"
+                          className="mt-3 rounded-box bg-error/10 p-3 text-error"
+                        >
+                          {run.error ===
+                          "Unexpected Vapi transport. Check the Vapi dashboard."
+                            ? "Vapi created the call, but Studio rejected the audio connection details. This older run did not save the call ID. Check Vapi’s call logs for this time before retrying."
+                            : run.error}
+                        </div>
+                      )}
                       <div className="muted flex items-center flex-wrap gap-2 mt-3">
                         <Bot />
                         {recordedTarget(run)} · {run.actor} · {run.mode} ·{" "}
@@ -1755,11 +1855,6 @@ function App() {
                           )
                         );
                       })}
-                      {run.error && (
-                        <p role="alert" className="text-error my-3">
-                          {run.error}
-                        </p>
-                      )}
                       {run.grading_error && !run.busy && (
                         <p role="alert" className="text-error my-3">
                           {run.grading_error}
@@ -1898,6 +1993,12 @@ function App() {
                         </p>
                       )}
                       <h2 className="mt-6">Transcript</h2>
+                      {run.execution === "error" && !events.length && (
+                        <p className="muted mt-2">
+                          No conversation was captured for this attempt. There
+                          is no reply to evaluate.
+                        </p>
+                      )}
                       <div className="thread">
                         {events.map((e) => (
                           <Entry
@@ -2386,13 +2487,7 @@ function App() {
             )
               return;
             setTemplate(undefined);
-            update(v);
-            if (
-              !setupChanged &&
-              p.integration_revision === v.integration_revision
-            )
-              review(v);
-            scenario(key);
+            saved(v, key);
             modal("");
           }}
         />

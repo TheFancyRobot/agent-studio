@@ -1,6 +1,6 @@
 ---
 title: Run your first test
-description: Build from source and reproduce a scheduling bug without credentials.
+description: Start a workspace, create a test for your agent or try two offline examples without credentials.
 sidebar:
   order: 0
 ---
@@ -17,13 +17,30 @@ uv run --locked ags serve
 
 The first start needs internet access for the locked Python and browser dependencies. Studio builds the browser app from the trusted checkout when assets are missing or outdated. Enter a new passphrase of at least 12 characters and confirm it. Nothing appears as you type. On later starts, enter the passphrase once to open the same workspace. [Back up your key](/agent-studio/guides/encryption/#back-up-and-recover) separately.
 
-Keep the terminal open and visit [the local console](http://127.0.0.1:8765/). The example uses a deterministic mock and needs no provider keys. For Pipecat voice support, start with `uv run --locked --extra voice ags serve`.
+Keep the terminal open and visit [the local console](http://127.0.0.1:8765/). For Pipecat voice support, start with `uv run --locked --extra voice ags serve`.
+
+New workspaces open on **Create your first scenario** with no scenarios or suites. Choose **Create scenario** to [write your first test](/agent-studio/guides/write-a-test/) or [try the examples](#try-the-examples). Opening an existing workspace keeps its scenarios, integrations and run history, including any examples from earlier versions.
 
 ### Choose a workspace
 
 With no path, `ags serve` opens the current directory if it contains `studio.yaml`. Otherwise it opens the default workspace at `~/.local/share/agent-studio/workspace`. If `XDG_DATA_HOME` is an absolute directory, Studio uses that location in place of `~/.local/share`. The directories at the data home, Agent Studio, and workspace levels must belong to you. Only your account may write to the first two or access the workspace. The Agent Studio directory and workspace must be actual directories. The server prints the path it opened.
 
-To choose a different path, use `uv run --locked ags serve ../booking-lab`. If that workspace is new, run `uv run --locked ags init ../booking-lab` once before serving it. On a headless machine, [configure a private key file](/agent-studio/guides/encryption/#use-a-private-key-file) before starting. Installed wheels with bundled browser assets do not need Node or npm at startup.
+For a new directory of your choice, run `uv run --locked ags init ../my-tests` once, then `uv run --locked ags serve ../my-tests`. On a headless machine, [configure a private key file](/agent-studio/guides/encryption/#use-a-private-key-file) before starting. Installed wheels with bundled browser assets do not need Node or npm at startup.
+
+## Try the examples
+
+In an empty workspace, select **Add example scenarios**. This saves **Reschedule an appointment**, **Confirm an existing booking** and the **booking** suite. Both scenarios use the local **demo** target. Adding them starts no tests and requires no provider keys.
+
+If you customized an empty `studio.yaml`, adding examples keeps the project name, fixtures and rubrics but reformats the file and removes comments. Cancel the confirmation if you want to keep comments.
+
+The guides use `../booking-lab` for the example files. If you already have scenarios and want to follow the walkthrough separately, stop Studio and run these commands from the checkout using a new directory.
+
+```sh
+uv run --locked ags init ../booking-lab --examples
+uv run --locked ags serve ../booking-lab
+```
+
+The `--examples` flag adds the same tests during initialization. Skip `init` when reopening a workspace. If you already added the examples elsewhere, use that path in place of `../booking-lab` throughout the guides.
 
 ## Reproduce and fix the regression
 

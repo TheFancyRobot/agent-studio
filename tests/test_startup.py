@@ -8,6 +8,7 @@ import uvicorn
 from fastapi.testclient import TestClient
 
 from agent_studio import cli, startup, storage
+from agent_studio.api import create_app
 from agent_studio.workspace import init
 
 
@@ -31,6 +32,7 @@ def test_serve_initializes_and_reopens_default_workspace(tmp_path, monkeypatch, 
         with TestClient(app, base_url="http://127.0.0.1") as client:
             project = client.get("/api/project").json()
             assert project["encrypted"] and project["unlock_mode"] == "passphrase"
+            assert project["definition"]["scenarios"] == [] and not project["definition"]["suites"]
 
     monkeypatch.setattr(uvicorn, "run", serve)
     monkeypatch.setattr("sys.argv", ["ags", "serve"])
@@ -48,6 +50,65 @@ def test_serve_initializes_and_reopens_default_workspace(tmp_path, monkeypatch, 
     assert not (tmp_path / "studio.yaml").exists()
     stdout = capsys.readouterr().out
     assert str(root) in stdout and "fictional startup passphrase" not in stdout
+
+
+@pytest.mark.parametrize("examples", [False, True])
+def test_init_examples_are_opt_in(tmp_path, monkeypatch, examples):
+    args = ["ags", "init", str(tmp_path)]
+    monkeypatch.setattr("sys.argv", args + (["--examples"] if examples else []))
+    assert cli.ags() is None
+    with TestClient(create_app(tmp_path), base_url="http://127.0.0.1") as client:
+        project = client.get("/api/project").json()
+        definition = project["definition"]
+        assert definition["project"] == "Agent tests"
+        if examples:
+            assert [s["id"] for s in definition["scenarios"]] == ["reschedule", "confirm"]
+            assert definition["suites"] == {"booking": ["reschedule", "confirm"]}
+            return
+        assert definition["scenarios"] == [] and definition["suites"] == {}
+        assert client.post("/api/runs", json={"selection": "booking"}).status_code == 422
+        assert client.get("/api/runs").json() == []
+        for members in ([], ["missing"]):
+            draft = {**definition, "suites": {"test": members}}
+            assert (
+                client.put(
+                    "/api/project", json={"revision": project["revision"], "definition": draft}
+                ).status_code
+                == 422
+            )
+        definition["scenarios"].append(
+            {"id": "first", "name": "Greeting", "target": "demo", "turns": ["Hi"], "checks": []}
+        )
+        saved = client.put(
+            "/api/project", json={"revision": project["revision"], "definition": definition}
+        )
+        assert saved.json()["definition"]["scenarios"][0]["id"] == "first"
+
+
+@pytest.mark.parametrize("custom", [False, True])
+def test_adding_examples_preserves_the_project_and_guards_the_revision(tmp_path, custom):
+    init(tmp_path)
+    with TestClient(create_app(tmp_path), base_url="http://127.0.0.1") as client:
+        original = client.get("/api/project").json()
+        project = original
+        if custom:
+            definition = original["definition"]
+            definition.update(project="My project", fixtures={"welcome": ["Hello"]})
+            project = client.put(
+                "/api/project", json={"revision": original["revision"], "definition": definition}
+            ).json()
+        path = "/api/project/examples"
+        assert client.post(path, json={"revision": "stale"}).status_code == 422
+        imported = client.post(path, json={"revision": project["revision"]}).json()
+        assert imported["definition"]["suites"] == {"booking": ["reschedule", "confirm"]}
+        if custom:
+            assert imported["definition"]["project"] == "My project"
+            assert imported["definition"]["fixtures"] == {"welcome": ["Hello"]}
+        else:
+            assert imported["source"] == Path("src/agent_studio/studio.yaml").read_text()
+        assert client.post(path, json={"revision": imported["revision"]}).status_code == 422
+        assert client.get("/api/project").json()["source"] == imported["source"]
+        assert client.get("/api/runs").json() == []
 
 
 def test_quickstart_and_legacy_explicit_paths(tmp_path, monkeypatch):

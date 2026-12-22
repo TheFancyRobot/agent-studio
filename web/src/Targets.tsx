@@ -55,6 +55,7 @@ export function setupSummary(
 ) {
   const { scenarios, rubrics } = project.definition;
   const scenario = scenarios.find((s) => s.id === selected) ?? scenarios[0];
+  if (!scenario) return "No scenario selected";
   const key = override || scenario.target;
   const target = project.targets[key];
   const checks =

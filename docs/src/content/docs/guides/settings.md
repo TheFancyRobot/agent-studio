@@ -13,7 +13,7 @@ A warning at the top of Settings describes missing requirements for saved connec
 
 1. Start Ollama on this machine with at least one installed model.
 2. Next to **Chat target**, select **Configure**. Choose **Ollama**, select **Load models** and pick an installed model from **Model**. Select **Save integration**. Studio uses `http://127.0.0.1:11434/v1` without a key.
-3. Return to the workspace. Choose **chat** under **Target**, select **Interactive** and start a session. Send a short question and check the reply in the transcript. End the session.
+3. Return to the workspace and open a scenario. If the workspace is empty, [create a scenario](/agent-studio/guides/write-a-test/) first. Choose **chat** under **Target**, select **Interactive** and start a session. Send a short question and check the reply in the transcript. End the session.
 4. Repeat the setup for **Simulated caller** to generate turns from a persona, or **Judge** to grade rubric checks. Review which provider will receive each conversation before running it.
 
 ## Connect an OpenAI-compatible endpoint

@@ -21,7 +21,7 @@ def root(tmp_path, monkeypatch):
 
 
 async def test_default_lock_and_recovery(root, key_store, monkeypatch):
-    init(root)
+    init(root, examples=True)
     folder = root / ".agent-studio"
     w = Workspace(root)
     assert w.project()["encrypted"] is True
@@ -93,7 +93,7 @@ def test_key_errors_never_create_plaintext(root, monkeypatch):
 
 
 async def test_migrate_and_restore(root, monkeypatch):
-    init(root, plaintext=True)
+    init(root, plaintext=True, examples=True)
     backup = root.parent / "original"
     folder = root / ".agent-studio"
     w = Workspace(root)
@@ -244,7 +244,7 @@ async def test_download_protects_audio_until_response_finishes(root, monkeypatch
     import httpx
     from fastapi.responses import StreamingResponse
 
-    init(root)
+    init(root, examples=True)
     w = Workspace(root)
     (run_id,) = w.launch("confirm", "", None, False, None)
     await w.jobs[run_id]

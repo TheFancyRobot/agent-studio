@@ -622,7 +622,7 @@ export function Editor({
                 <input
                   className="input"
                   disabled={!!scenario}
-                  placeholder="move-booking"
+                  placeholder="first-response"
                   value={s.id}
                   onChange={(e) => set({ ...s, id: e.target.value })}
                 />

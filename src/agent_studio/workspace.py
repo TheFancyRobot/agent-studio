@@ -35,10 +35,11 @@ from .schema import Project, digest, parse
 from .sdk import MAX_EVENT_SIZE, Event
 from .storage import locked, staged_history, storage, sync_directory, unlock_mode
 from .verification import GatePolicy, github_link, launch_results, outcome, regressions, report
-from .voice_worker import PcmCall, VapiCall
+from .voice_worker import PcmCall, VapiCall, VapiTransportError
 
 MAX_AUDIO_BYTES = 128 * 1024 * 1024
 ACCOUNT_CATALOG = TypeAdapter(list[CatalogEntry])
+EMPTY_PROJECT = "version: 1\nproject: Agent tests\nscenarios: []\n"
 
 
 def _apple_helper():
@@ -64,7 +65,7 @@ def _caller(events, turn, text):
     events.append(caller)
 
 
-def init(root, *, plaintext=False):
+def init(root, *, plaintext=False, examples=False):
     root.mkdir(parents=True, exist_ok=True)
     definition = root / "studio.yaml"
     ignore = root / ".gitignore"
@@ -80,7 +81,11 @@ def init(root, *, plaintext=False):
             staged_history(root, plaintext=plaintext) as (stage, created_key),
             tempfile.NamedTemporaryFile(dir=root) as draft,
         ):
-            draft.write(Path(__file__).with_name("studio.yaml").read_bytes())
+            draft.write(
+                Path(__file__).with_name("studio.yaml").read_bytes()
+                if examples
+                else EMPTY_PROJECT.encode()
+            )
             draft.flush()
             os.link(draft.name, definition)
             try:
@@ -642,6 +647,20 @@ class Workspace:
                 for key, id, grade in self.db.execute("SELECT scenario,id,grade FROM pins")
             },
         }
+
+    def add_examples(self, revision):
+        current = self.path.read_text()
+        project = parse(current)
+        if project.scenarios:
+            raise ValueError("Examples can only be added to an empty project.")
+        source = Path(__file__).with_name("studio.yaml").read_text()
+        if current == EMPTY_PROJECT:
+            # Keep the exact same source revision as init --examples.
+            return self.save(revision, source, None)
+        examples = parse(source)
+        definition = project.model_dump(exclude_none=True)
+        definition.update(scenarios=examples.scenarios, suites=examples.suites)
+        return self.save(revision, None, definition)
 
     def _draft(self, revision, source, definition):
         if (source is None) == (definition is None):
@@ -1322,7 +1341,11 @@ class Workspace:
                 session.live = True
             async with asyncio.timeout(60):
                 if isinstance(session, VapiCall):
-                    attempt["call_id"] = await session.create()
+                    try:
+                        attempt["call_id"] = await session.create()
+                    except VapiTransportError as exc:
+                        attempt["call_id"] = exc.call_id
+                        raise
                     self.store(run)
                 await session.start()
                 if isinstance(session, PcmCall):

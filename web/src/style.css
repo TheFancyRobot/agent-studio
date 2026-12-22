@@ -365,6 +365,20 @@ pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+@media (min-width: 36rem) and (max-height: 32rem) {
+  .scenario-start {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 1.5rem;
+    max-width: 44rem;
+    margin-block: 0;
+  }
+  .scenario-start > div + div {
+    margin-top: 0;
+    padding: 0 0 0 1.5rem;
+    border-width: 0 0 0 1px;
+  }
+}
 @media (max-width: 1080px) {
   .layout {
     grid-template-columns: 220px minmax(0, 1fr);

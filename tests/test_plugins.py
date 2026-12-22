@@ -387,7 +387,7 @@ async def test_evaluator_scope_history_and_rejudge_preview(tmp_path):
         events.clear()
         return Judgment(outcome="pass", reason="Matches", evidence=[citation])
 
-    init(tmp_path)
+    init(tmp_path, examples=True)
     w = Workspace(tmp_path)
     try:
         p = w.project()

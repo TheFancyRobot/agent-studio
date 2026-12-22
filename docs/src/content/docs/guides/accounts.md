@@ -19,7 +19,7 @@ Every local client with access to Studio can use configured targets and change a
 2. Select **Add account**. Choose the provider and a public profile name such as `qa`. Start with a lowercase letter and use up to 32 lowercase letters, digits or underscores. The name `default` is reserved. Use a different name for each environment.
 3. Enter the private API key. For [Vapi voice](/agent-studio/guides/vapi/), select **Enable voice calls**. Voice is off by default. You can finish speech setup after saving.
 4. Select **Verify and save**. Studio discovers the [Vapi assistants](https://docs.vapi.ai/api-reference/assistants/list), [Vapi squads](https://docs.vapi.ai/api-reference/squads/list) or [Retell chat agents](https://docs.retellai.com/api-references/list-chat-agents) the key can read. For Vapi, Studio takes the organization from the provider response when targets are listed. Discovery opens no chat or call.
-5. Choose **Back to workspace**. In **Test setup → Target**, pick an assistant, squad or chat agent by name under its account. Review the target's tools and whether you chose **Chat** or **Voice** before running.
+5. Choose **Back to workspace**. If you have no tests, choose **Create scenario** and [save one](/agent-studio/guides/write-a-test/). In **Test setup → Target**, pick an assistant, squad or chat agent by name under its account. Review the target's tools and whether you chose **Chat** or **Voice** before running.
 
 ## Switch or refresh targets
 

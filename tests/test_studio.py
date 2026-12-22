@@ -26,7 +26,7 @@ def clean_environment(monkeypatch):
 
 @pytest.fixture
 def client(tmp_path):
-    init(tmp_path)
+    init(tmp_path, examples=True)
     with TestClient(create_app(tmp_path), base_url="http://127.0.0.1") as client:
         yield client
 
@@ -217,7 +217,7 @@ async def test_mcp_commands():
 
 
 async def test_cancel(tmp_path):
-    init(tmp_path)
+    init(tmp_path, examples=True)
     studio = Workspace(tmp_path)
     id = studio.launch("confirm", "", None, True, None)[0]
     await asyncio.sleep(0.05)
@@ -247,7 +247,7 @@ async def test_hosted_tool_calls(args):
 
 
 async def test_end_empty_session(tmp_path):
-    init(tmp_path)
+    init(tmp_path, examples=True)
     studio = Workspace(tmp_path)
     try:
         id = studio.launch("confirm", "", None, True, None)[0]
@@ -263,7 +263,7 @@ async def test_end_empty_session(tmp_path):
 async def test_cleanup_preserves_primary_failure(tmp_path):
     from agent_studio.sdk import Adapter
 
-    init(tmp_path)
+    init(tmp_path, examples=True)
     studio = Workspace(tmp_path)
     session = AsyncMock()
     session.start.side_effect = ConnectionError("startup")
@@ -311,7 +311,7 @@ def test_wait_exit_precedence(monkeypatch, capsys, outcomes, expected):
 
 @pytest.mark.parametrize("phase", ["initial", "rejudge", "before_start"])
 async def test_cancel_grading(tmp_path, phase):
-    init(tmp_path)
+    init(tmp_path, examples=True)
     studio = Workspace(tmp_path)
     started = asyncio.Event()
 
@@ -451,7 +451,7 @@ def test_hosted_profiles(monkeypatch, tmp_path):
         )
 
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", respond)
-    init(tmp_path)
+    init(tmp_path, examples=True)
     with TestClient(create_app(tmp_path), base_url="http://127.0.0.1") as client:
         project = client.get("/api/project").json()
         assert not requests
@@ -506,7 +506,7 @@ def test_hosted_lookup_blocks_chat(monkeypatch, tmp_path, target, status, body):
         return httpx.Response(status, json=body)
 
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", respond)
-    init(tmp_path)
+    init(tmp_path, examples=True)
     with TestClient(create_app(tmp_path), base_url="http://127.0.0.1") as client:
         payload = {"target": target, "selection": "confirm"}
         run = wait(client, client.post("/api/runs", json=payload).json()["ids"][0])
@@ -578,7 +578,7 @@ def test_calibrate_reference_and_reject_stale_updates(client):
 
 
 async def test_calibration_per_attempt_survives_rejudging_and_restart(tmp_path):
-    init(tmp_path)
+    init(tmp_path, examples=True)
     path = tmp_path / "studio.yaml"
     project = yaml.safe_load(path.read_text())
     scenario = project["scenarios"][1]
@@ -692,7 +692,7 @@ def test_rejudge_both_launches_with_one_preview(client):
 
 
 async def test_launch_rejudge_preflight_and_interruption(tmp_path):
-    init(tmp_path)
+    init(tmp_path, examples=True)
     w = Workspace(tmp_path)
     try:
         first, second = w.launch("booking", "", None, False, None)
@@ -732,7 +732,7 @@ async def test_launch_rejudge_preflight_and_interruption(tmp_path):
 
 
 async def test_launch_preview_binds_judge_and_only_sends_on_confirmation(tmp_path):
-    init(tmp_path)
+    init(tmp_path, examples=True)
     w = Workspace(tmp_path)
     try:
         ids = w.launch("booking", "", None, False, None)
@@ -761,7 +761,7 @@ async def test_launch_preview_binds_judge_and_only_sends_on_confirmation(tmp_pat
 
 
 async def test_launch_preview_expires_on_restart_with_same_judge_label(tmp_path, monkeypatch):
-    init(tmp_path)
+    init(tmp_path, examples=True)
     w = Workspace(tmp_path)
     try:
         ids = w.launch("booking", "", None, False, None)
@@ -793,7 +793,7 @@ async def test_launch_preview_expires_on_restart_with_same_judge_label(tmp_path,
 
 
 async def test_repeated_cancellation_consumes_launch_preview(tmp_path):
-    init(tmp_path)
+    init(tmp_path, examples=True)
     w = Workspace(tmp_path)
     try:
         ids = w.launch("booking", "", None, False, None)
@@ -880,7 +880,7 @@ def test_failure_draft_is_unsaved_and_omits_observed_data(client):
 
 
 async def test_failure_draft_uses_selected_grade_and_skips_voice_clips(tmp_path):
-    init(tmp_path)
+    init(tmp_path, examples=True)
     w = Workspace(tmp_path)
     try:
         (id,) = w.launch("reschedule", "", None, False, None)

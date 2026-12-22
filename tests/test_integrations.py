@@ -41,7 +41,7 @@ def test_settings_live_and_reopened(tmp_path, monkeypatch):
         )
 
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", reply)
-    init(tmp_path)
+    init(tmp_path, examples=True)
     with server(tmp_path) as client:
         assert client.post(CONSENT, json={"enabled": True}).status_code == 422
         saved = client.post(SAVE, json=TARGET)
@@ -176,7 +176,7 @@ async def test_custom_judge_runs_with_saved_endpoint(tmp_path, monkeypatch, endp
         )
 
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", reply)
-    init(tmp_path)
+    init(tmp_path, examples=True)
     with server(tmp_path) as client:
         saved = client.post(
             SAVE, json={**TARGET, "role": "judge", "provider": endpoint, "key": key}
@@ -286,7 +286,7 @@ async def test_speech_roles_feed_vapi_and_recover(tmp_path, monkeypatch):
 
 
 def test_browser_launch_rejects_stale_recipient_and_preserves_retries(tmp_path):
-    init(tmp_path)
+    init(tmp_path, examples=True)
     with server(tmp_path) as c:
         p = c.get("/api/project").json()
         params = {
@@ -315,7 +315,7 @@ def test_restored_apple_recognition_can_be_replaced(tmp_path, monkeypatch):
     monkeypatch.setenv("STUDIO_PIPECAT_URL", "ws://127.0.0.1:1234")
     monkeypatch.setenv("STUDIO_TTS_URL", "apple")
     monkeypatch.setattr(apple, "build", lambda: "test-helper")
-    init(tmp_path)
+    init(tmp_path, examples=True)
     with server(tmp_path) as client:
         saved = client.post(SAVE, json={"role": "stt", "provider": "apple"}).json()
 

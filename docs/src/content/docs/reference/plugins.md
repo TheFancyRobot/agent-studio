@@ -7,7 +7,7 @@ Use a **target adapter** for an entire agent session or an **inference plugin** 
 
 ## Try the example
 
-From a [source installation](/agent-studio/guides/quickstart/) with the server stopped, run
+Set up the [example scenarios](/agent-studio/guides/quickstart/#try-the-examples) in `../booking-lab`. Stop the server, then run
 
 ```sh
 uv pip install --python .venv/bin/python ./examples/echo

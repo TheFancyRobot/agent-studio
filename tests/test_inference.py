@@ -207,7 +207,7 @@ async def test_plugin_roles_and_rejudging(tmp_path, monkeypatch):
         return Inference(complete, "1.2.3")
 
     register(monkeypatch, factory)
-    init(tmp_path)
+    init(tmp_path, examples=True)
     path = tmp_path / "studio.yaml"
     project = yaml.safe_load(path.read_text())
     item = project["scenarios"][0]
@@ -310,7 +310,7 @@ async def test_role_outage_and_recovery(tmp_path, monkeypatch, role, failure, me
         )
 
     monkeypatch.setattr(httpx.AsyncClient, "send", respond)
-    init(tmp_path)
+    init(tmp_path, examples=True)
     path = tmp_path / "studio.yaml"
     project = yaml.safe_load(path.read_text())
     item = project["scenarios"][0]
@@ -356,7 +356,7 @@ async def test_role_outage_and_recovery(tmp_path, monkeypatch, role, failure, me
 async def test_hosted_roles_use_only_their_saved_credentials(tmp_path, monkeypatch, provider):
     from pydantic import SecretStr
 
-    init(tmp_path)
+    init(tmp_path, examples=True)
     path = tmp_path / "studio.yaml"
     project = yaml.safe_load(path.read_text())
     item = project["scenarios"][0]

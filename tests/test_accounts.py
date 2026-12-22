@@ -56,7 +56,7 @@ def serve(root):
 
 
 def test_encrypted_account_lifecycle(tmp_path, requests):
-    init(tmp_path)
+    init(tmp_path, examples=True)
     with serve(tmp_path) as client:
         result = client.post("/api/accounts", json=VAPI)
         assert result.status_code == 200, result.text
@@ -267,7 +267,7 @@ def test_save_voice_without_voice_extra(tmp_path, monkeypatch, requests):
     monkeypatch.setenv("STUDIO_TTS_URL", "apple")
     monkeypatch.setenv("STUDIO_STT_URL", "http://localhost:5050")
     monkeypatch.setenv("STUDIO_STT_MODEL", "fixture")
-    init(tmp_path)
+    init(tmp_path, examples=True)
     with serve(tmp_path) as client:
         result = client.post("/api/accounts", json=dict(VAPI, voice=True))
         assert result.is_success, result.text
@@ -314,7 +314,7 @@ def test_discovered_vapi_targets_persist_and_switch(tmp_path, monkeypatch):
         )
 
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", handle)
-    init(tmp_path)
+    init(tmp_path, examples=True)
     body = {"provider": "vapi", "name": "qa", "key": key}
 
     def launch(client, **overrides):
@@ -536,7 +536,7 @@ def test_replace_and_refresh_preserve_discovered_voice_selectors(tmp_path, monke
         return await existing(self, request)
 
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", handle)
-    init(tmp_path)
+    init(tmp_path, examples=True)
 
     # Validate voice launch dispatch without opening a call or audio worker.
     async def complete(self, run, scenario):

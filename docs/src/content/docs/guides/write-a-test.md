@@ -1,11 +1,16 @@
 ---
-title: Write a scheduling test
-description: Turn a conversation into observable checks with a fictional appointment.
+title: Write a test
+description: Define what the caller says, which agent to test and how to check the response.
 sidebar:
   order: 1
 ---
 
-Use this example when a caller asks to reschedule an appointment. It tests whether the agent saves the day the caller asked for. Use a fictional booking in a test environment.
+1. In an empty workspace, choose **Create scenario**. To add another, use **New scenario** beside **Scenarios**.
+2. Enter a **Name** and a unique **Scenario ID** such as `greeting`. Choose a **Default target**. If you need to [configure an integration](/agent-studio/guides/settings/), do that before opening the editor.
+3. Under **Caller turns**, enter the first message. For example, ask a test agent to say “hello”. Add an **Agent says** check for `hello` to verify the reply.
+4. Choose **Preview** and review the proposed changes. Save the scenario. Review the target and any external tools in **Test setup** before choosing **Run test**.
+
+The [optional examples](/agent-studio/guides/quickstart/#try-the-examples) below use a fictional booking to show how to test an action separately from the spoken reply.
 
 ## Define the interaction
 

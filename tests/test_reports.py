@@ -10,7 +10,7 @@ from agent_studio.workspace import Workspace, init
 
 @pytest.fixture
 async def launch(tmp_path):
-    init(tmp_path)
+    init(tmp_path, examples=True)
     w = Workspace(tmp_path)
     try:
         first, second = w.launch("booking", "private-ref", None, False, None)

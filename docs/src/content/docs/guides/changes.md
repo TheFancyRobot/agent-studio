@@ -9,7 +9,7 @@ A change reference groups related runs in this workspace. Use a stable label suc
 
 ## Check a fix
 
-1. [Start a workspace](/agent-studio/guides/quickstart/). Select **Reschedule an appointment**, enter `fix-17` in **Change reference** and run against **demo**.
+1. [Add the examples](/agent-studio/guides/quickstart/#try-the-examples) if needed. Select **Reschedule an appointment**, enter `fix-17` in **Change reference** and run against **demo**.
 2. Pin the failing run. Select **Run again**, keep the same reference and choose **demo-fixed**. Run the test.
 3. Open **Changes** in the sidebar. Search for `fix-17`. In a fresh workspace, expect two judged runs, one failed and one passed. The failure remains visible after the fix.
 4. Select the reference to see its exact runs. Open the passing run and choose **Compare with pinned run** to inspect the changed tool arguments. Opening a specific run turns off **Follow**.

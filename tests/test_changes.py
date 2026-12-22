@@ -93,7 +93,7 @@ async def test_coverage_over_all_history(tmp_path):
 
 @pytest.mark.asyncio
 async def test_change_filters_over_http_and_mcp(tmp_path, monkeypatch):
-    init(tmp_path)
+    init(tmp_path, examples=True)
     with TestClient(create_app(tmp_path), base_url="http://127.0.0.1") as client:
 
         def get(method, path):

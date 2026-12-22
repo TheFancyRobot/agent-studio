@@ -22,7 +22,7 @@ export STUDIO_JUDGE_MODEL=qwen2.5:7b
 
 The shorthand uses the loopback API without authentication. A leftover key stops startup. Use the full compatible URL for another port or an authenticated proxy. Verify the model runs locally if sensitive data must stay on the machine. A loopback service can still forward requests elsewhere.
 
-In the [demo workspace](/agent-studio/guides/quickstart/), edit **Reschedule an appointment**. Add an **LLM judge** check named **Requested day**. Enter `The tool saves the day the caller requested.` Save and test against **demo** and **demo-fixed**. Compare the judgment with the exact argument check. Inspect cited events before trusting the result.
+In a workspace with [example scenarios](/agent-studio/guides/quickstart/#try-the-examples), edit **Reschedule an appointment**. Add an **LLM judge** check named **Requested day**. Enter `The tool saves the day the caller requested.` Save and test against **demo** and **demo-fixed**. Compare the judgment with the exact argument check. Inspect cited events before trusting the result.
 
 ## Run a simulated conversation
 

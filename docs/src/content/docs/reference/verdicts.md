@@ -3,7 +3,7 @@ title: Verdicts and incomplete calls
 description: Distinguish a failed expectation, missing evidence and an interrupted call.
 ---
 
-Execution describes how the session ended. The verdict describes the evidence for required checks.
+Execution describes how the session ended. The verdict describes the evidence for required checks. If **Recent runs** shows **Execution error**, open the run to see the cause and the separate verdict. For example, a [Vapi connection error](/agent-studio/guides/vapi/#diagnose-an-audio-connection-error) can leave the attempt without a reply to evaluate.
 
 ## Required checks
 
@@ -21,6 +21,7 @@ Optional observations do not change the verdict. A session with no evaluation is
 | --- | --- | --- |
 | Caller asks for Friday and the tool receives Thursday | Completed | Fail |
 | Confirmation is audible but required tool history is unavailable | Completed | Inconclusive |
+| The audio connection never opened and the test required a spoken reply | Error | Inconclusive |
 | All checks passed before the connection dropped | Error | Pass |
 
 In the last case the run is still incomplete. Inspect execution before treating a passing judgment as a successful verification.
@@ -31,7 +32,7 @@ In the last case the run is still incomplete. Inspect execution before treating 
 
 Use a manual check when the answer requires a person to inspect saved evidence. A required manual check starts **inconclusive**. An optional one leaves the verdict alone. A verified failure still takes precedence.
 
-1. Open **Confirm an existing booking** in the demo project. In **Edit**, change its rule to **Manual review**. Keep the check name **Give the date and time** and enter `Does the agent state a specific time?` in **Grading instructions**.
+1. Open **Confirm an existing booking** in a workspace with [example scenarios](/agent-studio/guides/quickstart/#try-the-examples). In **Edit**, change its rule to **Manual review**. Keep the check name **Give the date and time** and enter `Does the agent state a specific time?` in **Grading instructions**.
 2. Save and run the scenario. In **Evaluation**, expand **Review manually** on the latest grading version. Read the caller and agent messages for the selected attempt.
 3. Choose **Pass**, select event **#2** and enter `The agent confirms Thursday at 10 AM.` Choose **Save judgment**. Expect version 2 to pass. Select version 1 to see the original inconclusive result.
 4. To correct a decision, select the latest grading version and choose **Revise judgment**. A pass or fail needs one supporting event from the selected attempt and, if specified, the check's turn. Choose **Inconclusive** and record why when evidence is insufficient. You may omit the event in this case.

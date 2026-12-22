@@ -45,7 +45,7 @@ def workspace_directory():
     _user_directory(root, 0o077)
     if os.path.lexists(root / "studio.yaml"):
         return root, None
-    print(f"Creating the demo workspace at {root}", flush=True)
+    print(f"Creating an empty workspace at {root}", flush=True)
     return root, init(root)
 
 

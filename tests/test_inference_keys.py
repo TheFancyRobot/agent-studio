@@ -41,7 +41,7 @@ def server(root):
 
 
 def test_key_lifecycle_and_target_isolation(tmp_path, keys):
-    init(tmp_path)
+    init(tmp_path, examples=True)
     data = {"role": "target", "provider": "azure:fictional", "key": KEY}
     with server(tmp_path) as c:
         project = c.get("/api/project").json()
@@ -119,7 +119,7 @@ def test_no_plaintext_or_invalid_secrets(tmp_path):
 
 
 def test_wrong_destination_and_busy_workspace(tmp_path):
-    init(tmp_path)
+    init(tmp_path, examples=True)
     with server(tmp_path) as c:
         data = {"role": "judge", "provider": "azure:fictional", "key": KEY}
         for body in [data | {"provider": "azure:other"}, data | {"key": KEY + "\n"}]:

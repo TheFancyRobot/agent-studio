@@ -28,7 +28,7 @@ def test_invalid_mock_responses(mocks):
 
 
 def test_reject_entire_suite_and_stale_revision(tmp_path):
-    init(tmp_path)
+    init(tmp_path, examples=True)
     with TestClient(create_app(tmp_path), base_url="http://127.0.0.1") as client:
         project = client.get("/api/project").json()
         assert project["targets"]["demo"]["mock_tools"] == ["reschedule"]
@@ -48,7 +48,7 @@ def test_reject_entire_suite_and_stale_revision(tmp_path):
 
 
 async def test_only_mock_factory_used_and_each_attempt_is_isolated(tmp_path):
-    init(tmp_path)
+    init(tmp_path, examples=True)
     w = Workspace(tmp_path)
     live = Mock(side_effect=AssertionError("Live factory called"))
     received = []
@@ -119,7 +119,7 @@ async def test_only_mock_factory_used_and_each_attempt_is_isolated(tmp_path):
 
 
 async def test_queued_mock_cannot_fall_back_to_live(tmp_path):
-    init(tmp_path)
+    init(tmp_path, examples=True)
     w = Workspace(tmp_path)
     try:
         project = w.project()
@@ -137,7 +137,7 @@ async def test_queued_mock_cannot_fall_back_to_live(tmp_path):
 
 
 def test_mock_integer_limits_in_yaml_and_api(tmp_path):
-    init(tmp_path)
+    init(tmp_path, examples=True)
     with TestClient(create_app(tmp_path), base_url="http://127.0.0.1") as client:
         project = client.get("/api/project").json()
         source = (

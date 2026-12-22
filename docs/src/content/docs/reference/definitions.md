@@ -7,6 +7,18 @@ The **Edit** form rewrites the project in normalized YAML. It removes comments. 
 
 Use [mock tool responses](/agent-studio/guides/mocks/) to test a local agent against fixed results.
 
+## Empty project
+
+New local workspaces start with this definition. The project name is stored in the file. The application header shows **Agent Studio**.
+
+```yaml
+version: 1
+project: Agent tests
+scenarios: []
+```
+
+Keep the `scenarios` list even when it is empty. Each suite must reference at least one existing scenario. Add a scenario before running a test or publishing a team catalog.
+
 ## Minimal project
 
 ```yaml

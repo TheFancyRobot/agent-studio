@@ -487,6 +487,9 @@ def main(*, quick_start=False):
         sub.add_argument("directory", nargs="?", default=default, type=Path)
         if name == "init":
             sub.add_argument("--plaintext", action="store_true", help="Store evidence unencrypted")
+            sub.add_argument(
+                "--examples", action="store_true", help="Include the two example booking scenarios"
+            )
         if name == "encrypt":
             sub.add_argument(
                 "--backup",
@@ -549,7 +552,7 @@ def main(*, quick_start=False):
         if cmd == "init":
             from .workspace import init
 
-            init(args["directory"], plaintext=args["plaintext"])
+            init(args["directory"], plaintext=args["plaintext"], examples=args["examples"])
             return
         if cmd in {"encrypt", "keygen", "backup-key"}:
             from .storage import backup_key, encrypt, keygen
