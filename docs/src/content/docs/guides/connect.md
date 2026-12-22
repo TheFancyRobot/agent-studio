@@ -134,7 +134,7 @@ Use [the YAML example](/agent-studio/reference/definitions/#scripted-interruptio
 
 Enable **pipecat-speech** by configuring both synthesis and recognition. On a Mac, [transcribe replies on device](/agent-studio/guides/speech-profiles/#transcribe-replies-on-a-mac) with `STUDIO_STT_URL=apple`. Studio checks permission and Dictation before connecting.
 
-For Wyoming, set `STUDIO_STT_URL` to the recognition server, for example `wyoming://127.0.0.1:10300`. Optionally set `STUDIO_STT_MODEL`. For [Wyoming Apple Speech](/agent-studio/guides/speech-profiles/#use-wyoming-apple-speech-on-a-mac), choose the language on the bridge.
+For Wyoming, set `STUDIO_STT_URL` to the recognition server, for example `wyoming://127.0.0.1:10300`. To [set up Faster Whisper](/agent-studio/guides/speech-profiles/#start-faster-whisper-with-studio), leave `STUDIO_STT_MODEL` unset and review the download in **Settings → Integrations**. Other servers can accept a model name in `STUDIO_STT_MODEL`. For [Wyoming Apple Speech](/agent-studio/guides/speech-profiles/#use-wyoming-apple-speech-on-a-mac), choose the language on the bridge.
 
 For HTTP, set `STUDIO_STT_URL` to the base URL of your compatible transcription service and `STUDIO_STT_MODEL` to its model name. Optionally supply `STUDIO_STT_KEY`. Studio posts WAV segments to `/audio/transcriptions`. For [hosted recognition](/agent-studio/guides/speech-profiles/#transcribe-replies-with-a-hosted-service), choose Deepgram, ElevenLabs or OpenAI. Each receives audio and can incur charges.
 

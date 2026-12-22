@@ -211,12 +211,25 @@ async def test_call_setup_error_preserves_only_verified_receipt(
     ("role", "label"), [("TTS", "Caller voice"), ("STT", "Reply transcription")]
 )
 async def test_offline_wyoming_does_not_create_a_vapi_call(account, role, label, monkeypatch):
+    from wyoming.event import Event, async_read_event, async_write_event
+
     requests, _ = account
     session = adapters()[0]["vapi-voice.qa"].factory()
+    asr = []
+    probes = []
+
+    async def bridge(reader, writer):
+        try:
+            probe = await async_read_event(reader)
+            if probe:
+                probes.append(probe.type)
+                await async_write_event(Event(type="info", data={"asr": asr}), writer)
+        finally:
+            writer.close()
+            await writer.wait_closed()
+
     # Reserve a loopback port without listening on it.
-    async with await asyncio.start_server(
-        lambda r, w: w.close(), "127.0.0.1", 0, start_serving=False
-    ) as server:
+    async with await asyncio.start_server(bridge, "127.0.0.1", 0, start_serving=False) as server:
         port = server.sockets[0].getsockname()[1]
         session.speech_env[f"STUDIO_{role}_URL"] = f"wyoming://127.0.0.1:{port}"
         with pytest.raises(HostedTargetError, match=label + ".*Wyoming.*No Vapi call"):
@@ -229,10 +242,24 @@ async def test_offline_wyoming_does_not_create_a_vapi_call(account, role, label,
             with pytest.raises(HostedTargetError, match=label + ".*Studio.*No Vapi call"):
                 await session.create()
         assert not requests
-        session.live = False
         monkeypatch.delenv("STUDIO_PORT")
+        if role == "STT":
+            for live in (False, True):
+                session.live = live
+                with pytest.raises(HostedTargetError, match="Wyoming speech recognizer.*No Vapi"):
+                    await session.create()
+            assert not requests
+            asr.append(
+                {
+                    "name": "whisper",
+                    "installed": True,
+                    "models": [{"name": "base", "installed": True}],
+                }
+            )
+        session.live = False
         assert await session.create() == "call-1"
         assert requests.count("/call") == 1
+        assert probes == (["describe"] * 3 if role == "STT" else [])
 
 
 @pytest.mark.parametrize("created", [True, False])

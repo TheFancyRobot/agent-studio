@@ -54,6 +54,20 @@ STUDIO_TEST_WYOMING_APPLE_PORT=10300 .venv/bin/python -m pytest -q tests/test_ap
 
 The test sends synthetic bot audio to the bridge on `127.0.0.1`. It checks the recorded provider and expects the spoken Friday to fail the generated Thursday check. This recognition-only test uses native macOS caller synthesis.
 
+## Test local Faster Whisper setup
+
+Use a clean macOS or Linux account or an isolated temporary home with a fresh Studio install. Use the [local transcription guide](docs/src/content/docs/guides/speech-profiles.md#start-faster-whisper-with-studio). Choose a free loopback port. This opt-in exercise downloads packages and about 148 MB of model data. Keep real credentials, audio and workspaces out of the test.
+
+1. Start the base app. Save the address, choose **Not now**, reload Settings and restart Studio. Check that no port directory, process or download appeared. Running the app with the network disconnected should work up to this point.
+2. Reconnect, open Settings and choose **Install and start**. Check progress and one working recognizer. Transcribe a synthetic 16 kHz mono PCM16 WAV with `agent_studio.wyoming.transcribe(url, wav_bytes, None)` and compare the words. Stop Studio and check that the listener closes.
+3. Disconnect and restart. Check the same transcript and unchanged runtime and model files. Stop Studio. Remove only `base/config.json` in the disposable installation. Confirm that startup leaves it missing. Approve while offline and check the failure. Reconnect and approve again. Only the missing file should download.
+
+CI uses simulated services and downloads. To refresh the helper lock after checking upstream versions, replace the pinned version below, regenerate on a trusted machine and repeat the live exercise on both platforms.
+
+```sh
+printf 'wyoming-faster-whisper==3.13.0\n' | uv --no-config --no-python-downloads pip compile --universal --no-header --generate-hashes --python-version 3.11 --no-annotate --only-binary=:all: - -o src/agent_studio/wyoming-requirements.txt
+```
+
 ## Test Siri caller synthesis
 
 Enable [Siri voices on the same bridge](docs/src/content/docs/guides/speech-profiles.md#use-a-siri-caller-voice). Set the port and exact installed English voice ID reported by the bridge.

@@ -137,7 +137,7 @@ Restart Studio. Check **Caller voice** or run `.venv/bin/agent-studio project` t
 
 ## Use local Wyoming services
 
-Use [Wyoming](https://github.com/OHF-Voice/wyoming) for either or both speech roles. Install the voice extra with `uv sync --locked --extra voice`. Studio reuses running speech services. For reply transcription, you can [start Faster Whisper with Studio](#start-faster-whisper-with-studio). Start caller synthesis and other bridges, including [Wyoming Apple Speech](#use-wyoming-apple-speech-on-a-mac), separately.
+Use [Wyoming](https://github.com/OHF-Voice/wyoming) for either or both speech roles. The base Studio install includes the Wyoming client. For Pipecat audio tests, also install the voice extra with `uv sync --locked --extra voice`. Studio reuses running speech services. For reply transcription, you can [start Faster Whisper with Studio](#start-faster-whisper-with-studio). Start caller synthesis and other bridges, including [Wyoming Apple Speech](#use-wyoming-apple-speech-on-a-mac), separately.
 
 In a fresh shell, replace the ports below with your own. If one service handles both roles, use its port for both. The bot still needs a Pipecat eval endpoint with two-way audio.
 
@@ -159,39 +159,20 @@ Choose **pipecat-speech** and **local** for both roles. From another terminal yo
 
 ### Start Faster Whisper with Studio
 
-After you unlock the workspace, Studio checks each active Wyoming **Reply transcription** address from Settings or the server environment. It reuses a running service. If the port is free and you prepared the helper below, Studio starts one local recognizer for that port without downloading anything. On normal shutdown, Studio stops only the helpers it started.
+Studio can install and run an English recognizer on your CPU. You need [uv](https://docs.astral.sh/uv/) on the Studio server’s `PATH`, a free loopback port and internet access for the initial downloads. Reserve the port for transcription. Studio skips its own port and ports assigned to caller synthesis.
 
-For English transcription on CPU, reserve a loopback port exclusively for Faster Whisper. This example uses `10300`. Studio skips automatic startup on its own port and on ports configured for caller synthesis.
+1. Open **Settings → Integrations** and select **Configure** or **Manage** beside **Reply transcription**.
+2. Choose **Wyoming**, enter `wyoming://127.0.0.1:10300` in **Wyoming address**, leave **Model name** blank and select **Save integration**. Saving stores the address without installing anything. Studio reuses a service that advertises an installed Wyoming recognizer. If another service occupies the port, choose a different one.
+3. If the port is free, review **Use Faster Whisper on port 10300?** Select **Install and start** to approve installing [Wyoming Faster Whisper](https://pypi.org/project/wyoming-faster-whisper/3.13.0/) and its dependencies from PyPI and downloading [Systran’s base model](https://huggingface.co/Systran/faster-whisper-base/tree/ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66) from Hugging Face. Allow about 148 MB for the model plus space for the Python packages. Studio verifies the downloaded packages and model files against pinned hashes. If everything is installed, **Start Faster Whisper** starts it offline.
+4. Watch for progress and a message that Wyoming transcription is ready. The warning for that port should clear. To check accuracy, run a voice test with a known reply and inspect **Agent · transcribed audio**.
 
-Faster Whisper can stage audio in [temporary WAV files](/agent-studio/guides/encryption/) even when Studio recording is off. Studio removes its helper’s private temporary directory on normal shutdown.
+Choose **Not now** to keep the address without downloading anything. If the helper is already installed, this defers startup until you restart Studio. Expand the question again to approve later. If you set `STUDIO_STT_URL` or a named Wyoming transcription profile in the server environment, open **Settings → Integrations** to review the same prompt. Starting Studio or opening Settings never downloads Faster Whisper or the model.
 
-**One-time setup.** Replace the model path with a local copy of the [Systran Faster Whisper base model](https://huggingface.co/Systran/faster-whisper-base) in CTranslate2 format. Use a private data directory outside your workspace. Studio uses `$XDG_DATA_HOME` when it is absolute and `$HOME/.local/share` otherwise. The commands stop if the helper directory already exists.
+**On later starts**, Studio checks the configured ports after unlock. It reuses an existing service or starts the installed recognizer offline, including helpers prepared with the earlier manual instructions. On normal shutdown, Studio stops only the helpers it started and removes their [temporary WAV files](/agent-studio/guides/encryption/). These files can exist even with **Save call audio** off.
 
-```sh
-(
-  set -eu
-  umask 077
-  model=/absolute/path/to/faster-whisper-base
-  for file in config.json model.bin tokenizer.json vocabulary.txt; do
-    test -r "$model/$file" || { echo "Cannot read $model/$file" >&2; exit 1; }
-  done
-  case "${XDG_DATA_HOME:-}" in
-    /*) data="$XDG_DATA_HOME" ;;
-    *) data="$HOME/.local/share" ;;
-  esac
-  helper="$data/agent-studio/wyoming/10300"
-  mkdir -p "$data/agent-studio/wyoming"
-  mkdir -m 700 "$helper"
-  uv venv --python 3.12 "$helper"
-  uv pip install --python "$helper/bin/python" 'wyoming-faster-whisper==3.13.0'
-  mkdir "$helper/base"
-  cp -L "$model/config.json" "$model/model.bin" "$model/tokenizer.json" "$model/vocabulary.txt" "$helper/base/"
-)
-```
+**If setup fails**, check `uv --version`, disk space, network access to PyPI and Hugging Face, and your port. Reopen Settings and approve again to resume with the components already installed. Setup needs compatible binary packages for your platform and Python version. If unavailable, use a separately managed Wyoming service.
 
-In **Settings → Integrations**, select **Configure** or **Manage** beside **Reply transcription**. Choose **Wyoming**, enter `wyoming://127.0.0.1:10300` and leave **Locale** blank. Save and restart Studio with the voice extra. Alternatively, set `STUDIO_STT_URL=wyoming://127.0.0.1:10300` before starting Studio. The profile’s model field cannot select a local file or executable.
-
-Open **Settings** to check the connection. If the service is unavailable, Studio still opens and lets you save changes. Check the port, the private helper directory (mode `700`) and the four model files, then restart Studio. Your account must own the directories from the data home through the helper, and only you may write to them. Saving a profile or reopening Settings never launches the helper. A listening port alone cannot confirm recognition accuracy.
+Studio keeps the helper outside the workspace in `~/.local/share/agent-studio/wyoming/10300`, or under an absolute `$XDG_DATA_HOME` in place of `~/.local/share`. Your account must own the directories from the data home through the helper. Only you may write to them. Keep the port directory private (mode `700`).
 
 ### Use Wyoming Apple Speech on a Mac
 

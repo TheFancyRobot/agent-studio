@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 from wyoming.asr import Transcribe, Transcript
 from wyoming.audio import AudioChunk, AudioStart, AudioStop, wav_to_chunks
 from wyoming.event import async_read_event, async_write_event
+from wyoming.info import Describe, Info
 from wyoming.tts import Synthesize, SynthesizeVoice
 
 
@@ -52,6 +53,34 @@ async def exchange(url):
             # Flushing a stalled upload can outlive the timeout or mask cancellation.
             writer.transport.abort()
             raise
+
+
+async def recognizer_available(url: str) -> bool:
+    """Probe the default recognizer without sending any audio or requesting a model."""
+    try:
+        async with asyncio.timeout(2), exchange(url) as (response, writer):
+            response.remaining = 256 * 1024
+            await async_write_event(Describe().event(), writer)
+            event = await response.event()
+    except (OSError, ValueError, TypeError, AttributeError, KeyError, RecursionError):
+        return False
+    if not Info.is_type(event.type) or event.payload or not isinstance(event.data, dict):
+        return False
+
+    def installed(item):
+        return (
+            isinstance(item, dict)
+            and item.get("installed") is True
+            and isinstance(item.get("name"), str)
+            and bool(item["name"].strip())
+        )
+
+    # Studio doesn't send select-program, so Wyoming uses the first ASR program.
+    programs = event.data.get("asr")
+    if not isinstance(programs, list) or not programs or not installed(programs[0]):
+        return False
+    models = programs[0].get("models")
+    return isinstance(models, list) and any(map(installed, models))
 
 
 async def synthesize(url, text, voice):

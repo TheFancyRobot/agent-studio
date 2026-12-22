@@ -460,3 +460,155 @@ test("remove local and inactive Wyoming integrations without re-entering the end
   }
   expect(integrations).toEqual({});
 });
+
+test("saving Wyoming and declining setup never approve a download", async ({
+  page,
+  request,
+}) => {
+  await page.setViewportSize({ width: 360, height: 667 });
+  await page.emulateMedia({ colorScheme: "dark" });
+  const project = await (await request.get("/api/project")).json();
+  project.managed_roles = [];
+  project.integrations = {};
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  const port = 10300;
+  const provider = "wyoming://127.0.0.1:" + port;
+  const calls: unknown[] = [];
+  const release = Promise.withResolvers<void>();
+  await page.route(/\/api\/project(\?settings=true)?$/, (route) =>
+    route.fulfill({ json: project }),
+  );
+  await page.route("**/api/integrations", (route) => {
+    expect(route.request().postDataJSON()).toMatchObject({
+      role: "stt",
+      provider,
+    });
+    project.integrations.stt = { role: "stt", provider, revision: "saved" };
+    project.integration_revision = "updated";
+    project.settings_issues = [
+      "Wyoming transcription is offline on port 10300.",
+    ];
+    project.transcription_setup = [{ port, action: "install" }];
+    return route.fulfill({ json: project.integrations.stt });
+  });
+  await page.route("**/api/integrations/transcription", async (route) => {
+    calls.push(route.request().postDataJSON());
+    if (calls.length === 1) {
+      await release.promise;
+      return route.fulfill({
+        status: 422,
+        json: { detail: "Download failed. Check your connection." },
+      });
+    }
+    project.transcription_setup = [];
+    project.settings_issues = [];
+    return route.fulfill({ json: project });
+  });
+
+  await page.goto("/");
+  await button("Settings").click();
+  await button("Configure Reply transcription").press("Enter");
+  await page
+    .getByRole("combobox", { name: "Provider" })
+    .selectOption("wyoming");
+  await expect(page.getByLabel(/Model name \(optional\)/)).toBeVisible();
+  const install = button("Install and start");
+  await expect(install).toHaveCount(0);
+  await button("Save integration").press("Enter");
+  const offer = page.getByRole("group", {
+    name: "Use Faster Whisper on port 10300?",
+  });
+  const summary = offer.getByText("Use Faster Whisper on port 10300?");
+  await expect(summary).toBeFocused();
+  await expect(offer).toBeInViewport({ ratio: 1 });
+  await expect(install).toHaveAccessibleDescription(
+    /uv.*PyPI.*Systran.*Hugging Face.*148 MB.*CPU.*WAV/,
+  );
+  await page.screenshot({ path: "test-results/wyoming-dark.png" });
+  await page.keyboard.press("Tab");
+  await expect(button("Not now")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(install).toHaveCount(0);
+  await expect(page.getByText(provider)).toBeVisible();
+  await expect(summary).toBeFocused();
+  await summary.press("Enter");
+  await expect(install).toBeVisible();
+  await button("Back to workspace").click();
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await button("Settings").click();
+  await expect(install).toBeVisible();
+  await offer.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: "test-results/wyoming-light.png" });
+  expect(calls).toEqual([]);
+  await install.press("Enter");
+  await expect(
+    page.getByRole("status").filter({ hasText: "Installing Faster Whisper" }),
+  ).toBeVisible();
+  await expect(install).toHaveCount(0);
+  release.resolve();
+  await expect(page.getByRole("dialog").getByRole("alert")).toHaveText(
+    /Download failed/,
+  );
+  const approval = {
+    integration_revision: "updated",
+    port,
+    action: "install",
+    approved: true,
+  };
+  expect(calls).toEqual([approval]);
+  await install.press("Enter");
+  await expect(
+    page.getByText("Wyoming transcription is ready on port 10300."),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("status", { name: "Configuration warnings" }),
+  ).toBeHidden();
+  expect(calls).toEqual([approval, approval]);
+});
+
+test("a prepared server-managed Wyoming service offers offline startup only", async ({
+  page,
+  request,
+}) => {
+  const project = await (await request.get("/api/project")).json();
+  project.credentials_enabled = false;
+  project.encrypted = false;
+  project.managed_roles = ["stt"];
+  project.transcription_setup = [{ port: 10419, action: "busy" }];
+  await page.route(/\/api\/project(\?settings=true)?$/, (route) =>
+    route.fulfill({ json: project }),
+  );
+  await page.route("**/api/integrations/transcription", (route) => {
+    expect(route.request().postDataJSON()).toEqual({
+      integration_revision: project.integration_revision,
+      port: 10419,
+      action: "start",
+      approved: true,
+    });
+    project.transcription_setup = [];
+    return route.fulfill({ json: project });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Settings" }).click();
+  await expect(
+    page.getByText("Setting up Faster Whisper on port 10419…"),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", {
+      name: /Install and start|Start Faster Whisper/,
+    }),
+  ).toHaveCount(0);
+  await page.getByRole("button", { name: "Back to workspace" }).click();
+  project.transcription_setup = [{ port: 10419, action: "start" }];
+  await page.getByRole("button", { name: "Settings" }).click();
+  const offer = page.getByRole("group", {
+    name: /Faster Whisper on port 10419/,
+  });
+  await expect(offer).not.toContainText(/PyPI|download|install/i);
+  await offer.getByRole("button", { name: "Start Faster Whisper" }).click();
+  await expect(
+    page.getByText("Wyoming transcription is ready on port 10419."),
+  ).toBeVisible();
+});

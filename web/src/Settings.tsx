@@ -25,6 +25,7 @@ export function Settings({
   const [section, select] = useState("Integrations");
   const [editing, edit] = useState<Role>();
   const [message, report] = useState("");
+  const [review, setReview] = useState<string>();
   const opener = useRef<HTMLButtonElement | null>(null);
   useLayoutEffect(() => {
     if (editing === undefined) opener.current?.focus();
@@ -35,10 +36,19 @@ export function Settings({
     keyring: "OS key store",
     plaintext: "Plaintext",
   }[project.unlock_mode];
-  function done(status = "") {
+  function done(status = "", savedTranscription?: string) {
     edit(undefined);
     report(status);
+    setReview(savedTranscription);
   }
+  const transcription = (
+    <TranscriptionSetup
+      key={project.integrations.stt?.revision}
+      project={project}
+      update={update}
+      review={!!review && review === project.integrations.stt?.revision}
+    />
+  );
   return (
     <Modal title="Settings" close={close} page>
       <div
@@ -76,6 +86,7 @@ export function Settings({
                   select(name);
                   edit(undefined);
                   report("");
+                  setReview(undefined);
                 }}
               >
                 {name}
@@ -116,6 +127,7 @@ export function Settings({
                   )}
                 </p>
               )}
+              {!project.credentials_enabled && transcription}
               {project.credentials_enabled && (
                 <>
                   <p className="muted">
@@ -180,6 +192,7 @@ export function Settings({
                                       onClick={(e) => {
                                         opener.current = e.currentTarget;
                                         report("");
+                                        setReview(undefined);
                                         edit(role);
                                       }}
                                     >
@@ -196,6 +209,9 @@ export function Settings({
                                     done={done}
                                   />
                                 )}
+                                {role === "stt" &&
+                                  editing !== role &&
+                                  transcription}
                               </div>
                             );
                           })}
@@ -210,6 +226,120 @@ export function Settings({
         </div>
       </div>
     </Modal>
+  );
+}
+
+type Setup = NonNullable<Project["transcription_setup"]>[number];
+
+function TranscriptionSetup({
+  project,
+  update,
+  review,
+}: Props & { review: boolean }) {
+  const [pending, setPending] = useState<Setup>();
+  const [error, fail] = useState("");
+  const [started, setStarted] = useState<number>();
+  const notice = useRef<HTMLElement>(null);
+  const offers = project.transcription_setup ?? [];
+  const busy = pending ?? offers.find((offer) => offer.action === "busy");
+  useLayoutEffect(() => {
+    if (review) notice.current?.focus();
+  }, [review]);
+
+  async function approve({ action, port }: Setup) {
+    setPending({ action, port });
+    fail("");
+    try {
+      update(
+        await api<Project>("integrations/transcription", {
+          integration_revision: project.integration_revision,
+          port,
+          action,
+          approved: true,
+        }),
+      );
+      setStarted(port);
+    } catch (e) {
+      fail((e as Error).message);
+      // A component may have finished installing before the request failed.
+      await api<Project>("project?settings=true").then(update, () => {});
+    } finally {
+      setPending(undefined);
+    }
+  }
+
+  if (busy)
+    return (
+      <p role="status">
+        {busy.action === "install"
+          ? "Installing Faster Whisper and downloading missing model files"
+          : busy.action === "start"
+            ? "Starting Faster Whisper"
+            : "Setting up Faster Whisper"}{" "}
+        on port {busy.port}…
+      </p>
+    );
+  if (!offers.length && !started && !error) return null;
+  return (
+    <div className="space-y-2">
+      {started && !offers.some(({ port }) => port === started) && (
+        <p role="status" className="text-success">
+          Wyoming transcription is ready on port {started}.
+        </p>
+      )}
+      {error && (
+        <p role="alert" tabIndex={-1} autoFocus className="text-error">
+          {error}
+        </p>
+      )}
+      {offers.map(({ port, action }) => (
+        <details
+          key={port + action}
+          open
+          aria-labelledby={"setup-" + port}
+          className="bg-base-200 rounded-box p-3 space-y-2"
+        >
+          <summary
+            ref={notice}
+            id={"setup-" + port}
+            className="cursor-pointer font-semibold"
+            aria-describedby={"disclosure-" + port}
+          >
+            Use Faster Whisper on port {port}?
+          </summary>
+          <p id={"disclosure-" + port}>
+            {action === "install" &&
+              "If needed, Studio uses uv to install Faster Whisper and its dependencies from PyPI and downloads Systran’s base model from Hugging Face (148 MB plus packages). "}
+            Studio starts English transcription locally on your CPU now and at
+            startup. Faster Whisper may create temporary WAV files.
+            {action === "start" &&
+              " Not now defers this start until you restart Studio."}
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <button
+              className="btn btn-sm"
+              onClick={(event) => {
+                const details = event.currentTarget.closest("details")!;
+                details.open = false;
+                details.querySelector("summary")?.focus();
+                fail("");
+              }}
+            >
+              Not now
+            </button>
+            <button
+              className="btn btn-sm btn-primary"
+              aria-describedby={`setup-${port} disclosure-${port}`}
+              onClick={() => void approve({ action, port })}
+            >
+              {action === "install"
+                ? "Install and start"
+                : "Start Faster Whisper"}
+            </button>
+          </div>
+        </details>
+      ))}
+    </div>
   );
 }
 
@@ -305,7 +435,10 @@ function IntegrationForm({
   update,
   role,
   done,
-}: Props & { role: Role; done: (message?: string) => void }) {
+}: Props & {
+  role: Role;
+  done: (message?: string, savedTranscription?: string) => void;
+}) {
   const saved = project.integrations[role];
   const managed = project.managed_roles.includes(role);
   const tts = role === "tts";
@@ -387,9 +520,10 @@ function IntegrationForm({
     }
     const ref = { role, revision: saved?.revision ?? "" };
     try {
+      let result;
       if (removing) await api("integrations/remove", ref);
       else
-        await api(
+        result = await api<{ revision: string }>(
           "integrations",
           {
             ...ref,
@@ -404,7 +538,10 @@ function IntegrationForm({
         );
       form.reset();
       if (!form.isConnected) return;
-      done(roles[role] + (removing ? " removed." : " saved."));
+      done(
+        roles[role] + (removing ? " removed." : " saved."),
+        role === "stt" ? result?.revision : undefined,
+      );
       update(await api<Project>("project"));
     } catch (e) {
       fail((e as Error).message);
@@ -534,14 +671,22 @@ function IntegrationForm({
               {device ? (
                 !tts && (
                   <label className="field">
-                    Locale (optional)
+                    {provider === "wyoming"
+                      ? "Model name (optional)"
+                      : "Locale (optional)"}
                     <input
                       key={destination}
                       name="model"
                       className="input"
                       defaultValue={originalValues?.model}
-                      placeholder="en-US"
+                      placeholder={provider === "apple" ? "en-US" : undefined}
                     />
+                    {provider === "wyoming" && (
+                      <span className="muted">
+                        Leave blank for local Faster Whisper (English). Only
+                        enter a name if your Wyoming server needs one.
+                      </span>
+                    )}
                   </label>
                 )
               ) : (

@@ -344,7 +344,15 @@ class VapiCall(PcmCall):
                 )
             if self.live and role == "TTS":
                 continue
-            from .wyoming import exchange
+            from .wyoming import exchange, recognizer_available
+
+            if role == "STT":
+                if not await recognizer_available(url):
+                    raise HostedTargetError(
+                        "Reply transcription requires a local Wyoming speech recognizer. "
+                        "Start it or change the speech profile. No Vapi call was requested."
+                    )
+                continue
 
             try:
                 async with asyncio.timeout(3), exchange(url):

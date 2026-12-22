@@ -223,6 +223,7 @@ def test_save_voice_before_speech_keeps_discovered_chat(tmp_path, monkeypatch):
     monkeypatch.setattr("agent_studio.transcription.find_spec", lambda name: object())
     listener = AsyncMock(return_value=True)
     monkeypatch.setattr("agent_studio.transcription._listening", listener)
+    monkeypatch.setattr("agent_studio.transcription._recognizer", AsyncMock(return_value=True))
     init(tmp_path)
     with serve(tmp_path) as client:
         body = {"provider": "vapi", "name": "qa", "key": VAPI["key"], "voice": True}

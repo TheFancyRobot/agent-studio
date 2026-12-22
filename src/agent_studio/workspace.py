@@ -157,6 +157,7 @@ class Workspace:
             )
             self._load_providers()
             self.resources = stack.pop_all()
+        self.transcription_pending = None
         self.jobs = {}
         self.queues = {}
         self.live = {}
@@ -239,14 +240,18 @@ class Workspace:
         if any(a["voice"] and not a["overridden"] for a in self.accounts.values()):
             self.voice_issue = voice_requirements(self.active)
 
-    async def recheck_settings(self):
+    async def recheck_settings(self, services=None):
         self._check_voice()
         revision = self.integration_revision()
-        issues = await transcription.check(self.active)
+        offers = {}
+        issues = await transcription.check(self.active, services, offers=offers)
         if revision != self.integration_revision():
             return
         self.transcription_issues = issues
-        if self._uses_apple():
+        self.transcription_setup = [
+            {"port": port, "action": action} for port, action in sorted(offers.items())
+        ]
+        if services is None and self._uses_apple():
             result = await asyncio.to_thread(_apple_helper)
             if revision == self.integration_revision():
                 self.apple_helper, self.speech_issue = result
@@ -261,6 +266,7 @@ class Workspace:
     def _check_speech(self):
         self._check_voice()
         self.transcription_issues = None
+        self.transcription_setup = []
         self.apple_helper, self.speech_issue = (
             _apple_helper() if self._uses_apple() else (None, None)
         )
@@ -623,6 +629,11 @@ class Workspace:
             "integration_revision": self.integration_revision(),
             "speech_issue": self.speech_issue,
             "settings_issues": self.settings_issues(),
+            "transcription_setup": (
+                [{"port": self.transcription_pending, "action": "busy"}]
+                if self.transcription_pending is not None
+                else self.transcription_setup
+            ),
             "integrations": self.integrations,
             "gate_policy": self.gate.model_dump(),
             "accounts": list(self.accounts.values()),

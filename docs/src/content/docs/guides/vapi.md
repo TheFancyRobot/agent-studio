@@ -46,7 +46,7 @@ For automation, use the target key from `project.targets` with REST or MCP `run`
 
 ## Diagnose an audio connection error
 
-If you use a local Wyoming service, Studio checks that it accepts connections before requesting a Vapi call. It checks reply transcription and, for scripted calls, caller voice. If [Faster Whisper](/agent-studio/guides/speech-profiles/#start-faster-whisper-with-studio) is offline, check its setup and restart Studio. For other services, start the bridge or choose another speech profile. This check sends no audio and cannot verify recognition accuracy.
+Before requesting a Vapi call, Studio checks that a configured Wyoming transcription service advertises an installed recognizer. For scripted calls it also checks that the configured Wyoming caller voice accepts connections. If [Faster Whisper](/agent-studio/guides/speech-profiles/#start-faster-whisper-with-studio) is offline, open **Settings → Integrations → Reply transcription** to approve setup or start the installed helper. For other services, start the bridge or choose another speech profile. This check sends no audio and cannot verify recognition accuracy.
 
 **Execution error** means the test could not finish normally. If the call stopped before the first turn, **Transcript** explains that no conversation was captured. A required reply check is then **Inconclusive**. Rejudging cannot supply a missing reply.
 
