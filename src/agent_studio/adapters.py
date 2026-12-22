@@ -559,8 +559,8 @@ def configured_model(role):
         if key:
             raise ValueError(f"Unset {prefix}KEY or use an explicit authenticated endpoint")
         return Model(role=role, url="http://127.0.0.1:11434/v1", model=model)
-    if urlsplit(endpoint).scheme in {"https", "http"}:
-        validate_url(endpoint, "https", "http")
+    if endpoint.partition(":")[0].lower() in {"http", "https"}:
+        validate_http_endpoint(endpoint)
         return Model(role=role, url=endpoint, model=model, key=SecretStr(key))
     provider = preset_model(role, endpoint)
     if not key.strip():
@@ -594,6 +594,26 @@ def preset_model(role, endpoint, model=None):
     else:
         raise ValueError(f"Choose a supported hosted preset for {prefix}URL")
     return Model(role=role, url=url, model=model, api=api)
+
+
+def validate_http_endpoint(url):
+    error = "Use an HTTP or HTTPS base URL without credentials, query or fragment."
+    if not url.isprintable() or any(char in url for char in " \\?#"):
+        raise ValueError(error)
+    try:
+        parsed = urlsplit(url)
+        port = parsed.port
+        httpx.URL(url)
+    except (ValueError, httpx.InvalidURL):
+        raise ValueError(error) from None
+    if (
+        parsed.scheme not in {"http", "https"}
+        or not parsed.hostname
+        or "@" in parsed.netloc
+        or parsed.netloc.endswith(":")
+        or port == 0
+    ):
+        raise ValueError(error)
 
 
 def validate_url(url, secure, local):
@@ -701,7 +721,7 @@ def speech_profiles(role, settings=None):
             if not (key or key_role) or not model or not re.fullmatch(r"[A-Za-z0-9_-]+", voice):
                 raise ValueError(f"Set {base}KEY, {base}MODEL and a voice ID in {base}VOICE")
         else:
-            validate_url(url, "https", "http")
+            validate_http_endpoint(url)
             if not model or (role == "TTS" and not voice):
                 raise ValueError(f"Check {base}MODEL and any required voice or key")
         profiles[name] = SpeechProfile(

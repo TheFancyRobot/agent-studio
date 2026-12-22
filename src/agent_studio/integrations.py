@@ -3,11 +3,10 @@
 import os
 import re
 from typing import Literal
-from urllib.parse import urlsplit
 
 from pydantic import Field, SecretStr
 
-from .adapters import Model, preset_model, speech_profiles
+from .adapters import Model, preset_model, speech_profiles, validate_http_endpoint
 from .schema import Schema
 
 Role = Literal["target", "caller", "judge", "tts", "stt"]
@@ -29,7 +28,7 @@ class IntegrationRef(Schema):
 
 
 class Integration(IntegrationRef):
-    provider: str = Field(min_length=1, max_length=128)
+    provider: str = Field(min_length=1, max_length=2048)
     model: str = Field(default="", max_length=256)
     voice: str = Field(default="", max_length=128)
     key: SecretStr = SecretStr("")
@@ -43,25 +42,25 @@ class Integration(IntegrationRef):
             raise ValueError("Check the model and voice fields.")
         if role != "TTS" and self.voice:
             raise ValueError("Only caller speech uses a voice.")
-        local = re.fullmatch(r"http://127\.0\.0\.1:[1-9][0-9]{0,4}(?:/v1)?", url)
-        if local and not urlsplit(url).port:
-            raise ValueError("Choose a valid local port.")
+        custom = url.partition(":")[0].lower() in {"http", "https"}
         if role in ("TTS", "STT"):
             if url in ("apple",) or url.startswith("wyoming://"):
                 if secret or (role == "TTS" and self.model):
                     raise ValueError("Omit the API key and synthesis model for this device.")
-            elif not local and url not in ("deepgram", "elevenlabs", "openai"):
+            elif not custom and url not in ("deepgram", "elevenlabs", "openai"):
                 raise ValueError("Choose a supported speech provider.")
             prefix = f"STUDIO_{role}_"
             values = {"URL": url, "MODEL": self.model, "VOICE": self.voice, "KEY": secret}
             return speech_profiles(role, {prefix + k: v for k, v in values.items() if v})["default"]
         if not self.model:
             raise ValueError("Enter a model ID.")
-        if url == "ollama":
+        if custom:
+            validate_http_endpoint(url)
+        elif url == "ollama":
             if secret:
                 raise ValueError("Omit the API key for Ollama.")
             url = "http://127.0.0.1:11434/v1"
-        elif not local:
+        else:
             if not secret:
                 raise ValueError("Enter the API key for this provider.")
             return preset_model(role, url, self.model).model_copy(update={"key": self.key})

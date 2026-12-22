@@ -1,8 +1,11 @@
 import { expect, test } from "@playwright/test";
 
-for (const colorScheme of ["dark", "light"] as const) {
+for (const [colorScheme, endpoint] of [
+  ["dark", "http://10.0.0.42:8011/v1"],
+  ["light", "https://models.example.test/inference/v1"],
+] as const) {
   test(
-    "configure and remove a model without a restart in " + colorScheme,
+    "configure and remove a custom model without a restart in " + colorScheme,
     async ({ page, request }) => {
       if (colorScheme === "dark")
         await page.setViewportSize({ width: 360, height: 800 });
@@ -25,12 +28,17 @@ for (const colorScheme of ["dark", "light"] as const) {
       });
       await expect(provider).toBeFocused();
       await provider.selectOption("gemini");
-      const key = panel.getByLabel("API key", { exact: true });
+      await panel.getByLabel("API key", { exact: true }).fill("old-key");
+      await provider.selectOption({ label: "OpenAI-compatible endpoint" });
+      const url = panel.getByLabel("Base URL");
+      await expect(url).toHaveAccessibleDescription(
+        "HTTP sends API keys and test data without transport encryption.",
+      );
+      await url.fill(endpoint);
+      const key = panel.getByLabel("API key (optional)", { exact: true });
       await expect(key).toHaveAttribute("type", "password");
-      await key.fill("fictional-settings-secret");
-      await provider.selectOption("openai");
       await expect(key).toHaveValue("");
-      await panel.getByLabel("Model ID").fill("fixture-model");
+      await panel.getByLabel("Model ID").fill("fixture:model");
       await key.fill("fictional-settings-secret");
       await page.screenshot({
         path: "test-results/configure-" + colorScheme + ".png",
@@ -40,7 +48,9 @@ for (const colorScheme of ["dark", "light"] as const) {
       ).toBeTruthy();
       await button("Save integration").press("Enter");
       await expect(button("Manage Judge")).toBeFocused();
-      await expect(panel.getByText("openai · fixture-model")).toBeVisible();
+      await expect(
+        panel.getByText(endpoint + " · fixture:model"),
+      ).toBeVisible();
       expect(await (await request.get("/api/project")).text()).not.toContain(
         "fictional-settings-secret",
       );
@@ -52,6 +62,7 @@ for (const colorScheme of ["dark", "light"] as const) {
       await page.reload();
       await button("Settings").press("Enter");
       await button("Manage Judge").press("Enter");
+      await expect(url).toHaveValue(endpoint);
       await expect(key).toHaveValue("");
       await button("Remove").press("Enter");
       await button("Confirm removal").press("Enter");
@@ -106,7 +117,7 @@ test("plaintext requires explicit consent in Security", async ({ page }) => {
   await expect(page.getByRole("alert")).toHaveText("fixture declined");
 });
 
-test("local endpoints cannot switch providers and late saves leave new edits alone", async ({
+test("endpoint aliases cannot switch providers and late saves leave new edits alone", async ({
   page,
 }) => {
   await page.goto("/");
@@ -115,12 +126,12 @@ test("local endpoints cannot switch providers and late saves leave new edits alo
   await button("Settings").click();
   await button("Configure Judge").click();
   await page.getByRole("combobox", { name: "Provider" }).selectOption("local");
-  await page.getByLabel("Local endpoint").fill("openai");
+  await page.getByLabel("Base URL").fill("openai");
   await page.getByLabel("Model ID").fill("sample");
   await page.getByLabel("API key (optional)").fill("fictional-local-key");
   await button("Save integration").click();
-  await expect(page.getByRole("alert")).toContainText("127.0.0.1");
-  await page.getByLabel("Local endpoint").fill("http://127.0.0.1:8080/v1");
+  await expect(page.getByRole("alert")).toContainText("http:// or https://");
+  await page.getByLabel("Base URL").fill("http://127.0.0.1:8080/v1");
   const response = Promise.withResolvers<void>();
   await page.route("**/api/integrations", async (route) => {
     await response.promise;

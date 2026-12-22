@@ -14,11 +14,17 @@ sidebar:
 3. Return to the workspace. Choose **chat** under **Target**, select **Interactive** and start a session. Send a short question and check the reply in the transcript. End the session.
 4. Repeat the setup for **Simulated caller** to generate turns from a persona, or **Judge** to grade rubric checks. Review which provider will receive each conversation before running it.
 
-For another local OpenAI-compatible service, enter its base address using `http://127.0.0.1:PORT` with an optional `/v1`. Only connect to services you trust. Studio does not download models. Saving applies the settings immediately but makes no inference request. A successful save does not verify provider access.
+## Connect an OpenAI-compatible endpoint
+
+1. Configure **Chat target**, **Simulated caller** or **Judge** and choose **OpenAI-compatible endpoint**.
+2. Enter the service's **Base URL** as seen from the machine running Studio. Use its IP address or hostname and include any API prefix. For example, use `http://10.0.0.42:8011/v1` or `https://models.example.org/inference/v1`. Omit the final `/chat/completions` route.
+3. Enter the exact **Model ID** and add an **API key** if the service requires one. Select **Save integration**, then run a fictional test using that role to verify access.
+
+Saving applies the settings immediately without contacting the service. HTTP sends API keys and test data without transport encryption. Use a service you trust and check that the Studio machine can reach it if a run fails.
 
 ## Connect speech and an agent
 
-- Set **Caller voice** to synthesize caller text and **Reply transcription** to recognize replies. Choose an installed Apple voice or locale on macOS, a loopback Wyoming service, a local compatible service, Deepgram or ElevenLabs. OpenAI is also available for transcription. See [speech prerequisites and examples](/agent-studio/guides/speech-profiles/).
+- Set **Caller voice** to synthesize caller text and **Reply transcription** to recognize replies. Choose an installed Apple voice or locale on macOS, a loopback Wyoming service, an OpenAI-compatible endpoint, Deepgram or ElevenLabs. OpenAI is also available for transcription. See [speech prerequisites and examples](/agent-studio/guides/speech-profiles/).
 - For Deepgram synthesis, enter the voice model as the model ID. For ElevenLabs synthesis, provide both the model and voice IDs. For Wyoming, use the actual bridge address, such as `wyoming://127.0.0.1:10300`.
 - Install the voice extra for audio targets. Under **Provider accounts**, [add a test Vapi or Retell account](/agent-studio/guides/accounts/). For Vapi, select **Enable voice calls** after setting both speech roles. **Verify and save** makes a read-only provider request. Starting a call can cost money and trigger tools.
 
@@ -26,7 +32,7 @@ For another local OpenAI-compatible service, enter its base address using `http:
 
 Choose an [inference preset](/agent-studio/guides/inference/), enter a model ID and a dedicated test key. Azure OpenAI needs the resource name and deployment name. Bedrock needs a region. Synthetic uses the full `hf:` model ID. Changing providers clears the key field. Model IDs, provider labels and voice names appear in project metadata and evidence. Never put secrets in those fields.
 
-**Managed by server** means environment settings or a configured target plugin take precedence. The saved settings stay inactive while that override exists. To return control to Settings, stop Studio, remove the relevant role variables from the server environment and restart. Use [server configuration](/agent-studio/guides/connect/) for transport endpoints, additional named speech profiles, plugins or custom remote URLs. A server preset using [workspace keys](/agent-studio/guides/inference-keys/) has separate key controls below the role list.
+**Managed by server** means environment settings or a configured target plugin take precedence. The saved settings stay inactive while that override exists. To return control to Settings, stop Studio, remove the relevant role variables from the server environment and restart. Use [server configuration](/agent-studio/guides/connect/) for transport endpoints, additional named speech profiles or plugins. A server preset using [workspace keys](/agent-studio/guides/inference-keys/) has separate key controls below the role list.
 
 ## Manage access
 

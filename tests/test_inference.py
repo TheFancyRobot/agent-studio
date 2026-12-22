@@ -22,6 +22,7 @@ def clean(monkeypatch):
     [
         ("ollama", "http://127.0.0.1:11434/v1"),
         ("http://localhost:8000/v1/", "http://localhost:8000/v1"),
+        ("HTTP://model.mesh.test:8000/team/v1", "http://model.mesh.test:8000/team/v1"),
         ("synthetic", "https://api.synthetic.new/openai/v1"),
         ("gemini", "https://generativelanguage.googleapis.com/v1beta/openai"),
         ("azure:demo-1", "https://demo-1.openai.azure.com/openai/v1"),
@@ -82,7 +83,7 @@ async def test_model_contract(endpoint, base, monkeypatch):
         "gemini",
         "azure:demo",
         "bedrock:us-east-1",
-        "http://example.com/v1",
+        "http://example.com/v1?access_token=fixture",
         "https://user:secret@example.com/v1",
     ],
 )

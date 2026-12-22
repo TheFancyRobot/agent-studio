@@ -7,7 +7,7 @@ sidebar:
 
 Studio uses the inference services you provide. It never installs a model or falls back to a hosted service. These settings control text generation for the chat target, the simulated caller and the judge. For voice input and output use [speech profiles](/agent-studio/guides/speech-profiles/).
 
-To keep hosted preset credentials in an encrypted workspace, [save a key for each role](/agent-studio/guides/inference-keys/). For a custom protocol, [install an inference plugin](/agent-studio/reference/plugins/#add-an-inference-provider) for one or more roles.
+To save a custom endpoint and key without restarting Studio, use [Settings](/agent-studio/guides/settings/#connect-an-openai-compatible-endpoint). To keep hosted preset credentials in an encrypted workspace, [save a key for each role](/agent-studio/guides/inference-keys/). For a custom protocol, [install an inference plugin](/agent-studio/reference/plugins/#add-an-inference-provider) for one or more roles.
 
 ## Start with a local judge
 
@@ -54,7 +54,7 @@ Set `STUDIO_<ROLE>_URL`, `STUDIO_<ROLE>_MODEL` and, for hosted services, `STUDIO
 | URL setting | Model setting | Authentication |
 | --- | --- | --- |
 | `ollama` | Exact installed local tag | No key |
-| `http://127.0.0.1:8000/v1` or your HTTPS API base | Model ID offered by your compatible endpoint | Optional bearer token |
+| Your HTTP or HTTPS API base, such as `http://10.0.0.42:8011/v1` | Model ID offered by your compatible endpoint | Optional bearer token |
 | [OpenAI](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create) `openai` | Chat Completions model ID | Project API key |
 | [Anthropic](https://platform.claude.com/docs/en/api/messages/create) `anthropic` | Claude Messages model ID | Workspace-scoped Developer API key |
 | [Synthetic](https://dev.synthetic.new/docs/openai/chat-completions) `synthetic` | Full ID including `hf:` | Synthetic API key |
