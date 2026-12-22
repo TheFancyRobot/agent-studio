@@ -12,11 +12,12 @@ from pathlib import Path
 STATIC = Path(__file__).resolve().with_name("static")
 
 
-def _user_directory(path, forbidden_mode):
-    try:
-        path.mkdir(parents=True, mode=0o700, exist_ok=True)
-    except FileExistsError:
-        pass
+def data_home():
+    path = Path(os.environ.get("XDG_DATA_HOME") or "~/.local/share").expanduser()
+    return (path if path.is_absolute() else Path.home() / ".local/share").resolve()
+
+
+def check_directory(path, forbidden_mode):
     info = path.lstat()
     if (
         not stat.S_ISDIR(info.st_mode)
@@ -28,19 +29,24 @@ def _user_directory(path, forbidden_mode):
         )
 
 
+def _user_directory(path, forbidden_mode):
+    try:
+        path.mkdir(parents=True, mode=0o700, exist_ok=True)
+    except FileExistsError:
+        pass
+    check_directory(path, forbidden_mode)
+
+
 def workspace_directory():
     from .workspace import init
 
     cwd = Path.cwd()
     if os.path.lexists(cwd / "studio.yaml"):
         return cwd, None
-    data_home = Path(os.environ.get("XDG_DATA_HOME") or "~/.local/share").expanduser()
-    if not data_home.is_absolute():
-        data_home = Path.home() / ".local/share"
-    data_home = data_home.resolve()
-    app_data = data_home / "agent-studio"
+    home = data_home()
+    app_data = home / "agent-studio"
     root = app_data / "workspace"
-    _user_directory(data_home, 0o022)
+    _user_directory(home, 0o022)
     _user_directory(app_data, 0o022)
     _user_directory(root, 0o077)
     if os.path.lexists(root / "studio.yaml"):

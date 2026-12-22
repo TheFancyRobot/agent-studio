@@ -2,7 +2,7 @@ import asyncio
 import json
 import re
 from collections import Counter
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -14,6 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import Field, SecretStr, ValidationError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from . import transcription
 from .integrations import Integration, IntegrationConnection, IntegrationRef
 from .model_catalog import list_models
 from .plugins import discover
@@ -125,9 +126,13 @@ def create_app(root: Path, *, created_key=None):
 
     @asynccontextmanager
     async def lifespan(app):
-        w.recover()
-        yield
-        await w.stop()
+        async with AsyncExitStack() as services:
+            try:
+                w.recover()
+                w.transcription_issues = await transcription.check(w.active, services)
+                yield
+            finally:
+                await w.stop()
 
     app = FastAPI(title="Agent Studio", lifespan=lifespan, docs_url=None, redoc_url=None)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
@@ -181,7 +186,7 @@ def create_app(root: Path, *, created_key=None):
 
     @app.get("/api/project")
     async def project(settings: bool = False):
-        if settings:
+        if settings or w.transcription_issues is None:
             await w.recheck_settings()
         return w.project()
 

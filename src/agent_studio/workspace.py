@@ -16,7 +16,7 @@ from uuid import uuid4
 import yaml
 from pydantic import SecretStr, TypeAdapter
 
-from . import apple
+from . import apple, transcription
 from .adapters import (
     PipecatResult,
     adapters,
@@ -241,8 +241,12 @@ class Workspace:
 
     async def recheck_settings(self):
         self._check_voice()
+        revision = self.integration_revision()
+        issues = await transcription.check(self.active)
+        if revision != self.integration_revision():
+            return
+        self.transcription_issues = issues
         if self._uses_apple():
-            revision = self.integration_revision()
             result = await asyncio.to_thread(_apple_helper)
             if revision == self.integration_revision():
                 self.apple_helper, self.speech_issue = result
@@ -256,12 +260,14 @@ class Workspace:
 
     def _check_speech(self):
         self._check_voice()
+        self.transcription_issues = None
         self.apple_helper, self.speech_issue = (
             _apple_helper() if self._uses_apple() else (None, None)
         )
 
     def settings_issues(self):
         issues = [self.speech_issue] if self.speech_issue else []
+        issues.extend(self.transcription_issues or [])
         unavailable = []
         for label, account in self.accounts.items():
             if account["overridden"]:
