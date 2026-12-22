@@ -58,6 +58,8 @@ def verify(actual, expected, path):
 async def deploy(account):
     account, catalog = await account.discover()
     org = account.org_id
+    if org and not catalog:
+        raise RuntimeError("Cannot verify the pinned organization from an empty catalog.")
     plans = assistants()
     existing = {}
     for kind, name in [("assistant", a["name"]) for a in plans] + [("squad", SQUAD)]:
@@ -97,19 +99,24 @@ async def deploy(account):
                 or model.get("toolRefs")
                 or model.get("skillIds")
                 or model.get("skillRefs")
+                or model.get("knowledgeBase")
                 or any(
-                    t.get("server")
+                    t.get("async")
+                    or t.get("server")
                     or t.get("credentialId")
                     or t.get("environmentVariables")
                     or any(
-                        d.get("assistantId") or d.get("assistantOverrides")
+                        d.get("assistantId")
+                        or d.get("assistant") is not None
+                        or d.get("assistantOverrides")
                         for d in t.get("destinations", [])
                     )
                     for t in model.get("tools", [])
                 )
                 or saved.get("membersOverrides")
                 or any(
-                    m.get("assistantOverrides")
+                    m.get("assistant") is not None
+                    or m.get("assistantOverrides")
                     or m.get("assistantDestinations")
                     or m.get("assistantVersion")
                     for m in saved.get("members", [])

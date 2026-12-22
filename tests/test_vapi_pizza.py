@@ -52,7 +52,7 @@ async def test_saved_profile_retry_and_handoffs(tmp_path, catalog, monkeypatch, 
     init(tmp_path)
     studio = Workspace(tmp_path)
     try:
-        await studio.save_account(ACCOUNT)
+        await studio.save_account(ACCOUNT.model_copy(update={"org_id": ""}))
     finally:
         await studio.stop()
     account = deploy.configured("test", tmp_path)
@@ -73,9 +73,25 @@ async def test_saved_profile_retry_and_handoffs(tmp_path, catalog, monkeypatch, 
     assert condition["negate"] and re.match(condition["regex"], "Confirm order.")
     assert not re.match(condition["regex"], "Don't confirm order")
     assert "fictional-test-key" not in capsys.readouterr().out + json.dumps(catalog)
+    host = catalog["squad"][sid]["members"][0]
+    host["assistant"] = {"firstMessageMode": "assistant-waits-for-user"}
+    with pytest.raises(RuntimeError, match="overrides"):
+        await deploy.deploy(account)
+    del host["assistant"]
+    members[2]["model"]["tools"][0]["async"] = True
+    with pytest.raises(RuntimeError, match="integrations"):
+        await deploy.deploy(account)
     monkeypatch.setenv("STUDIO_VAPI_PROFILES", "test")
     with pytest.raises(RuntimeError, match="overridden"):
         deploy.configured("test", tmp_path)
+
+
+async def test_empty_catalog_cannot_confirm_pinned_organization(catalog, monkeypatch):
+    monkeypatch.setenv("STUDIO_VAPI_TEST_KEY", "fictional-test-key")
+    monkeypatch.setenv("STUDIO_VAPI_TEST_ORG_ID", "studio")
+    with pytest.raises(RuntimeError, match="empty catalog"):
+        await deploy.deploy(deploy.configured("test", None))
+    assert not catalog["assistant"] and not catalog["squad"]
 
 
 async def test_conflict_does_not_write(catalog):

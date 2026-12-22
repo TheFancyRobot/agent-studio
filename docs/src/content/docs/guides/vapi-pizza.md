@@ -27,15 +27,17 @@ To use a [saved account](/agent-studio/guides/accounts/), finish active runs and
 .venv/bin/python -m examples.vapi_pizza.deploy --profile qa --workspace ~/.local/share/agent-studio/workspace --apply
 ```
 
-To keep Studio running, omit `--workspace` and supply `STUDIO_VAPI_QA_KEY` and `STUDIO_VAPI_QA_ORG_ID` to the script through your secret manager. This mode uses the named environment profile only. The organization ID pins the destination when supplied. Keep keys out of command arguments, logs and YAML.
+To keep Studio running, omit `--workspace` and supply `STUDIO_VAPI_QA_KEY` and `STUDIO_VAPI_QA_ORG_ID` to the script through your secret manager. This mode uses the named environment profile only. Keep keys out of command arguments, logs and YAML.
+
+A saved or supplied organization ID pins the destination. Studio checks it against the organization returned for existing assistants and squads. An empty catalog cannot confirm a pin, so the script stops before creating anything. For a brand-new, empty organization, verify the test key and organization in Vapi first. To bootstrap using that key alone, run in environment mode without an organization ID. This first deployment relies entirely on the organization owning the key.
 
 Expect four verified assistant names and **Juniper Pizza Demo** with its squad ID. Deployment makes no call. It creates missing resources, checks the saved settings and reuses matching resources. Run one deployment at a time. If a request fails, inspect the Vapi dashboard before retrying. A partial deployment can leave assistants behind. Resolve duplicate names or conflicting settings manually. The script never overwrites or deletes a resource. To remove the demo, verify the IDs and remove its squad first, then its four assistants. The tools live on the assistants.
 
 ## Test one delivery
 
-1. Start Studio with [Vapi voice](/agent-studio/guides/vapi/) enabled and select **Refresh targets**. For an environment-only server profile, set its squad ID to the returned ID before starting Studio.
+1. Enable [Vapi voice](/agent-studio/guides/vapi/) and configure both speech roles. For a saved account, start Studio and select **Refresh targets**. For an environment-only server profile, set `STUDIO_VAPI_QA_SQUAD_ID` to the returned ID and include `qa` in both `STUDIO_VAPI_PROFILES` and `STUDIO_VAPI_VOICE_PROFILES` before starting Studio.
 2. Copy the [scenario file](https://github.com/TheFancyRobot/agent-studio/blob/main/examples/vapi_pizza/studio.yaml) into **Project YAML** in an empty test workspace. Preview before saving. In an existing project, merge only the new scenarios and suite into the corresponding lists. Replacing the file replaces existing definitions.
-3. Select **Confirm a delivery with a side**. The placeholder target is intentionally unavailable. In **Test setup** choose **Juniper Pizza Demo · Voice** under the correct account. For a suite, use **Target override**. Selecting an individual assistant skips the squad routing.
+3. Select **Confirm a delivery with a side**. The placeholder target is intentionally unavailable. In **Test setup** choose **Juniper Pizza Demo · Squad · Voice** under the saved account, or `vapi-squad-voice.qa` for the environment profile. For a suite, use **Target override**. Selecting an individual assistant skips the squad routing.
 4. Review the target and costs, then run one attempt. The script orders a large pepperoni with garlic knots for delivery to 10 Test Lane under Alex, then says “Confirm order.” Expect a $27 quote, a confirmation prompt and demo ticket 618. Verify names and amounts manually. The text checks look for phrases and cannot establish a correct tool result.
 
 The other tests change a garden pizza before cancelling, ask about pickup ticket 417 and ask about a severe allergy. Delivery is limited to the two fictional addresses 10 Test Lane and 22 Demo Way. The [handoff rule](https://docs.vapi.ai/squads/handoff/messages-and-rejection) checks the latest caller message for the confirmation phrase. Never rely on this demonstration for actual purchase authorization.
