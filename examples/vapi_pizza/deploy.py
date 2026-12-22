@@ -55,6 +55,49 @@ def verify(actual, expected, path):
         raise RuntimeError(f"Unexpected {path}. Inspect the demo in Vapi before retrying.")
 
 
+def verify_integrations(saved, name):
+    # Reject optional integrations that could change routing, cost or where call data goes.
+    def reject(source, *fields):
+        if any(source.get(field) for field in fields):
+            raise RuntimeError(f"Unexpected overrides or integrations on {name}.")
+
+    reject(
+        saved,
+        "server",
+        "hooks",
+        "credentials",
+        "credentialIds",
+        "observabilityPlan",
+        "transportConfigurations",
+        "membersOverrides",
+    )
+    reject(saved.get("monitorPlan") or {}, "monitorIds")
+    reject(saved.get("voice") or {}, "fallbackPlan")
+    reject(saved.get("transcriber") or {}, "fallbackPlan", "realtimeUrl")
+    reject(
+        saved.get("artifactPlan") or {},
+        "structuredOutputIds",
+        "structuredOutputs",
+        "scorecardIds",
+        "scorecards",
+    )
+    analysis = saved.get("analysisPlan") or {}
+    reject(analysis, "structuredDataMultiPlan", "outcomeIds")
+    reject(analysis.get("structuredDataPlan") or {}, "enabled")
+    model = saved.get("model") or {}
+    reject(model, "toolIds", "toolRefs", "skillIds", "skillRefs", "knowledgeBase")
+    for tool in model.get("tools", []):
+        reject(tool, "async", "server", "credentialId", "environmentVariables")
+        for destination in tool.get("destinations", []):
+            reject(destination, "assistantId", "assistantOverrides")
+            if destination.get("assistant") is not None:
+                raise RuntimeError(f"Unexpected assistant overrides on {name}.")
+    for member in saved.get("members", []):
+        reject(member, "assistantOverrides", "assistantDestinations", "assistantVersion")
+        if member.get("assistant") is not None:
+            raise RuntimeError(f"Unexpected assistant overrides on {name}.")
+
+
 async def deploy(account):
     account, catalog = await account.discover()
     org = account.org_id
@@ -91,42 +134,7 @@ async def deploy(account):
                 verify(created, {"orgId": org}, name)
             saved = await _catalog_json(client, "GET", f"/{kind}/{identifier}")
             verify(saved, {"id": identifier, "orgId": org, **body}, name)
-            model = saved.get("model") or {}
-            if (
-                saved.get("server")
-                or saved.get("hooks")
-                or saved.get("credentials")
-                or saved.get("credentialIds")
-                or saved.get("observabilityPlan")
-                or saved.get("transportConfigurations")
-                or model.get("toolIds")
-                or model.get("toolRefs")
-                or model.get("skillIds")
-                or model.get("skillRefs")
-                or model.get("knowledgeBase")
-                or any(
-                    t.get("async")
-                    or t.get("server")
-                    or t.get("credentialId")
-                    or t.get("environmentVariables")
-                    or any(
-                        d.get("assistantId")
-                        or d.get("assistant") is not None
-                        or d.get("assistantOverrides")
-                        for d in t.get("destinations", [])
-                    )
-                    for t in model.get("tools", [])
-                )
-                or saved.get("membersOverrides")
-                or any(
-                    m.get("assistant") is not None
-                    or m.get("assistantOverrides")
-                    or m.get("assistantDestinations")
-                    or m.get("assistantVersion")
-                    for m in saved.get("members", [])
-                )
-            ):
-                raise RuntimeError(f"Unexpected overrides or integrations on {name}.")
+            verify_integrations(saved, name)
             if account.key.get_secret_value() in identifier:
                 raise RuntimeError("Unexpected Vapi identifier.")
             print(f"Verified {name} ({identifier})")

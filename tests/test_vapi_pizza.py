@@ -63,6 +63,8 @@ async def test_saved_profile_retry_and_handoffs(tmp_path, catalog, monkeypatch, 
     assert [a["name"] for a in members] == [squad.HOST, squad.ORDERS, squad.CHECKOUT, squad.KITCHEN]
     for a in members:
         assert not a["artifactPlan"]["recordingEnabled"] and not a["serverMessages"]
+        assert not a["artifactPlan"]["videoRecordingEnabled"]
+        assert a["monitorPlan"] == {"listenEnabled": False, "controlEnabled": False}
         for tool in a["model"]["tools"]:
             assert tool["type"] in {"handoff", "code"} and "server" not in tool
             if tool["type"] == "handoff":
@@ -83,6 +85,23 @@ async def test_saved_profile_retry_and_handoffs(tmp_path, catalog, monkeypatch, 
         with pytest.raises(RuntimeError, match="integrations"):
             await deploy.deploy(account)
         del members[0][field]
+    plan = members[0]["monitorPlan"]
+    for field in ("listenEnabled", "controlEnabled"):
+        plan[field] = True
+        with pytest.raises(RuntimeError, match="monitorPlan"):
+            await deploy.deploy(account)
+        plan[field] = False
+    for group, field, value in (
+        ("monitorPlan", "monitorIds", ["extra"]),
+        ("voice", "fallbackPlan", {"voices": ["extra"]}),
+        ("transcriber", "realtimeUrl", "https://example.invalid"),
+        ("artifactPlan", "structuredOutputIds", ["extra"]),
+        ("analysisPlan", "structuredDataPlan", {"enabled": True}),
+    ):
+        members[0][group][field] = value
+        with pytest.raises(RuntimeError, match="integrations"):
+            await deploy.deploy(account)
+        del members[0][group][field]
     members[2]["model"]["tools"][0]["async"] = True
     with pytest.raises(RuntimeError, match="integrations"):
         await deploy.deploy(account)

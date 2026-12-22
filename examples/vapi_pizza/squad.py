@@ -71,7 +71,8 @@ def assistant(name, task, tools, greeting=""):
             "status-update",
             "hang",
         ],
-        "artifactPlan": {"recordingEnabled": False},
+        "monitorPlan": {"listenEnabled": False, "controlEnabled": False},
+        "artifactPlan": {"recordingEnabled": False, "videoRecordingEnabled": False},
         "analysisPlan": {
             "summaryPlan": {"enabled": False},
             "successEvaluationPlan": {"enabled": False},
