@@ -57,6 +57,8 @@ def client(tmp_path):
                     {"id": "gpt-4o-mini"},
                     {"id": "gpt-4o-mini-tts"},
                     {"id": "gpt-4o-mini-tts-2025-12-15"},
+                    {"id": "gpt-realtime"},
+                    {"id": "gpt-4o-realtime-preview"},
                 ]
             },
             "gpt-4o-mini",
@@ -67,7 +69,14 @@ def client(tmp_path):
             "https://api.openai.com/v1/models",
             "authorization",
             f"Bearer {SECRET}",
-            {"data": [{"id": "gpt-4o-transcribe"}, {"id": "gpt-chat"}]},
+            {
+                "data": [
+                    {"id": "gpt-4o-transcribe"},
+                    {"id": "gpt-live-transcribe"},
+                    {"id": "gpt-live-transcribe-2026-08-05"},
+                    {"id": "gpt-chat"},
+                ]
+            },
             "gpt-4o-transcribe",
         ),
         (

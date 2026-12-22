@@ -680,11 +680,13 @@ function App() {
   const first = useRef(true);
   const serial = useRef(0);
   const runUpdates = useRef(0);
-  const projectUpdates = useRef(0);
+  const projectRequests = useRef(0);
+  const appliedProject = useRef(0);
   const navigation = useRef(0);
   const narrow = () => window.innerWidth <= 780;
-  function update(next: Project) {
-    projectUpdates.current++;
+  function update(next: Project, ticket = ++projectRequests.current) {
+    if (ticket <= appliedProject.current) return;
+    appliedProject.current = ticket;
     setProject(next);
   }
   function reset() {
@@ -759,7 +761,7 @@ function App() {
     const poll = async () => {
       const ticket = ++serial.current;
       const before = runUpdates.current;
-      const beforeProject = projectUpdates.current;
+      const projectTicket = ++projectRequests.current;
       try {
         const [p, rows, current] = await Promise.all([
           api<Project>("project"),
@@ -773,7 +775,7 @@ function App() {
         )
           return;
         refreshFailed("");
-        if (beforeProject === projectUpdates.current) setProject(p);
+        update(p, projectTicket);
         list(rows);
         // Discard snapshots older than a stream event or a completed mutation.
         if (before === runUpdates.current) view(current);
@@ -814,9 +816,8 @@ function App() {
           ),
         ),
       );
-      const beforeProject = projectUpdates.current;
-      const refreshed = await api<Project>("project");
-      if (beforeProject === projectUpdates.current) update(refreshed);
+      const projectTicket = ++projectRequests.current;
+      update(await api<Project>("project"), projectTicket);
       const failed = accounts.filter(
         (_, i) => results[i].status === "rejected",
       );

@@ -383,96 +383,105 @@ test("suite overrides include server targets and require audio for interruptions
   await expect(run).toBeEnabled();
 });
 
-test("an old refresh cannot overwrite a newer account save", async ({
-  page,
-  request,
-}) => {
-  const project: Project = await (await request.get("/api/project")).json();
-  const original = savedAccount("1", [assistant]);
-  const refreshed = savedAccount("2", [assistant]);
-  const secondAccount = {
-    ...savedAccount("1", [newAssistant]),
-    name: "backup",
-  };
-  const oldProject = {
-    ...project,
-    accounts: [original],
-    targets: {
-      ...project.targets,
-      [assistant]: {
-        ...registered,
-        kind: "assistant",
-        label: "First assistant",
+for (const update of ["account save", "poll"] as const) {
+  test(`an old refresh cannot overwrite a newer ${update}`, async ({
+    page,
+    request,
+  }) => {
+    const project: Project = await (await request.get("/api/project")).json();
+    const original = savedAccount("1", [assistant]);
+    const refreshed = savedAccount("2", [assistant]);
+    const secondAccount = {
+      ...savedAccount("1", [newAssistant]),
+      name: "backup",
+    };
+    const oldProject = {
+      ...project,
+      accounts: [original],
+      targets: {
+        ...project.targets,
+        [assistant]: {
+          ...registered,
+          kind: "assistant",
+          label: "First assistant",
+        },
       },
-    },
-  };
-  const refreshedProject = { ...oldProject, accounts: [refreshed] };
-  const savedProject = {
-    ...refreshedProject,
-    accounts: [refreshed, secondAccount],
-    targets: {
-      ...oldProject.targets,
-      [newAssistant]: {
-        ...registered,
-        account: "vapi.backup",
-        kind: "assistant",
-        label: "Backup assistant",
+    };
+    const refreshedProject = { ...oldProject, accounts: [refreshed] };
+    const savedProject = {
+      ...refreshedProject,
+      accounts: [refreshed, secondAccount],
+      targets: {
+        ...oldProject.targets,
+        [newAssistant]: {
+          ...registered,
+          account: "vapi.backup",
+          kind: "assistant",
+          label: "Backup assistant",
+        },
       },
-    },
-  };
-  const pollStarted = Promise.withResolvers<void>();
-  const releasePoll = Promise.withResolvers<void>();
-  const refreshRead = Promise.withResolvers<void>();
-  const releaseRefresh = Promise.withResolvers<void>();
-  let reads = 0;
-  let refreshing = false;
-  let saved = false;
-  await page.route("**/api/project", async (route) => {
-    if (++reads === 2) {
-      pollStarted.resolve();
-      await releasePoll.promise;
-      return route.fulfill({ json: oldProject });
+    };
+    const pollStarted = Promise.withResolvers<void>();
+    const releasePoll = Promise.withResolvers<void>();
+    const refreshRead = Promise.withResolvers<void>();
+    const releaseRefresh = Promise.withResolvers<void>();
+    let reads = 0;
+    let refreshing = false;
+    let saved = false;
+    await page.route("**/api/project", async (route) => {
+      if (++reads === 2) {
+        pollStarted.resolve();
+        await releasePoll.promise;
+        return route.fulfill({ json: oldProject });
+      }
+      if (refreshing) {
+        refreshing = false;
+        refreshRead.resolve();
+        await releaseRefresh.promise;
+        return route.fulfill({ json: refreshedProject });
+      }
+      return route.fulfill({ json: saved ? savedProject : oldProject });
+    });
+    await page.route("**/api/accounts/refresh", (route) => {
+      refreshing = true;
+      return route.fulfill({ json: refreshed });
+    });
+    await page.route("**/api/accounts", (route) => {
+      expect(route.request().postDataJSON().name).toBe("backup");
+      saved = true;
+      return route.fulfill({ json: secondAccount });
+    });
+    const button = (name: string) =>
+      page.getByRole("button", { name, exact: true });
+    const backup = page
+      .getByRole("combobox", { name: "Target", exact: true })
+      .getByRole("option", { name: /Backup assistant/ });
+    try {
+      await page.goto("/");
+      await pollStarted.promise;
+      await button("Refresh targets").click();
+      await refreshRead.promise;
+      if (update === "account save") {
+        await button("Settings").click();
+        await button("Add account").click();
+        await page.getByLabel("Profile name").fill("backup");
+        await page.getByLabel("Private API key").fill("fictional-backup-key");
+        await button("Verify and save").click();
+        await expect(
+          page.getByText("vapi.backup", { exact: true }),
+        ).toBeVisible();
+        await button("Back to workspace").click();
+      } else {
+        saved = true;
+        releasePoll.resolve();
+      }
+      await expect(backup).toHaveCount(1);
+      releaseRefresh.resolve();
+      await expect(page.getByText("Target list updated.")).toBeVisible();
+      expect(await backup.count()).toBe(1);
+    } finally {
+      releaseRefresh.resolve();
+      releasePoll.resolve();
     }
-    if (refreshing) {
-      refreshing = false;
-      refreshRead.resolve();
-      await releaseRefresh.promise;
-      return route.fulfill({ json: refreshedProject });
-    }
-    return route.fulfill({ json: saved ? savedProject : oldProject });
   });
-  await page.route("**/api/accounts/refresh", (route) => {
-    refreshing = true;
-    return route.fulfill({ json: refreshed });
-  });
-  await page.route("**/api/accounts", (route) => {
-    expect(route.request().postDataJSON().name).toBe("backup");
-    saved = true;
-    return route.fulfill({ json: secondAccount });
-  });
-  const button = (name: string) =>
-    page.getByRole("button", { name, exact: true });
-  try {
-    await page.goto("/");
-    await pollStarted.promise;
-    await button("Refresh targets").click();
-    await refreshRead.promise;
-    await button("Settings").click();
-    await button("Add account").click();
-    await page.getByLabel("Profile name").fill("backup");
-    await page.getByLabel("Private API key").fill("fictional-backup-key");
-    await button("Verify and save").click();
-    await expect(page.getByText("vapi.backup", { exact: true })).toBeVisible();
-    await button("Back to workspace").click();
-    releaseRefresh.resolve();
-    await expect(page.getByText("Target list updated.")).toBeVisible();
-    await expect(
-      page
-        .getByRole("combobox", { name: "Target", exact: true })
-        .getByRole("option", { name: /Backup assistant/ }),
-    ).toHaveCount(1);
-  } finally {
-    releaseRefresh.resolve();
-    releasePoll.resolve();
-  }
-});
+}
