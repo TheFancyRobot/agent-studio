@@ -50,11 +50,16 @@ jobs:
       - name: Verify a demo suite with a counts-only report
         env:
           STUDIO_PORT: "18766"
+          STUDIO_GATE_POLICY: '{"incomplete":"block","suites":{"booking-warning":"warn"}}'
           # Auto-approve only the credential-free, fictional booking exercise.
           STUDIO_GITHUB_APPROVAL: >-
             {"repository_id":"${{ github.repository_id }}","commit":"${{ github.sha }}",
              "revision":"c326bdc7d4d53e10d8c0a46071999f227ae6376ca9218171a5fefbf6f5a3b73b",
              "suite":"booking","target":"demo-fixed","report":"counts"}
+          STUDIO_WARNING_APPROVAL: >-
+            {"repository_id":"${{ github.repository_id }}","commit":"${{ github.sha }}",
+             "revision":"00fdf559bc66f48852fd9e84ab134f14b2a9cebf055120ea4b92c0361a0aae6c",
+             "suite":"booking-warning","target":"demo-fixed","incomplete":"warn","report":"counts"}
         run: |
           set -euo pipefail
           lab=$(mktemp -d)
@@ -71,12 +76,54 @@ jobs:
           echo '### Agent Studio demo suite' >> "$GITHUB_STEP_SUMMARY"
           "$studio" github-check >> "$GITHUB_STEP_SUMMARY"
           "$studio" github-check > /dev/null
-          printf '\n# Change the approved definition in this disposable workspace.\n' >> "$lab/workspace/studio.yaml"
-          if "$studio" github-check > "$lab/stale-output" 2> "$lab/stale-error"; then
-            echo "The stale approval was accepted" >&2
-            exit 1
-          else
-            test "$?" -eq 2
-          fi
-          test ! -s "$lab/stale-output"
-          "$studio" runs | .venv/bin/python -c 'import json,sys; assert len(json.load(sys.stdin)) == 2'
+          expect_refusal() {
+            local status=0
+            "$studio" github-check > "$lab/denied-output" 2> "$lab/denied-error" || status=$?
+            if [ "$status" -ne 2 ] || [ -s "$lab/denied-output" ]; then
+              printf '%s must exit 2 without a report. Exit status was %s.\n' "$1" "$status" >&2
+              exit 1
+            fi
+          }
+          expect_run_count() {
+            "$studio" runs | .venv/bin/python -c '
+          import json, sys
+          count = len(json.load(sys.stdin))
+          assert count == int(sys.argv[1]), count
+          ' "$1"
+          }
+          expect_run_count 2
+
+          # Change only the disposable workspace to require manual evidence for one member.
+          .venv/bin/python - "$lab/workspace/studio.yaml" <<'PY'
+          import sys
+          from pathlib import Path
+
+          import yaml
+
+          path = Path(sys.argv[1])
+          project = yaml.safe_load(path.read_text(encoding="utf-8"))
+          project["suites"]["booking-warning"] = list(project["suites"]["booking"])
+          confirm = next(s for s in project["scenarios"] if s["id"] == "confirm")
+          confirm["checks"][0]["kind"] = "manual"
+          path.write_text(yaml.safe_dump(project, sort_keys=False), encoding="utf-8")
+          PY
+
+          expect_refusal "Stale approval"
+          blocking_approval=$(.venv/bin/python -c '
+          import json, sys
+          approval = json.load(sys.stdin)
+          approval["incomplete"] = "block"
+          print(json.dumps(approval))
+          ' <<< "$STUDIO_WARNING_APPROVAL")
+          STUDIO_GITHUB_APPROVAL="$blocking_approval" expect_refusal "Mismatched policy"
+          expect_run_count 2
+          STUDIO_GITHUB_APPROVAL="$STUDIO_WARNING_APPROVAL" "$studio" github-check > "$lab/warning-report"
+          .venv/bin/python -c '
+          import json, sys
+          result = json.load(sys.stdin)
+          assert result == {"decision": "warn", "policy": "warn", "passed": 1,
+                            "failed": 0, "incomplete": 1, "pending": 0}, result
+          ' < "$lab/warning-report"
+          expect_run_count 4
+          echo '### Agent Studio suite warning' >> "$GITHUB_STEP_SUMMARY"
+          cat "$lab/warning-report" >> "$GITHUB_STEP_SUMMARY"
