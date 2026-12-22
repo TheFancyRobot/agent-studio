@@ -42,6 +42,7 @@ export type Project = {
       model: string;
       voice: string;
       revision: string;
+      has_key?: boolean;
     }
   >;
   inference_keys: Record<
@@ -62,6 +63,8 @@ export type Project = {
     targets: string[];
     checked: string;
     overridden: boolean;
+    catalog_loaded?: boolean;
+    catalog_count?: number;
   }[];
   revision: string;
   source: string;
@@ -84,6 +87,9 @@ export type Project = {
       mock_tools: string[];
       mode: string;
       speech: Partial<Record<SpeechRole, SpeechProfile[]>>;
+      account?: string;
+      label?: string;
+      kind?: "assistant" | "squad" | "agent";
     }
   >;
   evaluator?: { model: string; version: string } | null;
@@ -194,9 +200,11 @@ export async function api<T>(
   body?: unknown,
   method = body ? "POST" : "GET",
   plaintext = false,
+  signal?: AbortSignal,
 ): Promise<T> {
   const response = await fetch("/api/" + url, {
     method,
+    signal,
     body: body ? JSON.stringify(body) : undefined,
     headers: {
       "Content-Type": "application/json",

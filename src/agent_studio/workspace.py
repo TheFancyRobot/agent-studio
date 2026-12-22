@@ -14,7 +14,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import yaml
-from pydantic import SecretStr
+from pydantic import SecretStr, TypeAdapter
 
 from . import apple
 from .adapters import (
@@ -29,7 +29,7 @@ from .adapters import (
 from .evaluation import InferenceError, calibration, evaluate, now, score
 from .integrations import Integration, managed_roles
 from .plugins import RolePlugin, load_role
-from .providers import Account, HostedTargetError, profile_names
+from .providers import Account, CatalogEntry, HostedTargetError, profile_names
 from .schema import Project, digest, parse
 from .sdk import MAX_EVENT_SIZE, Event
 from .storage import locked, staged_history, storage, sync_directory, unlock_mode
@@ -37,6 +37,7 @@ from .verification import GatePolicy, github_link, launch_results, outcome, regr
 from .voice_worker import PcmCall, VapiCall
 
 MAX_AUDIO_BYTES = 128 * 1024 * 1024
+ACCOUNT_CATALOG = TypeAdapter(list[CatalogEntry])
 
 
 def _caller(events, turn, text):
@@ -160,12 +161,14 @@ class Workspace:
                 setting = Integration.model_validate_json(body)
                 role = setting.role
                 self.integrations[role] = setting.model_dump(exclude={"key"})
+                self.integrations[role]["has_key"] = bool(setting.key.get_secret_value())
                 if role not in self.managed:
                     self.active[role] = setting.build()
         self.registry, self.speech = adapters(self.active)
         if "target" in self.active:
             self.registry["chat"] = chat_adapter(self.active["target"])
         self.accounts = {}
+        self.target_labels = {}
         self.configured = set(self.registry)
         self.judge = self.active.get("judge") or configured_model("JUDGE")
         self.caller = self.active.get("caller") or configured_model("CALLER")
@@ -199,11 +202,20 @@ class Workspace:
             self.db.execute(
                 "CREATE TABLE IF NOT EXISTS accounts(label TEXT PRIMARY KEY, body TEXT, checked TEXT)"
             )
-            for body, checked in self.db.execute(
-                "SELECT body,checked FROM accounts ORDER BY label"
+            self.db.execute(
+                "CREATE TABLE IF NOT EXISTS account_catalogs(label TEXT PRIMARY KEY, revision TEXT, body TEXT)"
+            )
+            for body, checked, revision, catalog in self.db.execute(
+                """SELECT accounts.body,checked,account_catalogs.revision,account_catalogs.body
+                   FROM accounts LEFT JOIN account_catalogs USING(label) ORDER BY accounts.label"""
             ):
                 account = Account.model_validate_json(body)
-                self.activate(account, checked, restoring=True)
+                items = (
+                    ACCOUNT_CATALOG.validate_json(catalog)
+                    if account.revision == revision and catalog is not None
+                    else None
+                )
+                self.activate(account, checked, items, restoring=True)
         self.speech_issue = None
         if any(
             profile.url == "apple"
@@ -216,6 +228,26 @@ class Workspace:
                 if "stt" not in self.active:
                     raise
                 self.speech_issue = "Apple recognition unavailable. Check macOS and Command Line Tools or change Reply transcription in Settings."
+
+    def integration_connection(self, setting):
+        if not setting.use_saved_key:
+            return setting
+        saved = self.integrations.get(setting.role, {})
+        if (
+            setting.key.get_secret_value()
+            or not setting.revision
+            or saved.get("revision") != setting.revision
+            or saved.get("provider") != setting.provider
+            or setting.role in self.managed
+        ):
+            raise ValueError(
+                "Reload Settings and choose the saved provider before reusing its key."
+            )
+        (body,) = self.db.execute(
+            "SELECT body FROM integrations WHERE role=?", (setting.role,)
+        ).fetchone()
+        key = Integration.model_validate_json(body).key
+        return setting.model_copy(update={"key": key, "use_saved_key": False})
 
     def change_integration(self, setting):
         if not self.credentials_enabled:
@@ -236,6 +268,7 @@ class Workspace:
             if removing:
                 self.db.execute("DELETE FROM integrations WHERE role=?", (role,))
             else:
+                setting = self.integration_connection(setting)
                 body = setting.model_dump(exclude={"key"})
                 body.update(revision=uuid4().hex, key=setting.key.get_secret_value())
                 self.db.execute(
@@ -284,19 +317,30 @@ class Workspace:
                     "UPDATE pins SET grade=(SELECT json_array_length(body,'$.grades') FROM runs WHERE runs.id=pins.id)"
                 )
 
-    def activate(self, account, checked, *, restoring=False):
+    def activate(self, account, checked, catalog=None, *, restoring=False):
         label = account.label
         shadowed = label in self.overrides
         targets = {} if shadowed else account.targets()
+        labels = {}
+        if not shadowed:
+            for target, (adapter, meta) in account.named_targets(catalog or ()).items():
+                targets[target] = adapter
+                labels[target] = meta
         speech = {}
-        if account.voice and not shadowed:
+        if account.voice and targets:
             try:
-                add_voice(targets, speech, [account.name], self.active)
+                profiles = {target.partition(".")[2] for target in targets}
+                add_voice(targets, speech, sorted(profiles), self.active)
             except (ValueError, PackageNotFoundError):
-                if not restoring:
+                if not restoring and not self.accounts.get(label, {}).get("voice"):
                     raise ValueError(
                         "Install the voice extra and configure TTS and STT first."
                     ) from None
+            for target in speech:
+                name, suffix = target.split(".", 1)
+                text = f"{name.removesuffix('-voice')}.{suffix}"
+                if text in labels:
+                    labels[target] = labels[text]
         if self.configured.intersection(targets):
             raise ValueError("Account conflicts with a configured target.")
         if not restoring:
@@ -310,9 +354,21 @@ class Workspace:
                     "INSERT OR REPLACE INTO accounts VALUES (?,?,?)",
                     (label, json.dumps(body), checked),
                 )
+                if catalog is not None:
+                    self.db.execute(
+                        "INSERT OR REPLACE INTO account_catalogs VALUES (?,?,?)",
+                        (
+                            label,
+                            account.revision,
+                            ACCOUNT_CATALOG.dump_json(catalog),
+                        ),
+                    )
+                else:
+                    self.db.execute("DELETE FROM account_catalogs WHERE label=?", (label,))
         self.deactivate(label)
         self.registry.update(targets)
         self.speech.update(speech)
+        self.target_labels.update(labels)
         self.accounts[label] = {
             "provider": account.provider,
             "name": account.name,
@@ -321,6 +377,8 @@ class Workspace:
             "targets": list(targets),
             "voice": account.voice,
             "overridden": shadowed,
+            "catalog_loaded": catalog is not None,
+            "catalog_count": len(catalog or ()) if not shadowed else 0,
         }
 
     def deactivate(self, label):
@@ -328,6 +386,7 @@ class Workspace:
             for target in old["targets"]:
                 self.registry.pop(target)
                 self.speech.pop(target, None)
+                self.target_labels.pop(target, None)
 
     def check_change(self, ref):
         if not self.credentials_enabled:
@@ -344,9 +403,46 @@ class Workspace:
         self.check_change(account)
         if account.label in self.overrides:
             raise ValueError("This account is configured by the server environment.")
-        await account.verify()
-        self.check_change(account)
-        self.activate(account.model_copy(update={"revision": uuid4().hex}), now())
+        ref = account
+        catalog = None
+        explicit = bool({"assistant_id", "squad_id", "agent_id"} & account.model_fields_set)
+        if account.revision:
+            previous = self._saved_account(account)
+            if not account.key.get_secret_value():
+                account = account.model_copy(update={"key": previous.key})
+            if not explicit:
+                if account.org_id and previous.org_id and account.org_id != previous.org_id:
+                    raise ValueError(
+                        "Use a separate account profile for a different Vapi organization."
+                    )
+                account = account.model_copy(
+                    update={
+                        name: getattr(previous, name) or getattr(account, name)
+                        for name in ("org_id", "assistant_id", "squad_id", "agent_id")
+                    }
+                )
+        legacy = account.assistant_id or account.squad_id or account.agent_id
+        if explicit and legacy:
+            await account.verify()
+        if not explicit or not legacy or self.accounts.get(account.label, {}).get("catalog_loaded"):
+            account, catalog = await account.discover()
+        self.check_change(ref)
+        self.activate(account.model_copy(update={"revision": uuid4().hex}), now(), catalog)
+        return self.accounts[account.label]
+
+    def _saved_account(self, ref):
+        saved = self.db.execute("SELECT body FROM accounts WHERE label=?", (ref.label,)).fetchone()
+        if not saved or not ref.revision:
+            raise ValueError("Choose a saved account and its current revision.")
+        return Account.model_validate_json(saved[0])
+
+    async def refresh_account(self, ref):
+        self.check_change(ref)
+        if ref.label in self.overrides:
+            raise ValueError("This account is configured by the server environment.")
+        account, catalog = await self._saved_account(ref).discover()
+        self.check_change(ref)
+        self.activate(account.model_copy(update={"revision": uuid4().hex}), now(), catalog)
         return self.accounts[account.label]
 
     def remove_account(self, ref):
@@ -355,6 +451,7 @@ class Workspace:
             raise ValueError("Choose a saved account and its current revision.")
         with self.db:
             self.db.execute("DELETE FROM accounts WHERE label=?", (ref.label,))
+            self.db.execute("DELETE FROM account_catalogs WHERE label=?", (ref.label,))
         self.deactivate(ref.label)
         return {"removed": True}
 
@@ -464,6 +561,7 @@ class Workspace:
                     "tools": a.tool_policy,
                     "mock_tools": list(a.mock_tools) if a.mock_factory else [],
                     "mode": a.mode,
+                    **self.target_labels.get(name, {}),
                     "speech": {
                         role: [profile.identity() for profile in options.values()]
                         for role, options in self.speech.get(name, {}).items()

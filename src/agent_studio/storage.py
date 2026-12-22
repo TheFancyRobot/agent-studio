@@ -323,6 +323,7 @@ def _verify(source, dest, files):
             "requests",
             "plaintext_consent",
             "accounts",
+            "account_catalogs",
             "inference_keys",
             "integrations",
         }:

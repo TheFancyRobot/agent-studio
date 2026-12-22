@@ -1,11 +1,11 @@
 ---
 title: Save a provider account
-description: Verify, replace and remove Vapi and Retell credentials in an encrypted workspace.
+description: Connect Vapi and Retell accounts, find available agents, and choose a target for each test.
 sidebar:
   order: 4
 ---
 
-For model credentials, see [Save an inference key](/agent-studio/guides/inference-keys/).
+For model connections, see [Configure integrations](/agent-studio/guides/settings/).
 
 Save a test account once to reuse it across restarts. This works for Vapi assistant and squad targets and Retell chat. For temporary credentials, use [server environment profiles](/agent-studio/guides/connect/#use-separate-hosted-accounts).
 
@@ -17,46 +17,48 @@ Every local client with access to Studio can use configured targets and change a
 
 1. [Start Studio](/agent-studio/guides/quickstart/). Open **Settings → Integrations → Provider accounts**. If the workspace uses plaintext history, [encrypt it first](/agent-studio/guides/encryption/#encrypt-an-existing-workspace).
 2. Select **Add account**. Choose the provider and a public profile name such as `qa`. Start with a lowercase letter and use up to 32 lowercase letters, digits or underscores. The name `default` is reserved. Use a different name for each environment.
-3. Enter the private API key and the IDs shown below. For [Vapi voice](/agent-studio/guides/vapi/), install the voice extra, configure [both speech roles in Settings](/agent-studio/guides/settings/#connect-speech-and-an-agent) and select **Enable voice calls**. Voice is off by default.
-4. Select **Verify and save**. Studio checks each supplied target with a read-only provider request. It opens no chat or call. The verification time records the last successful save. It does not guarantee future access, voice compatibility or squad handoffs.
-5. Choose **Back to workspace**. Choose the new target under **Test setup**. Review the agent and tool settings before running a scenario.
+3. Enter the private API key. For [Vapi voice](/agent-studio/guides/vapi/), install the voice extra, configure [both speech roles in Settings](/agent-studio/guides/settings/#connect-speech-and-an-agent) and select **Enable voice calls**. Voice is off by default.
+4. Select **Verify and save**. Studio discovers the [Vapi assistants](https://docs.vapi.ai/api-reference/assistants/list), [Vapi squads](https://docs.vapi.ai/api-reference/squads/list) or [Retell chat agents](https://docs.retellai.com/api-references/list-chat-agents) the key can read. For Vapi, Studio takes the organization from the provider response when targets are listed. Discovery opens no chat or call.
+5. Choose **Back to workspace**. In **Test setup → Target**, pick an assistant, squad or chat agent by name under its account. Review the target's tools and whether you chose **Chat** or **Voice** before running.
 
-| Provider | Required IDs | Targets for profile `qa` |
-| --- | --- | --- |
-| Vapi | Organization and at least one assistant or squad | `vapi.qa`, `vapi-squad.qa`. With voice enabled, `vapi-voice.qa` and `vapi-squad-voice.qa` |
-| Retell | Chat agent | `retell.qa` |
+## Switch or refresh targets
 
-Studio creates targets only for IDs you supply. It stores keys and IDs in the workspace database using its [storage policy](/agent-studio/guides/encryption/). Encryption is the default. The account list returns public labels, enabled targets and status. You cannot retrieve a saved key through Studio. Keep the originals in your secret manager.
+Change **Target** for the next run without editing the account or the scenario. In the suite dialog, choose **Target override** to run all members against one target. **Use scenario defaults** keeps each member's saved target.
+
+Studio saves the target list with the account so it is available after restart. Choose **Refresh targets** in **Test setup** to load provider changes. Older saved accounts keep their existing targets and Studio tries discovery when you open the workspace. If a saved target is now unavailable, choose another for the run or edit the scenario to change its default. Refresh leaves existing run evidence intact.
+
+Keys and discovered targets use the workspace's [storage policy](/agent-studio/guides/encryption/). Encryption is the default. Prefixes such as `vapi.qa` and `retell.qa` on older scenarios and explicit environment profiles keep their existing meaning. For automation, read the exact current target key from `project`.
 
 ## Replace or remove
 
-- For rotation, create a replacement key with the provider. Select **Replace** and enter the new key and **all** IDs to keep. Confirm the voice setting. Verify and save, then revoke the old key with the provider. A failed verification leaves the old account in place.
+- For rotation, create a replacement key with the provider. Select **Replace**, enter the new key and confirm the voice setting. If you are changing only the voice setting, leave the key blank to keep it. Verify and save, then revoke the old key with the provider. A failed verification leaves the old account in place. Use a separate profile for a different Vapi organization.
 - To disconnect Studio, select **Remove** and confirm **Remove account**. This preserves existing evidence and YAML. Update scenarios that still use the removed target. Remove or revoke the credential with the provider separately. A restored backup can contain older credentials.
 - Wait for runs using the account to finish before making changes. If another client updated the account, reload the list and review the latest settings before submitting again.
 
 ## Automate setup
 
-Start the server with an encrypted workspace. In the **client** process, inject the named profile variables using your secret manager. For `vapi.qa`, supply `STUDIO_VAPI_QA_KEY`, `STUDIO_VAPI_QA_ORG_ID` and at least one of `STUDIO_VAPI_QA_ASSISTANT_ID` or `STUDIO_VAPI_QA_SQUAD_ID`. For `retell.qa`, supply `STUDIO_RETELL_QA_KEY` and `STUDIO_RETELL_QA_AGENT_ID`.
+Start the server with an encrypted workspace. In the **client** process, inject `STUDIO_VAPI_QA_KEY` or `STUDIO_RETELL_QA_KEY` using your secret manager. Omit the target ID variables to use discovery. Existing imports with explicit IDs still work.
 
 ```sh
 .venv/bin/agent-studio save_account vapi qa
 .venv/bin/agent-studio project
 ```
 
-Read the matching entry in `accounts`. To replace it, use `save_account vapi qa --revision ACCOUNT_REVISION` with the new client environment. Include `--voice` on each save that should enable live calls. To remove it, use `remove_account vapi qa ACCOUNT_REVISION`. Use the account revision, which changes after each save. The YAML revision is separate.
+Read the matching entry in `accounts` and use the key from `targets` to launch. To replace the account, use `save_account vapi qa --revision ACCOUNT_REVISION` with the new client environment. Include `--voice` on each save that should enable live calls. Use `refresh_account vapi qa ACCOUNT_REVISION` to update the target list or `remove_account vapi qa ACCOUNT_REVISION` to disconnect. Read the account revision again after saving or refreshing. The YAML revision is separate.
 
-MCP exposes `project`, `save_account` and `remove_account`. Pass `provider` and `name`, plus the current `revision` for replacements or removal. Set `voice` to true on save for live calls. Only grant a trusted MCP process the environment profiles it should be able to import. Restart the MCP client after changing its environment.
+MCP exposes `project`, `save_account`, `refresh_account` and `remove_account`. Pass `provider`, `name` and the current `revision` for changes to an existing account. Set `voice` to true on save for live calls. Only grant a trusted MCP process the environment profiles it should be able to import. Restart the MCP client after changing its environment.
 
 For REST, use the loopback server with JSON. Build the request in memory from your secret manager. Avoid logging request bodies.
 
 | Method and route | Input or result |
 | --- | --- |
-| GET /api/project | Read `encrypted` and `accounts` |
-| POST /api/accounts | Send `provider` (`vapi` or `retell`), `name` and `key`. For Vapi include `org_id`, `assistant_id` or `squad_id` or both, and optional `voice`. For Retell include `agent_id`. Include `revision` only for replacement. Returns the public entry |
+| GET /api/project | Read `encrypted`, `accounts` and `targets` with public display names. Uses the saved list |
+| POST /api/accounts | Send `provider` (`vapi` or `retell`), `name` and `key`. For Vapi, `voice` is optional. Include `revision` for replacement, and omit `key` to retain the saved key. Returns the public entry |
+| POST /api/accounts/refresh | Send `provider`, `name` and `revision`. Rechecks the provider and returns the updated public entry |
 | POST /api/accounts/remove | Send only `provider`, `name` and `revision`. Expect `{"removed":true}` |
 
 ## Troubleshooting
 
-- **Cannot verify account** — check the IDs, organization, read access and connectivity. Use a private key. Studio rechecks named targets at run time.
+- **Empty list or discovery failed** — check that the private key has read access to the intended test account. Retell lists chat agents. Add targets at the provider, then use **Refresh targets**. Studio checks the selected target again before starting a session.
 - **Using environment settings** — a profile in the server’s `STUDIO_VAPI_PROFILES` or `STUDIO_RETELL_PROFILES` takes precedence over the entire saved profile of the same provider and name. IDs and keys never mix between sources. Remove the server override and restart to use the saved account again. Removing the saved copy leaves the override active.
 - **Voice unavailable** — after a restart without both speech profiles or the voice extra, saved chat targets remain available. Restore the missing setup and restart. For a saved account, the checkbox controls voice. `STUDIO_VAPI_VOICE_PROFILES` applies to server environment profiles.

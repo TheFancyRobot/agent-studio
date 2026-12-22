@@ -14,7 +14,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import Field, SecretStr, ValidationError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from .integrations import Integration, IntegrationRef
+from .integrations import Integration, IntegrationConnection, IntegrationRef
+from .model_catalog import list_models
 from .plugins import discover
 from .providers import KEY_ROLE, Account, AccountRef
 from .schema import Name, Schema, Text
@@ -187,10 +188,10 @@ def create_app(root: Path, *, created_key=None):
     async def save(body: Write):
         return w.save(**body.model_dump())
 
-    async def account_body(request, model):
+    async def account_body(request, model, *, stores_credentials=False):
         # FastAPI's default validation responses can echo a rejected key or request.
         if (
-            model in (Account, InferenceKey, Integration)
+            (stores_credentials or model in (Account, InferenceKey, Integration))
             and not w.encrypted
             and request.headers.get("x-studio-storage") != "plaintext"
         ):
@@ -205,13 +206,11 @@ def create_app(root: Path, *, created_key=None):
         try:
             return model.model_validate_json(data)
         except ValidationError:
-            if model in (Integration, IntegrationRef):
+            if model in (Integration, IntegrationConnection, IntegrationRef):
                 raise ValueError("Check the integration, model, voice and key.") from None
             if model in (KeyRef, InferenceKey):
                 raise ValueError("Check the role, provider, revision and private key.") from None
-            raise ValueError(
-                "Check the provider, profile name, private key and target IDs."
-            ) from None
+            raise ValueError("Check the provider, profile name and account details.") from None
 
     @app.post("/api/settings/plaintext")
     async def plaintext(body: PlaintextConsent):
@@ -220,6 +219,11 @@ def create_app(root: Path, *, created_key=None):
     @app.post("/api/integrations")
     async def integration(request: Request):
         return w.change_integration(await account_body(request, Integration))
+
+    @app.post("/api/integrations/models")
+    async def integration_models(request: Request):
+        setting = await account_body(request, IntegrationConnection)
+        return await list_models(w.integration_connection(setting))
 
     @app.post("/api/integrations/remove")
     async def remove_integration(request: Request):
@@ -232,6 +236,12 @@ def create_app(root: Path, *, created_key=None):
     @app.post("/api/accounts/remove")
     async def remove_account(request: Request):
         return w.remove_account(await account_body(request, AccountRef))
+
+    @app.post("/api/accounts/refresh")
+    async def refresh_account(request: Request):
+        return await w.refresh_account(
+            await account_body(request, AccountRef, stores_credentials=True)
+        )
 
     @app.post("/api/inference-keys")
     async def save_key(request: Request):

@@ -8,6 +8,7 @@ import re
 import tempfile
 import wave
 from contextlib import asynccontextmanager
+from datetime import datetime
 from io import BytesIO
 from pathlib import Path
 from typing import Literal
@@ -16,7 +17,7 @@ from urllib.parse import quote
 import httpx
 from pydantic import Field, SecretStr, model_validator
 
-from .schema import Schema
+from .schema import Schema, digest
 from .sdk import Adapter, Event
 
 # GPT-Live requires an explicit 24 kHz PCM transport.
@@ -136,6 +137,96 @@ SPECS = {
     "VAPI": [("vapi", "ASSISTANT", "assistantId"), ("vapi-squad", "SQUAD", "squadId")],
     "RETELL": [("retell", "AGENT", "agent_id")],
 }
+HOSTED_ID = r"[A-Za-z0-9_-]{1,128}"
+CATALOG_PAGE_SIZE = 100
+CATALOG_MAX_PAGES = 25
+
+
+class CatalogEntry(Schema):
+    kind: Literal["assistant", "squad", "agent"]
+    id: str = Field(pattern=f"^{HOSTED_ID}$")
+    name: str = Field(max_length=128)
+
+
+async def _catalog_json(client, method, path, **kwargs):
+    async with client.stream(
+        method, path, headers={"Accept-Encoding": "identity"}, **kwargs
+    ) as response:
+        response.raise_for_status()
+        return await bounded_json(response, 8 * 1024 * 1024)
+
+
+async def _vapi_catalog(client, kind):
+    windows = [{}]
+    for _ in range(CATALOG_MAX_PAGES):
+        if not windows:
+            return
+        limits = windows.pop()
+        page = await _catalog_json(
+            client, "GET", f"/{kind}", params={"limit": CATALOG_PAGE_SIZE, **limits}
+        )
+        if not isinstance(page, list) or len(page) > CATALOG_PAGE_SIZE:
+            raise ValueError
+        if len(page) < CATALOG_PAGE_SIZE:
+            for row in page:
+                yield row
+            continue
+        # The API documents timestamp filters without a page cursor or ordering guarantee.
+        dates = sorted({datetime.fromisoformat(row["createdAt"]) for row in page})
+        if any(date.tzinfo is None for date in dates):
+            raise ValueError
+        boundary = dates[len(dates) // 2].isoformat()
+        if len(dates) == 1:
+            tied = await _catalog_json(
+                client,
+                "GET",
+                f"/{kind}",
+                params={"limit": 1000, "createdAtGe": boundary, "createdAtLe": boundary},
+            )
+            if isinstance(tied, list) and len(tied) >= 1000:
+                raise HostedTargetError(
+                    "Vapi returned too many targets with the same creation time."
+                )
+            if not isinstance(tied, list) or len(tied) < len(page):
+                raise ValueError
+            for row in tied:
+                yield row
+            if limits.get("createdAtGt", limits.get("createdAtGe")) != boundary:
+                windows.append({**limits, "createdAtLt": boundary})
+            windows.append({**limits, "createdAtGt": boundary})
+            continue
+        windows.extend(({**limits, "createdAtLt": boundary}, {**limits, "createdAtGe": boundary}))
+    if windows:
+        raise HostedTargetError("The Vapi catalog exceeded the discovery limit.")
+
+
+async def _retell_catalog(client):
+    params = {"limit": CATALOG_PAGE_SIZE}
+    seen = set()
+    for _ in range(CATALOG_MAX_PAGES):
+        page = await _catalog_json(
+            client,
+            "POST",
+            "/v2/list-agents",
+            params=params,
+            json={"filter_criteria": {"channel": {"op": "eq", "value": "chat"}}},
+        )
+        if not isinstance(page, dict) or type(page.get("has_more")) is not bool:
+            raise ValueError
+        items = page.get("items")
+        if not isinstance(items, list) or len(items) > CATALOG_PAGE_SIZE:
+            raise ValueError
+        for row in items:
+            if row["channel"] == "chat" and not row.get("is_suspended", False):
+                yield row
+        if not page["has_more"]:
+            return
+        key = page.get("pagination_key")
+        if not isinstance(key, str) or not key or len(key) > 512 or key in seen:
+            raise ValueError
+        seen.add(key)
+        params["pagination_key"] = key
+    raise HostedTargetError("The Retell catalog exceeded the discovery limit.")
 
 
 def hosted():
@@ -195,7 +286,7 @@ class AccountRef(Schema):
 
 
 class Account(AccountRef):
-    key: SecretStr
+    key: SecretStr = SecretStr("")
     org_id: str = ""
     assistant_id: str = ""
     squad_id: str = ""
@@ -204,18 +295,19 @@ class Account(AccountRef):
 
     @model_validator(mode="after")
     def validate_account(self):
-        if self.name == "default" or not re.fullmatch(
-            r"[!-~]{1,4096}", self.key.get_secret_value()
+        key = self.key.get_secret_value()
+        if self.name == "default" or (
+            not re.fullmatch(r"[!-~]{1,4096}", key) and (key or not self.revision)
         ):
             raise ValueError("Invalid account name or key")
         for value in (self.org_id, self.assistant_id, self.squad_id, self.agent_id):
-            if value and not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", value):
+            if value and not re.fullmatch(HOSTED_ID, value):
                 raise ValueError("Invalid identifier")
         if self.provider == "vapi":
-            if self.agent_id or not self.org_id or not (self.assistant_id or self.squad_id):
-                raise ValueError("Expected an organization and at least one assistant or squad")
-        elif self.voice or self.org_id or self.assistant_id or self.squad_id or not self.agent_id:
-            raise ValueError("Expected a Retell chat agent")
+            if self.agent_id or ((self.assistant_id or self.squad_id) and not self.org_id):
+                raise ValueError("Explicit Vapi target IDs require an organization.")
+        elif self.voice or self.org_id or self.assistant_id or self.squad_id:
+            raise ValueError("Expected a Retell chat account.")
         return self
 
     def targets(self):
@@ -231,6 +323,80 @@ class Account(AccountRef):
             for name, kind, field in SPECS[self.provider.upper()]
             if (agent := getattr(self, kind.lower() + "_id"))
         }
+
+    def named_targets(self, catalog):
+        targets = {}
+        for entry in catalog:
+            for name, kind, field in SPECS[self.provider.upper()]:
+                if kind.lower() == entry.kind:
+                    break
+            else:
+                raise ValueError("Unexpected target in this account's catalog.")
+            profile = self.name
+            if entry.id != getattr(self, entry.kind + "_id"):
+                profile += "." + digest([self.org_id, entry.id])[:24]
+            targets[f"{name}.{profile}"] = (
+                hosted_adapter(
+                    self.label,
+                    profile,
+                    field,
+                    entry.id,
+                    self.key.get_secret_value(),
+                    self.org_id or None,
+                ),
+                {"label": entry.name, "kind": entry.kind, "account": self.label},
+            )
+        return targets
+
+    async def discover(self):
+        key = self.key.get_secret_value()
+        host = "https://api.vapi.ai" if self.provider == "vapi" else "https://api.retellai.com"
+        items = {}
+        org = self.org_id
+        try:
+            async with (
+                asyncio.timeout(30),
+                httpx.AsyncClient(
+                    base_url=host,
+                    headers={"Authorization": f"Bearer {key}"},
+                    trust_env=False,
+                    follow_redirects=False,
+                ) as client,
+            ):
+                for kind in ("assistant", "squad") if self.provider == "vapi" else ("agent",):
+                    rows = (
+                        _retell_catalog(client) if kind == "agent" else _vapi_catalog(client, kind)
+                    )
+                    async for row in rows:
+                        if kind == "agent":
+                            id, label = row["agent_id"], row.get("agent_name")
+                        else:
+                            id, label = row["id"], row.get("name")
+                            actual = row["orgId"]
+                            if not re.fullmatch(HOSTED_ID, actual) or (org and org != actual):
+                                raise HostedTargetError(
+                                    "Vapi organization does not match this account."
+                                )
+                            org = actual
+                        label = " ".join(label.split())[:128] if isinstance(label, str) else ""
+                        if not label or not label.isprintable() or key in label:
+                            label = f"Unnamed {kind} · {digest(id)[:8]}"
+                        entry = CatalogEntry(kind=kind, id=id, name=label)
+                        items[kind, id] = entry
+        except HostedTargetError as exc:
+            raise ValueError(str(exc)) from None
+        except (TimeoutError, httpx.TimeoutException):
+            raise ValueError(
+                "The provider took too long to list its targets. Retry discovery."
+            ) from None
+        except (ValueError, httpx.HTTPError, KeyError, TypeError, RecursionError):
+            raise ValueError(
+                "Could not list provider targets. Check the key and account read access, then retry."
+            ) from None
+        catalog = sorted(
+            items.values(), key=lambda entry: (entry.kind, entry.name.casefold(), entry.id)
+        )
+        return self.model_copy(update={"org_id": org}), catalog
 
     async def verify(self):
         try:

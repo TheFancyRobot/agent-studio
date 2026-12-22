@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Plus, Trash2, X } from "lucide-react";
+import { TargetChoices } from "./Targets";
 import {
   api,
   mocksSupported,
@@ -454,9 +455,7 @@ export function Editor({
                     Unavailable · {s.target}
                   </option>
                 )}
-                {Object.keys(project.targets).map((v) => (
-                  <option key={v}>{v}</option>
-                ))}
+                <TargetChoices targets={project.targets} />
               </select>
             </label>
             {(tools.length > 0 || useMocks) && (

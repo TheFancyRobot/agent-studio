@@ -5,7 +5,7 @@ sidebar:
   order: 3
 ---
 
-For Vapi or Retell, [save an account in Settings → Integrations](/agent-studio/guides/accounts/) while Studio is running. For environment configuration, stop Studio. Set variables in the shell that starts the server, then restart it. No configuration is read from test YAML for URLs, plugins or credentials. Use a secret manager to inject keys. WebSocket transports require WSS off loopback. [Custom model and speech endpoints](/agent-studio/guides/settings/#connect-an-openai-compatible-endpoint) accept HTTP and HTTPS. On a shared machine, other local users may access the Studio service.
+For Vapi or Retell, [save an account in Settings → Integrations](/agent-studio/guides/accounts/) and choose the discovered target in **Test setup**. For environment configuration, stop Studio. Set variables in the shell that starts the server, then restart it. No configuration is read from test YAML for URLs, plugins or credentials. Use a secret manager to inject keys. WebSocket transports require WSS off loopback. [Custom model and speech endpoints](/agent-studio/guides/settings/#connect-an-openai-compatible-endpoint) accept HTTP and HTTPS. On a shared machine, other local users may access the Studio service.
 
 :::caution[External actions]
 Use a test agent with isolated tools and test accounts. Only the built-in demos guarantee simulated scheduling. Provider agents and Pipecat bots control their own handlers. A text request can still spend money, send a message or update a record. Cancel stops Studio's job and cannot undo existing requests.
@@ -15,7 +15,7 @@ For a phone leg already in a room, [check an active SIP call](/agent-studio/guid
 
 ## Local inference
 
-Use a model you already serve. See [inference providers](/agent-studio/guides/inference/) for local Ollama and hosted provider settings. The following example assumes a compatible server and an installed model with this exact ID.
+Use a model you already serve. In [Settings](/agent-studio/guides/settings/#try-a-local-model), choose from the models listed by your local endpoint. The following environment example assumes a compatible server and an installed model with this exact ID. See [inference providers](/agent-studio/guides/inference/) for the preset options.
 
 ```sh
 export STUDIO_JUDGE_URL=http://127.0.0.1:11434/v1
@@ -161,7 +161,7 @@ For [direct Vapi audio](/agent-studio/guides/vapi/), enable voice for a named ac
 
 ## Hosted chat adapters
 
-These are experimental client integrations tested against HTTP fixtures. Studio runs the test loop. Traffic and tool execution still reach the provider. Start with one scenario and one attempt.
+These are experimental client integrations tested against HTTP fixtures. For saved accounts, [choose or refresh an agent in **Test setup**](/agent-studio/guides/accounts/#switch-or-refresh-targets). The table shows the original environment-only settings. Studio runs the test loop. Traffic and tool execution still reach the provider. Start with one scenario and one attempt.
 
 | Target | Environment variables | Behavior |
 | --- | --- | --- |
@@ -187,7 +187,7 @@ export STUDIO_RETELL_QA_AGENT_ID=example-chat-agent
 .venv/bin/agent-studio serve ../booking-lab
 ```
 
-1. Open **Confirm an existing booking**. Check that **Target** offers `vapi.qa`, `vapi-squad.qa` and `retell.qa` for the IDs you set. Listing targets makes no provider requests.
+1. Open **Confirm an existing booking**. Check that **Target** offers `vapi.qa`, `vapi-squad.qa` and `retell.qa` for the IDs you set. These environment aliases come from server configuration.
 2. Choose one target and run once. From the CLI use `.venv/bin/agent-studio run confirm --target vapi.qa --wait`. The same name works in YAML and in the `target` field of REST and MCP runs.
 3. Check the target name on the run. The example check passes when the agent replies with “Thursday at 10”. Check the transcript before retrying a failed assertion.
 

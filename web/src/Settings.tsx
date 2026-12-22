@@ -3,6 +3,7 @@ import { api, type Project } from "./types";
 import { Accounts } from "./Accounts";
 import { Plugins } from "./Plugins";
 import { Modal } from "./editor";
+import { ModelPicker } from "./ModelPicker";
 
 const roles = {
   target: "Chat target",
@@ -307,6 +308,12 @@ function IntegrationForm({
     ? "local"
     : original.split(":")[0];
   const [provider, choose] = useState(initial || (audio ? "local" : "ollama"));
+  const [endpoint, setEndpoint] = useState(
+    initial === "local" || initial === "wyoming" ? original : "",
+  );
+  const [location, setLocation] = useState(original.split(":")[1] ?? "");
+  const [key, setKey] = useState("");
+  const [clearKey, setClearKey] = useState(false);
   const [removing, remove] = useState(managed);
   const [busy, lock] = useState(false);
   const [error, fail] = useState("");
@@ -314,16 +321,44 @@ function IntegrationForm({
   const custom = provider === "local";
   const azure = provider === "azure";
   const regional = azure || provider === "bedrock";
-  const originalValues = provider === initial ? saved : undefined;
+  const base = endpoint.trim();
+  const destination = regional
+    ? `${provider}:${location.trim()}`
+    : custom || provider === "wyoming"
+      ? base
+      : provider;
+  const originalValues = destination === original ? saved : undefined;
+  const hasSavedKey = !!originalValues?.has_key;
+  const keepKey = hasSavedKey && !clearKey && !key;
+  const ready =
+    !removing &&
+    !device &&
+    (!custom || httpEndpoint.test(base)) &&
+    (!regional || !!location.trim()) &&
+    (custom || provider === "ollama" || !!key || keepKey);
+
+  function changeProvider(value: string) {
+    choose(value);
+    setEndpoint(
+      value === initial && (value === "local" || value === "wyoming")
+        ? original
+        : value === "wyoming"
+          ? "wyoming://127.0.0.1:10300"
+          : "",
+    );
+    setLocation(value === initial ? (original.split(":")[1] ?? "") : "");
+    setKey("");
+    setClearKey(false);
+    fail("");
+  }
   async function save(form: HTMLFormElement) {
     lock(true);
     fail("");
     const data = new FormData(form);
-    const endpoint = String(data.get("endpoint")).trim();
     if (
       !removing &&
-      ((custom && !httpEndpoint.test(endpoint)) ||
-        (provider === "wyoming" && !endpoint.startsWith("wyoming://")))
+      ((custom && !httpEndpoint.test(base)) ||
+        (provider === "wyoming" && !base.startsWith("wyoming://")))
     ) {
       fail(
         custom
@@ -341,24 +376,18 @@ function IntegrationForm({
           "integrations",
           {
             ...ref,
-            provider: regional
-              ? provider + ":" + data.get("location")
-              : custom || provider === "wyoming"
-                ? endpoint
-                : provider,
+            provider: destination,
             model: data.get("model") ?? "",
             voice: data.get("voice") ?? "",
-            key: data.get("key") ?? "",
+            key,
+            use_saved_key: keepKey,
           },
           "POST",
           !project.encrypted,
         );
       form.reset();
       if (!form.isConnected) return;
-      done(
-        roles[role] +
-          (removing ? " removed." : " saved. Access has not been verified."),
-      );
+      done(roles[role] + (removing ? " removed." : " saved."));
       update(await api<Project>("project"));
     } catch (e) {
       fail((e as Error).message);
@@ -388,10 +417,7 @@ function IntegrationForm({
                 autoFocus
                 className="select"
                 value={provider}
-                onChange={(e) => {
-                  choose(e.target.value);
-                  fail("");
-                }}
+                onChange={(e) => changeProvider(e.target.value)}
               >
                 {Object.entries(options).map(([id, title]) => (
                   <option value={id} key={id}>
@@ -408,7 +434,12 @@ function IntegrationForm({
                     name="location"
                     className="input"
                     required
-                    defaultValue={originalValues?.provider.split(":")[1]}
+                    value={location}
+                    onChange={(e) => {
+                      setLocation(e.target.value);
+                      setKey("");
+                      setClearKey(false);
+                    }}
                   />
                 </label>
               )}
@@ -420,12 +451,15 @@ function IntegrationForm({
                     className="input"
                     required
                     aria-describedby={custom ? "endpoint-help" : undefined}
-                    defaultValue={
-                      originalValues?.provider ??
-                      (custom
-                        ? "http://127.0.0.1:8080/v1"
-                        : "wyoming://127.0.0.1:10300")
+                    placeholder={
+                      custom ? "http://127.0.0.1:8080/v1" : undefined
                     }
+                    value={endpoint}
+                    onChange={(e) => {
+                      setEndpoint(e.target.value);
+                      setKey("");
+                      setClearKey(false);
+                    }}
                   />
                 </label>
               )}
@@ -435,39 +469,6 @@ function IntegrationForm({
                   encryption.
                 </p>
               )}
-              {!(tts && device) && (
-                <label className="field">
-                  {device
-                    ? "Locale (optional)"
-                    : azure
-                      ? "Deployment name"
-                      : "Model ID"}
-                  <input
-                    name="model"
-                    className="input"
-                    required={!device}
-                    defaultValue={originalValues?.model}
-                    placeholder={
-                      device
-                        ? "en-US"
-                        : provider === "synthetic"
-                          ? "hf:organization/model"
-                          : undefined
-                    }
-                  />
-                </label>
-              )}
-              {tts && provider !== "deepgram" && (
-                <label className="field">
-                  Voice ID{device ? " (optional)" : ""}
-                  <input
-                    name="voice"
-                    className="input"
-                    required={!device}
-                    defaultValue={originalValues?.voice}
-                  />
-                </label>
-              )}
               {!device && provider !== "ollama" && (
                 <label className="field">
                   API key{custom ? " (optional)" : ""}
@@ -475,17 +476,68 @@ function IntegrationForm({
                     type="password"
                     className="input"
                     name="key"
-                    required={!custom}
+                    required={!custom && !keepKey}
                     maxLength={4096}
                     autoComplete="new-password"
+                    placeholder={keepKey ? "Saved API key" : undefined}
+                    value={key}
+                    onChange={(e) => setKey(e.target.value)}
+                  />
+                </label>
+              )}
+              {custom && hasSavedKey && !key && (
+                <label className="flex gap-2 items-start">
+                  <input
+                    className="checkbox checkbox-sm"
+                    type="checkbox"
+                    checked={clearKey}
+                    onChange={(e) => setClearKey(e.target.checked)}
+                  />
+                  Remove saved API key
+                </label>
+              )}
+              {device ? (
+                !tts && (
+                  <label className="field">
+                    Locale (optional)
+                    <input
+                      key={destination}
+                      name="model"
+                      className="input"
+                      defaultValue={originalValues?.model}
+                      placeholder="en-US"
+                    />
+                  </label>
+                )
+              ) : (
+                <ModelPicker
+                  key={destination}
+                  role={role}
+                  provider={destination}
+                  revision={saved?.revision ?? ""}
+                  apiKey={key}
+                  keepKey={keepKey}
+                  ready={ready}
+                  initial={originalValues?.model}
+                  azure={azure}
+                />
+              )}
+              {tts && provider !== "deepgram" && (
+                <label className="field">
+                  Voice ID{device ? " (optional)" : ""}
+                  <input
+                    key={destination}
+                    name="voice"
+                    className="input"
+                    required={!device}
+                    defaultValue={originalValues?.voice}
                   />
                 </label>
               )}
             </div>
             <p className="muted">
-              {saved ? "Re-enter any key you want to keep. " : ""}Saving
-              replaces this role without contacting the provider. Anyone who can
-              run tests here can use it.
+              {!device && "Model lookup makes a read-only request. "}Anyone who
+              can run tests here can use this integration.
             </p>
             {!project.encrypted && (
               <p className="text-warning">Saved in plaintext.</p>

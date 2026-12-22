@@ -7,7 +7,7 @@ sidebar:
 
 Studio uses the inference services you provide. It never installs a model or falls back to a hosted service. These settings control text generation for the chat target, the simulated caller and the judge. For voice input and output use [speech profiles](/agent-studio/guides/speech-profiles/).
 
-To save a custom endpoint and key without restarting Studio, use [Settings](/agent-studio/guides/settings/#connect-an-openai-compatible-endpoint). To keep hosted preset credentials in an encrypted workspace, [save a key for each role](/agent-studio/guides/inference-keys/). For a custom protocol, [install an inference plugin](/agent-studio/reference/plugins/#add-an-inference-provider) for one or more roles.
+To choose from your provider's model list and save a connection without restarting Studio, use [Settings](/agent-studio/guides/settings/). Studio queries the model catalog once the connection is ready. A listing can include models the account cannot run or models that lack capabilities needed for a specific role. Verify access with a fictional test. For server-managed presets, [save a key for each role](/agent-studio/guides/inference-keys/). For a custom protocol, [install an inference plugin](/agent-studio/reference/plugins/#add-an-inference-provider) for one or more roles.
 
 ## Start with a local judge
 
@@ -49,7 +49,7 @@ Run **Ask for a time**. The first caller line is scripted. Look for a question f
 
 ## Configure each role
 
-Set `STUDIO_<ROLE>_URL`, `STUDIO_<ROLE>_MODEL` and, for hosted services, `STUDIO_<ROLE>_KEY`. Replace `<ROLE>` with `TARGET`, `CALLER` or `JUDGE`. Only the server reads these variables. Inject credentials using your secret manager. They are separate from [saved voice accounts](/agent-studio/guides/accounts/).
+For a server-managed connection, set `STUDIO_<ROLE>_URL`, `STUDIO_<ROLE>_MODEL` and, for hosted services, `STUDIO_<ROLE>_KEY`. Replace `<ROLE>` with `TARGET`, `CALLER` or `JUDGE`. Only the server reads these variables. Inject credentials using your secret manager. They are separate from [saved voice accounts](/agent-studio/guides/accounts/).
 
 | URL setting | Model setting | Authentication |
 | --- | --- | --- |

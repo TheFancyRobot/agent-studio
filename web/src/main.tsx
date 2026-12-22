@@ -53,6 +53,7 @@ import {
 } from "./types";
 import { Triage } from "./Triage";
 import { Changes } from "./Changes";
+import { TargetChoices, targetLabel } from "./Targets";
 
 import { Editor, Modal, passRate, Seg } from "./editor";
 import "./style.css";
@@ -627,6 +628,7 @@ function App() {
   const [id, open] = useState(location.hash.slice(1));
   const [run, view] = useState<Run>();
   const [target, choose] = useState("");
+  const [suiteTarget, chooseSuiteTarget] = useState("");
   const [speech, setSpeech] = useState<SpeechChoices>({});
   const [suiteSpeech, setSuiteSpeech] = useState<SpeechChoices>({});
   const [suiteRevision, setSuiteRevision] = useState<{
@@ -647,6 +649,9 @@ function App() {
   const [refreshError, refreshFailed] = useState("");
   const [text, write] = useState("");
   const [loading, lock] = useState(false);
+  const [refreshingTargets, setRefreshingTargets] = useState(false);
+  const [targetStatus, setTargetStatus] = useState("");
+  const attemptedCatalogs = useRef(new Set<string>());
   const [attempt, selectAttempt] = useState(0);
   const [edition, selectEdition] = useState(-1);
   const [selectedCheck, inspect] = useState<number>();
@@ -767,6 +772,54 @@ function App() {
       clearTimeout(timer);
     };
   }, [id, selected, follow]);
+  async function refreshTargets(
+    accounts: Project["accounts"],
+    encrypted: boolean,
+  ) {
+    setRefreshingTargets(true);
+    setTargetStatus("");
+    try {
+      const results = await Promise.allSettled(
+        accounts.map(({ provider, name, revision }) =>
+          api(
+            "accounts/refresh",
+            { provider, name, revision },
+            "POST",
+            !encrypted,
+          ),
+        ),
+      );
+      update(await api<Project>("project"));
+      const failed = accounts.filter(
+        (_, i) => results[i].status === "rejected",
+      );
+      setTargetStatus(
+        failed.length
+          ? `Could not refresh ${failed.map((a) => `${a.provider} · ${a.name}`).join(", ")}. Check the account in Settings and retry.`
+          : "Target list updated.",
+      );
+    } catch (e) {
+      setTargetStatus((e as Error).message);
+    } finally {
+      setRefreshingTargets(false);
+    }
+  }
+  const discoverTargets = useEffectEvent(refreshTargets);
+  useEffect(() => {
+    if (!project?.credentials_enabled || refreshingTargets) return;
+    const accounts = project.accounts.filter((a) => {
+      const key = `${a.provider}.${a.name}:${a.revision}`;
+      if (
+        a.overridden ||
+        a.catalog_loaded !== false ||
+        attemptedCatalogs.current.has(key)
+      )
+        return false;
+      attemptedCatalogs.current.add(key);
+      return true;
+    });
+    if (accounts.length) void discoverTargets(accounts, project.encrypted);
+  }, [project, refreshingTargets]);
   async function action(fn: () => Promise<void>) {
     if (loading) return;
     const generation = navigation.current;
@@ -812,6 +865,9 @@ function App() {
       </div>
     );
   const p = project;
+  const providerAccounts = p.credentials_enabled
+    ? p.accounts.filter((a) => !a.overridden)
+    : [];
   const scenarios = p.definition.scenarios.map((v) => ({
     ...v,
     turns:
@@ -851,12 +907,15 @@ function App() {
   const suite = p.definition.suites[dialog.slice(6)];
   const setup = speechSetup(p, [adapter], speech, setSpeech);
   const members = suite?.map((k) => scenarios.find((s) => s.id === k)!) ?? [];
+  const unavailableTargets = members.filter(
+    (m) => !Object.hasOwn(p.targets, suiteTarget || m.target),
+  );
   const incompatible = members.filter(
-    (m) => !mocksSupported(m.mocks, p.targets[m.target]),
+    (m) => !mocksSupported(m.mocks, p.targets[suiteTarget || m.target]),
   );
   const batch = speechSetup(
     p,
-    members.map((s) => p.targets[s.target]),
+    members.map((s) => p.targets[suiteTarget || s.target]),
     suiteSpeech,
     setSuiteSpeech,
   );
@@ -884,7 +943,7 @@ function App() {
         commit: version.get("commit") || null,
         edits: version.get("edits") || null,
         deployment: version.get("deployment") || null,
-        target: suite ? null : name,
+        target: suite ? suiteTarget || null : name,
         ...(suite ? batch : setup).values,
         manual: !suite && mode === "Interactive",
         key: crypto.randomUUID(),
@@ -1007,6 +1066,7 @@ function App() {
                     className="row"
                     key={k}
                     onClick={() => {
+                      chooseSuiteTarget("");
                       setSuiteSpeech({});
                       setSuiteRevision({
                         definition: p.revision,
@@ -1241,7 +1301,7 @@ function App() {
                           choose={modeSet}
                         />
                       </div>
-                      <div className="flex gap-3 flex-wrap mt-5">
+                      <div className="flex gap-3 flex-wrap items-end mt-5">
                         <label className="field min-w-52">
                           Target
                           <select
@@ -1249,15 +1309,29 @@ function App() {
                             value={name}
                             onChange={(e) => {
                               choose(e.target.value);
-                              setSpeech({ ...speech, record: false });
+                              setSpeech({});
                             }}
                           >
-                            {!adapter && <option>{name}</option>}
-                            {Object.keys(p.targets).map((v) => (
-                              <option key={v}>{v}</option>
-                            ))}
+                            {!adapter && (
+                              <option value={name}>Unavailable · {name}</option>
+                            )}
+                            <TargetChoices targets={p.targets} />
                           </select>
                         </label>
+                        {providerAccounts.length > 0 && (
+                          <button
+                            className="btn"
+                            disabled={refreshingTargets}
+                            onClick={() =>
+                              void refreshTargets(providerAccounts, p.encrypted)
+                            }
+                          >
+                            <RefreshCw />{" "}
+                            {refreshingTargets
+                              ? "Refreshing targets…"
+                              : "Refresh targets"}
+                          </button>
+                        )}
                         <label className="field min-w-36">
                           Change reference
                           <input
@@ -1268,6 +1342,11 @@ function App() {
                           />
                         </label>
                       </div>
+                      {targetStatus && (
+                        <p className="muted mt-2" role="status">
+                          {targetStatus}
+                        </p>
+                      )}
                       <VersionFields
                         key={JSON.stringify([
                           s.id,
@@ -2081,13 +2160,40 @@ function App() {
                 running.
               </p>
             )}
+            {suite && providerAccounts.length > 0 && (
+              <label className="field">
+                Target override
+                <select
+                  className="select"
+                  value={suiteTarget}
+                  onChange={(e) => {
+                    chooseSuiteTarget(e.target.value);
+                    setSuiteSpeech({});
+                  }}
+                >
+                  <option value="">Use scenario defaults</option>
+                  {suiteTarget && !Object.hasOwn(p.targets, suiteTarget) && (
+                    <option value={suiteTarget}>
+                      Unavailable · {suiteTarget}
+                    </option>
+                  )}
+                  <TargetChoices targets={p.targets} />
+                </select>
+              </label>
+            )}
             {members.map((a) => {
+              const key = suiteTarget || a.target;
+              const adapter = p.targets[key];
               return (
                 <p key={a.id}>
-                  {a.name} · {a.target} ·{" "}
-                  {a.mocks ? "mock" : p.targets[a.target]?.tools} tools
+                  {a.name} · {targetLabel(key, p.targets)} ·{" "}
+                  {adapter
+                    ? a.mocks
+                      ? "mock tools"
+                      : adapter.tools + " tools"
+                    : "Target unavailable"}
                   {speechRoles.map((role) => {
-                    const fallback = p.targets[a.target]?.speech?.[role]?.[0];
+                    const fallback = adapter?.speech?.[role]?.[0];
                     return (
                       fallback &&
                       !batch.values[role] && (
@@ -2116,7 +2222,7 @@ function App() {
                 onChange={(e) => ref(e.target.value)}
               />
             </label>
-            <VersionFields ref={suiteVersionForm} />
+            <VersionFields key={suiteTarget} ref={suiteVersionForm} />
             <button
               className="btn btn-primary"
               disabled={
@@ -2124,6 +2230,7 @@ function App() {
                 suiteChanged ||
                 loading ||
                 batch.missing ||
+                unavailableTargets.length > 0 ||
                 incompatible.length > 0
               }
               onClick={() => launch(dialog.slice(6), true)}

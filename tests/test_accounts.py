@@ -1,12 +1,13 @@
 import json
 import os
 import time
+from datetime import datetime
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from agent_studio import cli
+from agent_studio import cli, providers, storage
 from agent_studio.api import create_app
 from agent_studio.workspace import init
 
@@ -213,3 +214,234 @@ def test_remove_validation_cannot_echo_credentials(tmp_path):
     with serve(tmp_path) as client:
         result = client.post("/api/accounts/remove", json=VAPI)
         assert result.status_code == 422 and VAPI["key"] not in result.text
+
+
+def test_discovered_vapi_targets_persist_and_switch(tmp_path, monkeypatch):
+    org = "fixture-org"
+    key = "fake-catalog-key"
+    lists = {
+        "/assistant": [{"id": "fixture-assistant", "orgId": org, "name": "Reception"}],
+        "/squad": [{"id": "fixture-squad", "orgId": org, "name": "Support"}],
+    }
+    launches = []
+    requests = []
+
+    async def handle(self, request):
+        assert request.url.host == "api.vapi.ai"
+        assert request.headers["Authorization"] == f"Bearer {key}"
+        path = request.url.path
+        requests.append((request.method, path))
+        if path in lists:
+            assert request.method == "GET"
+            return httpx.Response(200, json=lists[path])
+        if request.method == "GET":
+            id = path.split("/")[-1]
+            return httpx.Response(200, json={"id": id, "orgId": org})
+        assert path == "/chat"
+        launches.append(json.loads(request.content))
+        return httpx.Response(
+            200, json={"id": "chat", "output": [{"role": "assistant", "content": "Thursday at 10"}]}
+        )
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", handle)
+    init(tmp_path)
+    body = {"provider": "vapi", "name": "qa", "key": key}
+    with serve(tmp_path) as client:
+        response = client.post("/api/accounts", json=body)
+        assert response.is_success, response.text
+        saved = response.json()
+        assert saved["catalog_loaded"] and saved["catalog_count"] == 2
+        assert requests == [("GET", "/assistant"), ("GET", "/squad")]
+
+    with serve(tmp_path) as client:
+        project = client.get("/api/project").json()
+        assert requests == [("GET", "/assistant"), ("GET", "/squad")]
+        targets = {
+            meta["kind"]: name
+            for name, meta in project["targets"].items()
+            if meta.get("account") == "vapi.qa"
+        }
+        assert project["targets"][targets["assistant"]]["label"] == "Reception"
+        assert project["targets"][targets["squad"]]["label"] == "Support"
+        for value in (key, org, "fixture-assistant", "fixture-squad"):
+            assert value not in json.dumps(project)
+        for target in targets.values():
+            answer = client.post("/api/runs", json={"selection": "confirm", "target": target})
+            assert answer.is_success, answer.text
+            run = answer.json()["ids"][0]
+            for _ in range(100):
+                row = client.get("/api/runs/" + run).json()
+                if not row["busy"]:
+                    break
+                time.sleep(0.01)
+            assert row["verdict"] == "pass"
+        assert launches[0]["assistantId"] == "fixture-assistant" and "squadId" not in launches[0]
+        assert launches[1]["squadId"] == "fixture-squad" and "assistantId" not in launches[1]
+
+        ref = {"provider": "vapi", "name": "qa", "revision": saved["revision"]}
+        lists["/squad"][0]["orgId"] = "different-org"
+        response = client.post("/api/accounts/refresh", json=ref)
+        assert response.status_code == 422 and "organization" in response.text
+        assert client.get("/api/project").json()["accounts"] == [saved]
+        lists["/assistant"][0]["name"] = "Reception renamed"
+        lists["/squad"] = []
+        refreshed = client.post("/api/accounts/refresh", json=ref).json()
+        current = client.get("/api/project").json()
+        assert refreshed["catalog_count"] == 1 and refreshed["revision"] != saved["revision"]
+        assert current["targets"][targets["assistant"]]["label"] == "Reception renamed"
+        assert targets["squad"] not in current["targets"]
+        count = len(requests)
+        assert client.post("/api/accounts/refresh", json=ref).status_code == 422
+        assert len(requests) == count
+
+
+def test_vapi_catalog_filters_full_timestamp_windows(tmp_path, monkeypatch):
+    monkeypatch.setattr(providers, "CATALOG_PAGE_SIZE", 2)
+    # Reverse neither timestamp nor ID order to avoid assuming a server sort order.
+    records = [
+        {"id": id, "name": id, "orgId": "test-org", "createdAt": f"2026-01-0{day}T00:00:00Z"}
+        for id, day in [("a", 2), ("b", 1), ("c", 2), ("d", 3), ("e", 2)]
+    ]
+    requests = []
+
+    async def handle(self, request):
+        assert request.method == "GET"
+        if request.url.path == "/squad":
+            return httpx.Response(200, json=[])
+        assert request.url.path == "/assistant"
+        query = request.url.params
+        requests.append(dict(query))
+        candidates = records
+        for suffix, match in (
+            ("Gt", lambda a, b: a > b),
+            ("Ge", lambda a, b: a >= b),
+            ("Lt", lambda a, b: a < b),
+            ("Le", lambda a, b: a <= b),
+        ):
+            if boundary := query.get("createdAt" + suffix):
+                candidates = [
+                    r
+                    for r in candidates
+                    if match(
+                        datetime.fromisoformat(r["createdAt"]), datetime.fromisoformat(boundary)
+                    )
+                ]
+        return httpx.Response(200, json=candidates[: int(query["limit"])])
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", handle)
+    init(tmp_path)
+    with serve(tmp_path) as client:
+        response = client.post(
+            "/api/accounts", json={"provider": "vapi", "name": "demo", "key": "fixture-key"}
+        )
+        assert response.is_success, response.text
+        assert response.json()["catalog_count"] == 5
+        assert any("createdAtLe" in params for params in requests)
+
+
+def test_retell_catalog_pages_and_migrates(tmp_path, monkeypatch):
+    calls = []
+
+    async def handle(self, request):
+        assert request.url.host == "api.retellai.com" and request.url.path == "/v2/list-agents"
+        assert request.method == "POST" and json.loads(request.content) == {
+            "filter_criteria": {"channel": {"op": "eq", "value": "chat"}}
+        }
+        cursor = request.url.params.get("pagination_key")
+        calls.append(cursor)
+
+        def entry(id, channel="chat", suspended=False):
+            return {"agent_id": id, "agent_name": id, "channel": channel, "is_suspended": suspended}
+
+        if cursor is None:
+            return httpx.Response(
+                200,
+                json={
+                    "has_more": True,
+                    "pagination_key": "second-page",
+                    "items": [
+                        entry("Reception"),
+                        entry("Voice", "voice"),
+                        entry("Disabled", suspended=True),
+                    ],
+                },
+            )
+        assert cursor == "second-page"
+        return httpx.Response(200, json={"has_more": False, "items": [entry("Support")]})
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", handle)
+    root = tmp_path / "lab"
+    init(root, plaintext=True)
+    headers = {"X-Studio-Storage": "plaintext"}
+    with serve(root) as client:
+        assert client.post("/api/settings/plaintext", json={"enabled": True}).is_success
+        body = {"provider": "retell", "name": "qa", "key": "fixture-retell-key"}
+        response = client.post("/api/accounts", headers=headers, json=body)
+        assert response.is_success, response.text
+        account = response.json()
+        assert account["catalog_count"] == 2
+        ref = {"provider": "retell", "name": "qa", "revision": account["revision"]}
+        assert client.post("/api/accounts/refresh", json=ref).status_code == 422
+        assert calls == [None, "second-page"]
+        assert client.post("/api/accounts/refresh", headers=headers, json=ref).is_success
+        assert calls == [None, "second-page"] * 2
+    storage.encrypt(root, tmp_path / "backup")
+    with serve(root) as client:
+        targets = client.get("/api/project").json()["targets"]
+        assert {t["label"] for t in targets.values() if t.get("account") == "retell.qa"} == {
+            "Reception",
+            "Support",
+        }
+
+
+def test_refresh_preserves_legacy_voice_aliases(tmp_path, monkeypatch):
+    pytest.importorskip("pipecat")
+    monkeypatch.setenv("STUDIO_TTS_URL", "http://127.0.0.1:5050")
+    monkeypatch.setenv("STUDIO_TTS_MODEL", "fixture")
+    monkeypatch.setenv("STUDIO_TTS_VOICE", "sample")
+    monkeypatch.setenv("STUDIO_STT_URL", "http://127.0.0.1:5050")
+    monkeypatch.setenv("STUDIO_STT_MODEL", "fixture")
+    existing = httpx.AsyncHTTPTransport.handle_async_request
+
+    async def handle(self, request):
+        if request.url.path in ("/assistant", "/squad"):
+            resource = request.url.path[1:]
+            assert request.headers["Authorization"] == f"Bearer {VAPI['key']}"
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "id": VAPI[resource + "_id"],
+                        "orgId": VAPI["org_id"],
+                        "name": f"Legacy {resource}",
+                    },
+                    {
+                        "id": "next-" + resource,
+                        "orgId": VAPI["org_id"],
+                        "name": f"Another {resource}",
+                    },
+                ],
+            )
+        return await existing(self, request)
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", handle)
+    init(tmp_path)
+    with serve(tmp_path) as client:
+        saved = client.post("/api/accounts", json={**VAPI, "voice": True}).json()
+        assert not saved["catalog_loaded"]
+        ref = {"provider": "vapi", "name": "qa", "revision": saved["revision"]}
+        # Editing settings with a blank key keeps the verified credential and legacy selectors.
+        edited = client.post("/api/accounts", json={**ref, "key": "", "voice": True})
+        assert edited.is_success, edited.text
+        account = edited.json()
+        assert account["catalog_count"] == 4 and len(account["targets"]) == 8
+        targets = client.get("/api/project").json()["targets"]
+        assert targets["vapi.qa"]["label"] == "Legacy assistant"
+        assert targets["vapi-squad-voice.qa"]["label"] == "Legacy squad"
+        voices = [
+            (name, t)
+            for name, t in targets.items()
+            if t.get("label") == "Another assistant" and t["mode"] == "audio"
+        ]
+        assert len(voices) == 1 and voices[0][0].startswith("vapi-voice.qa.")
+        assert set(voices[0][1]["speech"]) == {"stt", "tts"}

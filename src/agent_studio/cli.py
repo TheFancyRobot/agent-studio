@@ -31,7 +31,7 @@ def call(method, path, **body):
         json=body if method != "GET" else None,
         headers={"X-Studio-Client": CLIENT},
         trust_env=False,
-        timeout=15,
+        timeout=35 if path in ("accounts", "accounts/refresh") else 15,
     )
     if r.is_client_error:
         raise StudioInputError(r.json()["detail"])
@@ -50,7 +50,7 @@ def project():
 
 
 def save_account(provider: str, name: str, revision: str = "", voice: bool = False):
-    """Import a Vapi or Retell account from this client's named profile environment. Verify with read-only lookups. To replace, supply the current revision from project. Never pass a key as a tool argument."""
+    """Import a Vapi or Retell account from this client's named profile environment. Studio discovers available targets using provider read access. To replace, supply the current revision from project. Never pass a key as a tool argument."""
     from .providers import AccountRef
 
     try:
@@ -59,8 +59,10 @@ def save_account(provider: str, name: str, revision: str = "", voice: bool = Fal
         raise StudioInputError("Check the provider, account name and revision.") from None
     prefix = f"STUDIO_{provider.upper()}_{name.upper()}_"
     fields = ["org_id", "assistant_id", "squad_id"] if provider == "vapi" else ["agent_id"]
-    values = {field: os.getenv(prefix + field.upper(), "") for field in ["key", *fields]}
-    if not values["key"]:
+    values = {
+        field: value for field in ["key", *fields] if (value := os.getenv(prefix + field.upper()))
+    }
+    if not values.get("key") and not revision:
         raise StudioInputError(f"Set {prefix}KEY in the client environment.")
     return call(
         "POST", "accounts", provider=provider, name=name, revision=revision, voice=voice, **values
@@ -70,6 +72,11 @@ def save_account(provider: str, name: str, revision: str = "", voice: bool = Fal
 def remove_account(provider: str, name: str, revision: str):
     """Remove one saved account using its project revision. Does not revoke the provider key."""
     return call("POST", "accounts/remove", provider=provider, name=name, revision=revision)
+
+
+def refresh_account(provider: str, name: str, revision: str):
+    """Read available targets using a saved account and its current revision. Then use project to choose a target."""
+    return call("POST", "accounts/refresh", provider=provider, name=name, revision=revision)
 
 
 def save_inference_key(role: str, revision: str = ""):
@@ -336,6 +343,7 @@ commands = [
     plugins,
     save_account,
     remove_account,
+    refresh_account,
     save_inference_key,
     remove_inference_key,
     preview,
