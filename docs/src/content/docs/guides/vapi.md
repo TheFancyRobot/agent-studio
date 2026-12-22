@@ -8,7 +8,7 @@ sidebar:
 Use a **Vapi voice** target when you want to check what the agent actually says. Studio connects to the deployed agent through [Vapi’s WebSocket transport](https://docs.vapi.ai/calls/websocket-transport). You do not need a phone number, a local Pipecat bot or a Vapi evaluation suite.
 
 :::caution[Live calls can incur charges]
-Use a dedicated test organization with isolated tools and no phone transfers. Each attempt creates a separate live call, even if recognition fails. Check the [maximum call duration](https://docs.vapi.ai/documentation/assistants/conversation-behavior/call-timeout-settings) and recording policy in Vapi before testing. Studio’s local recording switch only controls Studio’s copy. Anyone who can start a run on this server can use every enabled target.
+Use a dedicated test organization with isolated tools and no phone transfers. Each attempt can create a separate live call, even if recognition fails. Check the [maximum call duration](https://docs.vapi.ai/documentation/assistants/conversation-behavior/call-timeout-settings) and recording policy in Vapi before testing. Studio’s local recording switch only controls Studio’s copy. Anyone who can start a run on this server can use every enabled target.
 :::
 
 **Verification status.** Studio tested a live GPT-Live 1.1 assistant using local macOS synthesis and recognition. A separate live squad test passed using macOS synthesis and Wyoming Faster Whisper 3.13.0 for transcription. Studio kept the greeting separate and cited the spoken reply. Vapi confirmed the call ended and reported its cost. Interruptions and recording have loopback coverage. A transfer between assistants still needs separate verification.
@@ -52,7 +52,7 @@ If you use a local Wyoming service, Studio checks that it accepts connections be
 
 1. Read the error above the target. Studio checks the returned WebSocket provider, audio format, secure host and call-specific path before opening the audio connection. Supported hosts include `api.vapi.ai` and Vapi’s numbered regional and `vapi-prod` WebSocket backends.
 2. If a **Vapi call ID** appears, choose **Refresh call details**. Studio keeps the ID after verifying the call, organization and target even if the audio connection fails. For repeated tests, Studio opens the failed attempt. If you switch attempts, choose **View error on attempt** to return to the corresponding call ID.
-3. If no ID appears, check Vapi's call and API logs for the target and time. This includes older runs where Studio rejected the connection details without saving the ID. A missing ID does not rule out a charge.
+3. If Studio says **No Vapi call was requested**, fix the local speech service before retrying. Otherwise, if no ID appears, check Vapi’s call and API logs for the target and time. This includes older runs where Studio rejected the connection details without saving the ID. A missing ID alone does not rule out a charge.
 4. For an unsupported host or format, check for a Studio update and report the error without sharing call URLs, keys or logs. Studio never retries a rejected connection automatically. Review the previous call before starting another.
 
 ## Check a missing tool without a second call
