@@ -209,6 +209,76 @@ def test_voice_opt_in_survives_restart_without_speech(tmp_path, monkeypatch):
         assert "vapi.qa" in p["targets"] and "vapi-voice.qa" not in p["targets"]
 
 
+def test_save_voice_before_speech_keeps_discovered_chat(tmp_path, monkeypatch):
+    calls = []
+
+    async def catalog(self, request):
+        calls.append(request.url.path)
+        entry = {"id": VAPI["assistant_id"], "orgId": VAPI["org_id"], "name": "Reception"}
+        return httpx.Response(200, json=[entry] if request.url.path == "/assistant" else [])
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", catalog)
+    monkeypatch.setattr("agent_studio.adapters.version", lambda name: "fixture")
+    init(tmp_path)
+    with serve(tmp_path) as client:
+        body = {"provider": "vapi", "name": "qa", "key": VAPI["key"], "voice": True}
+        result = client.post("/api/accounts", json=body)
+        assert result.is_success, result.text
+        saved = result.json()
+        assert saved["voice"] and saved["catalog_count"] == 1
+        (target,) = saved["targets"]
+        project = client.get("/api/project").json()
+        issues = " ".join(project["settings_issues"])
+        assert "vapi.qa" in issues and "Caller voice" in issues and "Reply transcription" in issues
+        assert VAPI["key"] not in json.dumps(project)
+
+    with serve(tmp_path) as client:
+        project = client.get("/api/project").json()
+        assert project["accounts"] == [saved]
+        assert project["targets"][target]["label"] == "Reception"
+        assert project["targets"][target]["mode"] == "text"
+        assert " ".join(project["settings_issues"]) == issues
+        speech = {"provider": "wyoming://127.0.0.1:10300"}
+        tts = client.post("/api/integrations", json={**speech, "role": "tts"})
+        assert tts.is_success
+        issues = " ".join(client.get("/api/project").json()["settings_issues"])
+        assert "Reply transcription" in issues and "Caller voice" not in issues
+        assert client.post("/api/integrations", json={**speech, "role": "stt"}).is_success
+        project = client.get("/api/project").json()
+        assert not project["settings_issues"]
+        assert target.replace("vapi.", "vapi-voice.") in project["targets"]
+        role = {"role": "tts", "revision": tts.json()["revision"]}
+        assert client.post("/api/integrations/remove", json=role).is_success
+        issues = " ".join(client.get("/api/project").json()["settings_issues"])
+        assert "Caller voice" in issues and "Reply transcription" not in issues
+        assert calls == ["/assistant", "/squad"]
+        ref = {"provider": "vapi", "name": "qa", "revision": saved["revision"]}
+        assert client.post("/api/accounts", json={**ref, "voice": False}).is_success
+        assert not client.get("/api/project").json()["settings_issues"]
+
+
+def test_save_voice_without_voice_extra(tmp_path, monkeypatch, requests):
+    from importlib.metadata import PackageNotFoundError
+
+    def missing(name):
+        raise PackageNotFoundError(name)
+
+    monkeypatch.setattr("agent_studio.adapters.version", missing)
+    monkeypatch.setenv("STUDIO_TTS_URL", "apple")
+    monkeypatch.setenv("STUDIO_STT_URL", "http://localhost:5050")
+    monkeypatch.setenv("STUDIO_STT_MODEL", "fixture")
+    init(tmp_path)
+    with serve(tmp_path) as client:
+        result = client.post("/api/accounts", json=dict(VAPI, voice=True))
+        assert result.is_success, result.text
+        project = client.get("/api/project").json()
+        issues = " ".join(project["settings_issues"])
+        assert "vapi.qa" in issues and "voice extra" in issues
+        assert "vapi.qa" in project["targets"] and "vapi-voice.qa" not in project["targets"]
+        blocked = client.post("/api/runs", json={"selection": "confirm", "target": "vapi-voice.qa"})
+        assert blocked.status_code == 422 and len(requests) == 2
+
+
 def test_remove_validation_cannot_echo_credentials(tmp_path):
     init(tmp_path)
     with serve(tmp_path) as client:

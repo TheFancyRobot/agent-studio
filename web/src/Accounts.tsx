@@ -183,8 +183,7 @@ export function Accounts({
                           name="voice"
                           defaultChecked={selected?.voice}
                         />
-                        Enable voice calls. Requires caller voice and reply
-                        transcription. Calls may incur charges.
+                        Enable voice calls. Calls may incur charges.
                       </label>
                     )}
                   </div>
@@ -248,14 +247,6 @@ export function Accounts({
                       {a.catalog_count === 1 ? "target" : "targets"} discovered
                     </p>
                   )}
-                  {a.voice &&
-                    !a.overridden &&
-                    !a.targets.some((t) => t.includes("-voice.")) && (
-                      <p className="muted">
-                        Voice unavailable. Check speech profiles and the voice
-                        installation.
-                      </p>
-                    )}
                 </div>
                 <div className="flex gap-2">
                   {!a.overridden && (
@@ -350,7 +341,7 @@ function InferenceKey({
     lock(true);
     fail("");
     try {
-      update(await api<Project>("project"));
+      update(await api<Project>("project?settings=true"));
     } catch (e) {
       fail((e as Error).message);
     } finally {

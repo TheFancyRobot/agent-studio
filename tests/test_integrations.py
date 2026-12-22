@@ -268,10 +268,19 @@ async def test_speech_roles_feed_vapi_and_recover(tmp_path, monkeypatch):
         )
         assert w.speech["vapi-voice.qa"]["tts"]["default"].key.get_secret_value() == KEY
         assert KEY not in str(w.project())
+        assert not w.project()["settings_issues"]
+        adapter = w.registry["vapi-voice.qa"]
+        await w.recheck_settings()
+        assert w.registry["vapi-voice.qa"] is adapter
         w.change_integration(IntegrationRef(role="stt", revision=stt["revision"]))
         assert "vapi-voice.qa" not in w.registry and "vapi.qa" in w.registry
+        issues = " ".join(w.project()["settings_issues"])
+        assert (
+            "vapi.qa" in issues and "Reply transcription" in issues and "Caller voice" not in issues
+        )
         w.change_integration(Integration(role="stt", provider="wyoming://127.0.0.1:10300"))
         assert "vapi-voice.qa" in w.registry
+        assert not w.project()["settings_issues"]
     finally:
         await w.stop()
 
@@ -315,9 +324,15 @@ def test_restored_apple_recognition_can_be_replaced(tmp_path, monkeypatch):
 
     monkeypatch.setattr(apple, "build", unavailable)
     with server(tmp_path) as client:
-        assert client.get("/api/project").json()["speech_issue"]
+        project = client.get("/api/project").json()
+        assert project["speech_issue"] and project["settings_issues"] == [project["speech_issue"]]
         r = client.post("/api/runs", json={"selection": "confirm", "target": "pipecat-speech"})
         assert r.status_code == 422 and "Apple recognition unavailable" in r.text
+        monkeypatch.setattr(apple, "build", lambda: "repaired-helper")
+        assert client.get("/api/project").json()["speech_issue"]
+        assert not client.get("/api/project?settings=true").json()["settings_issues"]
+        monkeypatch.setattr(apple, "build", unavailable)
+        assert client.get("/api/project?settings=true").json()["speech_issue"]
         fixed = client.post(
             SAVE,
             json={

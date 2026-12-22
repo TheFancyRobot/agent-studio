@@ -33,7 +33,7 @@ export type Project = {
   unlock_mode: "file" | "passphrase" | "keyring" | "plaintext";
   managed_roles: string[];
   integration_revision: string;
-  speech_issue: string | null;
+  settings_issues: string[];
   integrations: Record<
     string,
     {

@@ -1,4 +1,5 @@
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { TriangleAlert } from "lucide-react";
 import { api, type Project } from "./types";
 import { Accounts } from "./Accounts";
 import { Plugins } from "./Plugins";
@@ -40,7 +41,23 @@ export function Settings({
   }
   return (
     <Modal title="Settings" close={close} page>
-      <div className="max-w-5xl mx-auto grid md:grid-cols-[12rem_minmax(0,1fr)] gap-5 md:gap-12 px-4 md:px-8 py-5 md:py-9">
+      <div
+        role="status"
+        aria-label="Configuration warnings"
+        className="shrink-0 max-h-[22dvh] overflow-y-auto bg-warning/10 text-sm wrap-anywhere empty:hidden"
+      >
+        {project.settings_issues.length > 0 && (
+          <div className="max-w-5xl mx-auto flex items-start gap-2 px-4 md:px-8 py-2">
+            <TriangleAlert className="text-warning mt-0.5" aria-hidden="true" />
+            <ul className="space-y-1">
+              {project.settings_issues.map((issue) => (
+                <li key={issue}>{issue}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </div>
+      <div className="w-full max-w-5xl mx-auto overflow-y-auto scroll-py-2 grid md:grid-cols-[12rem_minmax(0,1fr)] gap-5 md:gap-12 px-4 md:px-8 py-5 md:py-9">
         <nav
           aria-label="Settings"
           className="grid grid-cols-2 md:flex md:flex-col gap-1"
@@ -97,11 +114,6 @@ export function Settings({
                       Review storage options
                     </button>
                   )}
-                </p>
-              )}
-              {project.speech_issue && (
-                <p role="alert" className="text-warning">
-                  {project.speech_issue}
                 </p>
               )}
               {project.credentials_enabled && (

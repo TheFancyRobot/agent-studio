@@ -17,7 +17,7 @@ Use a dedicated test organization with isolated tools and no phone transfers. Ea
 
 For a squad, choose members that support squad calls. [Vapi lists GPT-Live squads and handoffs as unsupported](https://docs.vapi.ai/gpt-live/configuration) and says these calls are rejected at creation. A connection or greeting alone does not establish compatibility. Use GPT-Live with a standalone assistant.
 
-Install the voice extra and configure both speech roles. To save credentials locally, [add a Vapi account](/agent-studio/guides/accounts/) with its private key and enable voice. Studio finds the assistants and squads you can select in **Test setup**. The key must be able to read the targets, read the opening assistant for a squad and create calls.
+To save credentials locally, [add a Vapi account](/agent-studio/guides/accounts/) with its private key and enable voice. You can save the verified account first. Before calling, install the voice extra and configure **Caller voice** and **Reply transcription**. Check the top of Settings for missing requirements. Studio finds the assistants and squads you can select in **Test setup**. The key must be able to read the targets, read the opening assistant for a squad and create calls.
 
 For the environment-only setup below, configure a [named Vapi account](/agent-studio/guides/connect/#use-separate-hosted-accounts). Inject `STUDIO_VAPI_QA_KEY` through your secret manager. Keep keys out of YAML and shell history. Replace the example IDs and omit the assistant or squad line if you only need one.
 

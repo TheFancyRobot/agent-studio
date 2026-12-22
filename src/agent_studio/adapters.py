@@ -950,6 +950,26 @@ def add_pcm(
     )
 
 
+def voice_requirements(saved):
+    actions = []
+    try:
+        profiles = voice_profiles(saved)
+        missing = [
+            title
+            for role, title in (("tts", "Caller voice"), ("stt", "Reply transcription"))
+            if not profiles[role]
+        ]
+        if missing:
+            actions.append(f"Configure {' and '.join(missing)} under Integrations → Speech.")
+    except ValueError:
+        actions.append("Check the server speech settings.")
+    try:
+        version("pipecat-ai")
+    except PackageNotFoundError:
+        actions.append("Install the voice extra and restart Studio.")
+    return " ".join(actions)
+
+
 def add_voice(registry, speech, names, saved=None):
     if names:
         from .voice_worker import VapiCall

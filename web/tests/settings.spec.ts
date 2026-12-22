@@ -27,7 +27,8 @@ test("typing, replacing and cancelling a draft key never request a model list", 
   await expect(key).toHaveAccessibleDescription(/Load models.*OpenAI/);
   await button("Load models").press("Enter");
   const model = page.getByRole("combobox", { name: "Model", exact: true });
-  await model.selectOption("one");
+  await model.click();
+  await page.getByRole("option", { name: "one", exact: true }).click();
   await key.fill("other-key");
   await page.clock.runFor(700);
   await expect(model).toHaveCount(0);
@@ -56,7 +57,7 @@ test("typing, replacing and cancelling a draft key never request a model list", 
 test("speech model listing and retry each need an explicit request", async ({
   page,
 }) => {
-  await page.route("**/api/project", async (route) => {
+  await page.route(/\/api\/project(\?settings=true)?$/, async (route) => {
     const response = await route.fetch();
     return route.fulfill({
       response,
@@ -97,9 +98,8 @@ test("speech model listing and retry each need an explicit request", async ({
   await page.clock.runFor(700);
   expect(count).toBe(1);
   await button("Retry model list").click();
-  await page
-    .getByRole("combobox", { name: "Model", exact: true })
-    .selectOption("voice");
+  await page.getByRole("combobox", { name: "Model", exact: true }).click();
+  await page.getByRole("option", { name: "voice", exact: true }).click();
   expect(count).toBe(2);
 });
 
@@ -168,15 +168,39 @@ for (const [colorScheme, endpoint] of [
         new RegExp(new URL(endpoint).host),
       );
       await button("Load models").press("Enter");
-      const modelFilter = panel.getByLabel("Filter models");
-      await modelFilter.fill("fixture");
       const model = panel.getByRole("combobox", { name: "Model", exact: true });
-      await expect(model.getByRole("option", { name: /^Other/ })).toHaveCount(
-        0,
-      );
-      await model.selectOption({ label: "Fixture model · fixture:model" });
-      await modelFilter.press("Enter");
-      await expect(model).toHaveValue("fixture:model");
+      await expect(panel.getByLabel("Filter models")).toHaveCount(0);
+      await model.click();
+      const list = panel.getByRole("listbox", { name: "Models" });
+      await expect(list.getByRole("option")).toHaveCount(14);
+      await model.fill("OTHER-");
+      await model.press("ArrowDown");
+      await model.press("Enter");
+      await expect(model).toHaveValue("Other 1 · other-1");
+      await model.click();
+      await model.fill("no results");
+      await expect(
+        panel.getByText("No models match · Selected: other-1"),
+      ).toBeInViewport();
+      await model.press("Enter");
+      await model.press("Escape");
+      await expect(model).toBeFocused();
+      await expect(model).toHaveValue("Other 1 · other-1");
+      await expect(list).toBeHidden();
+      await model.click();
+      await model.fill("fixture");
+      await expect(list.getByRole("option")).toHaveCount(1);
+      await expect(list.getByRole("option")).toBeInViewport({ ratio: 1 });
+      await expect(model).toBeInViewport({ ratio: 1 });
+      await page.screenshot({
+        path: "test-results/filter-" + colorScheme + ".png",
+      });
+      await model.press("Enter");
+      await expect(model).toHaveValue("Fixture model · fixture:model");
+      await button("Enter model ID manually").click();
+      await expect(panel.getByLabel("Model ID")).toHaveValue("fixture:model");
+      await button("Choose from list").click();
+      expect(lookups).toBe(1);
       await model.scrollIntoViewIfNeeded();
       await page.screenshot({
         path: "test-results/configure-" + colorScheme + ".png",
@@ -216,7 +240,7 @@ for (const [colorScheme, endpoint] of [
         use_saved_key: colorScheme === "light",
         key: "",
       });
-      await expect(model).toHaveValue("fixture:model");
+      await expect(model).toHaveValue("Fixture model · fixture:model");
       expect(lookups).toBe(2);
       await button("Remove").press("Enter");
       await button("Confirm removal").press("Enter");
@@ -226,6 +250,44 @@ for (const [colorScheme, endpoint] of [
     },
   );
 }
+
+test("a large model list stays searchable when the keyboard reduces the viewport", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 667 });
+  const models = Array.from({ length: 5000 }, (_, i) => ({
+    id: "id-" + i,
+    name: "Model " + i,
+  }));
+  await page.route("**/api/integrations/models", (route) =>
+    route.fulfill({ json: { status: "available", models } }),
+  );
+  await page.goto("/");
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  await button("Settings").click();
+  await button("Configure Judge").click();
+  await button("Load models").click();
+  const model = page.getByRole("combobox", { name: "Model", exact: true });
+  await model.click();
+  const list = page.getByRole("listbox", { name: "Models" });
+  const rows = list.getByRole("option");
+  await expect(rows.first()).toHaveAttribute("aria-setsize", "5000");
+  const initial = await rows.count();
+  expect(initial).toBeLessThan(5000);
+  await list.evaluate((el) => {
+    el.scrollTop = el.scrollHeight;
+  });
+  await expect.poll(() => rows.count()).toBeGreaterThan(initial);
+  await page.setViewportSize({ width: 375, height: 320 });
+  await expect(model).toBeInViewport({ ratio: 1 });
+  await expect(list).toBeInViewport({ ratio: 1 });
+  await model.fill("id-4999");
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first()).toBeInViewport({ ratio: 1 });
+  await rows.first().click();
+  await expect(model).toHaveValue("Model 4999 · id-4999");
+});
 
 test("a late model list cannot replace a different endpoint's choices", async ({
   page,
@@ -259,14 +321,16 @@ test("a late model list cannot replace a different endpoint's choices", async ({
   try {
     await url.fill(endpoint);
     await load.click();
-    await model.selectOption("current:model");
+    await model.click();
+    await page.getByRole("option", { name: "current:model" }).click();
   } finally {
     release.resolve();
   }
   expect(await previous.response()).toBeNull();
   expect(previous.failure()?.errorText).toMatch(/abort|cancel/i);
   await expect(model).toHaveValue("current:model");
-  await expect(model.getByRole("option", { name: "old:model" })).toHaveCount(0);
+  await model.click();
+  await expect(page.getByRole("option", { name: "old:model" })).toHaveCount(0);
 });
 
 test("plaintext requires explicit consent in Security", async ({ page }) => {
@@ -274,7 +338,7 @@ test("plaintext requires explicit consent in Security", async ({ page }) => {
   await page.route("**/api/integrations/models", (route) =>
     route.fulfill({ json: { status: "unsupported", models: [] } }),
   );
-  await page.route("**/api/project", async (route) => {
+  await page.route(/\/api\/project(\?settings=true)?$/, async (route) => {
     const response = await route.fetch();
     return route.fulfill({
       response,
@@ -370,7 +434,7 @@ test("remove local and inactive Wyoming integrations without re-entering the end
       provider: "wyoming://127.0.0.1:10300",
     },
   };
-  await page.route("**/api/project", async (route) => {
+  await page.route(/\/api\/project(\?settings=true)?$/, async (route) => {
     const response = await route.fetch();
     return route.fulfill({
       response,

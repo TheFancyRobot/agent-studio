@@ -795,7 +795,9 @@ function App() {
     window.addEventListener("popstate", back);
     return () => window.removeEventListener("popstate", back);
   }, []);
+  const settingsOpen = dialog === "settings";
   useEffect(() => {
+    let checkSettings = settingsOpen;
     let active = true,
       timer: number;
     const generation = navigation.current;
@@ -805,7 +807,7 @@ function App() {
       const projectTicket = ++projectRequests.current;
       try {
         const [p, rows, current] = await Promise.all([
-          api<Project>("project"),
+          api<Project>(checkSettings ? "project?settings=true" : "project"),
           api<Summary[]>("runs"),
           id ? api<Run>("runs/" + encodeURIComponent(id)) : undefined,
         ]);
@@ -815,6 +817,7 @@ function App() {
           generation !== navigation.current
         )
           return;
+        checkSettings = false;
         refreshFailed("");
         update(p, projectTicket);
         list(rows);
@@ -839,7 +842,7 @@ function App() {
       active = false;
       clearTimeout(timer);
     };
-  }, [id, selected, follow]);
+  }, [id, selected, follow, settingsOpen, theme, home]);
   async function refreshTargets(
     accounts: Project["accounts"],
     encrypted: boolean,

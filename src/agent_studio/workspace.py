@@ -25,6 +25,7 @@ from .adapters import (
     configured_model,
     preset_model,
     speech_profiles,
+    voice_requirements,
 )
 from .evaluation import InferenceError, calibration, evaluate, now, score
 from .integrations import Integration, managed_roles
@@ -38,6 +39,16 @@ from .voice_worker import PcmCall, VapiCall
 
 MAX_AUDIO_BYTES = 128 * 1024 * 1024
 ACCOUNT_CATALOG = TypeAdapter(list[CatalogEntry])
+
+
+def _apple_helper():
+    try:
+        return apple.build(), None
+    except (OSError, ValueError):
+        return (
+            None,
+            "Apple recognition unavailable. Check macOS and Command Line Tools or change Reply transcription in Settings.",
+        )
 
 
 def _caller(events, turn, text):
@@ -216,18 +227,72 @@ class Workspace:
                     else None
                 )
                 self.activate(account, checked, items, restoring=True)
-        self.speech_issue = None
-        if any(
+        self._check_speech()
+
+    def _check_voice(self):
+        self.voice_issue = None
+        if any(a["voice"] and not a["overridden"] for a in self.accounts.values()):
+            self.voice_issue = voice_requirements(self.active)
+
+    async def recheck_settings(self):
+        self._check_voice()
+        if self._uses_apple():
+            revision = self.integration_revision()
+            result = await asyncio.to_thread(_apple_helper)
+            if revision == self.integration_revision():
+                self.apple_helper, self.speech_issue = result
+
+    def _uses_apple(self):
+        return (self.active.get("stt") and self.active["stt"].url == "apple") or any(
             profile.url == "apple"
             for roles in self.speech.values()
             for profile in roles.get("stt", {}).values()
-        ):
-            try:
-                self.apple_helper = apple.build()
-            except ValueError:
-                if "stt" not in self.active:
-                    raise
-                self.speech_issue = "Apple recognition unavailable. Check macOS and Command Line Tools or change Reply transcription in Settings."
+        )
+
+    def _check_speech(self):
+        self._check_voice()
+        self.apple_helper, self.speech_issue = (
+            _apple_helper() if self._uses_apple() else (None, None)
+        )
+
+    def settings_issues(self):
+        issues = [self.speech_issue] if self.speech_issue else []
+        unavailable = []
+        for label, account in self.accounts.items():
+            if account["overridden"]:
+                continue
+            if not account["targets"]:
+                issues.append(f"{label} has no targets. Check provider access and refresh targets.")
+            if account["voice"] and (
+                self.voice_issue
+                or (account["targets"] and not any(t in self.speech for t in account["targets"]))
+            ):
+                unavailable.append(label)
+        if unavailable:
+            action = self.voice_issue or "Restart Studio to enable voice calls."
+            issues.append(f"Voice calls unavailable for {', '.join(unavailable)}. {action}")
+        titles = {
+            "target": "Chat target",
+            "caller": "Simulated caller",
+            "judge": "Judge",
+            "tts": "Caller voice",
+            "stt": "Reply transcription",
+        }
+        for role, slot in self.inference_keys.items():
+            if slot["active"]:
+                continue
+            kind, _, name = role.partition(".")
+            title = titles.get(kind, kind) + (f" · {name}" if name else "")
+            if slot.get("saved_provider"):
+                issues.append(f"{title} has an inactive key. Check the server provider.")
+            elif slot.get("provider"):
+                action = (
+                    "Add it in Integrations."
+                    if self.credentials_enabled
+                    else "Review credential storage in Security first."
+                )
+                issues.append(f"{title} needs an API key. {action}")
+        return issues
 
     def integration_connection(self, setting):
         if not setting.use_saved_key:
@@ -332,10 +397,8 @@ class Workspace:
                 profiles = {target.partition(".")[2] for target in targets}
                 add_voice(targets, speech, sorted(profiles), self.active)
             except (ValueError, PackageNotFoundError):
-                if not restoring and not self.accounts.get(label, {}).get("voice"):
-                    raise ValueError(
-                        "Install the voice extra and configure TTS and STT first."
-                    ) from None
+                # Chat stays usable. Report missing voice prerequisites in Settings.
+                pass
             for target in speech:
                 name, suffix = target.split(".", 1)
                 text = f"{name.removesuffix('-voice')}.{suffix}"
@@ -344,8 +407,6 @@ class Workspace:
         if self.configured.intersection(targets):
             raise ValueError("Account conflicts with a configured target.")
         if not restoring:
-            if any(p.url == "apple" for roles in speech.values() for p in roles["stt"].values()):
-                self.apple_helper = apple.build()
             # SecretStr masks its value on ordinary serialization. Only this write includes it.
             body = account.model_dump(mode="json")
             body["key"] = account.key.get_secret_value()
@@ -380,6 +441,8 @@ class Workspace:
             "catalog_loaded": catalog is not None,
             "catalog_count": len(catalog or ()) if not shadowed else 0,
         }
+        if not restoring:
+            self._check_speech()
 
     def deactivate(self, label):
         if old := self.accounts.pop(label, None):
@@ -453,6 +516,7 @@ class Workspace:
             self.db.execute("DELETE FROM accounts WHERE label=?", (ref.label,))
             self.db.execute("DELETE FROM account_catalogs WHERE label=?", (ref.label,))
         self.deactivate(ref.label)
+        self._check_speech()
         return {"removed": True}
 
     def _key_slot(self, role, provider, model):
@@ -547,6 +611,7 @@ class Workspace:
             "managed_roles": sorted(self.managed),
             "integration_revision": self.integration_revision(),
             "speech_issue": self.speech_issue,
+            "settings_issues": self.settings_issues(),
             "integrations": self.integrations,
             "gate_policy": self.gate.model_dump(),
             "accounts": list(self.accounts.values()),
@@ -850,6 +915,8 @@ class Workspace:
             if s.persona and not manual and not self.caller:
                 raise ValueError("Configure a caller model for this persona")
             adapter = self.registry[name]
+            if self.voice_issue and name in self.speech and name not in self.configured:
+                raise ValueError(self.voice_issue)
             if name == "livekit-sip" and (
                 len(ids) != 1
                 or s.repeats != 1

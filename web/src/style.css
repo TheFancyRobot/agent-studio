@@ -327,7 +327,11 @@ dialog.settings-page {
   height: 100dvh;
   max-height: none;
   border-radius: 0;
-  scroll-padding-top: 72px;
+}
+dialog.settings-page[open] {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 dialog[open]:has(> .editor-body) {
   display: grid;

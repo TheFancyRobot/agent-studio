@@ -177,7 +177,9 @@ def create_app(root: Path, *, created_key=None):
         return discover()
 
     @app.get("/api/project")
-    async def project():
+    async def project(settings: bool = False):
+        if settings:
+            await w.recheck_settings()
         return w.project()
 
     @app.post("/api/project/preview")
