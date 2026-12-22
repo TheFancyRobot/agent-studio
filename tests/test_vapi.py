@@ -207,6 +207,51 @@ async def test_call_setup_error_preserves_only_verified_receipt(
         await studio.stop()
 
 
+@pytest.mark.parametrize(
+    ("role", "label"), [("TTS", "Caller voice"), ("STT", "Reply transcription")]
+)
+async def test_offline_wyoming_does_not_create_a_vapi_call(account, role, label):
+    requests, _ = account
+    session = adapters()[0]["vapi-voice.qa"].factory()
+    # Reserve a loopback port without listening on it.
+    async with await asyncio.start_server(
+        lambda r, w: w.close(), "127.0.0.1", 0, start_serving=False
+    ) as server:
+        port = server.sockets[0].getsockname()[1]
+        session.speech_env[f"STUDIO_{role}_URL"] = f"wyoming://127.0.0.1:{port}"
+        with pytest.raises(HostedTargetError, match=label + ".*Wyoming.*No Vapi call"):
+            await session.create()
+        assert not requests
+        await server.start_serving()
+        assert await session.create() == "call-1"
+        assert requests.count("/call") == 1
+
+
+@pytest.mark.parametrize("created", [True, False])
+async def test_vapi_startup_deadline_preserves_recovery_action(
+    account, tmp_path, monkeypatch, created
+):
+    async def stall(self):
+        await asyncio.Event().wait()
+
+    timeout = asyncio.timeout
+    monkeypatch.setattr(
+        asyncio, "timeout", lambda seconds: timeout(0 if seconds == 60 else seconds)
+    )
+    monkeypatch.setattr(VapiCall, "start" if created else "create", stall)
+    init(tmp_path, examples=True)
+    studio = Workspace(tmp_path)
+    try:
+        (run_id,) = studio.launch("confirm", "", "vapi-voice.qa", False, None)
+        await studio.jobs[run_id]
+        run = studio.get(run_id)
+        assert run["execution"] == "error" and run["verdict"] == "inconclusive"
+        assert ("call_id" in run["attempts"][0]) == created
+        assert ("Refresh call details" if created else "Vapi call logs") in run["error"]
+    finally:
+        await studio.stop()
+
+
 async def test_squad_greeting_and_invalid_call(account, monkeypatch):
     from unittest.mock import AsyncMock
 
@@ -224,13 +269,22 @@ async def test_squad_greeting_and_invalid_call(account, monkeypatch):
     assert not session.expect_greeting
 
 
-@pytest.mark.parametrize("status", [403, 429, 502, 201])
-async def test_call_creation_error_hides_provider_body(account, monkeypatch, status):
+@pytest.mark.parametrize(
+    ("status", "body"),
+    [
+        (403, b"private"),
+        (429, b"private"),
+        (502, b"private"),
+        (201, b"private"),
+        (201, b"\x80private"),
+    ],
+)
+async def test_call_creation_error_hides_provider_body(account, monkeypatch, status, body):
     original = httpx.AsyncHTTPTransport.handle_async_request
 
     async def respond(self, request):
         if request.method == "POST":
-            return httpx.Response(status, text="private")
+            return httpx.Response(status, content=body)
         return await original(self, request)
 
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", respond)

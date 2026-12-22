@@ -76,9 +76,9 @@ for (const colorScheme of ["light", "dark"] as const) {
           expect((await project()).definition.suites).toEqual({
             booking: ["reschedule", "confirm"],
           });
-          await expect(page.getByLabel("Target", { exact: true })).toHaveValue(
-            "demo",
-          );
+          await expect(
+            page.getByRole("combobox", { name: "Target", exact: true }),
+          ).toHaveValue("demo");
         }
         await expect(button(page, "Run test")).toBeEnabled();
         await page.reload();
@@ -157,4 +157,51 @@ test("history remains readable without a scenario and distinguishes a setup erro
     "No scenario selected",
   );
   await expect(button(page, "Run test")).toBeDisabled();
+});
+
+test("a Vapi setup error opens the failed attempt and its own receipt", async ({
+  page,
+  request,
+}) => {
+  const {
+    ids: [id],
+  } = await (
+    await request.post("/api/runs", { data: { selection: "confirm" } })
+  ).json();
+  const path = "/api/runs/" + id;
+  await expect
+    .poll(async () => (await (await request.get(path)).json()).busy)
+    .toBeFalsy();
+  const run = await (await request.get(path)).json();
+  run.attempts[0].call_id = "first-call";
+  run.attempts.push({ events: [], execution: "error", call_id: "second-call" });
+  Object.assign(run, {
+    target: "vapi-voice.qa",
+    mode: "audio",
+    execution: "error",
+    verdict: "inconclusive",
+    grades: [],
+    error:
+      "Vapi created the call, but Studio could not start audio. Audio setup timed out. Use Refresh call details before retrying.",
+  });
+  await page.route("**" + path, (route) => route.fulfill({ json: run }));
+  await page.goto("/#" + id);
+  const attempt = page.getByRole("combobox", { name: "Attempt" });
+  await expect(attempt).toHaveValue("1");
+  await expect(page.getByText("second-call")).toBeVisible();
+  await expect(page.getByRole("alert")).toContainText("Audio setup timed out");
+  await attempt.selectOption("0");
+  await expect(page.getByText("first-call")).toBeVisible();
+  await expect(page.getByRole("alert")).not.toContainText(
+    "Refresh call details",
+  );
+  await button(page, "View error on attempt 2").click();
+  await expect(page.getByText("second-call")).toBeVisible();
+  const route = path + "/attempts/2/refresh-call";
+  await page.route("**" + route, (r) =>
+    r.fulfill({ json: { status: "ended" } }),
+  );
+  const read = page.waitForRequest("**" + route, { timeout: 3000 });
+  await button(page, "Refresh call details").click();
+  await read;
 });

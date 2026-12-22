@@ -1339,21 +1339,30 @@ class Workspace:
             live = run["manual"] and run["target"] in self.speech
             if live:
                 session.live = True
-            async with asyncio.timeout(60):
-                if isinstance(session, VapiCall):
-                    try:
+            try:
+                async with asyncio.timeout(60):
+                    if isinstance(session, VapiCall):
                         attempt["call_id"] = await session.create()
-                    except VapiTransportError as exc:
-                        attempt["call_id"] = exc.call_id
-                        raise
-                    self.store(run)
-                await session.start()
-                if isinstance(session, PcmCall):
-                    if session.greeting_unavailable:
-                        attempt["greeting_unavailable"] = True
-                    elif session.greeting:
-                        attempt["greeting"] = session.greeting
-                    self.store(run)
+                        self.store(run)
+                    await session.start()
+                    if isinstance(session, PcmCall):
+                        if session.greeting_unavailable:
+                            attempt["greeting_unavailable"] = True
+                        elif session.greeting:
+                            attempt["greeting"] = session.greeting
+                        self.store(run)
+            except VapiTransportError as exc:
+                attempt["call_id"] = exc.call_id
+                raise
+            except TimeoutError:
+                if not isinstance(session, VapiCall):
+                    raise
+                if "call_id" in attempt:
+                    raise VapiTransportError(attempt["call_id"], "Audio setup timed out.") from None
+                raise HostedTargetError(
+                    "Call setup timed out. Studio could not confirm whether Vapi created the "
+                    "call. Check Vapi call logs before retrying."
+                ) from None
             if run["target"] in self.speech:
                 self.live[run["id"]] = session
             limit = 50 if run["manual"] else (s.max_turns if s.persona else len(s.turns))

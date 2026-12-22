@@ -154,6 +154,7 @@ export type Run = Omit<Summary, "scenario"> & {
   scenario: Scenario;
   revision: string;
   attempts: {
+    execution: string;
     events: Item[];
     recording_error?: string;
     call_id?: string;

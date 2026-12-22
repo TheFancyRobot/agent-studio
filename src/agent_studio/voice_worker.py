@@ -329,6 +329,22 @@ class VapiCall(PcmCall):
 
     async def create(self):
         self.url = None
+        # A local speech bridge may have stopped since the profile was saved.
+        # Check reachability before creating a billable call. Live callers can use a mic.
+        for role, label in (("STT", "Reply transcription"), ("TTS", "Caller voice")):
+            url = self.speech_env.get(f"STUDIO_{role}_URL", "")
+            if not url.startswith("wyoming://") or (self.live and role == "TTS"):
+                continue
+            from .wyoming import exchange
+
+            try:
+                async with asyncio.timeout(3), exchange(url):
+                    pass
+            except OSError:
+                raise HostedTargetError(
+                    f"{label} could not reach the local Wyoming service. "
+                    "Start the service or change the speech profile. No Vapi call was requested."
+                ) from None
         account = self.factory()
         try:
             self.expect_greeting = await self.expects_greeting(account)
@@ -342,7 +358,7 @@ class VapiCall(PcmCall):
                 f"Vapi returned HTTP {exc.response.status_code} during call creation. "
                 "Check the Vapi API logs before retrying."
             ) from None
-        except (httpx.RequestError, json.JSONDecodeError):
+        except (httpx.RequestError, json.JSONDecodeError, UnicodeDecodeError, RecursionError):
             raise HostedTargetError(
                 "Studio could not confirm whether Vapi created the call. "
                 "Check Vapi call logs before retrying."

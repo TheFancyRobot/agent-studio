@@ -46,10 +46,12 @@ For automation, use the target key from `project.targets` with REST or MCP `run`
 
 ## Diagnose an audio connection error
 
+If you use a local Wyoming service, Studio checks that it accepts connections before requesting a Vapi call. It checks reply transcription and, for scripted calls, caller voice. If the service is offline, start it or choose another speech profile. This check sends no audio and cannot verify recognition accuracy.
+
 **Execution error** means the test could not finish normally. If the call stopped before the first turn, **Transcript** explains that no conversation was captured. A required reply check is then **Inconclusive**. Rejudging cannot supply a missing reply.
 
 1. Read the error above the target. Studio checks the returned WebSocket provider, audio format, secure host and call-specific path before opening the audio connection. Supported hosts include `api.vapi.ai` and Vapi’s numbered regional and `vapi-prod` WebSocket backends.
-2. If a **Vapi call ID** appears, choose **Refresh call details**. Studio keeps the ID after verifying the call, organization and target even if the audio connection fails. Vapi can create a call and report that the transport never connected.
+2. If a **Vapi call ID** appears, choose **Refresh call details**. Studio keeps the ID after verifying the call, organization and target even if the audio connection fails. For repeated tests, Studio opens the failed attempt. If you switch attempts, choose **View error on attempt** to return to the corresponding call ID.
 3. If no ID appears, check Vapi's call and API logs for the target and time. This includes older runs where Studio rejected the connection details without saving the ID. A missing ID does not rule out a charge.
 4. For an unsupported host or format, check for a Studio update and report the error without sharing call URLs, keys or logs. Studio never retries a rejected connection automatically. Review the previous call before starting another.
 

@@ -712,7 +712,7 @@ function App() {
   const [refreshingTargets, setRefreshingTargets] = useState(false);
   const [targetStatus, setTargetStatus] = useState("");
   const attemptedCatalogs = useRef(new Set<string>());
-  const [attempt, selectAttempt] = useState(0);
+  const [chosenAttempt, selectAttempt] = useState<number>();
   const [edition, selectEdition] = useState(-1);
   const [selectedCheck, inspect] = useState<number>();
   const [baseline, compare] = useState<Comparison>();
@@ -739,7 +739,7 @@ function App() {
   }
   function reset() {
     inspect(undefined);
-    selectAttempt(0);
+    selectAttempt(undefined);
     selectEdition(-1);
     compare(undefined);
     write({ text: "" });
@@ -963,6 +963,12 @@ function App() {
   const adapter = Object.hasOwn(p.targets, name) ? p.targets[name] : undefined;
   const missingMocks = !mocksSupported(s?.mocks, adapter);
   const grade = run?.grades.at(edition);
+  // Execution stops at the first error. Show the corresponding call receipt.
+  const failedAttempt =
+    run?.execution === "error"
+      ? run.attempts.findIndex((part) => part.execution === "error")
+      : -1;
+  const attempt = chosenAttempt ?? Math.max(0, failedAttempt);
   const threshold = grade?.policy.threshold ?? s?.threshold ?? 1;
   const gradePart = grade?.attempts[attempt];
   const checks = gradePart?.checks ?? s?.checks ?? [];
@@ -1807,10 +1813,22 @@ function App() {
                           role="alert"
                           className="mt-3 rounded-box bg-error/10 p-3 text-error"
                         >
-                          {run.error ===
-                          "Unexpected Vapi transport. Check the Vapi dashboard."
-                            ? "Vapi created the call, but Studio rejected the audio connection details. This older run did not save the call ID. Check Vapi’s call logs for this time before retrying."
-                            : run.error}
+                          {failedAttempt >= 0 && attempt !== failedAttempt ? (
+                            <button
+                              className="link"
+                              onClick={() => {
+                                selectAttempt(failedAttempt);
+                                inspect(undefined);
+                              }}
+                            >
+                              View error on attempt {failedAttempt + 1}
+                            </button>
+                          ) : run.error ===
+                            "Unexpected Vapi transport. Check the Vapi dashboard." ? (
+                            "Vapi created the call, but Studio rejected the audio connection details. This older run did not save the call ID. Check Vapi’s call logs for this time before retrying."
+                          ) : (
+                            run.error
+                          )}
                         </div>
                       )}
                       <div className="muted flex items-center flex-wrap gap-2 mt-3">
@@ -1993,7 +2011,7 @@ function App() {
                         </p>
                       )}
                       <h2 className="mt-6">Transcript</h2>
-                      {run.execution === "error" && !events.length && (
+                      {attempt === failedAttempt && !events.length && (
                         <p className="muted mt-2">
                           No conversation was captured for this attempt. There
                           is no reply to evaluate.
