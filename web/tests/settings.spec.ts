@@ -465,7 +465,7 @@ test("saving Wyoming and declining setup never approve a download", async ({
   page,
   request,
 }) => {
-  await page.setViewportSize({ width: 360, height: 667 });
+  await page.setViewportSize({ width: 380, height: 700 });
   await page.emulateMedia({ colorScheme: "dark" });
   const project = await (await request.get("/api/project")).json();
   project.managed_roles = [];
@@ -487,7 +487,7 @@ test("saving Wyoming and declining setup never approve a download", async ({
     project.integrations.stt = { role: "stt", provider, revision: "saved" };
     project.integration_revision = "updated";
     project.settings_issues = [
-      "Wyoming transcription is offline on port 10300.",
+      "Wyoming reply transcription is offline on port 10300. Start your service or set up Faster Whisper under Reply transcription.",
     ];
     project.transcription_setup = [{ port, action: "install" }];
     return route.fulfill({ json: project.integrations.stt });

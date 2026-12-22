@@ -243,7 +243,10 @@ function TranscriptionSetup({
   const offers = project.transcription_setup ?? [];
   const busy = pending ?? offers.find((offer) => offer.action === "busy");
   useLayoutEffect(() => {
-    if (review) notice.current?.focus();
+    if (review && notice.current) {
+      notice.current.focus({ preventScroll: true });
+      notice.current.closest("details")?.scrollIntoView({ block: "center" });
+    }
   }, [review]);
 
   async function approve({ action, port }: Setup) {
