@@ -12,15 +12,15 @@ from .squad import PRICE, SQUAD
 def quotes(messages):
     pending = {}
     results = []
-    seen = set()
+    tool_names = {}
     for message in messages:
         if message["role"] == "tool_calls":
             for call in message["toolCalls"]:
                 key = call["id"]
-                if not isinstance(key, str) or not key or key in seen:
+                if not isinstance(key, str) or not key or key in tool_names:
                     raise ValueError("Invalid tool call ID")
-                seen.add(key)
                 fn = call["function"]
+                tool_names[key] = fn["name"]
                 if fn["name"] == "price_pizza":
                     args = fn["arguments"]
                     pending[key] = json.loads(args) if isinstance(args, str) else args
@@ -30,7 +30,7 @@ def quotes(messages):
                 if key not in pending:
                     raise RuntimeError("Unmatched or duplicate pricing result.")
                 results.append((pending.pop(key), json.loads(message["result"])))
-            elif key in pending:
+            elif tool_names.get(key) == "price_pizza":
                 raise RuntimeError("Pricing result has the wrong tool name.")
     if pending or not results:
         raise RuntimeError("No complete pricing evidence. Check the call in Vapi.")

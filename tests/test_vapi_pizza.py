@@ -78,6 +78,11 @@ async def test_saved_profile_retry_and_handoffs(tmp_path, catalog, monkeypatch, 
     with pytest.raises(RuntimeError, match="overrides"):
         await deploy.deploy(account)
     del host["assistant"]
+    for field in ("credentials", "credentialIds", "observabilityPlan", "transportConfigurations"):
+        members[0][field] = ["unexpected"]
+        with pytest.raises(RuntimeError, match="integrations"):
+            await deploy.deploy(account)
+        del members[0][field]
     members[2]["model"]["tools"][0]["async"] = True
     with pytest.raises(RuntimeError, match="integrations"):
         await deploy.deploy(account)
@@ -148,6 +153,8 @@ async def test_check_call_is_read_only(catalog):
     messages = pricing(cart, price)
     with pytest.raises(RuntimeError, match="duplicate"):
         quotes([*messages, messages[-1]])
+    with pytest.raises(RuntimeError, match="wrong tool"):
+        quotes([*messages, {**messages[-1], "name": "take_order"}])
     messages[-1]["toolCallId"] = "unrelated"
     with pytest.raises(RuntimeError, match="Unmatched"):
         quotes(messages)

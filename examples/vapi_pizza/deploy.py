@@ -95,6 +95,10 @@ async def deploy(account):
             if (
                 saved.get("server")
                 or saved.get("hooks")
+                or saved.get("credentials")
+                or saved.get("credentialIds")
+                or saved.get("observabilityPlan")
+                or saved.get("transportConfigurations")
                 or model.get("toolIds")
                 or model.get("toolRefs")
                 or model.get("skillIds")
