@@ -224,9 +224,12 @@ async def test_offline_wyoming_does_not_create_a_vapi_call(account, role, label,
         assert not requests
         await server.start_serving()
         monkeypatch.setenv("STUDIO_PORT", str(port))
-        with pytest.raises(HostedTargetError, match=label + ".*Studio.*No Vapi call"):
-            await session.create()
+        for live in (False, True):
+            session.live = live
+            with pytest.raises(HostedTargetError, match=label + ".*Studio.*No Vapi call"):
+                await session.create()
         assert not requests
+        session.live = False
         monkeypatch.delenv("STUDIO_PORT")
         assert await session.create() == "call-1"
         assert requests.count("/call") == 1

@@ -335,13 +335,15 @@ class VapiCall(PcmCall):
         # Check reachability before creating a billable call. Live callers can use a mic.
         for role, label in (("STT", "Reply transcription"), ("TTS", "Caller voice")):
             url = self.speech_env.get(f"STUDIO_{role}_URL", "")
-            if not url.startswith("wyoming://") or (self.live and role == "TTS"):
+            if not url.startswith("wyoming://"):
                 continue
             if urlsplit(url).port == studio_port():
                 raise HostedTargetError(
                     f"{label} points to Studio. Choose a different Wyoming port in Settings. "
                     "No Vapi call was requested."
                 )
+            if self.live and role == "TTS":
+                continue
             from .wyoming import exchange
 
             try:
