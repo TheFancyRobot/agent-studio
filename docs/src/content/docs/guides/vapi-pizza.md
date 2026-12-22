@@ -15,7 +15,7 @@ Use fictional details only. Vapi can retain transcripts and tool arguments. Voic
 
 ## Deploy from a checkout
 
-Use the [source setup](/agent-studio/guides/quickstart/) and Node.js 26. Run these commands at the repository root. Preview the full configuration offline first.
+Use the [source setup](/agent-studio/guides/quickstart/). Run these commands at the repository root. Preview the full configuration offline first.
 
 ```sh
 .venv/bin/python -m examples.vapi_pizza.deploy
@@ -42,21 +42,13 @@ Expect four verified assistant names and **Juniper Pizza Demo** with its squad I
 
 The other tests change a garden pizza before cancelling, ask about pickup ticket 417 and ask about a severe allergy. Delivery is limited to the two fictional addresses 10 Test Lane and 22 Demo Way. The [handoff rule](https://docs.vapi.ai/squads/handoff/messages-and-rejection) checks the latest caller message for the confirmation phrase. Never rely on this demonstration for actual purchase authorization.
 
-## Verify the tool result
+## Check the quote
 
-Copy the Vapi call ID from the finished voice attempt or Web SDK call. Use a profile with call read access. The same credential options apply as for deployment. This example uses the environment profile.
-
-```sh
-.venv/bin/python -m examples.vapi_pizza.deploy --profile qa --verify-call CALL_ID
-```
-
-The verifier reads the [call record](https://docs.vapi.ai/api-reference/calls/get), checks the organization and squad, pairs pricing requests and results by tool call ID and replays the local JavaScript with the recorded carts. It prints the matching amounts and estimates without starting another call, storing provider transcripts or changing Studio grades.
+In Vapi, open the finished call and find the `price_pizza` result. For the delivery above, expect $18 for the pizza, $5 for garlic knots and $4 for delivery. The tool returns amounts in cents and an estimate in minutes.
 
 ```json
-[{"ok":true,"pizza_cents":1800,"knots_cents":500,"delivery_cents":400,"total_cents":2700,"eta_minutes":40}]
+{"ok":true,"pizza_cents":1800,"knots_cents":500,"delivery_cents":400,"total_cents":2700,"eta_minutes":40}
 ```
-
-A failed or missing quote, mismatched result, ambiguous squad or unreadable record exits nonzero. Wait for the call to finish processing before retrying. Check the provider record for calls over 4 MiB, missing artifacts or expired retention. Use the menu revision deployed at call time. Status and allergy tests need no price. Replaying a cart checks the calculation separately from whether the assistant heard the intended items.
 
 ## Cost and verification
 

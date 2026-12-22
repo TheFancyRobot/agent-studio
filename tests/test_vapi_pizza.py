@@ -1,5 +1,6 @@
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -9,14 +10,13 @@ import pytest
 from agent_studio.schema import parse
 from agent_studio.workspace import Workspace, init
 from examples.vapi_pizza import deploy, squad
-from examples.vapi_pizza.verify import quotes, verify_call
 
 ACCOUNT = deploy.Account(provider="vapi", name="test", key="fictional-test-key", org_id="studio")
 
 
 @pytest.fixture
 def catalog(monkeypatch):
-    db = {"assistant": {}, "squad": {}, "call": {}}
+    db = {"assistant": {}, "squad": {}}
 
     async def request(self, request):
         assert request.url.host == "api.vapi.ai"
@@ -132,23 +132,27 @@ async def test_conflict_does_not_write(catalog):
         await deploy.deploy(ACCOUNT)
 
 
-def pricing(cart, result):
-    fn = {"name": "price_pizza", "arguments": json.dumps(cart)}
-    return [
-        {"role": "tool_calls", "toolCalls": [{"id": "cart", "function": fn}]},
-        {
-            "role": "tool_call_result",
-            "toolCallId": "cart",
-            "name": "price_pizza",
-            "result": json.dumps(result),
-        },
+def test_price_pizza():
+    carts = [
+        {"pizzas": ["large_pepperoni"], "knots": True, "service": "delivery"},
+        {"pizzas": ["medium_cheese", "large_garden"], "knots": False, "service": "pickup"},
+        {"pizzas": ["constructor"], "knots": False, "service": "pickup"},
     ]
-
-
-async def test_check_call_is_read_only(catalog):
-    catalog["squad"]["demo"] = {"name": squad.SQUAD, "id": "demo", "orgId": "studio"}
-    cart = {"pizzas": ["large_pepperoni"], "knots": True, "service": "delivery"}
-    price = {
+    script = (
+        "function quote(args) {\n" + squad.PRICE["code"] + "\n}\n"
+        "const carts = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));"
+        "console.log(JSON.stringify(carts.map(quote)))"
+    )
+    result = subprocess.run(
+        ["node", "-e", script],
+        input=json.dumps(carts),
+        text=True,
+        capture_output=True,
+        check=True,
+        timeout=5,
+    )
+    delivery, pickup, invalid = json.loads(result.stdout)
+    assert delivery == {
         "ok": True,
         "pizza_cents": 1800,
         "knots_cents": 500,
@@ -156,37 +160,7 @@ async def test_check_call_is_read_only(catalog):
         "total_cents": 2700,
         "eta_minutes": 40,
     }
-    call = catalog["call"]["order"] = {
-        "id": "order",
-        "orgId": "studio",
-        "squadId": "demo",
-        "status": "ended",
-        "artifact": {"messages": pricing(cart, price)},
-    }
-    assert await verify_call(ACCOUNT, "order") == [price]
-    call["squadId"] = "different"
-    with pytest.raises(ValueError, match="verify"):
-        await verify_call(ACCOUNT, "order")
-    with pytest.raises(RuntimeError, match="differs"):
-        quotes(pricing(cart, {**price, "total_cents": 2300}))
-    with pytest.raises(RuntimeError, match="evidence"):
-        quotes(pricing(cart, price)[:1])
-    with pytest.raises(RuntimeError, match="differs"):
-        quotes(pricing({**cart, "pizzas": ["constructor"]}, price))
-    messages = pricing(cart, price)
-    with pytest.raises(RuntimeError, match="duplicate"):
-        quotes([*messages, messages[-1]])
-    with pytest.raises(RuntimeError, match="wrong tool"):
-        quotes([*messages, {**messages[-1], "name": "take_order"}])
-    messages[-1]["toolCallId"] = "unrelated"
-    with pytest.raises(RuntimeError, match="Unmatched"):
-        quotes(messages)
-    assert not catalog["assistant"]
-
-
-def test_pickup():
-    cart = {"pizzas": ["medium_cheese", "large_garden"], "knots": False, "service": "pickup"}
-    price = {
+    assert pickup == {
         "ok": True,
         "pizza_cents": 3000,
         "knots_cents": 0,
@@ -194,4 +168,4 @@ def test_pickup():
         "total_cents": 3000,
         "eta_minutes": 20,
     }
-    assert quotes(pricing(cart, price)) == [price]
+    assert invalid == {"ok": False, "error": "invalid_cart"}

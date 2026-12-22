@@ -5,7 +5,6 @@ import asyncio
 import json
 import os
 import re
-import subprocess
 from pathlib import Path
 
 import httpx
@@ -15,7 +14,6 @@ from agent_studio.providers import HOSTED_ID, Account, AccountRef, _catalog_json
 from agent_studio.storage import DATABASE, storage
 
 from .squad import CHECKOUT, SQUAD, assistants
-from .verify import verify_call
 
 
 def configured(profile, workspace):
@@ -157,15 +155,11 @@ def main():
     parser.add_argument(
         "--workspace", type=Path, help="Stopped Studio workspace instead of environment"
     )
-    action = parser.add_mutually_exclusive_group()
-    action.add_argument(
-        "--verify-call", metavar="ID", help="Recheck prices on a finished demo call"
-    )
-    action.add_argument(
+    parser.add_argument(
         "--apply", action="store_true", help="Create missing demo resources in Vapi"
     )
     args = parser.parse_args()
-    if not args.apply and args.verify_call is None:
+    if not args.apply:
         print(
             json.dumps(
                 {"name": SQUAD, "members": [{"assistant": a} for a in assistants()]}, indent=2
@@ -176,10 +170,7 @@ def main():
         parser.error("Choose a Vapi account with --profile")
     try:
         account = configured(args.profile, args.workspace)
-        if args.apply:
-            asyncio.run(deploy(account))
-        else:
-            print(json.dumps(asyncio.run(verify_call(account, args.verify_call)), indent=2))
+        asyncio.run(deploy(account))
     except RecursionError:
         parser.error("Unexpectedly nested provider data.")
     except RuntimeError as error:
@@ -188,8 +179,6 @@ def main():
         parser.error(
             f"Vapi returned HTTP {error.response.status_code}. Check Vapi before retrying."
         )
-    except subprocess.SubprocessError:
-        parser.error("Could not replay this cart with Node.js. Check the tool arguments.")
     except (
         OSError,
         ValueError,
@@ -199,7 +188,7 @@ def main():
         httpx.HTTPError,
         sqlcipher3.Error,
     ):
-        parser.error("Check the workspace lock, profile, key, Vapi access and call evidence.")
+        parser.error("Check the workspace lock, profile, key and Vapi access.")
 
 
 if __name__ == "__main__":
