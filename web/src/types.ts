@@ -95,7 +95,7 @@ export type Project = {
   >;
   evaluator?: { model: string; version: string } | null;
   judge?: { model: string; plugin?: string; version?: string; host?: string };
-  caller?: { model: string };
+  caller?: { model: string; plugin?: string; version?: string; host?: string };
   pins: Record<string, { id: string; grade: number }>;
 };
 export type Summary = {

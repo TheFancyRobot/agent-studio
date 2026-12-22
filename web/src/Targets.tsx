@@ -1,4 +1,4 @@
-import type { Project, Summary } from "./types";
+import type { Project, SpeechProfile, SpeechRole, Summary } from "./types";
 
 export function targetLabel(
   key: string,
@@ -35,10 +35,16 @@ export function recordedTarget(
     .join(" · ");
 }
 
+export function describeProfile(p: SpeechProfile) {
+  return [p.name, p.voice, p.model, p.provider].filter(Boolean).join(" · ");
+}
+
 export function setupSummary(
   project: Project,
   selected: string,
   override: string,
+  speech: Partial<Record<SpeechRole, string>>,
+  manual: boolean,
 ) {
   const { scenarios, rubrics } = project.definition;
   const scenario = scenarios.find((s) => s.id === selected) ?? scenarios[0];
@@ -48,22 +54,45 @@ export function setupSummary(
     typeof scenario.checks === "string"
       ? rubrics[scenario.checks]
       : scenario.checks;
+  function recipient(role: "target" | "caller" | "judge") {
+    if (!project.managed_roles.includes(role) && project.integrations[role]) {
+      const { provider, model } = project.integrations[role];
+      return [model, provider].join(" · ");
+    }
+    if (role === "target") return target.version;
+    const model = project[role];
+    return model
+      ? [model.model, model.host, model.plugin, model.version]
+          .filter(Boolean)
+          .join(" · ")
+      : "Unavailable";
+  }
+  function profile(role: SpeechRole, label: string) {
+    const options = target?.speech?.[role];
+    if (!options?.length) return;
+    const choice = speech[role];
+    const active = choice ? options.find((p) => p.name === choice) : options[0];
+    return label + (active ? describeProfile(active) : choice + " unavailable");
+  }
   return [
     scenario.name,
     targetLabel(key, project.targets),
+    key === "chat" && target && recipient("target"),
     !target
       ? "Unavailable"
       : scenario.mocks
         ? "Mock responses"
         : target.tools + " tools",
-    scenario.persona && project.caller && "Caller " + project.caller.model,
-    checks.some((c) => c.kind === "judge") &&
-      project.judge &&
-      "Judge " +
-        [project.judge.model, project.judge.host].filter(Boolean).join(" · "),
+    profile("tts", "Caller voice "),
+    profile("stt", "Reply transcription "),
+    !manual && scenario.persona && "Caller " + recipient("caller"),
+    checks.some((c) => c.kind === "judge") && "Judge " + recipient("judge"),
     checks.some((c) => c.kind === "evaluator") &&
       project.evaluator &&
-      "Evaluator " + project.evaluator.model,
+      "Evaluator " +
+        project.evaluator.model +
+        " · " +
+        project.evaluator.version,
   ]
     .filter(Boolean)
     .join(" · ");

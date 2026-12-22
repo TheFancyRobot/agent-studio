@@ -115,6 +115,17 @@ for (const update of ["destination", "integrations", "tool policy"]) {
     "require review after a background change to " + update,
     async ({ page, request }) => {
       const p: Project = await (await request.get("/api/project")).json();
+      if (update === "integrations") {
+        p.targets.chat = p.targets.demo;
+        p.definition.scenarios[0].target = "chat";
+        p.integrations.target = {
+          role: "target",
+          provider: "https://old.example/v1",
+          model: "same-model",
+          voice: "",
+          revision: "1".repeat(32),
+        };
+      }
       const posted: unknown[] = [];
       await page.route("**/api/project", (route) => route.fulfill({ json: p }));
       await page.route("**/api/runs", (route) => {
@@ -134,6 +145,7 @@ for (const update of ["destination", "integrations", "tool policy"]) {
         p.definition.scenarios[0].target = "external";
         p.revision = "b".repeat(64);
       } else if (update === "integrations") {
+        p.integrations.target.provider = "https://new.example/v1";
         p.integration_revision = "d".repeat(64);
       } else {
         p.targets.demo.tools = "external";
@@ -148,10 +160,29 @@ for (const update of ["destination", "integrations", "tool policy"]) {
       await expect(run).toBeDisabled();
       await page.keyboard.press("Enter");
       expect(posted).toHaveLength(0);
+      await button(page, p.definition.scenarios[0].name).click();
+      await expect(run).toBeDisabled();
       if (update !== "integrations")
         await expect(
           page.getByRole("group", { name: "Setup review" }),
         ).toContainText("external");
+      else
+        await expect(
+          page.getByRole("group", { name: "Setup review" }),
+        ).toContainText(/Previous.*old\.example.*Current.*new\.example/);
+      if (update !== "tool policy") {
+        await page.route("**/api/project/preview", (route) =>
+          route.fulfill({
+            json: { source: p.source, diff: "Edited scenario" },
+          }),
+        );
+        await button(page, "Edit").click();
+        await page.getByLabel("Name", { exact: true }).fill("Edited scenario");
+        await button(page, "Preview").click();
+        await button(page, "Save changes").click();
+        await expect(page.getByRole("dialog")).toHaveCount(0);
+        await expect(run).toBeDisabled();
+      }
       await button(page, "Use updated setup").press("Enter");
       await expect(notice).toHaveCount(0);
       expect(posted).toHaveLength(0);
@@ -170,6 +201,37 @@ for (const update of ["destination", "integrations", "tool policy"]) {
     },
   );
 }
+
+test("review the selected voice and default transcription after a refresh", async ({
+  page,
+  request,
+}) => {
+  const p: Project = await (await request.get("/api/project")).json();
+  const profile = {
+    name: "default",
+    model: "fixture",
+    voice: "",
+    provider: "first.example",
+  };
+  p.targets.demo.speech = {
+    tts: [profile, { ...profile, name: "selected", provider: "voice.example" }],
+    stt: [{ ...profile, provider: "transcribe.example" }],
+  };
+  await page.route("**/api/project", (route) => route.fulfill({ json: p }));
+  await page.goto("/");
+  await page
+    .getByRole("combobox", { name: "Caller voice", exact: true })
+    .selectOption("selected");
+  p.targets.demo.speech.tts![1].provider = "next-voice.example";
+  p.targets.demo.speech.stt![0].provider = "next-transcribe.example";
+  p.integration_revision = "f".repeat(64);
+  const diff = page.getByRole("group", { name: "Setup review" });
+  await expect(diff).toContainText(
+    /Previous.*voice\.example.*transcribe\.example.*Current.*next-voice\.example.*next-transcribe\.example/,
+  );
+  await expect(diff).not.toContainText("first.example");
+  await expect(button(page, "Run test")).toBeDisabled();
+});
 
 test("distinguish matching agent names across accounts and preserve historical identity", async ({
   page,

@@ -36,7 +36,7 @@ To try an unscripted conversation, choose **Interactive** and **Start session**.
 
 ## Check a launch
 
-If the project or integrations change while test setup is open, compare the previous and current destinations and tool policies. Check the provider settings and any version labels. **Use updated setup** accepts the current setup without running it. Reopen an affected suite and review each member.
+If the project or integrations change while test setup is open, compare the previous and current destinations, speech profiles, evaluation services and tool policies. Check the provider settings and any version labels. **Use updated setup** accepts the current setup without running it. Reopen an affected suite and review each member.
 
 If Studio shows **Launch unconfirmed**, the server may already have started the test. This also applies to suites.
 

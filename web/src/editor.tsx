@@ -139,6 +139,17 @@ function Library({
 
 type Preview = { source: string; diff: string | null };
 
+function keepFocusVisible(body: HTMLElement | null) {
+  if (!body) return;
+  const observer = new ResizeObserver(() => {
+    const active = document.activeElement;
+    if (active?.closest(".editor-body, dialog") === body)
+      active.scrollIntoView({ block: "nearest" });
+  });
+  observer.observe(body);
+  return () => observer.disconnect();
+}
+
 // A check beyond the script can target a simulated or interactive turn.
 function affectedByRemoval(turn: number, length: number) {
   return (c: Check): c is Check & { turn: number } =>
@@ -196,6 +207,7 @@ function RemoveTurn({
   return (
     <Modal title={"Remove turn " + turn + "?"} close={close}>
       <form
+        ref={keepFocusVisible}
         className="editor-body space-y-3 p-5 wrap-anywhere"
         id="remove-turn"
         onSubmit={(event) => {
@@ -567,7 +579,11 @@ export function Editor({
       title={scenario ? "Edit scenario" : "New scenario"}
       close={close}
     >
-      <div inert={busy} className="editor-body p-5 space-y-4">
+      <div
+        ref={keepFocusVisible}
+        inert={busy}
+        className="editor-body p-5 space-y-4"
+      >
         {removing && (
           <RemoveTurn
             scenario={s}

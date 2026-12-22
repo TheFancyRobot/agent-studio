@@ -50,9 +50,11 @@ test("workspace drawer traps focus, restores the trigger and follows the layout 
   await expect(toggle).toBeFocused();
 });
 
-for (const delay of ["send", "refresh", "rejection"]) {
+for (const delay of ["send", "refresh", "rejection", "untouched rejection"]) {
   test(
-    "keep a newer caller draft during delayed " + delay,
+    delay === "untouched rejection"
+      ? "restore a rejected caller message when the composer is untouched"
+      : "keep a newer caller draft during delayed " + delay,
     async ({ page, request }) => {
       const { ids } = await (
         await request.post("/api/runs", {
@@ -67,10 +69,11 @@ for (const delay of ["send", "refresh", "rejection"]) {
       await message.fill(first);
       const release = Promise.withResolvers<void>();
       const intercepted = Promise.withResolvers<void>();
+      const rejected = delay.endsWith("rejection");
       await page.route(
         "**" + path + "/turn",
         async (route) => {
-          if (delay === "rejection") {
+          if (rejected) {
             intercepted.resolve();
             await release.promise;
             return route.fulfill({
@@ -97,27 +100,34 @@ for (const delay of ["send", "refresh", "rejection"]) {
         },
         { times: 1 },
       );
-      const next = delay === "send" ? first : "Friday morning";
+      const untouched = delay === "untouched rejection";
+      const next = delay === "send" || untouched ? first : "Friday morning";
       try {
-        await send.click();
+        await message.press("Enter");
         await intercepted.promise;
-        if (delay !== "rejection")
-          await expect(page.getByText(/Of course/)).toBeVisible();
-        await message.clear();
-        await message.fill(next);
+        if (!rejected) await expect(page.getByText(/Of course/)).toBeVisible();
+        if (untouched) await expect(message).toHaveValue("");
+        else await message.pressSequentially(next);
         await expect(send).toBeDisabled();
         release.resolve();
-        if (delay === "rejection")
+        if (rejected)
           await expect(page.getByRole("alert")).toContainText("Send rejected");
         await expect(send).toBeEnabled();
         await expect(message).toHaveValue(next);
-        const sent = page.waitForRequest("**" + path + "/turn");
+        const sent = page.waitForResponse("**" + path + "/turn");
         await send.click();
-        expect((await sent).postDataJSON()).toEqual({ text: next });
+        const response = await sent;
+        expect(response.ok()).toBe(true);
+        expect(response.request().postDataJSON()).toEqual({ text: next });
         await expect(message).toHaveValue("");
       } finally {
         release.resolve();
-        await request.post(path + "/cancel");
+        await expect(
+          await request.post(path + "/cancel", { data: {} }),
+        ).toBeOK();
+        await expect
+          .poll(async () => (await (await request.get(path)).json()).busy)
+          .toBe(false);
       }
     },
   );

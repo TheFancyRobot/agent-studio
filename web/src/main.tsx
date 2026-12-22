@@ -46,7 +46,6 @@ import {
   type Project,
   type Scenario,
   type SpeechRole,
-  type SpeechProfile,
   type Summary,
   type Run,
   type Item,
@@ -56,6 +55,7 @@ import { Triage } from "./Triage";
 import { Changes } from "./Changes";
 import {
   TargetChoices,
+  describeProfile,
   recordedTarget,
   targetLabel,
   setupSummary,
@@ -361,10 +361,6 @@ function keepSpeech(
       result[role] = value;
   }
   return result;
-}
-
-function describeProfile(p: SpeechProfile) {
-  return [p.name, p.voice, p.model, p.provider].filter(Boolean).join(" · ");
 }
 
 function speechSetup(
@@ -761,9 +757,8 @@ function App() {
     fail("");
     if (narrow.matches) window.scrollTo(0, 0);
   }
-  function scenario(value: string, source = project) {
+  function scenario(value: string) {
     show("", value);
-    review(source);
     pick(value);
     choose("");
     setSpeech({});
@@ -1082,10 +1077,20 @@ function App() {
       },
     });
   }
-  function request(path: string, data: unknown = {}, accepted?: () => void) {
+  function request(
+    path: string,
+    data: unknown = {},
+    accepted?: () => void,
+    rejected?: () => void,
+  ) {
     void action(async () => {
       const generation = navigation.current;
-      await api("runs/" + id + "/" + path, data);
+      try {
+        await api("runs/" + id + "/" + path, data);
+      } catch (error) {
+        if (generation === navigation.current) rejected?.();
+        throw error;
+      }
       accepted?.();
       const before = runUpdates.current;
       const updated = await api<Run>("runs/" + id);
@@ -1491,11 +1496,28 @@ function App() {
                               "Integrations changed. Check the current provider settings. "}
                             Review the destination and tools before running.
                           </p>
-                          <p role="group" aria-label="Setup review">
+                          <p
+                            role="group"
+                            aria-label="Setup review"
+                            className="wrap-anywhere"
+                          >
                             Previous ·{" "}
-                            {setupSummary(reviewed, selected, target)}
+                            {setupSummary(
+                              reviewed,
+                              selected,
+                              target,
+                              speech,
+                              mode === "Interactive",
+                            )}
                             <br />
-                            Current · {setupSummary(p, selected, target)}
+                            Current ·{" "}
+                            {setupSummary(
+                              p,
+                              selected,
+                              target,
+                              speech,
+                              mode === "Interactive",
+                            )}
                           </p>
                           <button
                             className="btn btn-sm"
@@ -1903,13 +1925,16 @@ function App() {
                               className="flex gap-2 flex-wrap"
                               onSubmit={(e) => {
                                 e.preventDefault();
-                                if (!run.live && message.text.trim())
-                                  request("turn", message, () =>
-                                    // A newer draft can have the same text.
-                                    write((draft) =>
-                                      draft === message ? { text: "" } : draft,
-                                    ),
-                                  );
+                                if (run.live || loading || !message.text.trim())
+                                  return;
+                                // An edited draft can also be empty.
+                                const blank = { text: "" };
+                                write(blank);
+                                request("turn", message, undefined, () =>
+                                  write((draft) =>
+                                    draft === blank ? message : draft,
+                                  ),
+                                );
                               }}
                             >
                               <VoiceTurn
@@ -2359,7 +2384,12 @@ function App() {
               return;
             setTemplate(undefined);
             update(v);
-            scenario(key, v);
+            if (
+              !setupChanged &&
+              p.integration_revision === v.integration_revision
+            )
+              review(v);
+            scenario(key);
             modal("");
           }}
         />

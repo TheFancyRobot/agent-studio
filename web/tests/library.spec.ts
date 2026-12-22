@@ -227,6 +227,29 @@ test("resolve deleted middle and final turns without shifting later checks onto 
   await expect(page.getByLabel("Turn 1", { exact: true })).toBeFocused();
 });
 
+test("a focused turn stays visible when the open editor rotates", async ({
+  page,
+}) => {
+  const portrait = { width: 375, height: 667 };
+  await page.setViewportSize(portrait);
+  await page.goto("/");
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  const turn = page.getByLabel("Turn 2", { exact: true });
+  for (const errors of [false, true]) {
+    if (errors) {
+      await page.setViewportSize(portrait);
+      await page.getByLabel("Name", { exact: true }).fill("");
+      await page.getByRole("button", { name: "Save changes" }).click();
+      await expect(page.getByRole("alert")).toBeVisible();
+    }
+    await turn.focus();
+    await expect(turn).toBeInViewport({ ratio: 1 });
+    await page.setViewportSize({ width: 667, height: 375 });
+    await expect(turn).toBeFocused();
+    await expect(turn).toBeInViewport({ ratio: 1 });
+  }
+});
+
 for (const [width, height, colorScheme] of [
   [375, 667, "dark"],
   [667, 375, "light"],
