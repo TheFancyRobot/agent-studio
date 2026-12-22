@@ -1,5 +1,108 @@
 import { expect, test } from "@playwright/test";
 
+test("typing, replacing and cancelling a draft key never request a model list", async ({
+  page,
+}) => {
+  const requests: unknown[] = [];
+  await page.route("**/api/integrations/models", (route) => {
+    requests.push(route.request().postDataJSON());
+    return route.fulfill({
+      json: { status: "available", models: [{ id: "one", name: "one" }] },
+    });
+  });
+  await page.clock.install();
+  await page.goto("/");
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  await button("Settings").click();
+  await button("Configure Judge").click();
+  const provider = page.getByRole("combobox", { name: "Provider" });
+  await provider.selectOption("openai");
+  const key = page.getByLabel("API key", { exact: true });
+  await key.fill("fake");
+  await page.clock.runFor(700);
+  await key.fill("fake-credential");
+  await page.clock.runFor(700);
+  expect(requests).toEqual([]);
+  await expect(key).toHaveAccessibleDescription(/Load models.*OpenAI/);
+  await button("Load models").press("Enter");
+  const model = page.getByRole("combobox", { name: "Model", exact: true });
+  await model.selectOption("one");
+  await key.fill("other-key");
+  await page.clock.runFor(700);
+  await expect(model).toHaveCount(0);
+  await expect(page.getByLabel("Model ID")).toHaveValue("one");
+  await button("Cancel").click();
+  await page.clock.runFor(700);
+  await button("Configure Judge").click();
+  await provider.selectOption("azure");
+  await expect(key).toHaveValue("");
+  await page.getByLabel("Resource name").fill("test");
+  await key.fill("another-key");
+  await page.getByLabel("Deployment name").fill("example");
+  await expect(button("Load models")).toHaveCount(0);
+  await page.clock.runFor(700);
+  expect(requests).toEqual([
+    {
+      role: "judge",
+      provider: "openai",
+      key: "fake-credential",
+      use_saved_key: false,
+      revision: "",
+    },
+  ]);
+});
+
+test("speech model listing and retry each need an explicit request", async ({
+  page,
+}) => {
+  await page.route("**/api/project", async (route) => {
+    const response = await route.fetch();
+    return route.fulfill({
+      response,
+      json: { ...(await response.json()), managed_roles: [] },
+    });
+  });
+  let count = 0;
+  await page.route("**/api/integrations/models", (route) => {
+    expect(route.request().postDataJSON()).toMatchObject({
+      role: "tts",
+      provider: "deepgram",
+      key: "speech-key",
+    });
+    if (++count === 1)
+      return route.fulfill({
+        status: 422,
+        json: { detail: "Lookup unavailable" },
+      });
+    return route.fulfill({
+      json: { status: "available", models: [{ id: "voice", name: "voice" }] },
+    });
+  });
+  await page.clock.install();
+  await page.goto("/");
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  await button("Settings").click();
+  await button("Configure Caller voice").click();
+  await page
+    .getByRole("combobox", { name: "Provider" })
+    .selectOption("deepgram");
+  await page.getByLabel("API key", { exact: true }).fill("speech-key");
+  await page.clock.runFor(700);
+  expect(count).toBe(0);
+  await button("Load models").click();
+  await expect(page.getByText("Lookup unavailable")).toBeVisible();
+  await page.getByLabel("Model ID").fill("manual");
+  await page.clock.runFor(700);
+  expect(count).toBe(1);
+  await button("Retry model list").click();
+  await page
+    .getByRole("combobox", { name: "Model", exact: true })
+    .selectOption("voice");
+  expect(count).toBe(2);
+});
+
 for (const [colorScheme, endpoint] of [
   ["dark", "http://10.0.0.42:8011/v1"],
   ["light", "https://models.example.test/inference/v1"],
@@ -10,9 +113,12 @@ for (const [colorScheme, endpoint] of [
       if (colorScheme === "dark")
         await page.setViewportSize({ width: 360, height: 800 });
       await page.emulateMedia({ colorScheme });
+      await page.clock.install();
       const button = (name: string) =>
         page.getByRole("button", { name, exact: true });
+      let lookups = 0;
       await page.route("**/api/integrations/models", (route) => {
+        lookups++;
         const body = route.request().postDataJSON();
         if (body.provider === endpoint) {
           expect(body.role).toBe("judge");
@@ -58,6 +164,10 @@ for (const [colorScheme, endpoint] of [
       await expect(key).toHaveAttribute("type", "password");
       await expect(key).toHaveValue("");
       if (colorScheme === "light") await key.fill("fictional-settings-secret");
+      await expect(key).toHaveAccessibleDescription(
+        new RegExp(new URL(endpoint).host),
+      );
+      await button("Load models").press("Enter");
       const modelFilter = panel.getByLabel("Filter models");
       await modelFilter.fill("fixture");
       const model = panel.getByRole("combobox", { name: "Model", exact: true });
@@ -95,12 +205,19 @@ for (const [colorScheme, endpoint] of [
       await button("Manage Judge").press("Enter");
       await expect(url).toHaveValue(endpoint);
       await expect(key).toHaveValue("");
+      await expect(panel.getByLabel("Model ID")).toHaveValue("fixture:model");
+      if (colorScheme === "light")
+        await expect(key).toHaveAccessibleDescription(/saved API key/);
+      await page.clock.runFor(700);
+      expect(lookups).toBe(1);
+      await button("Load models").press("Enter");
       expect((await discover).postDataJSON()).toMatchObject({
         provider: endpoint,
         use_saved_key: colorScheme === "light",
         key: "",
       });
       await expect(model).toHaveValue("fixture:model");
+      expect(lookups).toBe(2);
       await button("Remove").press("Enter");
       await button("Confirm removal").press("Enter");
       await expect(button("Configure Judge")).toBeFocused();
@@ -135,10 +252,13 @@ test("a late model list cannot replace a different endpoint's choices", async ({
   );
   const url = page.getByLabel("Base URL");
   await url.fill(oldEndpoint);
+  const load = page.getByRole("button", { name: "Load models" });
+  await load.click();
   const previous = await oldRequest;
   const model = page.getByRole("combobox", { name: "Model", exact: true });
   try {
     await url.fill(endpoint);
+    await load.click();
     await model.selectOption("current:model");
   } finally {
     release.resolve();

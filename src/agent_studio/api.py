@@ -271,6 +271,10 @@ def create_app(root: Path, *, created_key=None):
     async def launch(body: Launch, request: Request):
         return {"ids": w.launch(actor=client_name(request), **body.model_dump())}
 
+    @app.get("/api/launches/{key}")
+    async def launch_status(key: Name):
+        return {"ids": w.launch_ids(key)}
+
     @app.get("/api/runs/{id}/regressions")
     async def regressions(id: str, baseline: str = ""):
         return w.regression_report(id, baseline)

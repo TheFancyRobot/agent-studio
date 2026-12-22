@@ -704,6 +704,8 @@ class Workspace:
                 json_extract(body,'$.change') AS change, json_extract(body,'$.actor') AS actor,
                 json_extract(body,'$.target') AS target, json_extract(body,'$.busy') AS busy,
                 json_extract(body,'$.target_label') AS target_label,
+                json_extract(body,'$.target_account') AS target_account,
+                json_extract(body,'$.mode') AS mode,
                 json_extract(body,'$.grading_error') AS grading_error,
                 json_extract(body,'$.triage[#-1].owner') AS owner,
                 json_extract(body,'$.triage[#-1].disposition') AS disposition
@@ -760,6 +762,14 @@ class Workspace:
         await asyncio.gather(*list(self.jobs.values()), return_exceptions=True)
         self.resources.close()
 
+    def launch_ids(self, key, fingerprint=None):
+        row = self.db.execute("SELECT fingerprint,ids FROM requests WHERE key=?", (key,)).fetchone()
+        if not row:
+            return []
+        if fingerprint is not None and row[0] != fingerprint:
+            raise ValueError("Request key already used with different parameters")
+        return json.loads(row[1])
+
     def launch(
         self,
         selection,
@@ -800,18 +810,10 @@ class Workspace:
             params.append(provenance)
         if required_policy is not None:
             params.append({"required_policy": required_policy})
-        saved = None
         fingerprint = digest(params)
-        if key:
-            row = self.db.execute(
-                "SELECT fingerprint,ids FROM requests WHERE key=?", (key,)
-            ).fetchone()
-            if row:
-                if row[0] != fingerprint:
-                    raise ValueError("Request key already used with different parameters")
-                saved = json.loads(row[1])
-                if required_policy is None:
-                    return saved
+        saved = self.launch_ids(key, fingerprint) if key else []
+        if saved and required_policy is None:
+            return saved
         if integration_revision is not None and integration_revision != self.integration_revision():
             raise ValueError("Integrations changed. Check provider settings before launching.")
         source = self.path.read_text()
@@ -831,7 +833,7 @@ class Workspace:
                 or required_policy != policy
             ):
                 raise ValueError("Check the approved suite, revisions and gate policy.")
-            if saved is not None:
+            if saved:
                 return saved
         choices = project.resolved
         ids = project.suites.get(selection, [selection])
@@ -917,6 +919,7 @@ class Workspace:
             )
             if name in self.target_labels:
                 runs[-1]["target_label"] = self.target_labels[name]["label"]
+                runs[-1]["target_account"] = self.target_labels[name]["account"]
         result = [r["id"] for r in runs]
         for run in runs:
             run["launch"] = {"selection": selection, "ids": result, "incomplete": policy}

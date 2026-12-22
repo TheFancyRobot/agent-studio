@@ -108,7 +108,11 @@ def test_launch_provenance(client, length):
 
 def test_suite_and_rejudge(client):
     payload = {"selection": "booking", "change": "PR-17", "key": "try1"}
+    assert client.get("/api/launches/try1").json() == {"ids": []}
+    assert client.get("/api/runs").json() == []
     ids = client.post("/api/runs", json=payload).json()["ids"]
+    assert client.get("/api/launches/try1").json() == {"ids": ids}
+    assert len(client.get("/api/runs").json()) == len(ids) == 2
     assert client.post("/api/runs", json=payload).json()["ids"] == ids
     assert client.post("/api/runs", json={**payload, "change": "other"}).status_code == 422
     original, control = [wait(client, i) for i in ids]

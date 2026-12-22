@@ -298,7 +298,7 @@ function IntegrationForm({
   const managed = project.managed_roles.includes(role);
   const tts = role === "tts";
   const audio = tts || role === "stt";
-  const options = tts
+  const options: Record<string, string> = tts
     ? speech
     : audio
       ? { ...speech, openai: "OpenAI" }
@@ -322,6 +322,11 @@ function IntegrationForm({
   const azure = provider === "azure";
   const regional = azure || provider === "bedrock";
   const base = endpoint.trim();
+  const httpOrigin =
+    httpEndpoint.test(base) && URL.canParse(base) ? new URL(base).origin : "";
+  const lookupTarget = custom
+    ? httpOrigin || "the base URL above"
+    : options[provider];
   const destination = regional
     ? `${provider}:${location.trim()}`
     : custom || provider === "wyoming"
@@ -333,7 +338,7 @@ function IntegrationForm({
   const ready =
     !removing &&
     !device &&
-    (!custom || httpEndpoint.test(base)) &&
+    (!custom || !!httpOrigin) &&
     (!regional || !!location.trim()) &&
     (custom || provider === "ollama" || !!key || keepKey);
 
@@ -357,7 +362,7 @@ function IntegrationForm({
     const data = new FormData(form);
     if (
       !removing &&
-      ((custom && !httpEndpoint.test(base)) ||
+      ((custom && !httpOrigin) ||
         (provider === "wyoming" && !base.startsWith("wyoming://")))
     ) {
       fail(
@@ -469,6 +474,23 @@ function IntegrationForm({
                   encryption.
                 </p>
               )}
+              {!device && (
+                <p id="lookup-help" className="muted">
+                  {azure ? (
+                    "This key can’t list Azure deployments. Enter the deployment name."
+                  ) : (
+                    <>
+                      Load models contacts <strong>{lookupTarget}</strong>
+                      {keepKey
+                        ? " with your saved API key"
+                        : provider !== "ollama" &&
+                          " with any API key you enter"}
+                      . It saves nothing. You can also enter a model ID
+                      directly.
+                    </>
+                  )}
+                </p>
+              )}
               {!device && provider !== "ollama" && (
                 <label className="field">
                   API key{custom ? " (optional)" : ""}
@@ -476,6 +498,7 @@ function IntegrationForm({
                     type="password"
                     className="input"
                     name="key"
+                    aria-describedby="lookup-help"
                     required={!custom && !keepKey}
                     maxLength={4096}
                     autoComplete="new-password"
@@ -536,8 +559,7 @@ function IntegrationForm({
               )}
             </div>
             <p className="muted">
-              {!device && "Model lookup makes a read-only request. "}Anyone who
-              can run tests here can use this integration.
+              Anyone who can run tests here can use this integration.
             </p>
             {!project.encrypted && (
               <p className="text-warning">Saved in plaintext.</p>

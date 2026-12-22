@@ -23,6 +23,12 @@ A milestone is complete when its dependencies, deliverables, acceptance tests an
 | M10 · GitHub automation | [Launch gates and counts-only Actions reporting](docs/src/content/docs/guides/verification.md), [approved suite checks](docs/src/content/docs/guides/verification.md#check-an-approved-revision) | [Local Actions tests](tests/test_verification.py) cover approval denial, stale definitions, status-only and counts reports, and retries within one workspace. The [demo job](.github/workflows/app.yml) checks replay and stale approval rejection with a fictional target. Verify warning policy and protected approvals in a test repository. Organization-controlled publication and cross-runner deduplication remain open. |
 | M11 · Release qualification | [Build checks](.github/workflows/app.yml), [documentation checks](.github/workflows/docs.yml) and [contributor guidance](CONTRIBUTING.md) | Qualify clean local and team installations, upgrade, recovery, rollback, plugin lifecycle, licenses, generated references, versioned guides and both end-to-end demonstrations. |
 
+## Phase 1 UX verification
+
+- **M1, M3, M9** · [Launch recovery and review](web/tests/launch.spec.ts) covers a lost request before and after acceptance, same-key retry, read-only status after reload, changed setup and matching agent names across profiles. [Account tests](tests/test_accounts.py) retain launch identity through a catalog refresh. Verify real multi-organization routing separately with authorized test accounts.
+- **M4, M5** · [Editor checks](web/tests/library.spec.ts) cover removing turns, resolving affected checks and interruptions, shared rubrics and visible keyboard focus with validation errors. [Navigation checks](web/tests/navigation.spec.ts) cover the 780 px boundary, modal focus, delayed sends and drafts. Manual screen reader and physical keyboard checks remain open.
+- **M6** · [Settings tests](web/tests/settings.spec.ts) require explicit model discovery for draft and saved connections, including speech, custom endpoints and late responses. Verify live provider catalogs separately. The [quickstart](docs/src/content/docs/guides/quickstart.md#check-a-launch) describes the recovery choices.
+
 ## Capability inventory
 
 | Area | Implemented in the preview | Remaining verification or implementation |

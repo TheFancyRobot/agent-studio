@@ -149,10 +149,12 @@ for (const theme of ["Dark", "Light"]) {
         exact: true,
       });
       await target.selectOption({
-        label: "Scheduling desk · Assistant · Chat",
+        label: "vapi.qa · Scheduling desk · Assistant · Chat",
       });
       await expect(target).toHaveValue(assistant);
-      await target.selectOption({ label: "Support team · Squad · Chat" });
+      await target.selectOption({
+        label: "vapi.qa · Support team · Squad · Chat",
+      });
       await expect(target).toHaveValue(squad);
       await button("Refresh targets").click();
       await expect(
@@ -160,7 +162,7 @@ for (const theme of ["Dark", "Light"]) {
       ).toBeVisible();
       await expect(
         target.getByRole("option", {
-          name: "New assistant · Assistant · Chat",
+          name: "vapi.qa · New assistant · Assistant · Chat",
         }),
       ).toHaveCount(1);
       await expect(target).toHaveValue(squad);
@@ -254,11 +256,15 @@ test("keep common speech profiles and reset recording when switching voice targe
   const voice = page.getByLabel("Caller voice");
   const recognition = page.getByLabel("Reply transcription");
   const record = page.getByRole("checkbox", { name: /Save call audio/ });
-  await target.selectOption({ label: "Scheduling desk · Assistant · Voice" });
+  await target.selectOption({
+    label: "vapi.qa · Scheduling desk · Assistant · Voice",
+  });
   await voice.selectOption("shared-voice");
   await recognition.selectOption("shared-stt");
   await record.check();
-  await target.selectOption({ label: "Support team · Squad · Voice" });
+  await target.selectOption({
+    label: "vapi.qa · Support team · Squad · Voice",
+  });
   await expect(voice).toHaveValue("shared-voice");
   await expect(recognition).toHaveValue("shared-stt");
   await expect(record).not.toBeChecked();

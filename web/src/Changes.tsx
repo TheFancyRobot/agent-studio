@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ChevronRight, RefreshCw } from "lucide-react";
 import { api, type Summary } from "./types";
+import { recordedTarget } from "./Targets";
 
 type Coverage = {
   total: number;
@@ -229,7 +230,8 @@ export function Changes({ open }: { open: (id: string) => void }) {
             <span className="grow min-w-0">
               <strong>{r.name}</strong>
               <span className="block muted">
-                {new Date(r.started).toLocaleString()} · {r.actor} · {r.target}
+                {new Date(r.started).toLocaleString()} · {r.actor} ·{" "}
+                {recordedTarget(r)}
               </span>
               <span className="capitalize">{r.execution} · </span>
               <span className={r.busy || r.grading_error ? "" : r.verdict}>

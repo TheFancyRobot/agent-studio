@@ -120,11 +120,17 @@ test("review linked turn numbers when removing a caller turn", async ({
     "pre-wrap",
   );
   const remove = btn("Remove turn 1");
-  page.once("dialog", (dialog) => dialog.dismiss());
   await remove.click();
+  const review = page.getByRole("dialog", { name: "Remove turn 1?" });
+  await expect(review).toContainText("Confirm · Turn 2");
+  await page.keyboard.press("Escape");
+  await expect(remove).toBeFocused();
   await expect(page.getByLabel("Turn 2", { exact: true })).toBeVisible();
-  page.once("dialog", (dialog) => dialog.accept());
   await remove.click();
+  await btn("Apply removal").click();
+  await expect(review).toBeVisible();
+  await review.getByRole("checkbox", { name: /Keep shared/ }).check();
+  await btn("Apply removal").click();
   await expect(
     page.getByRole("status").filter({ hasText: "beyond the script" }),
   ).toBeVisible();
@@ -136,3 +142,139 @@ test("review linked turn numbers when removing a caller turn", async ({
     page.getByRole("spinbutton", { name: "Turn", exact: true }),
   ).toHaveValue("1");
 });
+
+test("deleting the first line requires a decision for each lost check and interruption", async ({
+  page,
+  request,
+}) => {
+  const project = await (await request.get("/api/project")).json();
+  const first = project.definition.scenarios[0];
+  first.interrupt = { turn: 2, after_ms: 150 };
+  first.checks.push({
+    name: "Caller follow-up",
+    kind: "contains",
+    expect: "Thursday",
+    turn: 3,
+  });
+  await page.route("**/api/project", (route) =>
+    route.fulfill({ json: project }),
+  );
+  await page.goto("/");
+  const btn = (name: string) => page.getByRole("button", { name, exact: true });
+  await btn("Edit").click();
+  await btn("Remove turn 1").press("Enter");
+  const review = page.getByRole("dialog", { name: "Remove turn 1?" });
+  await expect(review).toContainText("Confirm the requested day · Turn 2 → 1");
+  await btn("Apply removal").click();
+  const orphan = review.getByLabel("Ask for a new day");
+  await expect(orphan).toBeFocused();
+  await orphan.selectOption("any");
+  await btn("Apply removal").click();
+  const cut = review.getByLabel("Interruption");
+  await expect(cut).toBeFocused();
+  await cut.selectOption("remove");
+  await btn("Apply removal").click();
+  await expect(page.getByLabel("Turn 1", { exact: true })).toBeFocused();
+  await expect(page.getByLabel("Turn 1", { exact: true })).toHaveValue(
+    "Friday morning, please.",
+  );
+  const scopes = page.getByRole("spinbutton", { name: "Turn", exact: true });
+  for (const [i, value] of ["", "", "1", "3"].entries())
+    await expect(scopes.nth(i)).toHaveValue(value);
+  await expect(page.getByLabel("Interrupt the agent")).toHaveCount(0);
+  await btn("Preview").click();
+  await expect(
+    page.getByRole("dialog", { name: "Preview changes" }),
+  ).toContainText("Caller follow-up");
+});
+
+test("resolve deleted middle and final turns without shifting later checks onto the wrong line", async ({
+  page,
+  request,
+}) => {
+  const project = await (await request.get("/api/project")).json();
+  const first = project.definition.scenarios[0];
+  first.turns.push("Final line");
+  first.interrupt = { turn: 2, after_ms: 150 };
+  first.checks.push({
+    name: "Final check",
+    kind: "contains",
+    expect: "Thursday",
+    turn: 3,
+  });
+  await page.route("**/api/project", (route) =>
+    route.fulfill({ json: project }),
+  );
+  await page.goto("/");
+  const btn = (name: string) => page.getByRole("button", { name, exact: true });
+  await btn("Edit").click();
+  await btn("Remove turn 2").click();
+  const review = page.getByRole("dialog", { name: "Remove turn 2?" });
+  await review.getByLabel("Confirm the requested day").selectOption("1");
+  await review.getByLabel("Interruption").selectOption("2");
+  await btn("Apply removal").click();
+  const scopes = page.getByRole("spinbutton", { name: "Turn", exact: true });
+  await expect(scopes.nth(2)).toHaveValue("1");
+  await expect(scopes.nth(3)).toHaveValue("2");
+  await expect(page.getByLabel("Interrupting turn")).toHaveValue("2");
+  await expect(page.getByLabel("Delay (ms)")).toHaveValue("150");
+  await btn("Remove turn 2").click();
+  await review.getByLabel("Final check").selectOption("remove");
+  await review.getByLabel("Interruption").selectOption("remove");
+  await btn("Apply removal").click();
+  await expect(scopes).toHaveCount(3);
+  await expect(page.getByLabel("Turn 2", { exact: true })).toHaveCount(0);
+  await expect(page.getByLabel("Turn 1", { exact: true })).toBeFocused();
+});
+
+for (const [width, height, colorScheme] of [
+  [375, 667, "dark"],
+  [667, 375, "light"],
+] as const) {
+  test(
+    "focused editor fields clear both bars at " + width + "px",
+    async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await page.emulateMedia({ colorScheme });
+      await page.goto("/");
+      await page.getByRole("button", { name: "Edit", exact: true }).click();
+      const dialog = page.getByRole("dialog");
+      const close = dialog.getByRole("button", { name: "Close" });
+      const save = dialog.getByRole("button", { name: "Save changes" });
+      const walk = async (reverse: boolean) => {
+        await (reverse ? save : close).focus();
+        for (let i = 0; i < 70; i++) {
+          await page.keyboard.press(reverse ? "Shift+Tab" : "Tab");
+          if (
+            await (reverse ? close : save).evaluate(
+              (e) => document.activeElement === e,
+            )
+          )
+            return;
+          const covered = await dialog.evaluate((el) => {
+            const current = document.activeElement!;
+            const top = el.firstElementChild!,
+              bottom = el.lastElementChild!;
+            if (top.contains(current) || bottom.contains(current)) return null;
+            const r = current.getBoundingClientRect();
+            // The 2px focus outline sits 2px outside each control.
+            return r.top - 4 >= top.getBoundingClientRect().bottom &&
+              r.bottom + 4 <= bottom.getBoundingClientRect().top
+              ? null
+              : current.outerHTML;
+          });
+          expect(covered).toBeNull();
+        }
+        throw new Error("Did not reach the opposite end of the editor");
+      };
+      await walk(false);
+      await dialog.getByLabel("Name", { exact: true }).fill("");
+      await dialog.getByLabel("Turn 1", { exact: true }).fill("");
+      await dialog.getByLabel("Turn 2", { exact: true }).fill("");
+      await save.click();
+      await expect(dialog.getByRole("alert")).toBeVisible();
+      await walk(true);
+      await walk(false);
+    },
+  );
+}

@@ -109,6 +109,8 @@ export type Summary = {
   change: string;
   target: string;
   target_label?: string | null;
+  target_account?: string | null;
+  mode?: string;
   busy: boolean;
   grading_error?: string | null;
   owner?: string | null;
@@ -197,6 +199,14 @@ export type Run = Omit<Summary, "scenario"> & {
   tool_policy: string;
   mode: string;
 };
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
 export async function api<T>(
   url: string,
   body?: unknown,
@@ -216,10 +226,11 @@ export async function api<T>(
   });
   const data = await response.json();
   if (!response.ok)
-    throw Error(
+    throw new ApiError(
       typeof data.detail === "string"
         ? data.detail
         : (data.detail?.[0]?.msg ?? "Check your configuration"),
+      response.status,
     );
   return data;
 }

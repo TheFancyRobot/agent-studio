@@ -41,6 +41,7 @@ import {
 } from "lucide-react";
 import {
   api,
+  ApiError,
   mocksSupported,
   type Project,
   type Scenario,
@@ -53,7 +54,12 @@ import {
 } from "./types";
 import { Triage } from "./Triage";
 import { Changes } from "./Changes";
-import { TargetChoices, targetLabel } from "./Targets";
+import {
+  TargetChoices,
+  recordedTarget,
+  targetLabel,
+  setupSummary,
+} from "./Targets";
 
 import { Editor, Modal, passRate, Seg } from "./editor";
 import "./style.css";
@@ -636,10 +642,43 @@ function FailureDraft({
   );
 }
 
+const narrow = window.matchMedia("(max-width: 780px)");
+
+function WorkspaceNavigation({
+  open,
+  close,
+  children,
+}: {
+  open: boolean;
+  close: () => void;
+  children: React.ReactNode;
+}) {
+  const nav = (
+    <nav id="workspace-nav" aria-label="Workspace" className="sidebar">
+      {children}
+    </nav>
+  );
+  if (!open) return nav;
+  return (
+    <Modal title="Workspace navigation" close={close}>
+      {nav}
+    </Modal>
+  );
+}
+
+// Keep only the lookup key across reloads. Launch details can include private
+// change references and must stay in memory.
+type PendingLaunch = { key: string; description?: string; body?: object };
+
 function App() {
   const [theme, setTheme] = useState(localStorage.theme ?? "System");
   const [home, setHome] = useState(localStorage.home ?? "Scenarios");
   const [project, setProject] = useState<Project>();
+  const [reviewed, review] = useState<Project>();
+  const [pending, setPending] = useState<PendingLaunch | undefined>(() => {
+    const key = sessionStorage.getItem("pendingLaunch");
+    return key ? { key } : undefined;
+  });
   const [history, list] = useState<Summary[]>([]);
   const [selected, pick] = useState<string>(
     () => window.history.state?.scenario ?? "",
@@ -658,7 +697,6 @@ function App() {
   const versionForm = useRef<HTMLFormElement>(null);
   const suiteVersionForm = useRef<HTMLFormElement>(null);
   const [filter, search] = useState("");
-  const [mobile, drawer] = useState(false);
   const [dialog, modal] = useState("");
   const [template, setTemplate] = useState<{
     draft: Scenario;
@@ -666,7 +704,7 @@ function App() {
   }>();
   const [error, fail] = useState("");
   const [refreshError, refreshFailed] = useState("");
-  const [text, write] = useState("");
+  const [message, write] = useState({ text: "" });
   const [loading, lock] = useState(false);
   const [refreshingTargets, setRefreshingTargets] = useState(false);
   const [targetStatus, setTargetStatus] = useState("");
@@ -683,18 +721,25 @@ function App() {
   const projectRequests = useRef(0);
   const appliedProject = useRef(0);
   const navigation = useRef(0);
-  const narrow = () => window.innerWidth <= 780;
+  function closeNavigation() {
+    modal((current) => (current === "navigation" ? "" : current));
+  }
+  useEffect(() => {
+    narrow.addEventListener("change", closeNavigation);
+    return () => narrow.removeEventListener("change", closeNavigation);
+  }, []);
   function update(next: Project, ticket = ++projectRequests.current) {
     if (ticket <= appliedProject.current) return;
     appliedProject.current = ticket;
     setProject(next);
+    review((previous) => previous ?? next);
   }
   function reset() {
     inspect(undefined);
     selectAttempt(0);
     selectEdition(-1);
     compare(undefined);
-    write("");
+    write({ text: "" });
   }
   function show(value: string, scenarioId = "") {
     if (
@@ -712,12 +757,13 @@ function App() {
       view(undefined);
     }
     reset();
-    drawer(false);
+    closeNavigation();
     fail("");
-    if (narrow()) window.scrollTo(0, 0);
+    if (narrow.matches) window.scrollTo(0, 0);
   }
-  function scenario(value: string) {
+  function scenario(value: string, source = project) {
     show("", value);
+    review(source);
     pick(value);
     choose("");
     setSpeech({});
@@ -954,8 +1000,53 @@ function App() {
   const suiteChanged =
     suiteRevision?.definition !== p.revision ||
     suiteRevision.integrations !== p.integration_revision;
+  const setupChanged =
+    reviewed &&
+    (reviewed.revision !== p.revision ||
+      reviewed.integration_revision !== p.integration_revision);
+
+  function clearLaunch() {
+    sessionStorage.removeItem("pendingLaunch");
+    setPending(undefined);
+  }
+
+  function resolveLaunch(attempt: PendingLaunch, check = false) {
+    void action(async () => {
+      const generation = navigation.current;
+      sessionStorage.setItem("pendingLaunch", attempt.key);
+      let ids: string[];
+      try {
+        const result =
+          check || !attempt.body
+            ? await api<{ ids: string[] }>(
+                "launches/" + encodeURIComponent(attempt.key),
+              )
+            : await api<{ ids: string[] }>("runs", attempt.body);
+        ids = result.ids;
+        if (!ids?.length)
+          throw Error(
+            "No matching launch yet. Check again before starting another.",
+          );
+      } catch (e) {
+        // A rejected retry cannot tell us whether the first attempt was accepted.
+        if (!pending && e instanceof ApiError && e.status === 422) {
+          clearLaunch();
+          throw e;
+        }
+        setPending(attempt);
+        if (pending) throw e;
+        return;
+      }
+      clearLaunch();
+      if (generation !== navigation.current) return;
+      setFollow(false);
+      show(ids[0]);
+      choose("");
+    });
+  }
+
   function launch(selection: string, suite = false) {
-    if (suite && suiteChanged) return;
+    if (pending || (suite ? suiteChanged : setupChanged)) return;
     const form = (suite ? suiteVersionForm : versionForm).current;
     if (!form) return;
     if (!form.checkValidity()) {
@@ -965,9 +1056,18 @@ function App() {
     }
     const version = new FormData(form);
     if (suite) modal("");
-    void action(async () => {
-      const generation = navigation.current;
-      const { ids } = await api<{ ids: string[] }>("runs", {
+    const key = crypto.randomUUID();
+    resolveLaunch({
+      key,
+      description: suite
+        ? "Suite " +
+          selection +
+          " · " +
+          (suiteTarget
+            ? targetLabel(suiteTarget, p.targets)
+            : "Scenario defaults")
+        : s.name + " · " + targetLabel(name, p.targets) + " · " + mode,
+      body: {
         selection,
         revision: p.revision,
         integration_revision: p.integration_revision,
@@ -978,12 +1078,8 @@ function App() {
         target: suite ? suiteTarget || null : name,
         ...(suite ? batch : setup).values,
         manual: !suite && mode === "Interactive",
-        key: crypto.randomUUID(),
-      });
-      if (generation !== navigation.current) return;
-      setFollow(false);
-      show(ids[0]);
-      choose("");
+        key,
+      },
     });
   }
   function request(path: string, data: unknown = {}, accepted?: () => void) {
@@ -994,7 +1090,6 @@ function App() {
       const before = runUpdates.current;
       const updated = await api<Run>("runs/" + id);
       if (generation !== navigation.current) return;
-      if (path === "turn") write("");
       if (path === "rejudge" || path === "manual-grade") {
         selectEdition(-1);
         inspect(undefined);
@@ -1012,9 +1107,12 @@ function App() {
     <>
       <header className="flex gap-3 items-center border-b border-base-300 px-4 h-[60px]">
         <button
-          className="btn btn-sm btn-ghost min-[781px]:hidden"
+          className="btn btn-sm btn-ghost navigation-toggle"
           aria-label="Toggle navigation"
-          onClick={() => drawer(!mobile)}
+          aria-controls="workspace-nav"
+          aria-haspopup="dialog"
+          aria-expanded={dialog === "navigation"}
+          onClick={() => modal("navigation")}
         >
           <PanelLeft />
         </button>
@@ -1050,9 +1148,9 @@ function App() {
         </div>
       </header>
       <div className="layout">
-        <nav
-          aria-label="Workspace"
-          className={"sidebar " + (!mobile ? "max-[780px]:hidden!" : "")}
+        <WorkspaceNavigation
+          open={dialog === "navigation"}
+          close={closeNavigation}
         >
           <label className="input input-sm w-full">
             <Search />
@@ -1141,6 +1239,7 @@ function App() {
                     r.change,
                     r.target,
                     r.target_label,
+                    r.target_account,
                     r.verdict,
                     r.id,
                     r.owner,
@@ -1173,10 +1272,10 @@ function App() {
                             : r.verdict}
                       </span>
                       <small className="truncate">
-                        {r.target_label && `${r.target_label} · `}
                         {r.change || date(r.started)}
                       </small>
                     </div>
+                    <small className="block mt-1">{recordedTarget(r)}</small>
                     {r.disposition && (
                       <div className="truncate muted text-xs">
                         {r.disposition} · {r.owner || "Unassigned"}
@@ -1186,8 +1285,54 @@ function App() {
                 </button>
               ))}
           </div>
-        </nav>
+        </WorkspaceNavigation>
         <main className="flex flex-col min-w-0 min-h-0">
+          {pending && (
+            <section className="p-3 space-y-2 wrap-anywhere bg-warning/10">
+              <p role="alert">
+                <strong>Launch unconfirmed.</strong> Your test may already be
+                running. Check its status before starting another.
+              </p>
+              {pending.description && <p>{pending.description}</p>}
+              <p className="muted">
+                Request ID · <code>{pending.key}</code>
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  className="btn btn-sm btn-primary"
+                  disabled={loading}
+                  onClick={() => resolveLaunch(pending, true)}
+                >
+                  Check status
+                </button>
+                {pending.body && (
+                  <button
+                    className="btn btn-sm"
+                    disabled={loading}
+                    onClick={() => resolveLaunch(pending)}
+                  >
+                    Retry same request
+                  </button>
+                )}
+                <button
+                  className="btn btn-sm btn-ghost"
+                  disabled={loading}
+                  onClick={() => {
+                    if (
+                      window.confirm(
+                        "Stop tracking this request? A new launch can repeat real actions. This will not cancel a running test.",
+                      )
+                    ) {
+                      clearLaunch();
+                      fail("");
+                    }
+                  }}
+                >
+                  Prepare new launch
+                </button>
+              </div>
+            </section>
+          )}
           {refreshError && (
             <div role="status" className="p-3 bg-warning/10 wrap-anywhere">
               Refresh failed. Results may be out of date. Retrying…{" "}
@@ -1305,6 +1450,8 @@ function App() {
                         className="btn btn-primary"
                         disabled={
                           loading ||
+                          !!pending ||
+                          setupChanged ||
                           !adapter ||
                           missingMocks ||
                           setup.missing ||
@@ -1335,6 +1482,30 @@ function App() {
                           choose={modeSet}
                         />
                       </div>
+                      {setupChanged && (
+                        <div className="mt-4 p-3 bg-warning/10 rounded-box space-y-2">
+                          <p role="alert">
+                            <strong>Test setup changed.</strong>{" "}
+                            {reviewed.integration_revision !==
+                              p.integration_revision &&
+                              "Integrations changed. Check the current provider settings. "}
+                            Review the destination and tools before running.
+                          </p>
+                          <p role="group" aria-label="Setup review">
+                            Previous ·{" "}
+                            {setupSummary(reviewed, selected, target)}
+                            <br />
+                            Current · {setupSummary(p, selected, target)}
+                          </p>
+                          <button
+                            className="btn btn-sm"
+                            disabled={!adapter}
+                            onClick={() => review(p)}
+                          >
+                            Use updated setup
+                          </button>
+                        </div>
+                      )}
                       <div className="flex gap-3 flex-wrap items-end mt-5">
                         <label className="field min-w-52">
                           Target
@@ -1380,6 +1551,11 @@ function App() {
                           />
                         </label>
                       </div>
+                      {adapter?.account && (
+                        <p className="mt-2 wrap-anywhere">
+                          {targetLabel(name, p.targets)}
+                        </p>
+                      )}
                       {targetStatus && (
                         <p className="muted mt-2" role="status">
                           {targetStatus}
@@ -1514,8 +1690,8 @@ function App() {
                       </div>
                       <div className="muted flex items-center flex-wrap gap-2 mt-3">
                         <Bot />
-                        {run.target_label || run.target} · {run.actor} ·{" "}
-                        {run.mode} · {run.tool_policy} tools{" "}
+                        {recordedTarget(run)} · {run.actor} · {run.mode} ·{" "}
+                        {run.tool_policy} tools{" "}
                         {run.change && (
                           <>
                             <GitBranch />
@@ -1727,8 +1903,13 @@ function App() {
                               className="flex gap-2 flex-wrap"
                               onSubmit={(e) => {
                                 e.preventDefault();
-                                if (!run.live && text.trim())
-                                  request("turn", { text });
+                                if (!run.live && message.text.trim())
+                                  request("turn", message, () =>
+                                    // A newer draft can have the same text.
+                                    write((draft) =>
+                                      draft === message ? { text: "" } : draft,
+                                    ),
+                                  );
                               }}
                             >
                               <VoiceTurn
@@ -1751,12 +1932,14 @@ function App() {
                                   className="input flex-1 min-w-40"
                                   placeholder="Message the agent…"
                                   aria-label="Caller message"
-                                  value={text}
-                                  onChange={(e) => write(e.target.value)}
+                                  value={message.text}
+                                  onChange={(e) =>
+                                    write({ text: e.target.value })
+                                  }
                                 />
                                 <button
                                   className="btn btn-primary"
-                                  disabled={!text.trim() || loading}
+                                  disabled={!message.text.trim() || loading}
                                 >
                                   <Send />
                                   Send
@@ -2176,7 +2359,7 @@ function App() {
               return;
             setTemplate(undefined);
             update(v);
-            scenario(key);
+            scenario(key, v);
             modal("");
           }}
         />
@@ -2184,6 +2367,12 @@ function App() {
       {dialog.startsWith("suite:") && (
         <Modal title={"Run suite · " + dialog.slice(6)} close={() => modal("")}>
           <div className="space-y-4 p-5">
+            {pending && (
+              <p role="alert">
+                A previous launch is unconfirmed. Close this dialog to check its
+                status.
+              </p>
+            )}
             {!suite && (
               <p role="alert">
                 This suite was removed. Close this dialog to choose another.
@@ -2278,6 +2467,7 @@ function App() {
               disabled={
                 !suite ||
                 suiteChanged ||
+                !!pending ||
                 loading ||
                 batch.missing ||
                 unavailableTargets.length > 0 ||

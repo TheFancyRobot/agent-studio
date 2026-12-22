@@ -286,6 +286,7 @@ def test_discovered_vapi_targets_persist_and_switch(tmp_path, monkeypatch):
             "/api/project", json={"definition": definition, "revision": project["revision"]}
         ).is_success
         original = launch(client, key="saved-selector")
+        assert original["target_account"] == "vapi.qa"
         assert (
             original["target"] == targets["assistant"] and original["target_label"] == "Reception"
         )
@@ -321,6 +322,7 @@ def test_discovered_vapi_targets_persist_and_switch(tmp_path, monkeypatch):
         assert client.get("/api/runs/" + launched_squad["id"]).json()["target_label"] == "Support"
         row = next(row for row in client.get("/api/runs").json() if row["id"] == original["id"])
         assert row["target_label"] == "Reception"
+        assert row["target_account"] == "vapi.qa" and row["mode"] == original["mode"]
         count = len(requests)
         assert client.post("/api/accounts/refresh", json=ref).status_code == 422
         assert launch(client, key="saved-selector")["id"] == original["id"]

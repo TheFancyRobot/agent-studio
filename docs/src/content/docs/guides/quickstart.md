@@ -32,15 +32,27 @@ To choose a different path, use `uv run --locked ags serve ../booking-lab`. If t
 3. Choose **Pin this run**. Select **Run again**, choose **demo-fixed**, add a change reference such as `fix-17` and choose **Run test**.
 4. Expect **Pass**. Compare with the pinned run. The caller turns and criteria stayed the same. The tool arguments changed.
 
-To try an unscripted conversation, choose **Interactive** and **Start session**. Type a caller message, wait for a reply and choose **End** to evaluate. The demo only recognizes a few scheduling phrases. [Configure models and speech in Settings](/agent-studio/guides/settings/) or [connect a real agent](/agent-studio/guides/connect/) for natural conversation.
+To try an unscripted conversation, choose **Interactive** and **Start session**. Type a caller message, wait for a reply and choose **End** to evaluate. You can draft the next message as soon as the input returns. A late acknowledgment preserves newer text. If a send fails, check the transcript before resending. The demo only recognizes a few scheduling phrases. [Configure models and speech in Settings](/agent-studio/guides/settings/) or [connect a real agent](/agent-studio/guides/connect/) for natural conversation.
+
+## Check a launch
+
+If the project or integrations change while test setup is open, compare the previous and current destinations and tool policies. Check the provider settings and any version labels. **Use updated setup** accepts the current setup without running it. Reopen an affected suite and review each member.
+
+If Studio shows **Launch unconfirmed**, the server may already have started the test. This also applies to suites.
+
+- **Check status** reads the original request ID. When a match exists, Studio opens the first run. An empty result can mean the original request is still in flight.
+- **Retry same request** resubmits the original inputs and request ID, even if you edited the form afterward. This can start the test if it never reached the server. A matching accepted request returns the existing runs.
+- **Prepare new launch** stops tracking the request after confirmation. It does not cancel anything. A new launch can repeat charges or tool actions.
+
+Only the request ID survives a reload in the same tab. After reloading, check status or look in **Recent runs**. If you closed the tab, check history before starting another test.
 
 ## Navigate recorded evidence
 
-Use **Search workspace** to narrow the scenario list by name or ID. Open a run and select a graded check with an evidence number. Press Enter to move keyboard focus to its first cited event. Studio highlights every citation for that check. Use **Back to check** on the first event to return to the judgment. On small screens, use **Toggle navigation** to reach search.
+Use **Search workspace** to narrow the scenario list by name or ID. Open a run and select a graded check with an evidence number. Press Enter to move keyboard focus to its first cited event. Studio highlights every citation for that check. Use **Back to check** on the first event to return to the judgment. On small screens, use **Toggle navigation** to reach search. Tab stays in the drawer until you choose an item or close it. Escape and **Close** return focus to the toggle.
 
 Use **Add triage note** to start in the owner field. Tab through the disposition and note. Saving or cancelling returns focus to **Add triage note**. Press Escape in a report preview to return to **Preview report** when no publication is running.
 
-If a workspace refresh fails, Studio shows a warning and retries the read automatically. The last visible results can be stale. The warning clears after a successful refresh. A separate action error stays visible until dismissed or you take another action. If a launch request lost its response, check **Recent runs** before starting another test. Automatic refresh never repeats the launch.
+If a workspace refresh fails, Studio shows a warning and retries the read automatically. The last visible results can be stale. The warning clears after a successful refresh. A separate action error stays visible until dismissed or you take another action. Automatic refresh never repeats the launch.
 
 ## Keep your evidence
 

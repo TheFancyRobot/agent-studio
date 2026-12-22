@@ -147,6 +147,7 @@ Use JSON bodies and `Content-Type: application/json`, including `{}` for actions
 | PUT /api/project | save | Current revision plus source YAML, or definition object via REST |
 | GET /api/changes | changes | [Workspace coverage and grouped outcomes](/agent-studio/guides/changes/), optional search and offset |
 | GET /api/runs | runs | Optional exact change, [metric](/agent-studio/guides/changes/#open-the-runs-behind-a-count) and offset, up to 100 newest first |
+| GET /api/launches/{key} | REST | Look up the run IDs for a launch request key without starting work |
 | POST /api/runs | run | selection, optional change, target override, manual, key, tts, stt, record, [commit, edits, deployment](/agent-studio/guides/changes/#record-the-agent-version), required_policy, integration_revision and [project revision](/agent-studio/guides/mocks/#automate-safely) |
 | GET /api/runs/{id}/regressions | regressions | [Compare launches](/agent-studio/guides/regressions/) by scenario, optional baseline run ID |
 | GET /api/runs/{id}/verification | verification | Original launch decision, policy and counts |
@@ -185,4 +186,8 @@ Use a new key for each intended launch. Reusing a key with the original paramete
 curl -fsS -H 'Content-Type: application/json' \
   -d '{"selection":"reschedule","key":"api-01"}' \
   http://127.0.0.1:8765/api/runs
+
+curl -fsS http://127.0.0.1:8765/api/launches/api-01
 ```
+
+Expect the same `ids` array from both requests. An empty lookup means no committed launch matches that request key yet. The original request may still be in flight. Use an opaque request ID, never a provider credential. The lookup does not recheck an approval policy. For an approved suite, repeat the original policy check before relying on its result.

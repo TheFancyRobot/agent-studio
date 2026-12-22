@@ -1,5 +1,128 @@
 import { test, expect } from "@playwright/test";
 
+test("workspace drawer traps focus, restores the trigger and follows the layout breakpoint", async ({
+  page,
+}) => {
+  const resize = (width: number) =>
+    page.setViewportSize({ width, height: 740 });
+  const toggle = page.getByRole("button", { name: "Toggle navigation" });
+  const nav = page.getByRole("navigation", { name: "Workspace" });
+  const drawer = page.getByRole("dialog", { name: "Workspace navigation" });
+  await resize(780);
+  await page.goto("/");
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(nav).toBeHidden();
+  await toggle.press("Enter");
+  await expect(
+    page.locator('[aria-label="Toggle navigation"]'),
+  ).toHaveAttribute("aria-expanded", "true");
+  const close = drawer.getByRole("button", { name: "Close" });
+  await expect(close).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(nav.getByLabel("Search workspace")).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(close).toBeFocused();
+  // The main pane must also be inert to programmatic focus while covered.
+  await page.locator("main button:enabled").first().focus();
+  await expect(close).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(toggle).toBeFocused();
+  await expect(nav).toBeHidden();
+  await resize(779);
+  await toggle.click();
+  await nav
+    .getByRole("button", { name: "Confirm an existing booking", exact: true })
+    .press("Enter");
+  await expect(
+    page.getByRole("heading", { name: "Confirm an existing booking" }),
+  ).toBeVisible();
+  await expect(toggle).toBeFocused();
+  await toggle.click();
+  await resize(781);
+  await expect(drawer).toHaveCount(0);
+  await expect(toggle).toBeHidden();
+  await expect(nav).toBeVisible();
+  await resize(780);
+  await expect(nav).toBeHidden();
+  await resize(375);
+  await toggle.click();
+  await close.press("Enter");
+  await expect(toggle).toBeFocused();
+});
+
+for (const delay of ["send", "refresh", "rejection"]) {
+  test(
+    "keep a newer caller draft during delayed " + delay,
+    async ({ page, request }) => {
+      const { ids } = await (
+        await request.post("/api/runs", {
+          data: { selection: "reschedule", manual: true },
+        })
+      ).json();
+      const path = "/api/runs/" + ids[0];
+      const message = page.getByLabel("Caller message");
+      const send = page.getByRole("button", { name: "Send", exact: true });
+      await page.goto("/#" + ids[0]);
+      const first = "Please move my appointment";
+      await message.fill(first);
+      const release = Promise.withResolvers<void>();
+      const intercepted = Promise.withResolvers<void>();
+      await page.route(
+        "**" + path + "/turn",
+        async (route) => {
+          if (delay === "rejection") {
+            intercepted.resolve();
+            await release.promise;
+            return route.fulfill({
+              status: 422,
+              json: { detail: "Send rejected" },
+            });
+          }
+          const response = await route.fetch();
+          if (delay === "refresh") {
+            await page.route(
+              "**" + path,
+              async (read) => {
+                intercepted.resolve();
+                await release.promise;
+                await read.continue();
+              },
+              { times: 1 },
+            );
+          } else {
+            intercepted.resolve();
+            await release.promise;
+          }
+          await route.fulfill({ response });
+        },
+        { times: 1 },
+      );
+      const next = delay === "send" ? first : "Friday morning";
+      try {
+        await send.click();
+        await intercepted.promise;
+        if (delay !== "rejection")
+          await expect(page.getByText(/Of course/)).toBeVisible();
+        await message.clear();
+        await message.fill(next);
+        await expect(send).toBeDisabled();
+        release.resolve();
+        if (delay === "rejection")
+          await expect(page.getByRole("alert")).toContainText("Send rejected");
+        await expect(send).toBeEnabled();
+        await expect(message).toHaveValue(next);
+        const sent = page.waitForRequest("**" + path + "/turn");
+        await send.click();
+        expect((await sent).postDataJSON()).toEqual({ text: next });
+        await expect(message).toHaveValue("");
+      } finally {
+        release.resolve();
+        await request.post(path + "/cancel");
+      }
+    },
+  );
+}
+
 test("navigate a full library and return from a cited event after 50 caller turns", async ({
   page,
   request,

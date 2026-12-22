@@ -25,6 +25,8 @@ Every local client with access to Studio can use configured targets and change a
 
 Change **Target** for the next run without editing the account or the scenario. In the suite dialog, choose **Target override** to run all members against one target. **Use scenario defaults** keeps each member's saved target.
 
+Check the provider profile, agent name and chat or voice mode together. Two profiles may both contain a “Booking desk”. Look for the short target ID when names repeat within a profile. For discovered targets, new runs record the profile and label at launch. Older history can show the original target key beside its label. Refreshing or removing an account never relabels a previous run.
+
 Studio saves the target list with the account so it is available after restart. Choose **Refresh targets** in **Test setup** to load provider changes. Older saved accounts keep their existing targets and Studio tries discovery when you open the workspace. If a saved target is now unavailable, choose another for the run or edit the scenario to change its default. Refresh leaves existing run evidence intact.
 
 Keys and discovered targets use the workspace's [storage policy](/agent-studio/guides/encryption/). Encryption is the default. Prefixes such as `vapi.qa` and `retell.qa` on older scenarios and explicit environment profiles keep their existing meaning. For automation, read the exact current target key from `project`.

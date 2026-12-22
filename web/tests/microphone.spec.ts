@@ -206,6 +206,10 @@ test("schedule an interruption and inspect the target report", async ({
     const scopes = page.getByRole("spinbutton", { name: "Turn", exact: true });
     await scopes.last().fill("3");
     await button("Remove turn 2").click();
+    const removal = page.getByRole("dialog", { name: "Remove turn 2?" });
+    await expect(removal).toContainText("Interruption · Turn 3 → 2");
+    await removal.getByLabel("Confirm the requested day").selectOption("2");
+    await button("Apply removal").click();
     await expect(interrupt).toHaveValue("2");
     await expect(scopes.last()).toHaveValue("2");
     await expect(scopes.nth(0)).toHaveValue("1");
