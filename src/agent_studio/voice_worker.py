@@ -10,12 +10,14 @@ import math
 import os
 import re
 import sys
+from urllib.parse import urlsplit
 
 import httpx
 
 from .adapters import Pipecat, PipecatResult
 from .providers import VAPI_RATE, HostedTargetError, SpeechRequestError
 from .sdk import Event
+from .startup import studio_port
 
 
 class VoiceProcess:
@@ -335,6 +337,11 @@ class VapiCall(PcmCall):
             url = self.speech_env.get(f"STUDIO_{role}_URL", "")
             if not url.startswith("wyoming://") or (self.live and role == "TTS"):
                 continue
+            if urlsplit(url).port == studio_port():
+                raise HostedTargetError(
+                    f"{label} points to Studio. Choose a different Wyoming port in Settings. "
+                    "No Vapi call was requested."
+                )
             from .wyoming import exchange
 
             try:

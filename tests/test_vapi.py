@@ -210,7 +210,7 @@ async def test_call_setup_error_preserves_only_verified_receipt(
 @pytest.mark.parametrize(
     ("role", "label"), [("TTS", "Caller voice"), ("STT", "Reply transcription")]
 )
-async def test_offline_wyoming_does_not_create_a_vapi_call(account, role, label):
+async def test_offline_wyoming_does_not_create_a_vapi_call(account, role, label, monkeypatch):
     requests, _ = account
     session = adapters()[0]["vapi-voice.qa"].factory()
     # Reserve a loopback port without listening on it.
@@ -223,6 +223,11 @@ async def test_offline_wyoming_does_not_create_a_vapi_call(account, role, label)
             await session.create()
         assert not requests
         await server.start_serving()
+        monkeypatch.setenv("STUDIO_PORT", str(port))
+        with pytest.raises(HostedTargetError, match=label + ".*Studio.*No Vapi call"):
+            await session.create()
+        assert not requests
+        monkeypatch.delenv("STUDIO_PORT")
         assert await session.create() == "call-1"
         assert requests.count("/call") == 1
 

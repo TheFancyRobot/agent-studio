@@ -163,6 +163,8 @@ After you unlock the workspace, Studio checks each active Wyoming **Reply transc
 
 For English transcription on CPU, reserve a loopback port exclusively for Faster Whisper. This example uses `10300`. Studio skips automatic startup on its own port and on ports configured for caller synthesis.
 
+Faster Whisper can stage audio in [temporary WAV files](/agent-studio/guides/encryption/) even when Studio recording is off. Studio removes its helper’s private temporary directory on normal shutdown.
+
 **One-time setup.** Replace the model path with a local copy of the [Systran Faster Whisper base model](https://huggingface.co/Systran/faster-whisper-base) in CTranslate2 format. Use a private data directory outside your workspace. Studio uses `$XDG_DATA_HOME` when it is absolute and `$HOME/.local/share` otherwise. The commands stop if the helper directory already exists.
 
 ```sh

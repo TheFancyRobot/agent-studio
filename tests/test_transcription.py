@@ -5,6 +5,7 @@ import os
 import socket
 import sys
 from contextlib import AsyncExitStack
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -43,6 +44,10 @@ assert sys.argv[1:4] == ["-I", "-m", "wyoming_faster_whisper"]
 assert "--local-files-only" in sys.argv
 assert os.environ["HF_HUB_OFFLINE"] == "1"
 assert not any(key.startswith(("STUDIO_", "WYOMING_")) for key in os.environ)
+scratch = Path(os.environ["TMPDIR"])
+assert not scratch.stat().st_mode & 0o077
+(scratch / "speech.wav").touch()
+Path("scratch").write_text(str(scratch))
 with open("starts", "a") as file:
     print(os.getpid(), file=file)
 if Path("fail").exists():
@@ -83,6 +88,9 @@ def test_saved_transcription_starts_once_after_unlock_and_stops(tmp_path, bridge
             assert not client.get("/api/project?settings=true").json()["settings_issues"]
         [pid] = (bridge / "starts").read_text().splitlines()
         os.kill(int(pid), 0)
+        scratch = Path((bridge / "scratch").read_text())
+        assert (scratch / "speech.wav").exists()
+    assert not scratch.exists()
     with pytest.raises(ProcessLookupError):
         os.kill(int(pid), 0)
 

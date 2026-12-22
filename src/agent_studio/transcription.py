@@ -6,10 +6,11 @@ import fcntl
 import os
 from contextlib import suppress
 from importlib.util import find_spec
+from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
 
 from .adapters import speech_profiles
-from .startup import check_directory, data_home
+from .startup import check_directory, data_home, studio_port
 
 START_TIMEOUT = 20
 
@@ -86,8 +87,10 @@ async def _start(host, port, services):
             ):
                 return False
             address = "[::1]" if host == "::1" else "127.0.0.1"
-            env = {k: os.environ[k] for k in ("HOME", "TMPDIR", "LANG", "PATH") if k in os.environ}
-            env.update(HF_HUB_OFFLINE="1", HF_HUB_DISABLE_TELEMETRY="1")
+            # Batch recognition stages WAVs even with Studio recording off.
+            scratch = services.enter_context(TemporaryDirectory(prefix="studio-speech-"))
+            env = {k: os.environ[k] for k in ("HOME", "LANG", "PATH") if k in os.environ}
+            env.update(TMPDIR=scratch, HF_HUB_OFFLINE="1", HF_HUB_DISABLE_TELEMETRY="1")
             child = await asyncio.create_subprocess_exec(
                 root / "bin/python",
                 "-I",
@@ -128,15 +131,12 @@ async def check(active, services=None):
     """Only server startup supplies a child lifetime. Settings checks are read-only."""
     try:
         endpoints = set(_ports(active, "stt"))
-        if not endpoints:
-            return []
-        studio_port = int(os.getenv("STUDIO_PORT", "8765"))
         synthesis_ports = {port for _, port in _ports(active, "tts")}
     except ValueError:
         return ["Check the server speech profiles."]
 
     async def issue(host, port):
-        if port == studio_port:
+        if port == studio_port():
             return f"Choose a Wyoming transcription port other than Studio’s port {port}."
         if not find_spec("wyoming"):
             return "Install the voice extra and restart Studio to use Wyoming transcription."
@@ -157,4 +157,8 @@ async def check(active, services=None):
         )
 
     results = await asyncio.gather(*(issue(*endpoint) for endpoint in sorted(endpoints)))
+    if studio_port() in synthesis_ports:
+        results.append(
+            f"Choose a Wyoming caller voice port other than Studio’s port {studio_port()}."
+        )
     return list(dict.fromkeys(message for message in results if message))

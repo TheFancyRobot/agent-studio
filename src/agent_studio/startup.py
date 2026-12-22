@@ -12,6 +12,10 @@ from pathlib import Path
 STATIC = Path(__file__).resolve().with_name("static")
 
 
+def studio_port():
+    return int(os.getenv("STUDIO_PORT", "8765"))
+
+
 def data_home():
     path = Path(os.environ.get("XDG_DATA_HOME") or "~/.local/share").expanduser()
     return (path if path.is_absolute() else Path.home() / ".local/share").resolve()
