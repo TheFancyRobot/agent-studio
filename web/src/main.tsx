@@ -795,7 +795,8 @@ function App() {
     view(snapshot);
     if (snapshot) {
       const { id, execution, verdict, grading_error, busy } = snapshot;
-      const triage = snapshot.triage?.at(-1);
+      // Poll summaries own the latest assignment. Only patch it between polls.
+      const triage = rows ? undefined : snapshot.triage?.at(-1);
       list((previous) =>
         (rows ?? previous).map((row) =>
           row.id === id

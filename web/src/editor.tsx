@@ -1373,7 +1373,7 @@ export function Editor({
                 </button>
               </>
             )}
-            <div className="flex items-end gap-3">
+            <div className="flex flex-wrap items-end gap-3">
               <label className="field">
                 Attempts
                 <input

@@ -127,7 +127,15 @@ test("same-minute runs retain target, time, ID and change", async ({
     ...(await (await request.get("/api/runs")).json())[0],
     change: "release",
     target: "demo",
+    owner: "Latest owner",
+    disposition: "resolved",
   };
+  const path = "/api/runs/" + ids[0];
+  const detail = await (await request.get(path)).json();
+  detail.triage = [
+    { owner: "Previous owner", disposition: "investigating", grade: 1 },
+  ];
+  await page.route("**" + path, (r) => r.fulfill({ json: detail }));
   await page.route("**/api/runs", (r) =>
     r.fulfill({ json: [row, { ...row, id: "deadbeef".repeat(4) }] }),
   );
@@ -143,6 +151,7 @@ test("same-minute runs retain target, time, ID and change", async ({
   );
   await expect(current).toContainText("demo");
   await expect(current).toContainText("release");
+  await expect(current).toContainText("resolved · Latest owner");
   await expect(nav.getByText("deadbeef", { exact: true })).toBeVisible();
   await current.focus();
   await expect(current).toHaveAccessibleDescription(new RegExp(ids[0]));
@@ -206,6 +215,19 @@ for (const colorScheme of ["light", "dark"] as const)
       await expect(button(page, "Back to workspace")).toBeInViewport({
         ratio: 1,
       });
+      await button(page, "Back to workspace").click();
+      await button(page, "Edit").press("Enter");
+      const editor = page.locator(".editor-body");
+      expect(
+        await editor.evaluate((el) => el.scrollWidth <= el.clientWidth),
+      ).toBeTruthy();
+      const rate = page.getByLabel("Required pass rate (%)");
+      await rate.focus();
+      await expect(rate).toBeInViewport({ ratio: 1 });
+      await page.setViewportSize({ width: 320, height: 375 });
+      const save = button(page, "Save changes");
+      await save.focus();
+      await expect(save).toBeInViewport({ ratio: 1 });
     },
   );
 

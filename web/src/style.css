@@ -417,10 +417,20 @@ dialog.settings-page[open] {
   overflow: hidden;
 }
 dialog[open]:has(> .editor-body) {
+  max-width: none;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
   grid-template-columns: minmax(0, 1fr);
   overflow: hidden;
+}
+@media (max-height: 32rem) {
+  dialog[open]:has(> .editor-body) {
+    display: block;
+    overflow: auto;
+  }
+  dialog:has(> .editor-body) > .modal-heading {
+    position: static;
+  }
 }
 .editor-body {
   overflow: auto;
