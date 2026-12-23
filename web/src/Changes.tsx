@@ -57,7 +57,11 @@ export function Changes({
   const input = useRef<HTMLInputElement>(null);
   const listing = selected === undefined;
   const start = listing ? offset : runOffset;
-  const move = listing ? page : runPage;
+  const summary = useRef<HTMLParagraphElement>(null);
+  function move(offset: number) {
+    (listing ? page : runPage)(offset);
+    summary.current?.focus();
+  }
   useEffect(() => {
     queueMicrotask(() => (listing ? input : back).current?.focus());
   }, [listing]);
@@ -87,6 +91,17 @@ export function Changes({
   const runs = Array.isArray(result) ? result : undefined;
   const coverage = Array.isArray(result) ? undefined : result;
   const count = runs?.length ?? coverage?.items.length;
+  let message = "";
+  if (!result && !error) message = "Loading…";
+  else if (count === 0) {
+    if (allRuns && !offset) message = "No matching runs in this workspace.";
+    else if (listing && !search && !offset)
+      message =
+        "Enter a change reference when you run a scenario or suite to group the results here.";
+    else message = "No results on this page.";
+  } else if (count && (allRuns || start || count === 100)) {
+    message = `Showing ${runs ? "runs" : "changes"} ${start + 1}–${start + count}`;
+  }
   return (
     <section className="p-[min(4vw,1rem)] space-y-3">
       <div className="flex flex-wrap gap-2 items-center">
@@ -159,7 +174,6 @@ export function Changes({
           {error}
         </p>
       )}
-      {!error && !result && <p role="status">Loading…</p>}
       {coverage && (
         <div className="flex gap-2 flex-wrap items-center justify-between">
           <div>
@@ -185,20 +199,6 @@ export function Changes({
           )}
         </div>
       )}
-      {count === 0 && (
-        <p role="status">
-          {allRuns && !offset
-            ? "No matching runs in this workspace."
-            : listing && !search && !offset
-              ? "Enter a change reference when you run a scenario or suite to group the results here."
-              : "No results on this page."}
-        </p>
-      )}
-      {allRuns && !!count && (
-        <p role="status">
-          Showing runs {start + 1}–{start + count}
-        </p>
-      )}
       {(start > 0 || count === 100) && (
         <div className="flex flex-wrap gap-2 items-center justify-between">
           <button
@@ -218,6 +218,9 @@ export function Changes({
           </button>
         </div>
       )}
+      <p ref={summary} role="status" tabIndex={-1}>
+        {message}
+      </p>
       <div className="divide-y divide-base-300">
         {coverage?.items.map((c) => (
           <div

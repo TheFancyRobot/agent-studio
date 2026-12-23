@@ -83,14 +83,13 @@ test("search explains its scope and opens an older match from all runs", async (
     owner: "Other",
   }));
   await page.route("**/api/runs", (r) => r.fulfill({ json: recent }));
-  await page.route("**/api/runs?*", (r) =>
-    r.fulfill({
-      json:
-        new URL(r.request().url()).searchParams.get("search") === "Earlier QA"
-          ? [row]
-          : [],
-    }),
-  );
+  await page.route("**/api/runs?*", (r) => {
+    const params = new URL(r.request().url()).searchParams;
+    const results =
+      params.get("search") === "Earlier QA" ? [row] : [...recent, row];
+    const offset = Number(params.get("offset"));
+    return r.fulfill({ json: results.slice(offset, offset + 100) });
+  });
   await page.goto("/");
   await page.getByLabel("Search workspace").fill("Earlier QA");
   const nav = page.getByRole("navigation");
@@ -99,6 +98,19 @@ test("search explains its scope and opens an older match from all runs", async (
   await button(page, "Search all runs").click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByRole("searchbox")).toHaveValue("Earlier QA");
+  await expect(dialog.getByText("Showing runs 1–1")).toBeVisible();
+  await dialog.getByRole("searchbox").fill("");
+  await dialog.getByRole("searchbox").press("Enter");
+  await button(page, "Next").press("Enter");
+  await expect(dialog.getByText("Showing runs 101–101")).toBeFocused();
+  await button(page, "Previous").press("Enter");
+  await expect(dialog.getByText("Showing runs 1–100")).toBeFocused();
+  await button(page, "Next").press("Enter");
+  await expect(dialog.getByText("Showing runs 101–101")).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(
+    dialog.getByRole("button", { name: /Earlier QA/ }),
+  ).toBeFocused();
   await dialog.getByRole("button", { name: /Earlier QA/ }).press("Enter");
   await expect(page).toHaveURL(new RegExp(ids[0] + "$"));
   await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
@@ -236,4 +248,22 @@ test("finished run slows down, refreshes on return and keeps search focus", asyn
   await refreshed;
   await expect(page.getByRole("navigation")).toContainText("Second client");
   await expect(search).toBeFocused();
+});
+
+test("following an external launch keeps the phone search open", async ({
+  page,
+  request,
+}) => {
+  await page.setViewportSize({ width: 375, height: 740 });
+  await page.goto("/");
+  await button(page, "Toggle navigation").click();
+  await page.getByRole("checkbox", { name: "Follow" }).check();
+  const search = page.getByLabel("Search workspace");
+  await search.fill("confirm");
+  const { ids } = await (
+    await request.post("/api/runs", { data: { selection: "confirm" } })
+  ).json();
+  await expect(page).toHaveURL(new RegExp(ids[0] + "$"));
+  await expect(search).toBeFocused();
+  await expect(search).toHaveValue("confirm");
 });

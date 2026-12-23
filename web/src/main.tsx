@@ -795,10 +795,19 @@ function App() {
     view(snapshot);
     if (snapshot) {
       const { id, execution, verdict, grading_error, busy } = snapshot;
+      const triage = snapshot.triage?.at(-1);
       list((previous) =>
         (rows ?? previous).map((row) =>
           row.id === id
-            ? { ...row, busy, execution, verdict, grading_error }
+            ? {
+                ...row,
+                busy,
+                execution,
+                verdict,
+                grading_error,
+                owner: triage?.owner ?? row.owner,
+                disposition: triage?.disposition ?? row.disposition,
+              }
             : row,
         ),
       );
@@ -901,12 +910,12 @@ function App() {
       view(undefined);
     }
     reset();
-    closeNavigation();
     fail("");
     if (narrow.matches) window.scrollTo(0, 0);
   }
   function scenario(value: string) {
     show("", value);
+    closeNavigation();
     pick(value);
     choose("");
     setSpeech({});
@@ -943,6 +952,10 @@ function App() {
     modal("");
     setFollow(false);
     show(key);
+  }
+  function selectScenario(key: string) {
+    focusDestination.current = "task";
+    scenario(key);
   }
   useLayoutEffect(() => {
     const destination = focusDestination.current;
@@ -1561,7 +1574,7 @@ function App() {
               </button>
             )}
           </div>
-          {(!term || matches.length > 0) && (
+          {(!term || matches.length > 0 || !scenarios.length) && (
             <div>
               <div className="flex flex-wrap items-center justify-between mb-2 px-2">
                 <h3 className="kicker">Scenarios</h3>
@@ -1575,7 +1588,7 @@ function App() {
                 </button>
               </div>
               {!scenarios.length && id && (
-                <button className="row" onClick={() => scenario("")}>
+                <button className="row" onClick={() => selectScenario("")}>
                   <FlaskConical />
                   Set up scenarios
                 </button>
@@ -1585,10 +1598,7 @@ function App() {
                   key={a.id}
                   className={"row " + (!id && a.id === s?.id ? "selected" : "")}
                   aria-current={!id && a.id === s?.id ? "page" : undefined}
-                  onClick={() => {
-                    focusDestination.current = "task";
-                    scenario(a.id);
-                  }}
+                  onClick={() => selectScenario(a.id)}
                 >
                   <FlaskConical />
                   {a.name}

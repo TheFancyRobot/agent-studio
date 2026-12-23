@@ -147,6 +147,7 @@ test("history remains readable without a scenario and distinguishes a setup erro
     page.getByRole("navigation").getByText("Execution error"),
   ).toBeVisible();
   await button(page, "Set up scenarios").click();
+  await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
   await expect(button(page, "Create scenario")).toBeVisible();
   await page.goBack();
   await expect(page.getByRole("alert")).toBeVisible();
