@@ -242,12 +242,16 @@ class Workspace:
         if any(a["voice"] and not a["overridden"] for a in self.accounts.values()):
             self.voice_issue = voice_requirements(self.active)
 
+    def _settings_revision(self):
+        # Discovery can remove the last target using a speech profile.
+        return self.integration_revision(), tuple(a["revision"] for a in self.accounts.values())
+
     async def recheck_settings(self, services=None):
         self._check_voice()
-        revision = self.integration_revision()
+        revision = self._settings_revision()
         offers = {}
         issues = await transcription.check(self.active, services, offers=offers)
-        if revision != self.integration_revision():
+        if revision != self._settings_revision():
             return
         self.transcription_issues = issues
         self.transcription_setup = [
@@ -255,7 +259,7 @@ class Workspace:
         ]
         if services is None and self._uses_apple():
             result = await asyncio.to_thread(_apple_helper)
-            if revision == self.integration_revision():
+            if revision == self._settings_revision():
                 self.apple_helper, self.speech_issue = result
 
     def _uses_apple(self):

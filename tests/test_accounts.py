@@ -1,3 +1,4 @@
+import asyncio
 import json
 import os
 import time
@@ -155,6 +156,37 @@ def test_first_catalog_discovery_preserves_launch_until_account_edit(tmp_path, m
         ).is_success
         stale = client.post("/api/runs", json=launch)
         assert stale.status_code == 422 and "Integrations changed" in stale.text
+
+
+async def test_discovery_invalidates_an_apple_check_for_a_removed_target(tmp_path, monkeypatch):
+    pytest.importorskip("pipecat")
+    monkeypatch.setenv("STUDIO_TTS_URL", "apple")
+    monkeypatch.setenv("STUDIO_STT_URL", "apple")
+    monkeypatch.setattr("agent_studio.apple.build", lambda: "fixture")
+    account = providers.Account(provider="vapi", name="qa", org_id="org", key="fixture", voice=True)
+    entry = providers.CatalogEntry(kind="assistant", id="test", name="Reception")
+    monkeypatch.setattr(
+        providers.Account, "discover", AsyncMock(side_effect=[(account, [entry]), (account, [])])
+    )
+    init(tmp_path)
+    w = Workspace(tmp_path)
+    try:
+        saved = await w.save_account(account)
+        revision = w.integration_revision()
+        ref = providers.AccountRef(provider="vapi", name="qa", revision=saved["revision"])
+
+        async def refresh_during_check(_check):
+            assert w.apple_helper == "fixture"
+            await w.refresh_account(ref)
+            return None, "Stale Apple warning"
+
+        with monkeypatch.context() as check:
+            check.setattr(asyncio, "to_thread", refresh_during_check)
+            await w.recheck_settings()
+        assert not w.speech and w.integration_revision() == revision
+        assert w.speech_issue is None and w.apple_helper is None
+    finally:
+        await w.stop()
 
 
 def test_plaintext_rejects_valid_account(tmp_path, requests):
