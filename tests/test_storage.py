@@ -433,3 +433,141 @@ def test_header_damage_before_publish_preserves_plaintext(root, monkeypatch):
     assert not backup.exists()
     with storage.storage(root) as (_, encrypted):
         assert not encrypted
+
+
+@pytest.fixture
+def interactive(monkeypatch):
+    monkeypatch.setenv("STUDIO_KEY_STORE", "passphrase")
+    monkeypatch.setattr(storage.sys.stdin, "isatty", lambda: True)
+    prompts = []
+
+    def reply(*answers):
+        inputs = iter(answers)
+
+        def read(label):
+            prompts.append(label)
+            return next(inputs)
+
+        monkeypatch.setattr(storage.getpass, "getpass", read)
+        monkeypatch.setattr("builtins.input", read)
+
+    return reply, prompts
+
+
+def test_remember_after_creation_rotation_and_failure(root, interactive, key_store, capsys):
+    reply, prompts = interactive
+    first, second = "private example one", "private example two"
+    reply(first, first, "yes")
+    init(root)
+    assert len(prompts) == 3 and "[y/N]" in prompts[-1]
+    assert list(key_store.values()) == [first]
+    with TestClient(create_app(root), base_url="http://127.0.0.1") as c:
+        assert first not in c.get("/api/project").text
+        assert c.post("/api/settings/keychain-prompt", json={"enabled": False}).is_success
+    with storage.storage(root):
+        pass
+    assert len(prompts) == 3
+    reply(first, second, second)
+    storage.set_passphrase(root)
+    assert not key_store
+    reply(first)
+    with pytest.raises(ValueError, match="Incorrect passphrase"):
+        Workspace(root)
+    reply(second)
+    with TestClient(create_app(root), base_url="http://127.0.0.1") as c:
+        assert c.get("/api/project").json()["keychain_prompt"] is False
+        assert c.post("/api/settings/keychain-prompt", json={"enabled": True}).is_success
+    reply(second, "Y")
+    with storage.storage(root):
+        pass
+    assert list(key_store.values()) == [second]
+    key_store[next(iter(key_store))] = first
+    reply(second, "")
+    with storage.storage(root):
+        pass
+    assert list(key_store.values()) == [first]
+    out, err = capsys.readouterr()
+    assert "unlock manually" in err.lower()
+    assert all(secret not in out + err for secret in (first, second))
+
+
+def test_keychain_prompt_preferences(root, interactive, monkeypatch, key_store):
+    reply, prompts = interactive
+    password = "fake workspace phrase"
+    reply(password, password, "")
+    init(root)
+    assert not key_store
+    reply(password, "no")
+    path = "/api/settings/keychain-prompt"
+    with TestClient(create_app(root), base_url="http://127.0.0.1") as c:
+        assert c.get("/api/project").json()["keychain_prompt"] is True
+        assert c.post(path, json={"enabled": "false"}).status_code == 422
+        assert c.post(path, json={"enabled": False, "password": password}).status_code == 422
+        assert (
+            c.post(
+                path, json={"enabled": False}, headers={"origin": "https://example.net"}
+            ).status_code
+            == 403
+        )
+        assert c.post(path, json={"enabled": False}).is_success
+    reply(password)
+    with storage.storage(root):
+        pass
+    assert len(prompts) == 6 and not key_store
+    monkeypatch.setenv("STUDIO_KEYCHAIN_PROMPT", "0")
+    reply(password)
+    with TestClient(create_app(root), base_url="http://127.0.0.1") as c:
+        assert c.get("/api/project").json()["keychain_prompt"] is None
+        assert c.post(path, json={"enabled": True}).status_code == 422
+    other = root.parent / "other"
+    reply(password, password)
+    init(other)
+    assert len(prompts) == 9 and not key_store
+
+
+def test_unavailable_keychain_and_no_offer_before_authentication(
+    root, interactive, monkeypatch, key_store, capsys
+):
+    reply, prompts = interactive
+    password = "fictional workspace passphrase"
+    reply(password, password, "yes")
+    init(root)
+    assert key_store
+
+    def unavailable():
+        raise RuntimeError(password)
+
+    monkeypatch.setattr(storage, "_keyring", unavailable)
+    reply(password, "yes")
+    with storage.storage(root):
+        pass
+    out, err = capsys.readouterr()
+    assert "Could not confirm" in err and password not in out + err
+    reply(password)
+
+    def damaged(db):
+        raise ValueError("Bad database")
+
+    monkeypatch.setattr(storage, "_authenticate", damaged)
+    with pytest.raises(ValueError, match="Bad database"), storage.storage(root):
+        pass
+    assert len(prompts) == 6
+
+
+def test_remember_migration_and_workspace_copy(root, interactive, key_store):
+    import shutil
+
+    reply, prompts = interactive
+    password = "migration example phrase"
+    init(root, plaintext=True)
+    reply(password, password, "y")
+    storage.encrypt(root, root.parent / "backup")
+    with storage.storage(root):
+        pass
+    assert len(prompts) == 3
+    copy = root.parent / "copy"
+    shutil.copytree(root, copy)
+    reply(password, "n")
+    with storage.storage(copy):
+        pass
+    assert len(prompts) == 5 and len(key_store) == 1

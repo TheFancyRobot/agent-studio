@@ -20,6 +20,7 @@ from .model_catalog import list_models
 from .plugins import discover
 from .providers import KEY_ROLE, Account, AccountRef
 from .schema import Name, Schema, Text
+from .storage import set_keychain_prompt
 from .verification import Incomplete
 from .workspace import Workspace
 
@@ -97,7 +98,7 @@ class Calibration(Schema):
     previous: Reference = "unset"
 
 
-class PlaintextConsent(Schema):
+class ToggleSetting(Schema):
     enabled: bool
 
 
@@ -233,8 +234,12 @@ def create_app(root: Path, *, created_key=None):
                 raise ValueError("Check the role, provider, revision and private key.") from None
             raise ValueError("Check the provider, profile name and account details.") from None
 
+    @app.post("/api/settings/keychain-prompt")
+    async def keychain_prompt(body: ToggleSetting):
+        return set_keychain_prompt(w.directory, body.enabled)
+
     @app.post("/api/settings/plaintext")
-    async def plaintext(body: PlaintextConsent):
+    async def plaintext(body: ToggleSetting):
         return w.plaintext_consent(body.enabled)
 
     @app.post("/api/integrations")

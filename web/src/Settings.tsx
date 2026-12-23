@@ -551,14 +551,12 @@ function Security({
   ];
   const blocked = project.credentials_enabled && records.length > 0;
   const { busy, stale, error } = editor;
-  function change(enabled: boolean) {
+  function change(setting: "plaintext" | "keychain-prompt", enabled: boolean) {
     void editor.save(async () => {
-      await api("settings/plaintext", { enabled });
-      return {
-        message: enabled
-          ? "Plaintext storage enabled."
-          : "Plaintext storage disabled.",
-      };
+      await api("settings/" + setting, { enabled });
+      const name =
+        setting === "plaintext" ? "Plaintext storage" : "Keychain prompt";
+      return { message: name + (enabled ? " enabled." : " disabled.") };
     });
   }
   return (
@@ -610,21 +608,42 @@ function Security({
                 checked={project.credentials_enabled}
                 disabled={busy || stale || blocked}
                 aria-describedby={blocked ? "plain-risk cleanup" : "plain-risk"}
-                onChange={(e) => void change(e.target.checked)}
+                onChange={(e) => change("plaintext", e.target.checked)}
               />
               Allow plaintext credential storage
             </label>
-            {error && (
-              <p
-                role="alert"
-                id="settings-edit-error"
-                tabIndex={-1}
-                className="text-error"
-              >
-                {error}
-              </p>
-            )}
           </>
+        )}
+        {project.unlock_mode === "passphrase" && (
+          <div className="space-y-2">
+            <label className="flex items-start gap-3 cursor-pointer">
+              <input
+                type="checkbox"
+                className="toggle toggle-primary shrink-0"
+                checked={project.keychain_prompt === true}
+                disabled={busy || stale || project.keychain_prompt === null}
+                aria-describedby="keychain-help"
+                onChange={(e) => change("keychain-prompt", e.target.checked)}
+              />
+              Ask to save this workspace’s passphrase in the system keychain
+            </label>
+            <p id="keychain-help" className="muted">
+              {project.keychain_prompt === null
+                ? "The server disabled this prompt with STUDIO_KEYCHAIN_PROMPT."
+                : "Studio asks in Terminal when you create a passphrase or unlock manually."}{" "}
+              Turning this off keeps any saved passphrase and automatic unlock.
+            </p>
+          </div>
+        )}
+        {error && (
+          <p
+            role="alert"
+            id="settings-edit-error"
+            tabIndex={-1}
+            className="text-error"
+          >
+            {error}
+          </p>
         )}
         <a
           className="link inline-block"
