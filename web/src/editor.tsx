@@ -1,4 +1,11 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useImperativeHandle,
+  type Ref,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { Plus, Trash2, X } from "lucide-react";
 import { TargetChoices } from "./Targets";
 import {
@@ -380,6 +387,7 @@ export function Editor({
   scenario: initialScenario,
   focusAttempts,
   template,
+  dirtyDraft,
   close,
   saved,
 }: {
@@ -387,6 +395,7 @@ export function Editor({
   scenario?: Scenario;
   focusAttempts?: boolean;
   template?: Scenario;
+  dirtyDraft: Ref<boolean>;
   close: () => void;
   saved: (p: Project, id: string) => void;
 }) {
@@ -487,6 +496,8 @@ export function Editor({
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty]);
+  // Once a generated draft has been submitted, navigation cannot cancel its PUT.
+  useImperativeHandle(dirtyDraft, () => dirty && !(busy && preview));
   const [removing, remove] = useState<number>();
   const turnInputs = useRef<(HTMLInputElement | null)[]>([]);
   function applyRemoval(turn: number, next: Scenario) {
@@ -623,13 +634,15 @@ export function Editor({
       saved(p, s.id);
     } catch (e) {
       if (e instanceof ApiError && e.reason === "invalid_project") {
-        if (mode === "Project YAML") diagnose(e.message);
+        diagnose(e.message);
         fail(
           e.message.includes("at line")
             ? e.message
             : mode === "Project YAML"
               ? "Check the project YAML before saving."
-              : "Check the scenario fields and shared references before saving.",
+              : !scenario && d.scenarios.length >= 100
+                ? "This project already has 100 scenarios. Remove a scenario before adding another."
+                : "Check the scenario fields and shared references before saving.",
         );
       } else fail((e as Error).message);
     } finally {
@@ -841,7 +854,11 @@ export function Editor({
                 <p>{error}</p>
                 {diagnostic && (
                   <details>
-                    <summary>YAML diagnostics</summary>
+                    <summary>
+                      {mode === "Project YAML"
+                        ? "YAML diagnostics"
+                        : "Validation details"}
+                    </summary>
                     <pre>{diagnostic}</pre>
                   </details>
                 )}

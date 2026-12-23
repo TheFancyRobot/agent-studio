@@ -131,3 +131,24 @@ test("a late save cannot replace another draft after Back and Forward", async ({
   );
   await expect(name).toHaveValue("Second draft", { timeout: 2000 });
 });
+
+test("Back asks before discarding edits to a generated draft", async ({
+  page,
+}) => {
+  const btn = (name: string) => page.getByRole("button", { name, exact: true });
+  await page.goto("/");
+  await btn("Run test").click();
+  await btn("Create test from failure").click();
+  await btn("Create draft").click();
+  const name = page.getByLabel("Name", { exact: true });
+  await name.fill("My unsaved draft");
+  const url = page.url();
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await page.goBack();
+  await expect(page).toHaveURL(url);
+  await expect(name).toHaveValue("My unsaved draft");
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.goBack();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(btn("Run test")).toBeVisible();
+});

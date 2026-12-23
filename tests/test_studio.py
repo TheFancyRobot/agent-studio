@@ -1089,3 +1089,19 @@ def test_preview_distinguishes_boolean_and_numeric_mock_values(client):
     body = {"revision": saved["revision"], "definition": d}
     preview = client.post("/api/project/preview", json=body).json()
     assert "Mock responses changed" in " ".join(preview["summary"])
+
+
+def test_preview_can_repair_invalid_on_disk_yaml(client, tmp_path):
+    from agent_studio.schema import digest
+
+    original = client.get("/api/project").json()["source"]
+    invalid = "scenarios: ["
+    (tmp_path / "studio.yaml").write_text(invalid)
+    body = {"revision": digest(invalid), "source": original}
+    preview = client.post("/api/project/preview", json=body)
+    assert preview.is_success
+    assert preview.json()["source"] == original and "-scenarios: [" in preview.json()["diff"]
+    assert "summary" not in preview.json()
+    assert (tmp_path / "studio.yaml").read_text() == invalid
+    assert client.post("/api/project/preview", json=body | {"source": invalid}).status_code == 422
+    assert client.put("/api/project", json=body).is_success

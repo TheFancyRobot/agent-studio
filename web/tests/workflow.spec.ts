@@ -439,3 +439,104 @@ test("cancelling a rejudge stops grading and a suite start is visible from histo
   }
   await expect(button(page, "Prepare new launch")).toBeVisible();
 });
+
+test("Form keeps server validation details available", async ({ page }) => {
+  await page.route("**/api/project/preview", (r) =>
+    r.fulfill({
+      status: 422,
+      json: {
+        reason: "invalid_project",
+        detail: "scenarios List should have at most 100 items after validation",
+      },
+    }),
+  );
+  await page.goto("/");
+  await button(page, "Edit").click();
+  await button(page, "Preview").click();
+  const alert = page.getByRole("alert");
+  await alert
+    .getByText("Validation details", { exact: true })
+    .click({ timeout: 3000 });
+  await expect(alert.getByText(/100 items/)).toBeVisible();
+});
+
+test("interim speech follows the latest line and a stale poll still adds other runs", async ({
+  page,
+  request,
+}) => {
+  const { ids } = await (
+    await request.post("/api/runs", {
+      data: { selection: "confirm", manual: true },
+    })
+  ).json();
+  const path = "/api/runs/" + ids[0];
+  const waiting = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  try {
+    await expect
+      .poll(async () => (await (await request.get(path)).json()).execution)
+      .toBe("waiting");
+    const snapshot = await (await request.get(path)).json();
+    const rows = await (await request.get("/api/runs")).json();
+    let reads = 0;
+    await page.route("**/api/runs", async (r) => {
+      reads++;
+      if (reads === 1) return r.fulfill({ json: rows });
+      // Only the in-flight poll can supply the other client's run.
+      if (reads > 2) return r.abort();
+      waiting.resolve();
+      await release.promise;
+      return r.fulfill({
+        json: [
+          { ...rows[0], id: "a".repeat(32), name: "Another client launched" },
+          ...rows,
+        ],
+      });
+    });
+    await page.route("**" + path, (r) => r.fulfill({ json: snapshot }));
+    await page.addInitScript(() => {
+      window.EventSource = class extends EventTarget {
+        onmessage = null;
+        constructor() {
+          super();
+          Object.assign(window, { source: this });
+        }
+        close() {}
+      } as unknown as typeof EventSource;
+    });
+    await page.setViewportSize({ width: 375, height: 740 });
+    await page.goto("/#" + ids[0]);
+    await waiting.promise;
+    const emit = (text: string) =>
+      page.evaluate(
+        (data) => {
+          Reflect.get(window, "source").onmessage({
+            data: JSON.stringify(data),
+          });
+        },
+        { ...snapshot, partial_recognition: { text, turn: 1, attempt: 1 } },
+      );
+    const thread = page.getByRole("region", { name: "Conversation" });
+    await emit("first partial");
+    await expect(thread).toContainText("first partial");
+    await emit("more interim speech ".repeat(120) + "last word");
+    await expect(thread).toContainText("last word");
+    expect(
+      await thread.evaluate(
+        (el) => el.scrollHeight - el.clientHeight - el.scrollTop,
+      ),
+    ).toBeLessThan(2);
+    await thread.evaluate((el) => (el.scrollTop = 0));
+    await expect(button(page, "Jump to latest reply")).toBeVisible();
+    await emit("another interim ".repeat(120) + "last word");
+    await expect(thread).toContainText("another interim");
+    expect(await thread.evaluate((el) => el.scrollTop)).toBe(0);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    release.resolve();
+    await expect(page.getByText("Another client launched")).toBeVisible();
+    await expect(thread).toContainText("last word");
+  } finally {
+    release.resolve();
+    await request.post(path + "/cancel", { data: {} });
+  }
+});

@@ -808,7 +808,12 @@ class Workspace:
             )
         result = {"source": draft, "diff": diff}
         if current != draft:
-            summary = change_summary(parse(current), proposed)
+            try:
+                previous = parse(current)
+            except (ValueError, yaml.YAMLError, TypeError, RecursionError):
+                # A valid replacement can repair a file edited outside Studio.
+                return result
+            summary = change_summary(previous, proposed)
             if summary:
                 result["summary"] = summary
         return result

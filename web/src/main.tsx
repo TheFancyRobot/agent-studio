@@ -885,7 +885,16 @@ function App() {
     media.addEventListener("change", sync);
     return () => media.removeEventListener("change", sync);
   }, [theme]);
+  const dirtyDraft = useRef(false);
   const restoreHistory = useEffectEvent(() => {
+    if (
+      dialog === "draft" &&
+      dirtyDraft.current &&
+      !window.confirm("Discard your unsaved draft and leave this run?")
+    ) {
+      window.history.pushState(null, "", "#" + id);
+      return;
+    }
     if (dialog === "failure" || dialog === "draft") {
       setTemplate(undefined);
       modal("");
@@ -930,6 +939,13 @@ function App() {
         update(p, projectTicket);
         // Discard snapshots older than a stream event or a completed mutation.
         if (before === runUpdates.current) display(current, rows);
+        else
+          list((previous) => {
+            const latest = previous.find((row) => row.id === id);
+            return latest
+              ? rows.map((row) => (row.id === id ? latest : row))
+              : rows;
+          });
         if (first.current) {
           first.current = false;
           if (!id && rows.length && home === "Latest run") show(rows[0].id);
@@ -1060,6 +1076,7 @@ function App() {
     interactive,
     reading,
     eventCount,
+    run?.partial_recognition?.text,
     run?.execution,
     run?.busy,
     loading,
@@ -2817,6 +2834,7 @@ function App() {
         <Editor
           project={p}
           focusAttempts={editAttempts}
+          dirtyDraft={dirtyDraft}
           scenario={dialog === "edit" ? s : undefined}
           template={dialog === "draft" ? template?.draft : undefined}
           close={() => {
