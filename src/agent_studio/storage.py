@@ -163,7 +163,14 @@ def _offer(folder, data, password):
             "Anyone with access to your unlocked keychain could open this workspace.",
             file=sys.stderr,
         )
-        answer = input(f"Save this workspace passphrase in {store} for future starts? [y/N] ")
+        # Team commands reserve stdout for JSON, even with an interactive stdin.
+        print(
+            f"Save this workspace passphrase in {store} for future starts? [y/N] ",
+            file=sys.stderr,
+            end="",
+            flush=True,
+        )
+        answer = input()
     except (EOFError, OSError):
         return
     if answer.strip().lower() not in ("y", "yes"):

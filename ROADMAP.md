@@ -41,7 +41,7 @@ A milestone is complete when its dependencies, deliverables, acceptance tests an
 
 ## M7 · Optional passphrase storage
 
-[Workspace startup](docs/src/content/docs/guides/encryption.md#remember-a-passphrase) supports opt-in automatic unlock, manual fallback and prompt suppression through server configuration or Security. [Storage tests](tests/test_storage.py) cover consent, recovery and rotation. [Browser tests](web/tests/credentials.spec.ts) check the preference and server override. The [Linux lab](scripts/secret_service.py) checks separate Secret Service sessions. Native macOS keychain dialogs and desktop permission policies still need manual validation.
+[Workspace startup](docs/src/content/docs/guides/encryption.md#remember-a-passphrase) supports opt-in automatic unlock, manual fallback and prompt suppression through server configuration or Security. [Storage tests](tests/test_storage.py) cover consent, recovery and rotation. [Browser tests](web/tests/credentials.spec.ts) check the preference and server override. The [Linux lab](scripts/secret_service.py) checks separate Secret Service sessions. A local macOS check verified that accepting the Terminal offer enabled automatic unlock on restart. Native permission dialogs and other desktop policies still need manual validation.
 
 ## Capability inventory
 
