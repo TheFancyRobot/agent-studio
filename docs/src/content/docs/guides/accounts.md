@@ -21,6 +21,10 @@ Every local client with access to Studio can use configured targets and change a
 4. Select **Verify and save**. Studio discovers the [Vapi assistants](https://docs.vapi.ai/api-reference/assistants/list), [Vapi squads](https://docs.vapi.ai/api-reference/squads/list) or [Retell chat agents](https://docs.retellai.com/api-references/list-chat-agents) the key can read. For Vapi, Studio takes the organization from the provider response when targets are listed. Discovery opens no chat or call.
 5. Choose **Back to workspace**. If you have no tests, choose **Create scenario** and [save one](/agent-studio/guides/write-a-test/). In **Test setup → Target**, pick an assistant, squad or chat agent by name under its account. Review the target's tools and whether you chose **Chat** or **Voice** before running.
 
+**Catalog checked** shows when Studio last read the provider’s target list. Check chat and voice separately. If voice is unavailable, follow the account links to configure missing speech roles and review the warnings at the top of Settings. If the default voice setup is incomplete, follow the link for the missing key or review the local transcription prompt. You must approve installation separately. A saved configuration alone cannot confirm that a call will succeed.
+
+If you see a save or removal receipt and a refresh warning together, choose **Refresh status**. This rereads the workspace without submitting your key or repeating the change. **Refresh targets** in Test setup contacts the provider again.
+
 ## Switch or refresh targets
 
 Change **Target** for the next run without editing the account or the scenario. In the suite dialog, choose **Target override** to run all members against one target. **Use scenario defaults** keeps each member's saved target.
@@ -36,7 +40,7 @@ Keys and discovered targets use the workspace's [storage policy](/agent-studio/g
 ## Replace or remove
 
 - For rotation, create a replacement key with the provider. Select **Manage**, enter the new key and confirm the voice setting. If you are changing only the voice setting, leave the key blank to keep it. Verify and save, then revoke the old key with the provider. A failed verification leaves the old account in place. Use a separate profile for a different Vapi organization.
-- To disconnect Studio, select **Remove** and confirm **Remove account**. This preserves existing evidence and YAML. Update scenarios that still use the removed target. Remove or revoke the credential with the provider separately. A restored backup can contain older credentials.
+- Select **Remove** to review which scenario defaults and suites use the account. Confirm **Remove account** to delete the workspace copy. This preserves existing evidence and YAML. Update scenarios that still use the removed target. Remove or revoke the credential with the provider separately. A restored backup can contain older credentials.
 - Wait for runs using the account to finish before making changes. If another client updated the account, reload the list and review the latest settings before submitting again.
 
 ## Automate setup
@@ -64,5 +68,5 @@ For REST, use the loopback server with JSON. Build the request in memory from yo
 ## Troubleshooting
 
 - **Empty list or discovery failed** — check that the private key has read access to the intended test account. Retell lists chat agents. Add targets at the provider, then use **Refresh targets**. Studio checks the selected target again before starting a session.
-- **Using environment settings** — a profile in the server’s `STUDIO_VAPI_PROFILES` or `STUDIO_RETELL_PROFILES` takes precedence over the entire saved profile of the same provider and name. IDs and keys never mix between sources. Remove the server override and restart to use the saved account again. Removing the saved copy leaves the override active.
+- **Server connection active · Saved copy inactive** — a profile in the server’s `STUDIO_VAPI_PROFILES` or `STUDIO_RETELL_PROFILES` takes precedence over the entire saved profile of the same provider and name. IDs and keys never mix between sources. Remove the server override and restart to use the saved account again. Removing the saved copy leaves the override active.
 - **Voice calls unavailable** — Studio saves the verified account and keeps its chat targets available. Check the warning at the top of Settings. Configure any missing [speech roles](/agent-studio/guides/settings/#connect-speech-and-an-agent) and watch the warning update after each save. If the voice extra is missing, install it and restart Studio. For a saved account, the checkbox controls voice. `STUDIO_VAPI_VOICE_PROFILES` applies to server environment profiles.

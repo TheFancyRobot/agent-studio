@@ -167,8 +167,13 @@ for (const [colorScheme, endpoint] of [
       await expect(key).toHaveAccessibleDescription(
         new RegExp(new URL(endpoint).host),
       );
+      await panel.getByLabel("Model ID").fill("fixture:model");
       await button("Load models").press("Enter");
       const model = panel.getByRole("combobox", { name: "Model", exact: true });
+      await expect(model).toBeVisible();
+      await button("Security").press("Enter");
+      await button("Stay").press("Enter");
+      await expect(model).toBeFocused();
       await expect(panel.getByLabel("Filter models")).toHaveCount(0);
       await model.click();
       const list = panel.getByRole("listbox", { name: "Models" });
@@ -182,6 +187,9 @@ for (const [colorScheme, endpoint] of [
       await expect(
         panel.getByText("No models match · Selected: other-1"),
       ).toBeInViewport();
+      await expect(model).toHaveAccessibleDescription(
+        "No models match · Selected: other-1",
+      );
       await model.press("Enter");
       await model.press("Escape");
       await expect(model).toBeFocused();
@@ -377,10 +385,10 @@ test("plaintext requires explicit consent in Security", async ({ page }) => {
   });
   await page.getByLabel("Model ID").fill("sample");
   await button("Save integration").click();
-  await expect(page.getByRole("alert")).toHaveText("fixture declined");
+  await expect(page.getByRole("alert")).toContainText("fixture declined");
 });
 
-test("endpoint aliases cannot switch providers and late saves leave new edits alone", async ({
+test("block endpoint aliases and retain a pending save through Escape and navigation", async ({
   page,
 }) => {
   let writes = 0;
@@ -398,7 +406,10 @@ test("endpoint aliases cannot switch providers and late saves leave new edits al
   await page.route("**/api/integrations", async (route) => {
     writes++;
     await response.promise;
-    await route.fulfill({ json: {} });
+    await route.fulfill({
+      status: 422,
+      json: { detail: "Provider refused this model" },
+    });
   });
   await page.getByLabel("Base URL").fill("openai");
   await page.getByLabel("API key (optional)").fill("fictional-local-key");
@@ -409,11 +420,21 @@ test("endpoint aliases cannot switch providers and late saves leave new edits al
   await page.getByLabel("Model ID").fill("sample");
   const saved = page.waitForResponse("**/api/integrations");
   await button("Save integration").click();
-  await button("Configure Chat target").click();
-  await page.getByLabel("Model ID").fill("keep-my-work");
+  await expect(button("Saving…")).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await expect(button("Back to workspace")).toBeDisabled();
+  await expect(button("Security")).toBeDisabled();
+  await expect(button("Configure Chat target")).toBeDisabled();
   response.resolve();
   await saved;
-  await expect(page.getByLabel("Model ID")).toHaveValue("keep-my-work");
+  await expect(page.getByRole("alert")).toContainText(
+    "Judge · Provider refused this model",
+  );
+  await expect(page.getByLabel("Model ID")).toHaveValue("sample");
+  await button("Configure Chat target").click();
+  await button("Stay").click();
+  await expect(page.getByLabel("Model ID")).toHaveValue("sample");
+  expect(writes).toBe(1);
 });
 
 test("remove local and inactive Wyoming integrations without re-entering the endpoint", async ({
@@ -452,9 +473,17 @@ test("remove local and inactive Wyoming integrations without re-entering the end
   await page.goto("/");
   await button("Settings").click();
   for (const role of ["Judge", "Reply transcription"]) {
-    const manage = button("Manage " + role);
+    const manage = button(
+      (role === "Judge" ? "Manage " : "Remove inactive settings for ") + role,
+    );
     await manage.click();
     if (role === "Judge") await button("Remove").click();
+    else {
+      await expect(button("Cancel")).toBeFocused();
+      await expect(
+        page.getByText(/keep using the server connection/),
+      ).toBeVisible();
+    }
     await button("Confirm removal").click();
     await expect(manage).toHaveCount(0);
   }

@@ -375,6 +375,7 @@ function speechSetup(
   targets: (Project["targets"][string] | undefined)[],
   choices: SpeechChoices,
   set: (next: SpeechChoices) => void,
+  openKey: (role: string) => void,
 ) {
   const values: SpeechChoices = {};
   let missing = false;
@@ -417,9 +418,21 @@ function speechSetup(
     fields.push(
       <p key={role + "-key"} role="status">
         {speechLabels[role]} · {name} needs a key.{" "}
-        {project.credentials_enabled
-          ? "Add it in Settings."
-          : "Review credential storage in Settings."}
+        <button
+          type="button"
+          className="link"
+          onClick={() => openKey(role + "." + name)}
+        >
+          {project.credentials_enabled
+            ? key.saved_provider
+              ? "Review inactive key"
+              : "Add key in Settings"
+            : "Review credential storage in Settings"}
+          <span className="sr-only">
+            {" "}
+            for {speechLabels[role]} · {name}
+          </span>
+        </button>
       </p>,
     );
   }
@@ -747,6 +760,13 @@ function App() {
       previous && setupChangedSince(previous, next) ? previous : next,
     );
   }
+  async function refreshProject(settings = false) {
+    const ticket = ++projectRequests.current;
+    update(
+      await api<Project>(settings ? "project?settings=true" : "project"),
+      ticket,
+    );
+  }
   function reset() {
     inspect(undefined);
     selectAttempt(undefined);
@@ -812,7 +832,8 @@ function App() {
     window.addEventListener("popstate", back);
     return () => window.removeEventListener("popstate", back);
   }, []);
-  const settingsOpen = dialog === "settings";
+  const [settingsKey, openKey] = useState<string>();
+  const settingsOpen = dialog === "settings" || !!settingsKey;
   useEffect(() => {
     let checkSettings = settingsOpen;
     let active = true,
@@ -877,8 +898,7 @@ function App() {
           ),
         ),
       );
-      const projectTicket = ++projectRequests.current;
-      update(await api<Project>("project"), projectTicket);
+      await refreshProject();
       const failed = accounts.filter(
         (_, i) => results[i].status === "rejected",
       );
@@ -1002,7 +1022,7 @@ function App() {
       r.execution === "completed",
   );
   const suite = p.definition.suites[dialog.slice(6)];
-  const setup = speechSetup(p, [adapter], speech, setSpeech);
+  const setup = speechSetup(p, [adapter], speech, setSpeech, openKey);
   const members = suite?.map((k) => scenarios.find((s) => s.id === k)!) ?? [];
   const unavailableTargets = members.filter(
     (m) => !Object.hasOwn(p.targets, suiteTarget || m.target),
@@ -1019,6 +1039,7 @@ function App() {
     members.map((s) => p.targets[suiteTarget || s.target]),
     suiteSpeech,
     setSuiteSpeech,
+    openKey,
   );
   const suiteChanged =
     suiteRevision?.definition !== p.revision ||
@@ -2445,12 +2466,14 @@ function App() {
           />
         </Modal>
       )}
-      {dialog === "settings" && (
+      {settingsOpen && (
         <Settings
+          refreshSettings={() => refreshProject(true)}
+          initialKey={settingsKey}
           key={p.unlock_mode}
           project={p}
           update={update}
-          close={() => modal("")}
+          close={() => (settingsKey ? openKey(undefined) : modal(""))}
         >
           <section className="space-y-4">
             <h3>Appearance</h3>
@@ -2531,15 +2554,33 @@ function App() {
                 This suite was removed. Close this dialog to choose another.
               </p>
             )}
-            {suite && suiteChanged && (
-              <p role="alert">
-                {suiteRevision?.definition === p.revision
-                  ? "Integrations changed."
-                  : "The project changed."}{" "}
-                Reopen this suite and check the targets and version before
-                running.
-              </p>
-            )}
+            {suite &&
+              suiteChanged &&
+              (suiteRevision?.definition === p.revision ? (
+                <div className="space-y-2 p-3 bg-warning/10 rounded-box">
+                  <p role="alert">
+                    Integrations changed. Check each target, speech profile,
+                    tool policy and version before running.
+                  </p>
+                  <button
+                    className="btn btn-sm"
+                    disabled={unavailableTargets.length > 0}
+                    onClick={() =>
+                      setSuiteRevision({
+                        definition: p.revision,
+                        integrations: p.integration_revision,
+                      })
+                    }
+                  >
+                    Use updated setup
+                  </button>
+                </div>
+              ) : (
+                <p role="alert">
+                  The project changed. Reopen this suite and check the targets
+                  and version before running.
+                </p>
+              ))}
             {suite && Object.keys(p.targets).length > 0 && (
               <label className="field">
                 Target override

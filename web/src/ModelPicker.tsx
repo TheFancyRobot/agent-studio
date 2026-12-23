@@ -16,6 +16,7 @@ export function ModelPicker({
   ready,
   initial,
   azure,
+  onSelect,
 }: {
   role: string;
   provider: string;
@@ -25,6 +26,7 @@ export function ModelPicker({
   ready: boolean;
   initial?: string;
   azure: boolean;
+  onSelect: () => void;
 }) {
   const [selected, selectModel] = useState(initial ?? "");
   const [catalog, setCatalog] = useState<Catalog>();
@@ -81,7 +83,7 @@ export function ModelPicker({
         {waiting
           ? "Loading models…"
           : models.length > 0
-            ? `${models.length} models available.`
+            ? `${models.length} models loaded.`
             : ""}
       </p>
       {!azure && (
@@ -105,6 +107,7 @@ export function ModelPicker({
         <label className="field">
           {azure ? "Deployment name" : "Model ID"}
           <input
+            id="model-input"
             name="model"
             className="input"
             required
@@ -114,7 +117,14 @@ export function ModelPicker({
           />
         </label>
       ) : (
-        <ModelList models={models} selected={selected} choose={selectModel} />
+        <ModelList
+          models={models}
+          selected={selected}
+          choose={(id) => {
+            if (id !== selected) onSelect();
+            selectModel(id);
+          }}
+        />
       )}
       {message && (
         <p role="status" className="muted">
@@ -198,10 +208,12 @@ function ModelList({
       <label className="field">
         Model
         <input
+          id="model-input"
           ref={input}
           className="input pr-10"
           role="combobox"
           aria-expanded={open}
+          aria-describedby={open ? "model-matches" : undefined}
           aria-controls={open ? "model-options" : undefined}
           aria-autocomplete="list"
           aria-activedescendant={
@@ -247,7 +259,11 @@ function ModelList({
           className="absolute inset-x-0 z-10 mt-1 flex max-h-[min(17rem,35dvh)] flex-col rounded-field border border-base-300 bg-base-100 shadow-lg"
           onMouseDown={(e) => e.preventDefault()}
         >
-          <p role="status" className="muted px-3 py-2 truncate shrink-0">
+          <p
+            id="model-matches"
+            role="status"
+            className="muted px-3 py-2 wrap-anywhere max-h-[14dvh] overflow-y-auto shrink-0"
+          >
             {matches.length
               ? `${matches.length} ${matches.length === 1 ? "match" : "matches"}`
               : "No models match"}

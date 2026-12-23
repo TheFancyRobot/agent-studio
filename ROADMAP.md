@@ -32,6 +32,12 @@ A milestone is complete when its dependencies, deliverables, acceptance tests an
 - **M4, M5** · [Editor checks](web/tests/library.spec.ts) cover removing turns, resolving affected checks and interruptions, shared rubrics and visible keyboard focus with validation errors. [Navigation checks](web/tests/navigation.spec.ts) cover the 780 px boundary, modal focus, delayed sends and drafts. Manual screen reader and physical keyboard checks remain open.
 - **M6** · [Settings tests](web/tests/settings.spec.ts) require explicit model discovery for draft and saved connections, including speech, custom endpoints and late responses. The model picker filters visible options by name or ID and preserves the selection on Escape. [Account tests](web/tests/accounts.spec.ts) and [speech tests](tests/test_integrations.py) cover saving before speech is ready, rechecking saved requirements and restoring voice without a second discovery. A [refresh during an Apple speech check](tests/test_accounts.py) discards the warning for a removed target. Verify live provider catalogs separately. The [quickstart](docs/src/content/docs/guides/quickstart.md#check-a-launch) describes the recovery choices.
 
+## Phase 2 UX verification
+
+- **M3, M6, M7** · [Account and credential tests](web/tests/credentials.spec.ts) cover reserved names, read-only refresh after a committed change, keyboard focus, server overrides, affected tests and suites, and one unsaved form at a time. A delayed settings read cannot replace newer account data. Suites preserve selected speech profiles and targets through key setup and require explicit review of changed integrations. [Security](docs/src/content/docs/guides/encryption.md#plaintext-labs) lists the records blocking plaintext opt-out, including keyless integrations.
+- **M2, M6** · [Settings](web/tests/settings.spec.ts) distinguishes the selected model from filtered matches, keeps pending saves open and reports role-specific errors. [Speech key tests](web/tests/keys.spec.ts) exercise a blocked launch, direct field focus and return to the same setup. [Account setup](docs/src/content/docs/guides/accounts.md) separates target discovery from voice prerequisites.
+- **Remaining verification** · Browser fixtures cover keyboard interaction, both themes and narrow screens. Live provider access, screen reader checks and participant validation remain open for these workflows.
+
 ## Capability inventory
 
 | Area | Implemented in the preview | Remaining verification or implementation |

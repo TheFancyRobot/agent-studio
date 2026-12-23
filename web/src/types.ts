@@ -34,6 +34,7 @@ export type Project = {
   managed_roles: string[];
   integration_revision: string;
   settings_issues: string[];
+  speech_issue?: string | null;
   transcription_setup?: {
     port: number;
     action: "install" | "start" | "busy";
