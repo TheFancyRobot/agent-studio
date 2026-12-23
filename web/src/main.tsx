@@ -673,6 +673,13 @@ function WorkspaceNavigation({
 // change references and must stay in memory.
 type PendingLaunch = { key: string; description?: string; body?: object };
 
+function setupChangedSince(previous: Project, next: Project) {
+  return (
+    previous.revision !== next.revision ||
+    previous.integration_revision !== next.integration_revision
+  );
+}
+
 function App() {
   const [theme, setTheme] = useState(localStorage.theme ?? "System");
   const [home, setHome] = useState(localStorage.home ?? "Scenarios");
@@ -735,7 +742,10 @@ function App() {
     if (ticket <= appliedProject.current) return;
     appliedProject.current = ticket;
     setProject(next);
-    review((previous) => previous ?? next);
+    // Keep discovered target names current until a setup change needs review.
+    review((previous) =>
+      previous && setupChangedSince(previous, next) ? previous : next,
+    );
   }
   function reset() {
     inspect(undefined);
@@ -1013,10 +1023,7 @@ function App() {
   const suiteChanged =
     suiteRevision?.definition !== p.revision ||
     suiteRevision.integrations !== p.integration_revision;
-  const setupChanged =
-    reviewed &&
-    (reviewed.revision !== p.revision ||
-      reviewed.integration_revision !== p.integration_revision);
+  const setupChanged = reviewed && setupChangedSince(reviewed, p);
 
   function saved(next: Project, key: string) {
     update(next);

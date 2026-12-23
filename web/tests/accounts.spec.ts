@@ -359,6 +359,43 @@ test("keep common speech profiles and reset recording when switching voice targe
   });
 });
 
+test("first discovery keeps launch ready and identifies the target in a later review", async ({
+  page,
+  request,
+}) => {
+  const project: Project = await (await request.get("/api/project")).json();
+  project.accounts = [{ ...savedAccount("1", []), catalog_loaded: false }];
+  await page.route("**/api/project", (route) =>
+    route.fulfill({ json: project }),
+  );
+  await page.route("**/api/accounts/refresh", (route) => {
+    project.accounts = [savedAccount("2", [assistant])];
+    project.targets[assistant] = {
+      ...registered,
+      kind: "assistant",
+      label: "Reception",
+    };
+    return route.fulfill({ json: project.accounts[0] });
+  });
+
+  await page.goto("/");
+  await expect(page.getByText("Target list updated.")).toBeVisible();
+  const run = page.getByRole("button", { name: "Run test", exact: true });
+  await expect(run).toBeEnabled();
+  await page
+    .getByRole("combobox", { name: "Target", exact: true })
+    .selectOption(assistant);
+  await expect(run).toBeEnabled();
+
+  project.integration_revision = "e".repeat(64);
+  project.accounts = [savedAccount("3", [assistant])];
+  project.targets[assistant].label = "New reception";
+  await expect(page.getByRole("group", { name: "Setup review" })).toContainText(
+    /Previous.*vapi\.qa · Reception.*Current.*vapi\.qa · New reception/,
+  );
+  await expect(run).toBeDisabled();
+});
+
 test("a delayed poll cannot restore targets removed by a refresh", async ({
   page,
   request,
