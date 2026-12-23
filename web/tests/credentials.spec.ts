@@ -93,6 +93,7 @@ for (const op of ["add", "replace", "remove"]) {
   test("retry only the read after account " + op, async ({ page }) => {
     const lab = await workspace(page);
     lab.project.accounts = op === "add" ? [] : [account("qa")];
+    const remove = button(page, "Remove vapi.qa");
     let writes = 0;
     await page.route(/\/api\/accounts(\/remove)?$/, (r) => {
       writes++;
@@ -101,6 +102,10 @@ for (const op of ["add", "replace", "remove"]) {
       return r.fulfill({ json: lab.project.accounts[0] ?? { removed: true } });
     });
     await settings(page);
+    const enabledColor =
+      op === "replace"
+        ? await remove.evaluate((el) => getComputedStyle(el).color)
+        : undefined;
     await button(
       page,
       op === "add"
@@ -118,9 +123,20 @@ for (const op of ["add", "replace", "remove"]) {
     await expect(retry).toBeFocused();
     await expect(page.getByText(/couldn’t refresh/i)).toBeVisible();
     await expect(button(page, "Add account")).toBeDisabled();
+    if (enabledColor) {
+      await expect(remove).toBeDisabled();
+      await expect(remove).not.toHaveCSS("color", enabledColor);
+      const manage = button(page, "Manage vapi.qa");
+      await expect(manage).toBeDisabled();
+      await expect(remove).toHaveCSS(
+        "color",
+        await manage.evaluate((el) => getComputedStyle(el).color),
+      );
+    }
     lab.reconnect();
     await retry.click();
     await expect(retry).toHaveCount(0);
+    if (enabledColor) await expect(remove).toHaveCSS("color", enabledColor);
     await expect(button(page, "Manage vapi.qa")).toHaveCount(
       op === "remove" ? 0 : 1,
     );

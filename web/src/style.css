@@ -15,6 +15,7 @@
   --color-primary: #11675f;
   --color-primary-content: #fff;
   --color-error: #a63428;
+  --color-error-content: #fff;
   --color-warning: #845113;
   --color-success: #1c704b;
   --radius-selector: 0.45rem;
@@ -37,6 +38,7 @@
   --color-primary: #76d6c3;
   --color-primary-content: #112a29;
   --color-error: #ffa294;
+  --color-error-content: #150406;
   --color-warning: #eec279;
   --color-success: #8cdeb3;
   --radius-selector: 0.45rem;

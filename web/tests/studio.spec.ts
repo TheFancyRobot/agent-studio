@@ -76,6 +76,13 @@ for (const scheme of ["dark", "light"] as const)
     await expect(
       page.getByRole("link", { name: "Docs", exact: true }),
     ).toBeFocused();
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page.getByRole("button", { name: "Add account" }).click();
+    await page.getByLabel("Profile name").fill("qa");
+    await page.keyboard.press("Escape");
+    await expect(
+      page.getByRole("button", { name: "Discard changes" }),
+    ).toBeVisible();
     const ratios = await page.evaluate(() => {
       function lum(rgb: string) {
         const [r, g, b] = rgb
@@ -93,6 +100,7 @@ for (const scheme of ["dark", "light"] as const)
         ".muted",
         ".btn-ghost",
         ".btn-primary",
+        ".btn-error",
         ".seg button",
         ".input",
         ".select",
