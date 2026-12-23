@@ -447,7 +447,7 @@ export function Accounts({
                     </button>
                   )}
                   <button
-                    className="btn btn-sm btn-ghost text-error"
+                    className="btn btn-sm btn-ghost enabled:text-error"
                     id={"remove-" + accountName(a)}
                     aria-label={"Remove " + accountName(a)}
                     onClick={() =>

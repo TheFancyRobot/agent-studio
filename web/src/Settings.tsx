@@ -1010,7 +1010,7 @@ function IntegrationForm({
           {saved && !removing && (
             <button
               type="button"
-              className="btn btn-ghost btn-sm text-error ml-auto"
+              className="btn btn-ghost btn-sm enabled:text-error ml-auto"
               onClick={() => {
                 editor.open({ ...draft, remove: true });
               }}
