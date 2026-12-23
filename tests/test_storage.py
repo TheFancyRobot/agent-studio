@@ -1,3 +1,4 @@
+import io
 import os
 import sqlite3
 from pathlib import Path
@@ -444,7 +445,7 @@ def interactive(monkeypatch):
     def reply(*answers):
         inputs = iter(answers)
 
-        def read(label):
+        def read(label=""):
             prompts.append(label)
             return next(inputs)
 
@@ -454,12 +455,23 @@ def interactive(monkeypatch):
     return reply, prompts
 
 
+def test_keychain_offer_keeps_redirected_stdout_clean(root, monkeypatch, capsys, key_store):
+    terminal = io.StringIO("\n")
+    monkeypatch.setattr(terminal, "isatty", lambda: True)
+    monkeypatch.setattr(storage.sys, "stdin", terminal)
+    storage._offer(root, b"header", "fictional passphrase")
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert "Save this workspace passphrase" in err and "[y/N]" in err
+    assert terminal.tell() == 1 and not key_store
+
+
 def test_remember_after_creation_rotation_and_failure(root, interactive, key_store, capsys):
     reply, prompts = interactive
     first, second = "private example one", "private example two"
     reply(first, first, "yes")
     init(root)
-    assert len(prompts) == 3 and "[y/N]" in prompts[-1]
+    assert len(prompts) == 3
     assert list(key_store.values()) == [first]
     with TestClient(create_app(root), base_url="http://127.0.0.1") as c:
         assert first not in c.get("/api/project").text
