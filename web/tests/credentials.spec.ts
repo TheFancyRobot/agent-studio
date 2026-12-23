@@ -126,6 +126,12 @@ for (const op of ["add", "replace", "remove"]) {
     if (enabledColor) {
       await expect(remove).toBeDisabled();
       await expect(remove).not.toHaveCSS("color", enabledColor);
+      const manage = button(page, "Manage vapi.qa");
+      await expect(manage).toBeDisabled();
+      await expect(remove).toHaveCSS(
+        "color",
+        await manage.evaluate((el) => getComputedStyle(el).color),
+      );
     }
     lab.reconnect();
     await retry.click();
