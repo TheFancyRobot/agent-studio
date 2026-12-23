@@ -130,6 +130,7 @@ export function useSettingsEdit(
     });
   }
   function finish() {
+    if (!active) focus.current = ["storage-preference"];
     if (active?.kind === "role")
       focus.current = ["role-" + active.role, "role-heading-" + active.role];
     if (active?.kind === "key")

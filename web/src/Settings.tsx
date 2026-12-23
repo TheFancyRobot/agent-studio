@@ -603,6 +603,7 @@ function Security({
             )}
             <label className="flex items-center gap-3 cursor-pointer">
               <input
+                id="storage-preference"
                 type="checkbox"
                 className="toggle toggle-warning"
                 checked={project.credentials_enabled}
@@ -618,6 +619,7 @@ function Security({
           <div className="space-y-2">
             <label className="flex items-start gap-3 cursor-pointer">
               <input
+                id="storage-preference"
                 type="checkbox"
                 className="toggle toggle-primary shrink-0"
                 checked={project.keychain_prompt === true}

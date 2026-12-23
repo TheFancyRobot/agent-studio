@@ -128,16 +128,30 @@ def set_keychain_prompt(folder, enabled):
     if unlock_mode(folder) != "passphrase" or keychain_prompt(folder) is None:
         raise ValueError("The keychain prompt is unavailable for this workspace.")
     path = folder / NO_PROMPT
-    if enabled:
-        path.unlink(missing_ok=True)
-    elif not path.exists():
-        write_private(path, b"")
+    try:
+        if enabled:
+            path.unlink(missing_ok=True)
+        elif not path.exists():
+            write_private(path, b"")
+    except OSError:
+        raise ValueError(
+            "Could not save the prompt setting. Check workspace write access."
+        ) from None
     return {"enabled": enabled}
 
 
 def _account(folder, data):
     # Copies and previous passphrases must not silently unlock a different workspace.
-    return hashlib.sha256(os.fsencode(folder.resolve()) + data).hexdigest()
+    if sys.platform == "darwin":
+        # resolve() preserves the caller's spelling on case-insensitive APFS.
+        fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            path = fcntl.fcntl(fd, fcntl.F_GETPATH, bytes(1024)).split(b"\0", 1)[0]
+        finally:
+            os.close(fd)
+    else:
+        path = os.fsencode(folder.resolve())
+    return hashlib.sha256(path + data).hexdigest()
 
 
 def _offer(folder, data, password):
@@ -154,19 +168,27 @@ def _offer(folder, data, password):
         return
     if answer.strip().lower() not in ("y", "yes"):
         return
+    written = False
     try:
         account = _account(folder, data)
         ring = _keyring()
         ring.set_password(PASSPHRASES, account, password)
+        written = True
         if ring.get_password(PASSPHRASES, account) != password:
             raise ValueError
         if not (folder / REMEMBERED).exists():
             write_private(folder / REMEMBERED, b"")
     except Exception:  # noqa: BLE001 - never print backend errors containing credentials
+        if written:
+            with suppress(Exception):
+                ring.delete_password(PASSPHRASES, account)
+                written = False
         print(
             "Could not confirm keychain storage. Keep your passphrase for next time.",
             file=sys.stderr,
         )
+        if written:
+            print("The keychain may still contain a copy. Check it manually.", file=sys.stderr)
     else:
         print(f"Passphrase saved in {store}. Keep a separate recovery copy.", file=sys.stderr)
 

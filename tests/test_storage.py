@@ -466,6 +466,10 @@ def test_remember_after_creation_rotation_and_failure(root, interactive, key_sto
         assert c.post("/api/settings/keychain-prompt", json={"enabled": False}).is_success
     with storage.storage(root):
         pass
+    alternate = root.with_name(root.name.upper())
+    if alternate.exists() and alternate.samefile(root):
+        with storage.storage(alternate):
+            pass
     assert len(prompts) == 3
     reply(first, second, second)
     storage.set_passphrase(root)
@@ -509,6 +513,15 @@ def test_keychain_prompt_preferences(root, interactive, monkeypatch, key_store):
             ).status_code
             == 403
         )
+
+        def denied(*args):
+            raise PermissionError(password)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(storage, "write_private", denied)
+            failed = c.post(path, json={"enabled": False})
+            assert failed.status_code == 422 and "write access" in failed.json()["detail"]
+            assert password not in failed.text
         assert c.post(path, json={"enabled": False}).is_success
     reply(password)
     with storage.storage(root):
@@ -571,3 +584,23 @@ def test_remember_migration_and_workspace_copy(root, interactive, key_store):
     with storage.storage(copy):
         pass
     assert len(prompts) == 5 and len(key_store) == 1
+
+
+@pytest.mark.parametrize("can_delete", [False, True])
+def test_unconfirmed_save_cleans_up(root, interactive, monkeypatch, key_store, capsys, can_delete):
+    reply, _ = interactive
+    password = "sensitive test password"
+    reply(password, password, "yes")
+
+    def unavailable(*args):
+        raise RuntimeError(password)
+
+    monkeypatch.setattr(storage._keyring, "get_password", unavailable)
+    if not can_delete:
+        monkeypatch.setattr(storage._keyring, "delete_password", unavailable)
+    init(root)
+    assert not (root / ".agent-studio" / storage.REMEMBERED).exists()
+    assert bool(key_store) is not can_delete
+    out, err = capsys.readouterr()
+    assert ("may still contain a copy" in err) is not can_delete
+    assert password not in out + err

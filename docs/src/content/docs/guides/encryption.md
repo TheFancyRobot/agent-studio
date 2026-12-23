@@ -38,8 +38,8 @@ Both controls affect only the offer. To stop automatic unlock, remove the **Agen
 ```sh
 python3 - <<'PYTHON'
 import hashlib, os, pathlib
-folder = pathlib.Path(".agent-studio").resolve()
-print(hashlib.sha256(os.fsencode(folder) + (folder / "mlkem1024").read_bytes()).hexdigest())
+os.chdir(".agent-studio")
+print(hashlib.sha256(os.getcwdb() + pathlib.Path("mlkem1024").read_bytes()).hexdigest())
 PYTHON
 ```
 

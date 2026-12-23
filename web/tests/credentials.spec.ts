@@ -453,6 +453,7 @@ for (const colorScheme of ["dark", "light"] as const) {
       await expect(toggle).toHaveAccessibleDescription(/automatic unlock/);
       await toggle.press("Space");
       await expect(toggle).not.toBeChecked();
+      await expect(toggle).toBeFocused();
       await page.screenshot({
         path: "test-results/keychain-" + colorScheme + ".png",
       });
