@@ -1,0 +1,273 @@
+import { test, expect, type Page } from "@playwright/test";
+import type { Project } from "../src/types";
+
+const button = (page: Page, name: string) =>
+  page.getByRole("button", { name, exact: true });
+function account(name: string, overridden = false) {
+  return {
+    name,
+    provider: "vapi",
+    overridden,
+    targets: overridden ? [] : ["vapi." + name],
+    voice: false,
+    checked: "2026-01-01T00:00:00Z",
+    catalog_loaded: true,
+    catalog_count: 1,
+    revision: "a".repeat(32),
+  };
+}
+async function workspace(page: Page) {
+  const project: Project = await (
+    await page.request.get("/api/project")
+  ).json();
+  let offline = false;
+  await page.route(/\/api\/project(\?settings=true)?$/, (r) =>
+    offline ? r.abort() : r.fulfill({ json: project }),
+  );
+  return {
+    project,
+    disconnect: () => (offline = true),
+    reconnect: () => (offline = false),
+  };
+}
+async function settings(page: Page) {
+  await page.goto("/");
+  await button(page, "Settings").click();
+}
+
+test("reserved profile is explained on the field before sending a credential", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 740 });
+  let posts = 0;
+  await page.route("**/api/accounts", (r) => {
+    posts++;
+    return r.fulfill({ status: 422, json: { detail: "Rejected fixture" } });
+  });
+  await settings(page);
+  await button(page, "Add account").click();
+  const field = page.getByLabel("Profile name");
+  await field.fill("default");
+  await page.getByLabel("Private API key").fill("fictional-secret");
+  await button(page, "Verify and save").click();
+  await expect(field).toBeFocused();
+  await expect(field).toHaveAccessibleDescription(/default.*reserved/i);
+  await expect(field).toBeInViewport();
+  await expect(page.getByRole("dialog")).not.toContainText("fictional-secret");
+  expect(posts).toBe(0);
+});
+
+test("manage and remove actions identify the account and explain affected tests", async ({
+  page,
+}) => {
+  const { project } = await workspace(page);
+  project.accounts = [account("qa"), account("prod", true)];
+  project.definition.scenarios[0].target = "vapi.qa";
+  await page.route("**/api/accounts/remove", (r) => {
+    project.accounts.shift();
+    return r.fulfill({ json: { removed: true } });
+  });
+  await settings(page);
+  const manage = button(page, "Manage vapi.qa");
+  await manage.click();
+  await button(page, "Cancel").click();
+  await expect(manage).toBeFocused();
+  const overridden = button(page, "Remove vapi.prod");
+  await overridden.click();
+  await expect(page.getByText(/server connection stays active/i)).toBeVisible();
+  await button(page, "Cancel").click();
+  await expect(overridden).toBeFocused();
+  await button(page, "Remove vapi.qa").click();
+  const form = page.getByRole("region", { name: "Provider accounts" });
+  await expect(form).toContainText(project.definition.scenarios[0].name);
+  await expect(form).toContainText("booking");
+  await expect(button(page, "Cancel")).toBeFocused();
+  await button(page, "Remove account").click();
+  await expect(overridden).toBeFocused();
+  await overridden.press("Enter");
+  await button(page, "Remove account").press("Enter");
+  await expect(button(page, "Add account")).toBeFocused();
+});
+
+for (const op of ["add", "replace", "remove"]) {
+  test("retry only the read after account " + op, async ({ page }) => {
+    const lab = await workspace(page);
+    lab.project.accounts = op === "add" ? [] : [account("qa")];
+    let writes = 0;
+    await page.route(/\/api\/accounts(\/remove)?$/, (r) => {
+      writes++;
+      lab.project.accounts = op === "remove" ? [] : [account("qa")];
+      lab.disconnect();
+      return r.fulfill({ json: lab.project.accounts[0] ?? { removed: true } });
+    });
+    await settings(page);
+    await button(
+      page,
+      op === "add"
+        ? "Add account"
+        : (op === "remove" ? "Remove" : "Manage") + " vapi.qa",
+    ).click();
+    if (op === "add") await page.getByLabel("Profile name").fill("qa");
+    if (op !== "remove")
+      await page.getByLabel("Private API key").fill("fictional");
+    await button(
+      page,
+      op === "remove" ? "Remove account" : "Verify and save",
+    ).click();
+    const retry = button(page, "Refresh status");
+    await expect(retry).toBeFocused();
+    await expect(page.getByText(/couldn’t refresh/i)).toBeVisible();
+    await expect(button(page, "Add account")).toBeDisabled();
+    lab.reconnect();
+    await retry.click();
+    await expect(retry).toHaveCount(0);
+    await expect(button(page, "Manage vapi.qa")).toHaveCount(
+      op === "remove" ? 0 : 1,
+    );
+    expect(writes).toBe(1);
+  });
+}
+
+test("one draft at a time, including preset keys and switching providers", async ({
+  page,
+}) => {
+  await settings(page);
+  const section = page.getByRole("region", {
+    name: "Simulated caller inference key",
+  });
+  await section.getByRole("button", { name: "Add key" }).click();
+  const key = section.getByLabel(/New simulated caller API key/);
+  await key.fill("temporary-secret");
+  await button(page, "Add account").click();
+  await button(page, "Stay").click();
+  await expect(key).toHaveValue("temporary-secret");
+  await button(page, "Add account").click();
+  await button(page, "Discard changes").click();
+  await expect(key).toHaveCount(0);
+  const secret = page.getByLabel("Private API key");
+  await secret.fill("temporary-secret");
+  await page
+    .getByRole("combobox", { name: "Provider", exact: true })
+    .selectOption("retell");
+  await expect(secret).toHaveValue("");
+  await button(page, "Configure Judge").click();
+  await button(page, "Discard changes").click();
+  await expect(secret).toHaveCount(0);
+  await page.getByLabel("Model ID").fill("unsaved");
+  await page.keyboard.press("Escape");
+  await button(page, "Stay").click();
+  await expect(page.getByLabel("Model ID")).toHaveValue("unsaved");
+  await button(page, "Security").click();
+  await button(page, "Discard changes").click();
+  await expect(
+    page.getByText("Workspace storage", { exact: true }),
+  ).toBeVisible();
+});
+
+test("a saved voice account links directly to its missing transcription role", async ({
+  page,
+}) => {
+  const { project: p } = await workspace(page);
+  p.accounts = [{ ...account("qa"), voice: true }];
+  p.targets["vapi.qa"] = {
+    version: "v1",
+    tools: "external",
+    mock_tools: [],
+    mode: "text",
+    speech: {},
+  };
+  p.managed_roles = ["tts"];
+  p.settings_issues = [
+    "Voice calls unavailable for vapi.qa. Configure Reply transcription under Integrations → Speech.",
+  ];
+  await settings(page);
+  const accounts = page.getByRole("region", { name: "Provider accounts" });
+  await expect(accounts).toContainText("Chat available");
+  await expect(accounts).toContainText("Voice unavailable");
+  await accounts
+    .getByRole("button", { name: "Configure Reply transcription" })
+    .click();
+  await expect(
+    page.getByRole("combobox", { name: "Provider", exact: true }),
+  ).toBeFocused();
+});
+
+test("plaintext cleanup lists only stored records including a keyless integration", async ({
+  page,
+}) => {
+  const { project: p } = await workspace(page);
+  p.encrypted = false;
+  p.unlock_mode = "plaintext";
+  p.integrations.judge = {
+    role: "judge",
+    provider: "ollama",
+    model: "local",
+    voice: "",
+    revision: "saved",
+  };
+  await page.route("**/api/integrations/remove", (r) => {
+    delete p.integrations.judge;
+    return r.fulfill({ json: { removed: true } });
+  });
+  await page.route("**/api/settings/plaintext", (r) => {
+    p.credentials_enabled = false;
+    return r.fulfill({ json: { enabled: false } });
+  });
+  await settings(page);
+  await button(page, "Security").click();
+  const toggle = page.getByRole("checkbox", {
+    name: "Allow plaintext credential storage",
+  });
+  await expect(toggle).toBeDisabled();
+  const inventory = page.getByRole("list", { name: "Saved records" });
+  await expect(inventory.getByRole("listitem")).toHaveCount(1);
+  await inventory.getByRole("button", { name: /Judge/ }).click();
+  await button(page, "Remove").click();
+  await button(page, "Confirm removal").click();
+  await button(page, "Security").click();
+  await expect(toggle).toBeEnabled();
+  await toggle.click();
+  await expect(toggle).not.toBeChecked();
+});
+
+test("server-managed caller separates the active preset from inactive local settings", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 740 });
+  const { project: p } = await workspace(page);
+  p.managed_roles = ["caller"];
+  p.settings_issues = [];
+  p.integrations.caller = {
+    role: "caller",
+    provider: "ollama",
+    model: "old-model",
+    voice: "",
+    revision: "saved",
+  };
+  p.inference_keys.caller = {
+    provider: "openai",
+    model: "server-model",
+    active: true,
+    saved_provider: "openai",
+    revision: "current",
+  };
+  await settings(page);
+  const action = button(page, "Remove inactive settings for Simulated caller");
+  await action.scrollIntoViewIfNeeded();
+  await expect(
+    page.getByText(/Managed by server.*openai.*server-model/),
+  ).toBeInViewport();
+  await expect(
+    page.getByText(/Inactive saved settings.*ollama.*old-model/),
+  ).toBeInViewport();
+  await page.screenshot({ path: "test-results/inactive-caller.png" });
+  await action.press("Enter");
+  await expect(button(page, "Cancel")).toBeFocused();
+  await button(page, "Cancel").press("Enter");
+  await expect(action).toBeFocused();
+  await button(page, "Security").click();
+  await expect(page.getByText(/startup passphrase/i)).toBeVisible();
+  await expect(page.getByRole("checkbox", { name: /plaintext/ })).toHaveCount(
+    0,
+  );
+});

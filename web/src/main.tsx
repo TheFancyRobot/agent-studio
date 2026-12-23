@@ -375,6 +375,7 @@ function speechSetup(
   targets: (Project["targets"][string] | undefined)[],
   choices: SpeechChoices,
   set: (next: SpeechChoices) => void,
+  openKey: (role: string) => void,
 ) {
   const values: SpeechChoices = {};
   let missing = false;
@@ -417,9 +418,21 @@ function speechSetup(
     fields.push(
       <p key={role + "-key"} role="status">
         {speechLabels[role]} · {name} needs a key.{" "}
-        {project.credentials_enabled
-          ? "Add it in Settings."
-          : "Review credential storage in Settings."}
+        <button
+          type="button"
+          className="link"
+          onClick={() => openKey(role + "." + name)}
+        >
+          {project.credentials_enabled
+            ? key.saved_provider
+              ? "Review inactive key"
+              : "Add key in Settings"
+            : "Review credential storage in Settings"}
+          <span className="sr-only">
+            {" "}
+            for {speechLabels[role]} · {name}
+          </span>
+        </button>
       </p>,
     );
   }
@@ -812,7 +825,8 @@ function App() {
     window.addEventListener("popstate", back);
     return () => window.removeEventListener("popstate", back);
   }, []);
-  const settingsOpen = dialog === "settings";
+  const [settingsKey, openKey] = useState<string>();
+  const settingsOpen = dialog === "settings" || !!settingsKey;
   useEffect(() => {
     let checkSettings = settingsOpen;
     let active = true,
@@ -1002,7 +1016,7 @@ function App() {
       r.execution === "completed",
   );
   const suite = p.definition.suites[dialog.slice(6)];
-  const setup = speechSetup(p, [adapter], speech, setSpeech);
+  const setup = speechSetup(p, [adapter], speech, setSpeech, openKey);
   const members = suite?.map((k) => scenarios.find((s) => s.id === k)!) ?? [];
   const unavailableTargets = members.filter(
     (m) => !Object.hasOwn(p.targets, suiteTarget || m.target),
@@ -1019,6 +1033,7 @@ function App() {
     members.map((s) => p.targets[suiteTarget || s.target]),
     suiteSpeech,
     setSuiteSpeech,
+    openKey,
   );
   const suiteChanged =
     suiteRevision?.definition !== p.revision ||
@@ -2445,12 +2460,13 @@ function App() {
           />
         </Modal>
       )}
-      {dialog === "settings" && (
+      {settingsOpen && (
         <Settings
+          initialKey={settingsKey}
           key={p.unlock_mode}
           project={p}
           update={update}
-          close={() => modal("")}
+          close={() => (settingsKey ? openKey(undefined) : modal(""))}
         >
           <section className="space-y-4">
             <h3>Appearance</h3>

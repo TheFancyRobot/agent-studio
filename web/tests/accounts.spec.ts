@@ -210,7 +210,7 @@ for (const theme of ["Dark", "Light"]) {
       await expect(key).toHaveValue("");
       const updatedAccount = page.waitForResponse(
         async (response) =>
-          response.url().endsWith("/api/project") &&
+          /\/api\/project(\?settings=true)?$/.test(response.url()) &&
           response.ok() &&
           (await response.json()).accounts[0]?.revision === "2",
       );
@@ -268,10 +268,10 @@ for (const theme of ["Dark", "Light"]) {
 
       await button("Settings").click();
       await expect(account.getByText("3 targets discovered")).toBeVisible();
-      await button("Remove").click();
+      await button("Remove vapi.qa").click();
       await expect(button("Cancel")).toBeFocused();
       await button("Cancel").press("Enter");
-      await button("Remove").click();
+      await button("Remove vapi.qa").click();
       await button("Remove account").press("Enter");
       await expect(
         page.getByText("Account removed from this workspace."),

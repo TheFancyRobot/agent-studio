@@ -1,78 +1,187 @@
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { api, type Project } from "./types";
+import {
+  accountName,
+  keyEdit,
+  keyName,
+  roles,
+  type Account,
+  type Editor,
+  type Role,
+} from "./settingsEdit";
 
-type Saved = Project["accounts"][number];
+function Removal({ project, account }: { project: Project; account: Account }) {
+  const affected = project.definition.scenarios.filter((s) =>
+    account.targets.includes(s.target),
+  );
+  const suites = Object.entries(project.definition.suites).filter(
+    ([, members]) => affected.some((s) => members.includes(s.id)),
+  );
+  return (
+    <>
+      {account.overridden ? (
+        <p>
+          Only the inactive saved copy will be removed. The server connection
+          stays active. Ask the server operator to disconnect it.
+        </p>
+      ) : (
+        <>
+          <p>
+            Removing this account makes its targets unavailable. Saved scenarios
+            and run history stay here.
+          </p>
+          {affected.length ? (
+            <div className="space-y-1 wrap-anywhere">
+              <strong>Defaults that will stop working</strong>
+              <ul className="list-disc pl-5">
+                {affected.map((s) => (
+                  <li key={s.id}>
+                    {s.name} · {s.id}
+                  </li>
+                ))}
+              </ul>
+              {suites.length > 0 && (
+                <p>
+                  Affected suites: {suites.map(([name]) => name).join(", ")}
+                </p>
+              )}
+              <p>Choose another target before running these tests.</p>
+            </div>
+          ) : (
+            <p>No scenario defaults use this account.</p>
+          )}
+        </>
+      )}
+      <p className="muted">
+        The provider key remains valid until you revoke it with the provider.
+      </p>
+    </>
+  );
+}
+
+function Readiness({
+  account,
+  project,
+  configure,
+}: {
+  account: Account;
+  project: Project;
+  configure: (role: Role) => void;
+}) {
+  if (account.overridden)
+    return (
+      <p className="muted">Server connection active · Saved copy inactive</p>
+    );
+  const chat = account.targets.some(
+    (key) => project.targets[key]?.mode === "text",
+  );
+  const voice = account.targets.some(
+    (key) => project.targets[key]?.mode === "audio",
+  );
+  const missing = (["tts", "stt"] as const).filter(
+    (role) =>
+      !project.integrations[role] && !project.managed_roles.includes(role),
+  );
+  return (
+    <>
+      <p className="muted">
+        {account.catalog_loaded ? "Catalog checked" : "Target access checked"}{" "}
+        {new Date(account.checked).toLocaleString()}
+      </p>
+      {account.catalog_loaded && (
+        <p className="muted">
+          {account.catalog_count}{" "}
+          {account.catalog_count === 1 ? "target" : "targets"} discovered
+        </p>
+      )}
+      <p>
+        {chat ? "Chat available" : "No chat targets"}
+        {account.voice &&
+          (voice ? " · Voice configured" : " · Voice unavailable")}
+      </p>
+      {account.voice &&
+        !voice &&
+        missing.map((role) => (
+          <button
+            key={role}
+            className="link mr-3"
+            onClick={() => configure(role)}
+          >
+            Configure {roles[role]}
+          </button>
+        ))}
+      {account.voice && !voice && !missing.length && (
+        <a
+          className="link"
+          href="https://thefancyrobot.github.io/agent-studio/guides/vapi/#enable-a-test-account"
+          target="_blank"
+          rel="noreferrer"
+        >
+          Check voice prerequisites
+        </a>
+      )}
+    </>
+  );
+}
 
 export function Accounts({
   project,
-  update,
+  editor,
+  configure,
 }: {
   project: Project;
-  update: (p: Project) => void;
+  editor: Editor;
+  configure: (role: Role) => void;
 }) {
-  const [action, setAction] = useState<"add" | "replace" | "remove">();
-  const [selected, select] = useState<Saved>();
-  const [provider, choose] = useState("vapi");
-  const [busy, lock] = useState(false);
-  const [error, fail] = useState("");
-  const [status, report] = useState("");
-  const add = useRef<HTMLButtonElement>(null);
-
-  function edit(next?: typeof action, account?: Saved) {
-    select(account);
-    choose(account?.provider ?? "vapi");
-    setAction(next);
-    fail("");
-    report("");
-    if (!next) requestAnimationFrame(() => add.current?.focus());
-  }
-  async function submit(form: HTMLFormElement) {
+  const { active, busy, error } = editor;
+  const draft = active?.kind === "account" ? active : undefined;
+  const selected = draft?.account;
+  const action = draft?.remove
+    ? "remove"
+    : selected
+      ? "replace"
+      : draft
+        ? "add"
+        : undefined;
+  const [choice, choose] = useState("vapi");
+  const provider = selected?.provider ?? choice;
+  const [invalid, markInvalid] = useState(false);
+  function submit(form: HTMLFormElement) {
     const data = new FormData(form);
-    const ref = {
-      provider,
-      name: selected?.name ?? data.get("name"),
-      revision: selected?.revision ?? "",
-    };
-    lock(true);
-    fail("");
-    try {
+    const name = selected?.name ?? data.get("name");
+    if (!selected && name === "default") {
+      markInvalid(true);
+      form.querySelector<HTMLInputElement>("[name=name]")?.focus();
+      return;
+    }
+    const ref = { provider, name, revision: selected?.revision ?? "" };
+    void editor.save(async () => {
       if (action === "remove") await api("accounts/remove", ref);
       else
         await api(
           "accounts",
-          {
-            ...Object.fromEntries(data),
-            ...ref,
-            voice: data.has("voice"),
-          },
+          { ...Object.fromEntries(data), ...ref, voice: data.has("voice") },
           "POST",
           !project.encrypted,
         );
-      form.reset();
-      edit();
-      report(
-        action === "remove"
-          ? "Account removed from this workspace."
-          : "Account verified and saved.",
-      );
-      update(await api<Project>("project"));
-    } catch (e) {
-      fail((e as Error).message);
-    } finally {
-      lock(false);
-    }
+      return {
+        message:
+          action === "remove"
+            ? "Account removed from this workspace."
+            : "Account verified and saved.",
+      };
+    });
   }
   return (
     <>
-      {!action &&
-        project.credentials_enabled &&
+      {project.credentials_enabled &&
         Object.entries(project.inference_keys).map(([role, settings]) => (
           <InferenceKey
-            key={role + settings.revision}
+            key={role}
             encrypted={project.encrypted}
             role={role}
             settings={settings}
-            update={update}
+            editor={editor}
           />
         ))}
       <section
@@ -85,9 +194,13 @@ export function Accounts({
           <h3>Provider accounts</h3>
           {project.credentials_enabled && !action && (
             <button
-              ref={add}
+              id="add-account"
               className="btn btn-sm"
-              onClick={() => edit("add")}
+              onClick={() => {
+                choose("vapi");
+                markInvalid(false);
+                editor.open({ kind: "account" });
+              }}
             >
               Add account
             </button>
@@ -124,11 +237,7 @@ export function Accounts({
                 </legend>
               )}
               {action === "remove" ? (
-                <p>
-                  Remove this saved account? Run history stays here. The
-                  provider key remains valid until you revoke it with the
-                  provider.
-                </p>
+                <Removal account={selected!} project={project} />
               ) : (
                 <>
                   {selected ? (
@@ -149,17 +258,29 @@ export function Accounts({
                           <option value="retell">Retell</option>
                         </select>
                       </label>
-                      <label className="field">
-                        Profile name
+                      <div className="field">
+                        <label htmlFor="profile-name">Profile name</label>
                         <input
+                          id="profile-name"
                           className="input"
                           name="name"
+                          aria-describedby="profile-rules"
+                          aria-invalid={invalid}
+                          onChange={() => markInvalid(false)}
                           required
                           pattern="[a-z][a-z0-9_]{0,31}"
                           title="Start with a lowercase letter. Use up to 32 lowercase letters, digits or underscores."
                           placeholder="qa"
                         />
-                      </label>
+                        <span
+                          id="profile-rules"
+                          role={invalid ? "alert" : undefined}
+                          className={invalid ? "text-error" : "muted"}
+                        >
+                          “default” is reserved. Start with a lowercase letter.
+                          Use up to 32 lowercase letters, digits or underscores.
+                        </span>
+                      </div>
                     </div>
                   )}
                   <div key={provider} className="space-y-2 sm:space-y-3">
@@ -201,7 +322,7 @@ export function Accounts({
                   type="button"
                   autoFocus={action === "remove"}
                   className="btn btn-ghost"
-                  onClick={() => edit()}
+                  onClick={editor.finish}
                 >
                   Cancel
                 </button>
@@ -229,37 +350,45 @@ export function Accounts({
             )}
             {project.accounts.map((a) => (
               <div
-                key={a.provider + "." + a.name}
+                key={accountName(a)}
+                role="group"
+                aria-label={accountName(a)}
                 className="flex items-center justify-between gap-2 flex-wrap"
               >
                 <div className="min-w-0">
                   <strong className="break-all">
                     {a.provider}.{a.name}
                   </strong>
-                  <p className="muted">
-                    {a.overridden
-                      ? "Using environment settings"
-                      : "Verified " + new Date(a.checked).toLocaleString()}
-                  </p>
-                  {!a.overridden && a.catalog_loaded && (
-                    <p className="muted">
-                      {a.catalog_count}{" "}
-                      {a.catalog_count === 1 ? "target" : "targets"} discovered
-                    </p>
-                  )}
+                  <Readiness
+                    account={a}
+                    project={project}
+                    configure={configure}
+                  />
                 </div>
                 <div className="flex gap-2">
                   {!a.overridden && (
                     <button
                       className="btn btn-sm"
-                      onClick={() => edit("replace", a)}
+                      id={"manage-" + accountName(a)}
+                      aria-label={"Manage " + accountName(a)}
+                      onClick={() =>
+                        editor.open({
+                          kind: "account",
+                          account: a,
+                          remove: false,
+                        })
+                      }
                     >
                       Manage
                     </button>
                   )}
                   <button
                     className="btn btn-sm btn-ghost text-error"
-                    onClick={() => edit("remove", a)}
+                    id={"remove-" + accountName(a)}
+                    aria-label={"Remove " + accountName(a)}
+                    onClick={() =>
+                      editor.open({ kind: "account", account: a, remove: true })
+                    }
                   >
                     Remove
                   </button>
@@ -268,12 +397,16 @@ export function Accounts({
             ))}
           </>
         )}
-        {error && (
-          <p role="alert" className="text-error">
+        {action && error && (
+          <p
+            role="alert"
+            id="settings-edit-error"
+            tabIndex={-1}
+            className="text-error"
+          >
             {error}
           </p>
         )}
-        {status && <p role="status">{status}</p>}
       </section>
     </>
   );
@@ -283,33 +416,24 @@ function InferenceKey({
   encrypted,
   role,
   settings,
-  update,
+  editor,
 }: {
   encrypted: boolean;
   role: string;
   settings: Project["inference_keys"][string];
-  update: (p: Project) => void;
+  editor: Editor;
 }) {
-  const [action, edit] = useState<"save" | "remove">();
-  const [changed, markChanged] = useState(false);
-  const [busy, lock] = useState(false);
-  const [error, fail] = useState("");
-  const { active, revision, saved_provider, model, provider } = settings;
-  const removing = action === "remove";
+  const { active: draft, busy, error } = editor;
+  const action =
+    draft?.kind === "key" && draft.role === role ? draft : undefined;
+  const { active, revision, saved_provider, model, provider } =
+    action?.slot ?? settings;
+  const removing = action?.remove;
   const [kind, name] = role.split(".");
-  const title = name
-    ? (kind === "tts" ? "Caller voice" : "Reply transcription") + " · " + name
-    : role === "judge"
-      ? "Judge"
-      : role === "caller"
-        ? "Simulated caller"
-        : "Chat target";
-  const heading = name ? title : title + " inference key";
-  const save = active ? "Replace key" : "Add key";
-  async function submit(form: HTMLFormElement) {
-    lock(true);
-    fail("");
-    try {
+  const heading = keyName(role);
+  const title = roles[kind as Role];
+  function submit(form: HTMLFormElement) {
+    void editor.save(async () => {
       if (removing)
         await api("inference-keys/remove", {
           role,
@@ -319,69 +443,34 @@ function InferenceKey({
       else
         await api(
           "inference-keys",
-          {
-            role,
-            revision,
-            provider,
-            key: new FormData(form).get("key"),
-          },
+          { role, revision, provider, key: new FormData(form).get("key") },
           "POST",
           !encrypted,
         );
-      form.reset();
-      markChanged(true);
-    } catch (e) {
-      fail((e as Error).message);
-      lock(false);
-      return;
-    }
-    await refresh();
-  }
-  async function refresh() {
-    lock(true);
-    fail("");
-    try {
-      update(await api<Project>("project?settings=true"));
-    } catch (e) {
-      fail((e as Error).message);
-    } finally {
-      lock(false);
-    }
+      return { message: heading + (removing ? " removed." : " saved.") };
+    });
   }
   return (
     <section
       className="border-t border-base-300 space-y-2 pt-4 wrap-anywhere"
       aria-label={heading}
     >
-      <h3>{heading}</h3>
+      <h3 tabIndex={-1} id={"key-heading-" + role}>
+        {heading}
+      </h3>
       {provider && (
         <p>
           {provider} · {model}
         </p>
       )}
       <p className="muted" role="status">
-        {changed
-          ? removing
-            ? "Key removed."
-            : "Key saved."
-          : active
-            ? "Saved · Access not verified"
-            : saved_provider
-              ? "Inactive key for " + saved_provider
-              : "No key saved"}
+        {active
+          ? "Saved · Access not verified"
+          : saved_provider
+            ? "Inactive key for " + saved_provider
+            : "No key saved"}
       </p>
-      {changed ? (
-        error && (
-          <>
-            <p role="alert" className="text-error">
-              Couldn't refresh the key status.
-            </p>
-            <button className="btn btn-sm" disabled={busy} onClick={refresh}>
-              Refresh status
-            </button>
-          </>
-        )
-      ) : action ? (
+      {action ? (
         <form
           className="space-y-2"
           onSubmit={(e) => {
@@ -391,8 +480,11 @@ function InferenceKey({
         >
           {removing ? (
             <p>
-              Remove the saved {saved_provider} key from this workspace? The
-              provider key stays valid until revoked.
+              Remove the saved {saved_provider} key from this workspace?{" "}
+              {active
+                ? "This server preset will need a replacement key. "
+                : "The server configuration stays unchanged. "}
+              The provider key stays valid until revoked.
             </p>
           ) : (
             <>
@@ -402,6 +494,7 @@ function InferenceKey({
                   : "New " + title.toLowerCase() + " API key"}
                 <input
                   autoFocus
+                  id={"key-field-" + role}
                   required
                   name="key"
                   type="password"
@@ -420,7 +513,12 @@ function InferenceKey({
             </>
           )}
           {error && (
-            <p role="alert" className="text-error">
+            <p
+              role="alert"
+              id="settings-edit-error"
+              tabIndex={-1}
+              className="text-error"
+            >
               {error}
             </p>
           )}
@@ -437,10 +535,9 @@ function InferenceKey({
               type="button"
               disabled={busy}
               className="btn btn-sm"
-              onClick={() => {
-                edit(undefined);
-                fail("");
-              }}
+              onClick={editor.finish}
+              id={"key-field-" + role}
+              autoFocus={!!removing}
             >
               Cancel
             </button>
@@ -449,12 +546,22 @@ function InferenceKey({
       ) : (
         <div className="flex gap-2 flex-wrap">
           {(!saved_provider || active) && (
-            <button className="btn btn-sm" onClick={() => edit("save")}>
-              {save}
+            <button
+              className="btn btn-sm"
+              id={"key-" + role}
+              onClick={() => editor.open(keyEdit(role, settings))}
+            >
+              {active ? "Replace key" : "Add key"}
             </button>
           )}
           {saved_provider && (
-            <button className="btn btn-sm" onClick={() => edit("remove")}>
+            <button
+              className="btn btn-sm"
+              id={active ? undefined : "key-" + role}
+              onClick={() =>
+                editor.open({ kind: "key", role, slot: settings, remove: true })
+              }
+            >
               Remove key
             </button>
           )}
