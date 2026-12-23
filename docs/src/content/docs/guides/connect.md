@@ -76,13 +76,13 @@ If you interrupt while a tool runs, its result appears in arrival order but coun
 Try the same phrase twice to check how the bot handles a different pronunciation. Use a test bot with isolated tools and fictional details. It can act on anything you send.
 
 1. Open Studio on localhost or 127.0.0.1 in a browser with Web Audio and microphone support. Select **pipecat-audio** or **pipecat-speech** with the voice settings above. Both targets require caller synthesis for typed turns. Spoken turns skip synthesis.
-2. Select a scenario with one attempt, choose **Interactive** and **Start session**. When the session is waiting, choose **Record** and allow microphone access. Speak when the timer appears.
+2. Select a scenario with one attempt, choose **Interactive** and **Start session**. Check whether **Save call audio** is on. Microphone capture makes a temporary local clip. Sending the clip shares it with the target. When the session is waiting, choose **Record** and allow microphone access. Speak when the timer appears.
 3. Use **Mute** to record silence while the timer continues. **Unmute** resumes input. Choose **Stop** or wait 30 seconds. **Preview** plays the clip locally. **Discard** clears it. Leaving the run clears an unsent clip. Hiding the tab during capture stops and discards the recording.
-4. Check the target and recording status. **Send audio** sends the clip to the configured bot. Wait for the response or [interrupt a speaking agent](#interrupt-a-speaking-agent). Choose **End** to grade the session.
+4. Check the target and recording status. **Send audio** sends the clip to the configured bot. Wait for the response or [interrupt a speaking agent](#interrupt-a-speaking-agent). Choose **End and evaluate** to grade the session.
 
 The transcript shows **Voice input** and its duration. If the bot reports what it heard, compare **Caller as recognized by target** with what you said. A missing recognition event leaves the words unverified. Studio saves sent audio only when you enable [Save call audio](#review-call-audio) for a two-way session. The bot and its providers have their own retention settings.
 
-If capture fails, check browser and system microphone permissions, select a working default input, then retry or type a message. If another client has already sent the turn, check the transcript before recording again. For repeatable input, [send a WAV file](/agent-studio/guides/automation/#send-a-wav-file). Each new clip starts with the microphone on.
+If capture fails, check browser and system microphone permissions, select a working default input, then retry. During speech, choose **Record reply** again or wait for the text field to return when the agent finishes. If another client has already sent the turn, check the transcript before recording again. For repeatable input, [send a WAV file](/agent-studio/guides/automation/#send-a-wav-file). Each new clip starts with the microphone on.
 
 ### Watch partial recognition
 
@@ -105,7 +105,7 @@ Use this when you want to choose the moment to correct the bot. For repeatable t
 1. Start an [interactive microphone session](#use-your-microphone) and ask a question that takes a few seconds to answer. Try “List the available times for every day this week.”
 2. Choose **Record reply** while the bot is thinking or speaking. Say “Just Friday, please.” The microphone records locally for up to 30 seconds. The browser shows speech status without playing the bot’s audio.
 3. When **Agent speaking** appears, choose **Interrupt now** to stop capture and send the clip immediately. To listen first, choose **Stop**, then **Preview**. You can still interrupt while the bot is speaking.
-4. Look for **Caller sent** and the delay in milliseconds. Only **Target reported an interruption** confirms the bot acknowledged it. Check the next reply separately to see whether the bot followed the correction. Choose **End** when the session is waiting to grade the evidence.
+4. Look for **Caller sent** and the delay in milliseconds. Only **Target reported an interruption** confirms the bot acknowledged it. Check the next reply separately to see whether the bot followed the correction. If the agent finishes before you interrupt, review the unsent clip and send it separately or discard it. When the session is waiting, choose **End and evaluate** to grade the evidence.
 
 If the bot finishes first, Studio disables **Interrupt now**. Stop recording and choose **Send as next turn** or **Discard**. A late request never becomes a regular turn automatically. If delivery is uncertain, check the transcript before retrying. An interruption cannot undo a tool action.
 

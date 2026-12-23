@@ -49,7 +49,7 @@ test("mobile interactive caller and editor", async ({ page }) => {
   await expect(btn("Record")).toHaveCount(0);
   await btn("Send").click();
   await expect(page.getByText(/Of course/)).toBeVisible();
-  await btn("End").click();
+  await btn("End and evaluate").click();
   await expect(btn("Run again")).toBeVisible();
   await btn("Toggle navigation").click();
   await expect(page.getByLabel("Search workspace")).toBeVisible();
@@ -63,8 +63,15 @@ test("observe an external session", async ({ page, request }) => {
   const { ids } = await launch.json();
   await expect(page).toHaveURL(new RegExp(ids[0]));
   await expect(page.getByLabel("Caller message")).toBeVisible();
-  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await page.getByRole("button", { name: "Cancel run", exact: true }).click();
+  await page.getByRole("button", { name: "Confirm cancellation" }).click();
   await expect(page.getByText("cancelled", { exact: true })).toBeVisible();
+  await expect
+    .poll(async () => {
+      const run = await (await request.get("/api/runs/" + ids[0])).json();
+      return [run.execution, run.grades[0]?.verdict];
+    })
+    .toEqual(["cancelled", "inconclusive"]);
 });
 
 for (const scheme of ["dark", "light"] as const)

@@ -91,6 +91,7 @@ export type Project = {
       version: string;
       tools: string;
       mock_tools: string[];
+      launch_issue?: string;
       mode: string;
       speech: Partial<Record<SpeechRole, SpeechProfile[]>>;
       account?: string;
@@ -210,6 +211,7 @@ export class ApiError extends Error {
   constructor(
     message: string,
     readonly status: number,
+    readonly reason?: string,
   ) {
     super(message);
   }
@@ -238,6 +240,7 @@ export async function api<T>(
         ? data.detail
         : (data.detail?.[0]?.msg ?? "Check your configuration"),
       response.status,
+      data.reason,
     );
   return data;
 }

@@ -10,6 +10,8 @@ sidebar:
 3. Under **Caller turns**, enter the first message. For example, ask a test agent to say “hello”. Add an **Agent says** check for `hello` to verify the reply.
 4. Choose **Preview** and review the proposed changes. Save the scenario. Review the target and any external tools in **Test setup** before choosing **Run test**.
 
+If a field needs attention, select a correction above the form to focus that field. Corrections clear as you edit. In **Project YAML**, open **YAML diagnostics** for the parser details.
+
 The [optional examples](/agent-studio/guides/quickstart/#try-the-examples) below use a fictional booking to show how to test an action separately from the spoken reply.
 
 ## Define the interaction
@@ -48,13 +50,15 @@ When a removal affects checks or an interruption, review the changes before choo
 
 ## Preview changes before saving
 
+**Form** edits one scenario. **Project YAML** edits the whole file. Each keeps its own draft while the editor is open. Cancel or press Escape, then choose **Keep editing** to return to both drafts. **Discard changes** closes the editor and clears both.
+
 1. In **Edit**, change the first caller turn to `Can I book Friday?` and choose **Preview**. Studio validates the draft against the revision you opened. This leaves the file untouched and makes no agent or model calls.
-2. Review the proposed changes to `studio.yaml`. A minus sign marks removed lines and a plus sign marks added lines. The form rewrites the whole project in normalized YAML, so unchanged scenarios can move and comments disappear. Select **Back to edit** or press Escape to keep working. To preserve comments, make your edits in **Project YAML** instead. Each editor keeps a separate draft.
-3. Choose **Save changes** to write the reviewed draft. If someone else saved first, go back, copy your edits, reopen the latest project and reapply them. Studio checks the revision again when saving. Avoid writing the same file from an external editor during a save. External programs do not share Studio’s revision check.
+2. Read **Change summary** for affected scenarios, turns, checks, targets and shared definitions. Expand **Proposed source** to see the exact text that will be saved. Review the changes to `studio.yaml`. A minus sign marks removed lines and a plus sign marks added lines. The form rewrites the whole project in normalized YAML, so unchanged scenarios can move and comments disappear. Select **Back to edit** or press Escape to keep working. To preserve comments, make your edits in **Project YAML** instead.
+3. Choose **Save changes** to write only the reviewed draft. If saving would discard edits in the other tab or the form may remove comments, Studio opens the preview first. Review the warning before confirming. If someone else saved first, go back, copy your edits, reopen the latest project and reapply them. Studio checks the revision again when saving. Avoid writing the same file from an external editor during a save. External programs do not share Studio’s revision check.
 
 A matching draft shows **No changes**. If the two files together contain more than 4,000 newline characters, Studio shows the entire proposed file in place of a line comparison. Previews may include private prompts or mock data. Keep them in your workspace.
 
-For automation, call `preview` from MCP or run `agent-studio preview REVISION "$(cat proposed.yaml)"` with a non-sensitive example. Shell substitution removes trailing newlines. For exact file contents, send the project revision and the proposed YAML in `source` to `POST /api/project/preview`. The response contains the validated `source` and a `diff` string, empty for identical drafts or null for the large-file view. To save after review, send that source and the original revision to `PUT /api/project`.
+For automation, call `preview` from MCP or run `agent-studio preview REVISION "$(cat proposed.yaml)"` with a non-sensitive example. Shell substitution removes trailing newlines. For exact file contents, send the project revision and the proposed YAML in `source` to `POST /api/project/preview`. When the project definition changes the response includes a `summary` list. Every preview contains the validated `source` and a `diff` string, empty for identical drafts or null for the large-file view. To save after review, send that source and the original revision to `PUT /api/project`.
 
 ## Reproduce a failure
 
@@ -68,7 +72,7 @@ Run **Reschedule an appointment** on **demo**. Select the failed attempt and gra
 
 1. Leave **Include recorded caller text** off for private calls. Choose **Create draft**. Expect a new scenario on **demo** with one blank field per caller turn and the two failed Friday checks. The passing check stays out.
 2. Enter a unique ID such as `friday-regression`, give the test a name and supply fictional turns. Use `Can I move my appointment?` followed by `Friday morning, please.` Check the expected values, turn numbers and any judge criteria. They come from the selected grading version and may contain private details.
-3. Choose **Preview**. Check the entire proposed change to the plain text project file before selecting **Save changes**. Cancel to discard the draft. Saving leaves the original run intact and starts no calls.
+3. Choose **Preview**. Check the entire proposed change to the plain text project file before selecting **Save changes**. Choose **Cancel** and confirm to discard an edited draft. Saving leaves the original run intact and starts no calls.
 4. Run the new scenario on **demo** to reproduce the failure. Switch to **demo-fixed** and run it again. Expect both Friday checks to pass.
 
 The draft starts with one scripted attempt. It omits the original target, caller persona, interruption timing, mock configuration, judge reasoning, agent replies, tool data and recordings. Reconfigure any settings needed to reproduce the issue. Opting into recorded text copies only single-line caller messages up to 8,000 characters, which can include simulated caller output. Voice clips leave blank fields. Treat all text as untrusted. Replace identifying details before saving or sending it to another agent.

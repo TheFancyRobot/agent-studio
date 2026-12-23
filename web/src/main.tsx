@@ -6,7 +6,13 @@ import { Regressions } from "./Regressions";
 import { AgentVersion, VersionFields } from "./Provenance";
 import { VoiceTurn } from "./VoiceTurn";
 import type { Comparison } from "./types";
-import { useState, useEffect, useEffectEvent, useRef } from "react";
+import {
+  useLayoutEffect,
+  useState,
+  useEffect,
+  useEffectEvent,
+  useRef,
+} from "react";
 import { createRoot } from "react-dom/client";
 import {
   AudioLines,
@@ -231,10 +237,13 @@ function ManualReview({
   );
 }
 
-function historyStatus(run: Summary) {
+function historyStatus(
+  run: Pick<Summary, "busy" | "grading_error" | "execution" | "verdict">,
+) {
   if (run.busy) return "Running";
   if (run.grading_error) return "Grading interrupted";
   if (run.execution === "error") return "Execution error";
+  if (run.execution === "cancelled") return "Cancelled";
   return run.verdict;
 }
 
@@ -409,30 +418,56 @@ function speechSetup(
     );
   });
   for (const role of speechRoles) {
-    const name =
-      values[role] ??
-      targets.find((t) => t?.speech?.[role])?.speech?.[role]?.[0]?.name;
-    const key = project.inference_keys?.[role + "." + name];
-    if (!name || !key?.provider || key.active) continue;
+    const names = new Set(
+      targets.map((t) => values[role] ?? t?.speech?.[role]?.[0]?.name),
+    );
+    for (const name of names) {
+      const key = project.inference_keys?.[role + "." + name];
+      if (!name || !key?.provider || key.active) continue;
+      missing = true;
+      fields.push(
+        <p key={role + "." + name} role="status">
+          {speechLabels[role]} · {name} needs a key.{" "}
+          <button
+            type="button"
+            className="link"
+            onClick={() => openKey(role + "." + name)}
+          >
+            {project.credentials_enabled
+              ? key.saved_provider
+                ? "Review inactive key"
+                : "Add key in Settings"
+              : "Review credential storage in Settings"}
+            <span className="sr-only">
+              {" "}
+              for {speechLabels[role]} · {name}
+            </span>
+          </button>
+        </p>,
+      );
+    }
+  }
+  for (const issue of new Set(targets.map((t) => t?.launch_issue))) {
+    if (!issue) continue;
     missing = true;
     fields.push(
-      <p key={role + "-key"} role="status">
-        {speechLabels[role]} · {name} needs a key.{" "}
-        <button
-          type="button"
-          className="link"
-          onClick={() => openKey(role + "." + name)}
-        >
-          {project.credentials_enabled
-            ? key.saved_provider
-              ? "Review inactive key"
-              : "Add key in Settings"
-            : "Review credential storage in Settings"}
-          <span className="sr-only">
-            {" "}
-            for {speechLabels[role]} · {name}
-          </span>
-        </button>
+      <p key={issue} role="alert">
+        {issue}
+      </p>,
+    );
+  }
+  const unavailableSpeech = targets.some((target) => {
+    const profiles = target?.speech?.stt;
+    const selected = values.stt
+      ? profiles?.find((v) => v.name === values.stt)
+      : profiles?.[0];
+    return selected?.provider === "apple" && project.speech_issue;
+  });
+  if (unavailableSpeech) {
+    missing = true;
+    fields.push(
+      <p key="apple" role="alert">
+        {project.speech_issue} Check Speech in Settings.
       </p>,
     );
   }
@@ -684,7 +719,12 @@ function WorkspaceNavigation({
 
 // Keep only the lookup key across reloads. Launch details can include private
 // change references and must stay in memory.
-type PendingLaunch = { key: string; description?: string; body?: object };
+type PendingLaunch = {
+  key: string;
+  description?: string;
+  body?: object;
+  full?: boolean;
+};
 
 function setupChangedSince(previous: Project, next: Project) {
   return (
@@ -703,11 +743,28 @@ function App() {
     return key ? { key } : undefined;
   });
   const [history, list] = useState<Summary[]>([]);
+  const [starting, setStarting] = useState(false);
+  const [acceptedId, accept] = useState("");
+  const [editAttempts, focusAttempts] = useState(false);
   const [selected, pick] = useState<string>(
     () => window.history.state?.scenario ?? "",
   );
   const [id, open] = useState(location.hash.slice(1));
   const [run, view] = useState<Run>();
+  // A stream event can finish the run before history refreshes.
+  function display(snapshot?: Run, rows?: Summary[]) {
+    view(snapshot);
+    if (snapshot && !snapshot.busy) {
+      const { id, execution, verdict, grading_error } = snapshot;
+      list((previous) =>
+        (rows ?? previous).map((row) =>
+          row.id === id
+            ? { ...row, busy: false, execution, verdict, grading_error }
+            : row,
+        ),
+      );
+    } else if (rows) list(rows);
+  }
   const [target, choose] = useState("");
   const [suiteTarget, chooseSuiteTarget] = useState("");
   const [speech, setSpeech] = useState<SpeechChoices>({});
@@ -727,6 +784,15 @@ function App() {
   }>();
   const [error, fail] = useState("");
   const [refreshError, refreshFailed] = useState("");
+  const [confirmStop, confirm] = useState<"cancel" | "end">();
+  const [capturing, capture] = useState(false);
+  const [clipVersion, resetClip] = useState(0);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const scrollback = useRef<HTMLDivElement>(null);
+  const composer = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const focusReply = useRef(false);
+  const [reading, readEarlier] = useState(false);
   const [message, write] = useState({ text: "" });
   const [loading, lock] = useState(false);
   const [refreshingTargets, setRefreshingTargets] = useState(false);
@@ -773,6 +839,9 @@ function App() {
     selectEdition(-1);
     compare(undefined);
     write({ text: "" });
+    focusReply.current = false;
+    confirm(undefined);
+    readEarlier(false);
   }
   function show(value: string, scenarioId = "") {
     if (
@@ -787,6 +856,7 @@ function App() {
     if (value !== id || (!value && scenarioId !== selected)) {
       navigation.current++;
       open(value);
+      accept("");
       view(undefined);
     }
     reset();
@@ -858,9 +928,8 @@ function App() {
         checkSettings = false;
         refreshFailed("");
         update(p, projectTicket);
-        list(rows);
         // Discard snapshots older than a stream event or a completed mutation.
-        if (before === runUpdates.current) view(current);
+        if (before === runUpdates.current) display(current, rows);
         if (first.current) {
           first.current = false;
           if (!id && rows.length && home === "Latest run") show(rows[0].id);
@@ -952,12 +1021,48 @@ function App() {
       const snapshot = JSON.parse(event.data) as Run;
       if (generation === navigation.current && snapshot.id === id) {
         runUpdates.current++;
-        view(snapshot);
+        display(snapshot);
       }
       if (!snapshot.busy) source.close();
     };
     return () => source.close();
   }, [id, run?.busy]);
+  const finished = run && !run.busy && run.id === acceptedId;
+  useLayoutEffect(() => {
+    if (finished && document.activeElement === document.body)
+      heading.current?.focus({ preventScroll: true });
+  }, [finished]);
+  const interactive = run?.manual && run.busy;
+  const eventCount = run?.attempts[0]?.events.length;
+  function latest() {
+    const thread = scrollback.current;
+    if (thread) thread.scrollTop = thread.scrollHeight;
+  }
+  useLayoutEffect(() => {
+    if (!run?.busy) confirm(undefined);
+    if (!interactive) {
+      focusReply.current = false;
+      return;
+    }
+    if (!reading) latest();
+    if (focusReply.current && !loading && input.current) {
+      focusReply.current = false;
+      if (reading || document.querySelector("dialog[open]")) return;
+      const current = document.activeElement;
+      if (current === document.body || composer.current?.contains(current)) {
+        input.current.focus({ preventScroll: true });
+        composer.current?.scrollIntoView({ block: "nearest" });
+      }
+    }
+  }, [
+    interactive,
+    reading,
+    eventCount,
+    run?.execution,
+    run?.busy,
+    loading,
+    run?.live?.turn,
+  ]);
   if (!project)
     return (
       <div className="p-8">
@@ -1044,13 +1149,22 @@ function App() {
   const suiteChanged =
     suiteRevision?.definition !== p.revision ||
     suiteRevision.integrations !== p.integration_revision;
+  const attemptLimit = mode === "Interactive" && (s?.repeats ?? 1) !== 1;
+  const missingCaller = mode === "Scripted" && !!s?.persona && !p.caller;
+  const suiteCaller = !p.caller && members.some((m) => m.persona);
+  const sipLimit = name === "livekit-sip" && (s?.repeats ?? 1) !== 1;
+  const suiteSip = members.some(
+    (m) =>
+      (suiteTarget || m.target) === "livekit-sip" &&
+      (members.length !== 1 || (m.repeats ?? 1) !== 1),
+  );
   const setupChanged = reviewed && setupChangedSince(reviewed, p);
 
   function saved(next: Project, key: string) {
     update(next);
     if (!setupChanged && p.integration_revision === next.integration_revision)
       review(next);
-    scenario(key);
+    if (!editAttempts || key !== s?.id) scenario(key);
   }
 
   function addExamples() {
@@ -1080,6 +1194,7 @@ function App() {
     void action(async () => {
       const generation = navigation.current;
       sessionStorage.setItem("pendingLaunch", attempt.key);
+      setStarting(!check);
       let ids: string[];
       try {
         const result =
@@ -1095,24 +1210,48 @@ function App() {
           );
       } catch (e) {
         // A rejected retry cannot tell us whether the first attempt was accepted.
-        if (!pending && e instanceof ApiError && e.status === 422) {
+        if (
+          (!pending || pending.full) &&
+          e instanceof ApiError &&
+          e.status === 422
+        ) {
+          if (e.reason === "queue_full") {
+            sessionStorage.removeItem("pendingLaunch");
+            setPending({ ...attempt, full: true });
+            return;
+          }
           clearLaunch();
           throw e;
         }
-        setPending(attempt);
+        setPending({ ...attempt, full: false });
         if (pending) throw e;
         return;
+      } finally {
+        setStarting(false);
       }
       clearLaunch();
       if (generation !== navigation.current) return;
       setFollow(false);
       show(ids[0]);
+      accept(ids[0]);
       choose("");
     });
   }
 
   function launch(selection: string, suite = false) {
-    if (!s || pending || (suite ? suiteChanged : setupChanged)) return;
+    if (
+      !s ||
+      pending ||
+      loading ||
+      (suite
+        ? suiteChanged || suiteCaller || suiteSip || batch.missing
+        : setupChanged ||
+          attemptLimit ||
+          sipLimit ||
+          missingCaller ||
+          setup.missing)
+    )
+      return;
     const form = (suite ? suiteVersionForm : versionForm).current;
     if (!form) return;
     if (!form.checkValidity()) {
@@ -1167,12 +1306,13 @@ function App() {
       const updated = await api<Run>("runs/" + id);
       if (generation !== navigation.current) return;
       if (path === "rejudge" || path === "manual-grade") {
+        accept("");
         selectEdition(-1);
         inspect(undefined);
       }
       if (before === runUpdates.current) {
         runUpdates.current++;
-        view(updated);
+        display(updated);
       }
       if (path.startsWith("pin")) update(await api<Project>("project"));
     });
@@ -1368,24 +1508,46 @@ function App() {
           </div>
         </WorkspaceNavigation>
         <main className="flex flex-col min-w-0 min-h-0">
+          <div
+            role="status"
+            aria-label="Run status"
+            aria-atomic="true"
+            className="sr-only"
+          >
+            {starting
+              ? "Starting…"
+              : id && id === acceptedId
+                ? !run || run.busy
+                  ? "Run accepted."
+                  : "Run finished. " + historyStatus(run)
+                : ""}
+          </div>
           {pending && (
             <section className="p-3 space-y-2 wrap-anywhere bg-warning/10">
               <p role="alert">
-                <strong>Launch unconfirmed.</strong> Your test may already be
-                running. Check its status before starting another.
+                {pending.full ? (
+                  "Run queue full. No test started. Wait for active runs to finish, then retry the same request."
+                ) : (
+                  <>
+                    <strong>Launch unconfirmed.</strong> Your test may already
+                    be running. Check its status before starting another.
+                  </>
+                )}
               </p>
               {pending.description && <p>{pending.description}</p>}
               <p className="muted">
                 Request ID · <code>{pending.key}</code>
               </p>
               <div className="flex flex-wrap gap-2">
-                <button
-                  className="btn btn-sm btn-primary"
-                  disabled={loading}
-                  onClick={() => resolveLaunch(pending, true)}
-                >
-                  Check status
-                </button>
+                {!pending.full && (
+                  <button
+                    className="btn btn-sm btn-primary"
+                    disabled={loading}
+                    onClick={() => resolveLaunch(pending, true)}
+                  >
+                    Check status
+                  </button>
+                )}
                 {pending.body && (
                   <button
                     className="btn btn-sm"
@@ -1400,6 +1562,7 @@ function App() {
                   disabled={loading}
                   onClick={() => {
                     if (
+                      pending.full ||
                       window.confirm(
                         "Stop tracking this request? A new launch can repeat real actions. This will not cancel a running test.",
                       )
@@ -1472,7 +1635,9 @@ function App() {
                       {run ? id.slice(0, 8) : s.id}
                     </span>
                   </div>
-                  <h1>{s.name}</h1>
+                  <h1 ref={heading} tabIndex={-1}>
+                    {s.name}
+                  </h1>
                   {run && !current && (
                     <p className="muted mt-2">
                       This scenario is no longer in the project. Restore it to
@@ -1485,11 +1650,12 @@ function App() {
                     <>
                       {run.busy ? (
                         <button
-                          className="btn text-error"
-                          onClick={() => request("cancel")}
+                          className="btn enabled:text-error"
+                          disabled={loading}
+                          onClick={() => confirm("cancel")}
                         >
                           <Square />
-                          Cancel
+                          Cancel run
                         </button>
                       ) : (
                         <>
@@ -1574,6 +1740,9 @@ function App() {
                           setupChanged ||
                           !adapter ||
                           missingMocks ||
+                          attemptLimit ||
+                          sipLimit ||
+                          missingCaller ||
                           setup.missing ||
                           !!(
                             s.interrupt &&
@@ -1584,7 +1753,11 @@ function App() {
                         onClick={() => launch(s.id)}
                       >
                         <Play />
-                        {mode === "Interactive" ? "Start session" : "Run test"}
+                        {starting
+                          ? "Starting…"
+                          : mode === "Interactive"
+                            ? "Start session"
+                            : "Run test"}
                       </button>
                     </>
                   )}
@@ -1602,6 +1775,29 @@ function App() {
                           choose={modeSet}
                         />
                       </div>
+                      {(attemptLimit || sipLimit) && (
+                        <p className="mt-3 text-warning" role="status">
+                          {attemptLimit
+                            ? "Interactive mode"
+                            : "An active SIP call"}{" "}
+                          requires one attempt. This scenario has {s.repeats}.{" "}
+                          <button
+                            className="link"
+                            onClick={() => {
+                              focusAttempts(true);
+                              modal("edit");
+                            }}
+                          >
+                            Edit attempts
+                          </button>
+                        </p>
+                      )}
+                      {missingCaller && (
+                        <p className="mt-3 text-warning" role="status">
+                          This persona needs a simulated caller. Configure
+                          Simulated caller in Settings or choose Interactive.
+                        </p>
+                      )}
                       {setupChanged && (
                         <div className="mt-4 p-3 bg-warning/10 rounded-box space-y-2">
                           <p role="alert">
@@ -1718,7 +1914,7 @@ function App() {
                             )}
                           </p>
                         )}
-                      {adapter?.speech?.tts && (
+                      {setup.fields.some(Boolean) && (
                         <div className="grid gap-3 mt-3">{setup.fields}</div>
                       )}
                       <div className="muted flex items-center gap-2 mt-3">
@@ -1756,7 +1952,9 @@ function App() {
                           {adapter?.speech?.tts
                             ? "Type a message or record up to 30 seconds per turn."
                             : "Send messages one at a time."}{" "}
-                          End the conversation to grade the turns.
+                          Choose End and evaluate to grade the turns. Cancel run
+                          stops the session and keeps any evidence already
+                          collected.
                           {s.interrupt &&
                             " Scripted interruptions are off in interactive mode."}
                         </p>
@@ -2045,31 +2243,69 @@ function App() {
                           is no reply to evaluate.
                         </p>
                       )}
-                      <div className="thread">
-                        {events.map((e) => (
-                          <Entry
-                            key={e.id}
-                            item={e}
-                            active={!!focus?.evidence.includes(e.id)}
-                            fromCheck={
-                              focus?.evidence[0] === e.id
-                                ? selectedCheck
-                                : undefined
-                            }
-                          />
-                        ))}
-                        {run.partial_recognition?.attempt === attempt + 1 && (
-                          <Entry
-                            item={{
-                              kind: "recognition",
-                              ...run.partial_recognition,
-                            }}
-                            active={false}
-                          />
-                        )}
+                      <div
+                        ref={scrollback}
+                        className={
+                          interactive
+                            ? "max-h-[42dvh] overflow-y-auto"
+                            : undefined
+                        }
+                        role={interactive ? "region" : undefined}
+                        aria-label={interactive ? "Conversation" : undefined}
+                        tabIndex={interactive ? 0 : undefined}
+                        onScroll={(e) => {
+                          const el = e.currentTarget;
+                          readEarlier(
+                            el.scrollHeight - el.scrollTop - el.clientHeight >
+                              16,
+                          );
+                        }}
+                      >
+                        <div className="thread">
+                          {events.map((e) => (
+                            <Entry
+                              key={e.id}
+                              item={e}
+                              active={!!focus?.evidence.includes(e.id)}
+                              fromCheck={
+                                focus?.evidence[0] === e.id
+                                  ? selectedCheck
+                                  : undefined
+                              }
+                            />
+                          ))}
+                          {run.partial_recognition?.attempt === attempt + 1 && (
+                            <Entry
+                              item={{
+                                kind: "recognition",
+                                ...run.partial_recognition,
+                              }}
+                              active={false}
+                            />
+                          )}
+                        </div>
                       </div>
                       {run.busy && (
-                        <div aria-live="polite">
+                        <div
+                          ref={composer}
+                          className={
+                            interactive
+                              ? "sticky bottom-0 bg-base-100 py-2 z-10"
+                              : undefined
+                          }
+                        >
+                          {interactive && reading && (
+                            <button
+                              className="link mb-2"
+                              onClick={() => {
+                                focusReply.current = true;
+                                readEarlier(false);
+                              }}
+                            >
+                              Jump to latest reply
+                            </button>
+                          )}
+
                           {run.execution === "waiting" || run.live ? (
                             <form
                               className="flex gap-2 flex-wrap"
@@ -2079,6 +2315,8 @@ function App() {
                                   return;
                                 // An edited draft can also be empty.
                                 const blank = { text: "" };
+                                readEarlier(false);
+                                focusReply.current = true;
                                 write(blank);
                                 request("turn", message, undefined, () =>
                                   write((draft) =>
@@ -2088,7 +2326,8 @@ function App() {
                               }}
                             >
                               <VoiceTurn
-                                key={run.id}
+                                key={run.id + clipVersion}
+                                onCapture={capture}
                                 run={run}
                                 loading={loading}
                                 send={(pcm, accepted) =>
@@ -2105,6 +2344,7 @@ function App() {
                               >
                                 <input
                                   className="input flex-1 min-w-40"
+                                  ref={input}
                                   placeholder="Message the agent…"
                                   aria-label="Caller message"
                                   value={message.text}
@@ -2122,17 +2362,19 @@ function App() {
                                 <button
                                   className="btn"
                                   type="button"
+                                  disabled={loading}
                                   onClick={() =>
-                                    request("turn", { text: null })
+                                    message.text
+                                      ? confirm("end")
+                                      : request("turn", { text: null })
                                   }
                                 >
-                                  End
+                                  End and evaluate
                                 </button>
                               </VoiceTurn>
                             </form>
                           ) : (
                             <p className="muted">
-                              <span className="loading loading-spinner loading-xs" />{" "}
                               {run.execution === "completed"
                                 ? "Evaluating…"
                                 : "Working…"}
@@ -2519,12 +2761,64 @@ function App() {
           }}
         />
       )}
+      {confirmStop && run?.busy && (
+        <Modal
+          title={
+            confirmStop === "cancel" ? "Cancel run?" : "Discard unsent text?"
+          }
+          close={() => confirm(undefined)}
+        >
+          <div className="p-5 space-y-4">
+            {confirmStop === "cancel" ? (
+              <p>
+                {run.execution === "completed"
+                  ? "Stop the current evaluation. Existing results stay in history."
+                  : "Stop this run and keep the evidence collected so far. Incomplete attempts can still be graded. Missing evidence may make results inconclusive."}
+              </p>
+            ) : (
+              <p>End this conversation and evaluate the turns you sent.</p>
+            )}
+            {capturing && (
+              <p>
+                Any microphone capture stops. Unsent audio will be discarded.
+              </p>
+            )}
+            {message.text && <p>Your unsent message will be discarded.</p>}
+            <div className="flex justify-end flex-wrap gap-2">
+              <button
+                autoFocus
+                className="btn"
+                onClick={() => confirm(undefined)}
+              >
+                {confirmStop === "cancel" ? "Keep running" : "Keep editing"}
+              </button>
+              <button
+                className="btn btn-error"
+                disabled={loading}
+                onClick={() => {
+                  confirm(undefined);
+                  if (confirmStop === "cancel") {
+                    if (capturing) resetClip((v) => v + 1);
+                    request("cancel");
+                  } else request("turn", { text: null });
+                }}
+              >
+                {confirmStop === "cancel"
+                  ? "Confirm cancellation"
+                  : "Discard and evaluate"}
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
       {(dialog === "edit" || dialog === "new" || dialog === "draft") && (
         <Editor
           project={p}
+          focusAttempts={editAttempts}
           scenario={dialog === "edit" ? s : undefined}
           template={dialog === "draft" ? template?.draft : undefined}
           close={() => {
+            focusAttempts(false);
             setTemplate(undefined);
             modal("");
           }}
@@ -2536,6 +2830,7 @@ function App() {
               return;
             setTemplate(undefined);
             saved(v, key);
+            focusAttempts(false);
             modal("");
           }}
         />
@@ -2639,6 +2934,17 @@ function App() {
                 {incompatible.map((m) => m.name).join(", ")}.
               </p>
             )}
+            {suiteCaller && (
+              <p role="alert">
+                Configure Simulated caller in Settings before running this suite
+                with a persona.
+              </p>
+            )}
+            {suiteSip && (
+              <p role="alert">
+                An active SIP call requires one scenario with one attempt.
+              </p>
+            )}
             {needsCallerVoice.length > 0 && (
               <p role="alert">
                 Select an audio target with caller synthesis for{" "}
@@ -2666,6 +2972,8 @@ function App() {
                 batch.missing ||
                 unavailableTargets.length > 0 ||
                 incompatible.length > 0 ||
+                suiteCaller ||
+                suiteSip ||
                 needsCallerVoice.length > 0
               }
               onClick={() => launch(dialog.slice(6), true)}

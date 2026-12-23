@@ -1,0 +1,395 @@
+import { expect, test, type Page } from "@playwright/test";
+import type { Project } from "../src/types";
+const button = (p: Page, name: string) =>
+  p.getByRole("button", { name, exact: true });
+test("two editor drafts survive a cancelled exit and only reviewed YAML is saved", async ({
+  page,
+}) => {
+  const p: Project = await (await page.request.get("/api/project")).json();
+  let written;
+  await page.route("**/api/project", async (r) => {
+    if (r.request().method() !== "PUT") return r.continue();
+    written = r.request().postDataJSON();
+    await r.fulfill({ json: p });
+  });
+  await page.goto("/");
+  const b = (name: string) => button(page, name);
+  await b("Edit").click();
+  const field = page.getByLabel("Name", { exact: true });
+  await field.fill("Only in form");
+  await b("Project YAML").click();
+  const yaml = page.getByLabel("Project source");
+  const revised = "# preserve\n" + p.source;
+  await yaml.fill(revised);
+  await page.keyboard.press("Escape");
+  await b("Keep editing").click();
+  await expect(yaml).toHaveValue(revised);
+  await b("Form").click();
+  await expect(field).toHaveValue("Only in form");
+  await b("Save changes").click();
+  const preview = page.getByRole("dialog", { name: "Preview changes" });
+  await expect(preview).toContainText(/discard.*Project YAML/i);
+  await expect(
+    preview.getByRole("heading", { name: "Change summary" }),
+  ).toBeVisible();
+  expect(written).toBeUndefined();
+  await b("Back to edit").click();
+  await b("Project YAML").click();
+  await b("Save changes").click();
+  await expect(preview).toContainText(/discard.*Form/i);
+  await preview.getByText("Proposed source", { exact: true }).click();
+  await expect(
+    preview.getByLabel("Proposed source", { exact: true }),
+  ).toHaveText(revised, { useInnerText: false });
+  await b("Save changes").click();
+  await expect(preview).toHaveCount(0);
+  expect(written).toEqual({ revision: p.revision, source: revised });
+});
+test("empty form has one linked correction per field on a phone", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await button(page, "New scenario").click();
+  await page.setViewportSize({ width: 375, height: 740 });
+  await button(page, "Save changes").click();
+  const summary = page.getByRole("alert");
+  await expect(summary).toBeFocused();
+  await expect(summary.getByRole("button")).toHaveCount(3);
+  for (const [name, value] of [
+    ["Name", "A scenario"],
+    ["Scenario ID", "my-test"],
+    ["Turn 1", "Hello"],
+  ]) {
+    const field = page.getByLabel(name, { exact: true });
+    await expect(field).toHaveAttribute("aria-invalid", "true");
+    await summary.getByRole("button", { name: new RegExp(name) }).click();
+    await expect(field).toBeFocused();
+    await expect(field).toBeInViewport({ ratio: 1 });
+    await field.fill(value);
+    await expect(field).not.toHaveAttribute("aria-invalid", "true");
+  }
+  await expect(summary).toHaveCount(0);
+  await button(page, "Cancel").click();
+  await button(page, "Discard changes").click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+});
+test("incompatible attempts block only interactive launch and link to Attempts", async ({
+  page,
+}) => {
+  const p: Project = await (await page.request.get("/api/project")).json();
+  p.definition.scenarios[0].repeats = 2;
+  await page.route("**/api/project", (r) => {
+    if (r.request().method() === "PUT")
+      p.definition = r.request().postDataJSON().definition;
+    return r.fulfill({ json: p });
+  });
+  await page.goto("/");
+  const target = page.getByRole("combobox", { name: "Target", exact: true });
+  await target.selectOption("demo-fixed");
+  await button(page, "Interactive").click();
+  await expect(button(page, "Start session")).toBeDisabled();
+  await button(page, "Edit attempts").click();
+  await expect(page.getByLabel("Attempts", { exact: true })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await button(page, "Scripted").click();
+  await expect(button(page, "Run test")).toBeEnabled();
+  await button(page, "Interactive").click();
+  await button(page, "Edit attempts").click();
+  await page.getByLabel("Attempts", { exact: true }).fill("1");
+  await button(page, "Save changes").click();
+  await expect(button(page, "Start session")).toBeEnabled();
+  await expect(target).toHaveValue("demo-fixed");
+});
+test("slow launch announces acceptance and the final verdict with reduced motion", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const announcements: string[] = [];
+  await page.exposeFunction("announce", (text: string) =>
+    announcements.push(text),
+  );
+  const release = Promise.withResolvers<void>();
+  await page.route("**/api/runs", async (r) => {
+    if (r.request().method() === "POST") await release.promise;
+    await r.continue();
+  });
+  await page.goto("/");
+  const status = page.getByRole("status", { name: "Run status" });
+  await status.evaluate((el) => {
+    new MutationObserver(() =>
+      Reflect.get(window, "announce")(el.textContent),
+    ).observe(el, { subtree: true, childList: true, characterData: true });
+  });
+  try {
+    await button(page, "Run test").click();
+    await expect(button(page, "Starting…")).toBeDisabled();
+    await expect(status).toContainText("Starting");
+  } finally {
+    release.resolve();
+  }
+  await expect(status).toContainText(/Fail/i);
+  await expect
+    .poll(() => announcements)
+    .toEqual(["Starting…", "Run accepted.", "Run finished. fail"]);
+  await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+  await expect(
+    page
+      .getByRole("navigation", { name: "Workspace" })
+      .getByRole("button", { name: /fail/i })
+      .first(),
+  ).toBeVisible();
+  await page.goBack();
+  await expect(button(page, "Run test")).toBeVisible();
+  await page.goForward();
+  await expect(button(page, "Run again")).toBeVisible();
+  await expect(status).toBeEmpty();
+  expect(
+    announcements.filter((a) => a.startsWith("Run finished")),
+  ).toHaveLength(1);
+});
+test("phone composer follows five replies and protects the final unsent turn", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 740 });
+  await page.goto("/");
+  const b = (name: string) => button(page, name);
+  await b("Interactive").click();
+  await b("Start session").click();
+  const message = page.getByLabel("Caller message");
+  for (let i = 1; i <= 5; i++) {
+    await message.fill("Test message " + i);
+    await b("Send").click();
+    await expect(
+      page.getByText("Test message " + i, { exact: true }),
+    ).toBeVisible();
+    await expect(message).toBeFocused();
+    await expect(message).toBeInViewport({ ratio: 1 });
+    await expect(b("End and evaluate")).toBeInViewport();
+  }
+  const thread = page.getByRole("region", { name: "Conversation" });
+  await thread.evaluate((el) => (el.scrollTop = 0));
+  const latest = b("Jump to latest reply");
+  await expect(latest).toBeVisible();
+  const id = new URL(page.url()).hash.slice(1);
+  expect(
+    (
+      await page.request.post("/api/runs/" + id + "/turn", {
+        data: { text: "External update" },
+      })
+    ).ok(),
+  ).toBeTruthy();
+  await expect(
+    thread.getByText("External update", { exact: true }),
+  ).toBeAttached();
+  expect(await thread.evaluate((el) => el.scrollTop)).toBe(0);
+  await latest.click();
+  await expect(latest).toHaveCount(0);
+  await expect(message).toBeFocused();
+  await message.fill("Keep my draft");
+  await b("End and evaluate").click();
+  await b("Keep editing").click();
+  await expect(message).toHaveValue("Keep my draft");
+  await b("End and evaluate").click();
+  await b("Discard and evaluate").click();
+  await expect(b("Run again")).toBeEnabled();
+});
+test("a capacity retry preserves the key and an unknown selection ends retries", async ({
+  page,
+}) => {
+  const bodies: unknown[] = [];
+  await page.route("**/api/runs", async (r) => {
+    if (r.request().method() !== "POST") return r.continue();
+    bodies.push(r.request().postDataJSON());
+    await r.fulfill({
+      status: 422,
+      json:
+        bodies.length === 1
+          ? { reason: "queue_full", detail: "Run queue full." }
+          : {
+              reason: "unknown_selection",
+              detail: "Choose a scenario or suite from the current project.",
+            },
+    });
+  });
+  await page.goto("/");
+  await button(page, "Run test").click();
+  await expect(page.getByRole("alert")).toContainText("Wait for active runs");
+  await expect(button(page, "Check status")).toHaveCount(0);
+  await button(page, "Retry same request").click();
+  await expect(page.getByRole("alert")).toContainText("Choose a scenario");
+  await expect(button(page, "Retry same request")).toHaveCount(0);
+  expect(bodies).toHaveLength(2);
+  expect(bodies[1]).toEqual(bodies[0]);
+  expect(
+    await page.evaluate(() => sessionStorage.getItem("pendingLaunch")),
+  ).toBeNull();
+});
+test("scripted persona and unavailable Apple recognition block incompatible starts", async ({
+  page,
+  request,
+}) => {
+  const p: Project = await (await request.get("/api/project")).json();
+  p.definition.scenarios[0].persona = "Caller";
+  delete p.caller;
+  p.targets.test = {
+    ...p.targets.demo,
+    mode: "audio",
+    speech: {
+      stt: [{ name: "default", provider: "apple", model: "", voice: "" }],
+    },
+  };
+  p.speech_issue = "Apple recognition unavailable";
+  p.targets.busy = {
+    ...p.targets.demo,
+    launch_issue: "A call is already running.",
+  };
+  let posts = 0;
+  await page.route("**/api/project", (r) => r.fulfill({ json: p }));
+  await page.route("**/api/runs", (r) => {
+    if (r.request().method() === "POST") posts++;
+    return r.fulfill({ json: [] });
+  });
+  await page.goto("/");
+  await expect(button(page, "Run test")).toBeDisabled();
+  await expect(page.getByText(/This persona needs/)).toBeVisible();
+  await button(page, "Interactive").click();
+  await expect(button(page, "Start session")).toBeEnabled();
+  await page
+    .getByRole("combobox", { name: "Target", exact: true })
+    .selectOption("test");
+  await expect(button(page, "Start session")).toBeDisabled();
+  await expect(page.getByText(/Apple recognition unavailable/)).toBeVisible();
+  await page
+    .getByRole("combobox", { name: "Target", exact: true })
+    .selectOption("busy");
+  await expect(button(page, "Start session")).toBeDisabled();
+  await expect(page.getByText("A call is already running.")).toBeVisible();
+  expect(posts).toBe(0);
+});
+test("form previews comment loss and malformed YAML keeps a source location", async ({
+  page,
+  request,
+}) => {
+  const p = await (await request.get("/api/project")).json();
+  const restore = async (source: string) => {
+    const revision = (await (await request.get("/api/project")).json())
+      .revision;
+    expect(
+      (await request.put("/api/project", { data: { source, revision } })).ok(),
+    ).toBeTruthy();
+  };
+  await restore("# note\n" + p.source);
+  try {
+    await page.goto("/");
+    await button(page, "Edit").click();
+    await page.getByLabel("Name", { exact: true }).fill("A new name");
+    await button(page, "Save changes").click();
+    await expect(page.getByRole("dialog")).toContainText("removes comments");
+    await button(page, "Back to edit").click();
+    await button(page, "Project YAML").click();
+    await page.getByLabel("Project source").fill("version: [");
+    await button(page, "Preview").click();
+    await expect(page.getByRole("alert")).toContainText(/at line [0-9]/);
+    await expect(page.getByText("YAML diagnostics")).toBeVisible();
+  } finally {
+    await restore(p.source);
+  }
+});
+test("denied microphone during speech offers an available retry and no phantom send", async ({
+  page,
+  request,
+}) => {
+  const { ids } = await (
+    await request.post("/api/runs", {
+      data: { selection: "confirm", manual: true },
+    })
+  ).json();
+  const path = "/api/runs/" + ids[0];
+  try {
+    await expect
+      .poll(async () => (await (await request.get(path)).json()).execution)
+      .toBe("waiting");
+    const run = await (await request.get(path)).json();
+    await page.route("**" + path + "/events", (r) => r.abort());
+    await page.route("**" + path, (r) =>
+      r.fulfill({
+        json: {
+          ...run,
+          execution: "running",
+          live: { window: "1".repeat(32), turn: 2 },
+        },
+      }),
+    );
+    await page.addInitScript(() => {
+      navigator.mediaDevices.getUserMedia = async () => {
+        throw new DOMException("denied", "NotAllowedError");
+      };
+    });
+    let posts = 0;
+    page.on("request", (r) => {
+      if (r.method() === "POST") posts++;
+    });
+    await page.goto("/#" + ids[0]);
+    await expect(page.getByText(/Record a temporary clip/)).toContainText(
+      "Call recording is off",
+    );
+    await button(page, "Record reply").click();
+    await expect(page.getByRole("alert")).toContainText(
+      "type when the agent finishes",
+    );
+    await expect(button(page, "Record reply")).toBeEnabled();
+    await expect(page.getByLabel("Caller message")).toHaveCount(0);
+    await expect(page.getByText(/interrupt now/i)).toHaveCount(0);
+    expect(posts).toBe(0);
+  } finally {
+    await request.post(path + "/cancel", { data: {} });
+  }
+});
+
+test("form errors name the invalid check and accept Unicode at the server limit", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await button(page, "Edit").click();
+  await page.getByLabel("Turn 1", { exact: true }).fill("🚀".repeat(8000));
+  const names = page.getByLabel("Check name", { exact: true });
+  await names.nth(1).fill(await names.first().inputValue());
+  await page
+    .getByRole("combobox", { name: "Rule", exact: true })
+    .first()
+    .selectOption("latency");
+  await page
+    .getByRole("spinbutton", { name: "Turn", exact: true })
+    .first()
+    .fill("51");
+  await button(page, "Preview").click();
+  const corrections = page.getByRole("alert");
+  await expect(corrections.getByRole("button")).toHaveCount(3);
+  await expect(corrections).toContainText("unique check name");
+  await expect(corrections).toContainText("milliseconds");
+  await corrections.getByRole("button", { name: /turn from 1 to 50/ }).click();
+  await expect(
+    page.getByRole("spinbutton", { name: "Turn", exact: true }).first(),
+  ).toBeFocused();
+});
+test("a stale YAML edit shows the revision conflict directly and retains the source", async ({
+  page,
+}) => {
+  await page.route("**/api/project/preview", (r) =>
+    r.fulfill({
+      status: 422,
+      json: { detail: "The file changed. Reload before saving." },
+    }),
+  );
+  await page.goto("/");
+  await button(page, "Edit").click();
+  await button(page, "Project YAML").click();
+  const source = page.getByLabel("Project source");
+  const text = (await source.inputValue()) + "\n# my edits";
+  await source.fill(text);
+  await button(page, "Preview").click();
+  await expect(page.getByRole("alert")).toHaveText(
+    "The file changed. Reload before saving.",
+  );
+  await expect(source).toHaveValue(text);
+});

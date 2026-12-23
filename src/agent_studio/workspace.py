@@ -124,6 +124,84 @@ _CURRENT_GRADE = """CASE WHEN NOT json_extract(body,'$.busy')
     AND json_extract(body,'$.grading_error') IS NULL THEN json_extract(body,'$.verdict') END"""
 
 
+class LaunchRejected(ValueError):
+    def __init__(self, reason, detail):
+        self.reason = reason
+        super().__init__(detail)
+
+
+def change_summary(before: Project, after: Project) -> list[str]:
+    """Describe behavior independently of comments, defaults and YAML layout."""
+    rows = []
+    old = {s.id: s for s in before.scenarios}
+    for spec in after.scenarios:
+        previous = old.pop(spec.id, None)
+        if not previous:
+            rows.append(f"{spec.id} · Added scenario")
+            continue
+        changes = []
+        if previous.name != spec.name:
+            changes.append("Name changed")
+        if previous.target != spec.target:
+            changes.append(f"Target {previous.target} → {spec.target}")
+        for attr, shared in (("turns", "fixture"), ("checks", "rubric")):
+            left, right = getattr(previous, attr), getattr(spec, attr)
+            if left != right and (isinstance(left, str) or isinstance(right, str)):
+                changes.append(
+                    f"{shared} {right}" if isinstance(right, str) else f"Detached {shared}"
+                )
+            a, b = getattr(before.resolved[spec.id], attr), getattr(after.resolved[spec.id], attr)
+            if a != b:
+                if attr == "checks":
+                    prior = {rule.name: rule for rule in a}
+                    proposed = {rule.name: rule for rule in b}
+                    affected = [k for k in prior if prior[k] != proposed.get(k)]
+                    affected.extend(k for k in proposed if k not in prior)
+                    if not affected:
+                        changes.append("Reordered checks")
+                    else:
+                        names = ", ".join(name[:60] for name in affected[:3])
+                        extra = f" and {len(affected) - 3} more" if len(affected) > 3 else ""
+                        changes.append(f"Changed checks · {names}{extra}")
+                elif len(a) != len(b):
+                    changes.append(f"Caller turns {len(a)} → {len(b)}")
+                else:
+                    indexes = [
+                        str(i)
+                        for i, pair in enumerate(zip(a, b, strict=True), 1)
+                        if pair[0] != pair[1]
+                    ]
+                    label = "turn" if len(indexes) == 1 else "turns"
+                    changes.append(f"Changed {label} " + ", ".join(indexes))
+        for field, label in (
+            ("interrupt", "Interruption"),
+            ("repeats", "Attempts"),
+            ("threshold", "Pass rate"),
+            ("persona", "Caller persona"),
+            ("max_turns", "Turn limit"),
+        ):
+            if getattr(previous, field) != getattr(spec, field):
+                changes.append(f"{label} changed")
+        if digest(previous.mocks) != digest(spec.mocks):
+            changes.append("Mock responses changed")
+        if changes:
+            rows.append(spec.id + " · " + " · ".join(changes))
+    rows.extend(f"{name} · Removed scenario" for name in old)
+    for group in ("fixtures", "rubrics", "suites"):
+        a, b = getattr(before, group), getattr(after, group)
+        changed = sorted(k for k in a.keys() | b.keys() if a.get(k) != b.get(k))
+        if changed:
+            rows.append(f"Changed {group} · " + ", ".join(changed))
+    if before.project != after.project:
+        rows.append("Project name changed")
+    if (
+        list(before.resolved) != list(after.resolved)
+        and before.resolved.keys() == after.resolved.keys()
+    ):
+        rows.append("Scenario order changed")
+    return rows
+
+
 class Workspace:
     def __init__(self, root, *, created_key=None):
         try:
@@ -159,6 +237,7 @@ class Workspace:
             self.resources = stack.pop_all()
         self.transcription_pending = None
         self.jobs = {}
+        self.sip_jobs = set()
         self.queues = {}
         self.live = {}
         self.slots = asyncio.Semaphore(4)
@@ -629,6 +708,13 @@ class Workspace:
             [self.preview_session, self.integrations, self.account_edits, self.inference_keys]
         )
 
+    def target_issue(self, name):
+        if name in self.speech and name not in self.configured and self.voice_issue:
+            return self.voice_issue
+        if name == "livekit-sip" and self.sip_jobs:
+            return "An active SIP call accepts one scenario at a time. Wait for it to finish."
+        return None
+
     def project(self):
         source = self.path.read_text()
         return {
@@ -660,6 +746,7 @@ class Workspace:
                     "mock_tools": list(a.mock_tools) if a.mock_factory else [],
                     "mode": a.mode,
                     **self.target_labels.get(name, {}),
+                    **({"launch_issue": issue} if (issue := self.target_issue(name)) else {}),
                     "speech": {
                         role: [profile.identity() for profile in options.values()]
                         for role, options in self.speech.get(name, {}).items()
@@ -701,14 +788,14 @@ class Workspace:
                 sort_keys=False,
                 allow_unicode=True,
             )
-        parse(source)
+        proposed = parse(source)
         current = self.path.read_text()
         if digest(current) != revision:
             raise ValueError("The file changed. Reload before saving.")
-        return current, source
+        return current, source, proposed
 
     def preview(self, revision, source, definition):
-        current, draft = self._draft(revision, source, definition)
+        current, draft, proposed = self._draft(revision, source, definition)
         # Bound sequence matching for large or highly repetitive project files.
         diff = None
         if current == draft:
@@ -719,10 +806,15 @@ class Workspace:
                     current.split("\n"), draft.split("\n"), "studio.yaml", "proposed", lineterm=""
                 )
             )
-        return {"source": draft, "diff": diff}
+        result = {"source": draft, "diff": diff}
+        if current != draft:
+            summary = change_summary(parse(current), proposed)
+            if summary:
+                result["summary"] = summary
+        return result
 
     def save(self, revision, source, definition):
-        _, source = self._draft(revision, source, definition)
+        _, source, _ = self._draft(revision, source, definition)
         with tempfile.NamedTemporaryFile("w", dir=self.path.parent, delete=False) as f:
             f.write(source)
         os.replace(f.name, self.path)
@@ -949,8 +1041,16 @@ class Workspace:
                 return saved
         choices = project.resolved
         ids = project.suites.get(selection, [selection])
-        if not set(ids) <= choices.keys() or len(ids) + len(self.jobs) > 100:
-            raise ValueError("Unknown scenario or queue full")
+        if not set(ids) <= choices.keys():
+            raise LaunchRejected(
+                "unknown_selection",
+                "Selection unavailable. Choose a scenario or suite from the current project.",
+            )
+        if len(ids) + len(self.jobs) > 100:
+            raise LaunchRejected(
+                "queue_full",
+                "Run queue full. Wait for active runs to finish, then retry with the same request key.",
+            )
         scenarios = [choices[i] for i in ids]
         if manual and (len(ids) != 1 or scenarios[0].repeats != 1):
             raise ValueError("Interactive mode requires one scenario with one attempt")
@@ -962,13 +1062,9 @@ class Workspace:
             if s.persona and not manual and not self.caller:
                 raise ValueError("Configure a caller model for this persona")
             adapter = self.registry[name]
-            if self.voice_issue and name in self.speech and name not in self.configured:
-                raise ValueError(self.voice_issue)
-            if name == "livekit-sip" and (
-                len(ids) != 1
-                or s.repeats != 1
-                or any(self.get(job)["target"] == name for job in self.jobs)
-            ):
+            if issue := self.target_issue(name):
+                raise ValueError(issue)
+            if name == "livekit-sip" and (len(ids) != 1 or s.repeats != 1):
                 raise ValueError(
                     "Use one scenario and one attempt at a time for an active SIP call."
                 )
@@ -1167,9 +1263,12 @@ class Workspace:
         id = run["id"]
         task = asyncio.create_task(work)
         self.jobs[id] = task
+        if run["target"] == "livekit-sip":
+            self.sip_jobs.add(id)
 
         def done(task):
             self.jobs.pop(id, None)
+            self.sip_jobs.discard(id)
             self.queues.pop(id, None)
             if task.cancelled() or task.exception():
                 self.interrupt(id, "cancelled" if task.cancelled() else "failed")

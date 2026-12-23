@@ -35,7 +35,10 @@ def call(method, path, **body):
         timeout=45 if path in ("accounts", "accounts/refresh") else 15,
     )
     if r.is_client_error:
-        raise StudioInputError(r.json()["detail"])
+        error = r.json()
+        if error.get("reason") in ("unknown_selection", "queue_full"):
+            raise StudioInputError(f"{error['reason']}: {error['detail']}")
+        raise StudioInputError(error["detail"])
     r.raise_for_status()
     return r.json()
 

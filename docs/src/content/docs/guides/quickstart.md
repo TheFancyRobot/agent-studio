@@ -49,7 +49,11 @@ The `--examples` flag adds the same tests during initialization. Skip `init` whe
 3. Choose **Pin this run**. Select **Run again**, choose **demo-fixed**, add a change reference such as `fix-17` and choose **Run test**.
 4. Expect **Pass**. Compare with the pinned run. The caller turns and criteria stayed the same. The tool arguments changed.
 
-To try an unscripted conversation, choose **Interactive** and **Start session**. Type a caller message, wait for a reply and choose **End** to evaluate. You can draft the next message as soon as the input returns. A late acknowledgment preserves newer text. If a send fails, check the transcript before resending. The demo only recognizes a few scheduling phrases. [Configure models and speech in Settings](/agent-studio/guides/settings/) or [connect a real agent](/agent-studio/guides/connect/) for natural conversation.
+To try an unscripted conversation, choose **Interactive**. If the scenario has multiple attempts, **Edit attempts** takes you to the saved scenario setting. Changing it also affects scripted runs. Choose a single-attempt scenario to leave the original unchanged.
+
+Choose **Start session**. Type a caller message and choose **Send**. Scroll up to read earlier turns and use **Jump to latest reply** to catch up. Choose **End and evaluate** to grade the turns you sent. Studio asks before discarding unsent text. **Cancel run** stops the run after confirmation. Evidence already collected stays in history and a partial attempt may receive an inconclusive grade.
+
+You can draft the next message as soon as the input returns. A late acknowledgment preserves newer text. If a send fails, check the transcript before resending. The demo only recognizes a few scheduling phrases. [Configure models and speech in Settings](/agent-studio/guides/settings/) or [connect a real agent](/agent-studio/guides/connect/) for natural conversation.
 
 ## Check a launch
 

@@ -374,11 +374,15 @@ async def test_sip_single_attempt_and_no_call_metadata(settings, monkeypatch, tm
         definition["scenarios"][1]["repeats"] = 1
         w.save(w.project()["revision"], None, definition)
         (id,) = w.launch("confirm", "", "livekit-sip", False, "request")
+        assert "Wait for it to finish" in w.project()["targets"]["livekit-sip"]["launch_issue"]
         assert w.launch("confirm", "", "livekit-sip", False, "request") == [id]
         with pytest.raises(ValueError, match="one scenario"):
             w.launch("confirm", "", "livekit-sip", False, None)
         run = w.get(id)
         assert run["mode"] == "telephony" and "private-call" not in repr(run)
+        w.jobs[id].cancel()
+        await asyncio.gather(w.jobs[id], return_exceptions=True)
+        assert "launch_issue" not in w.project()["targets"]["livekit-sip"]
     finally:
         await w.stop()
 
