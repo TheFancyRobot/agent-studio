@@ -712,7 +712,7 @@ class Workspace:
         if name in self.speech and name not in self.configured and self.voice_issue:
             return self.voice_issue
         if name == "livekit-sip" and self.sip_jobs:
-            return "An active SIP call accepts one scenario at a time. Wait for it to finish."
+            return "Use one scenario at a time for SIP. Wait for the current run or evaluation to finish."
         return None
 
     def project(self):

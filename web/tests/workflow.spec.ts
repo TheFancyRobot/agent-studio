@@ -393,3 +393,49 @@ test("a stale YAML edit shows the revision conflict directly and retains the sou
   );
   await expect(source).toHaveValue(text);
 });
+
+test("cancelling a rejudge stops grading and a suite start is visible from history", async ({
+  page,
+  request,
+}) => {
+  const { ids } = await (
+    await request.post("/api/runs", { data: { selection: "confirm" } })
+  ).json();
+  const path = "/api/runs/" + ids[0];
+  await expect
+    .poll(async () => (await (await request.get(path)).json()).busy)
+    .toBe(false);
+  const run = await (await request.get(path)).json();
+  await page.route("**" + path + "/events", (route) => route.abort());
+  await page.route("**" + path, (route) =>
+    route.fulfill({ json: { ...run, busy: true, execution: "cancelled" } }),
+  );
+  await page.goto("/#" + ids[0]);
+  await button(page, "Cancel run").click();
+  await expect(page.getByRole("dialog")).toContainText(
+    "Stop the current evaluation",
+  );
+  await button(page, "Keep running").click();
+  await page.unroute("**" + path);
+  await expect(button(page, "Run again")).toBeEnabled();
+  const release = Promise.withResolvers<void>();
+  await page.route("**/api/runs", async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    await release.promise;
+    await route.fulfill({
+      status: 422,
+      json: { reason: "queue_full", detail: "Run queue full." },
+    });
+  });
+  await page.getByRole("button", { name: /^booking/ }).click();
+  await button(page, "Run suite").click();
+  try {
+    const status = page.getByRole("status", { name: "Run status" });
+    await expect(status).toHaveText("Starting…");
+    await expect(status).toBeInViewport();
+    expect((await status.boundingBox())!.height).toBeGreaterThan(12);
+  } finally {
+    release.resolve();
+  }
+  await expect(button(page, "Prepare new launch")).toBeVisible();
+});

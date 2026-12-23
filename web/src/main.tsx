@@ -1032,6 +1032,8 @@ function App() {
     if (finished && document.activeElement === document.body)
       heading.current?.focus({ preventScroll: true });
   }, [finished]);
+  const evaluating =
+    run?.busy && !["queued", "running", "waiting"].includes(run.execution);
   const interactive = run?.manual && run.busy;
   const eventCount = run?.attempts[0]?.events.length;
   function latest() {
@@ -1512,7 +1514,9 @@ function App() {
             role="status"
             aria-label="Run status"
             aria-atomic="true"
-            className="sr-only"
+            className={
+              starting && id ? "p-3 font-medium bg-primary/10" : "sr-only"
+            }
           >
             {starting
               ? "Starting…"
@@ -2020,16 +2024,16 @@ function App() {
                               <AlertTriangle aria-hidden="true" /> Execution
                               error
                             </span>
-                            <small>Agent verdict</small>
+                            <small>
+                              {evaluating ? "Evaluating…" : "Agent verdict"}
+                            </small>
                           </>
                         )}
                         <Status v={grade?.verdict ?? run.verdict} />
                         {run.execution !== "error" && (
                           <small className="capitalize">
                             {run.execution}
-                            {run.busy && run.execution === "completed"
-                              ? " · grading"
-                              : ""}
+                            {evaluating ? " · grading" : ""}
                           </small>
                         )}
                         <small className="ml-auto">{date(run.started)}</small>
@@ -2375,9 +2379,7 @@ function App() {
                             </form>
                           ) : (
                             <p className="muted">
-                              {run.execution === "completed"
-                                ? "Evaluating…"
-                                : "Working…"}
+                              {evaluating ? "Evaluating…" : "Working…"}
                             </p>
                           )}
                         </div>
@@ -2771,8 +2773,8 @@ function App() {
           <div className="p-5 space-y-4">
             {confirmStop === "cancel" ? (
               <p>
-                {run.execution === "completed"
-                  ? "Stop the current evaluation. Existing results stay in history."
+                {evaluating
+                  ? "Stop the current evaluation without saving a new grade. Existing results stay in history."
                   : "Stop this run and keep the evidence collected so far. Incomplete attempts can still be graded. Missing evidence may make results inconclusive."}
               </p>
             ) : (
