@@ -427,6 +427,7 @@ dialog[open]:has(> .editor-body) {
   dialog[open]:has(> .editor-body) {
     display: block;
     overflow: auto;
+    scroll-padding-block: 8px;
   }
   dialog:has(> .editor-body) > .modal-heading {
     position: static;
