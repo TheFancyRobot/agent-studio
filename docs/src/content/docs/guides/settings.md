@@ -39,7 +39,9 @@ If the provider returns no models or the key lacks list access, enter the model 
 
 Typing, reopening a saved role and cancelling do not start a lookup. Loading, refreshing or retrying the list sends a read-only request to the selected provider using the entered or retained API key, if any. It sends no prompts, runs no inference and saves no settings. The list shows what the provider reports. Test the selected model to verify it can perform the role. Model IDs, base URLs, provider labels and voice names can appear in project metadata. Use the key field for credentials.
 
-**Managed by server** means environment settings or a configured target plugin take precedence. Compare the active server details with any inactive saved settings. **Remove inactive settings** deletes only the workspace copy. The server connection stays active. To return control to Settings, stop Studio, remove the relevant role variables from the server environment and restart. Use [server configuration](/agent-studio/guides/connect/) for transport endpoints, additional named speech profiles or plugins. A server preset using [workspace keys](/agent-studio/guides/inference-keys/) has separate key controls below the role list.
+**Managed by server** means environment settings or a configured target plugin take precedence. Compare the active server details with any inactive saved settings. **Remove inactive settings** deletes only the workspace copy. The server connection stays active.
+
+To return control to Settings, stop Studio and remove the role’s environment variables. For **Chat target**, also remove `chat` from `STUDIO_PLUGINS` if listed. Keep the other plugin names. Restart Studio and check the role under **Settings → Integrations**. Use [server configuration](/agent-studio/guides/connect/) for transport endpoints, additional named speech profiles or plugins. A server preset using [workspace keys](/agent-studio/guides/inference-keys/) has separate key controls below the role list.
 
 ## Manage access
 
