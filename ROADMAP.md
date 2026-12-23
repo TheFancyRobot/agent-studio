@@ -38,6 +38,10 @@ A milestone is complete when its dependencies, deliverables, acceptance tests an
 - **M2, M6** · [Settings](web/tests/settings.spec.ts) distinguishes the selected model from filtered matches, keeps pending saves open and reports role-specific errors. [Speech key tests](web/tests/keys.spec.ts) exercise a blocked launch, direct field focus and return to the same setup. [Account setup](docs/src/content/docs/guides/accounts.md) separates target discovery from voice prerequisites.
 - **Remaining verification** · Browser fixtures cover keyboard interaction, both themes and narrow screens. Live provider access, screen reader checks and participant validation remain open for these workflows.
 
+## M7 · Optional passphrase storage
+
+[Workspace startup](docs/src/content/docs/guides/encryption.md#remember-a-passphrase) supports opt-in automatic unlock, manual fallback and prompt suppression through server configuration or Security. [Storage tests](tests/test_storage.py) cover consent, recovery and rotation. [Browser tests](web/tests/credentials.spec.ts) check the preference and server override. The [Linux lab](scripts/secret_service.py) checks separate Secret Service sessions. A local macOS check verified that accepting the Terminal offer enabled automatic unlock on restart. Native permission dialogs and other desktop policies still need manual validation.
+
 ## Capability inventory
 
 | Area | Implemented in the preview | Remaining verification or implementation |

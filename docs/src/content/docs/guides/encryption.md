@@ -21,9 +21,29 @@ The [local Faster Whisper helper](/agent-studio/guides/speech-profiles/#start-fa
 
 ## Choose where to keep the key
 
-**Startup passphrase** is the default. At `init`, `encrypt` or first serve of a checkout with no history, enter a unique passphrase of at least 12 characters twice in the terminal. Use a password manager. Enter it once each time the server starts. Opening another tab, refreshing the page and running tests against the same server require no additional prompts. The server starts only after a successful unlock. A failed prompt never creates plaintext history.
+**Startup passphrase** is the default. At `init`, `encrypt` or first serve of a checkout with no history, enter a unique passphrase of at least 12 characters twice in the terminal. Use a password manager. Enter it at startup unless you save it in your system keychain. Opening another tab, refreshing the page and running tests against the same server require no additional prompts. The server starts only after a successful unlock. A failed prompt never creates plaintext history.
 
-Open **Settings → Security** to see the storage mode. For an unattended service, use a [private file](#use-a-private-key-file). For optional macOS Keychain or Linux Secret Service, set `STUDIO_KEY_STORE=keyring` when creating or encrypting a workspace. Existing OS-managed workspaces keep using that store automatically. An explicit `STUDIO_KEY_FILE` takes precedence.
+Open **Settings → Security** to see the storage mode. For an unattended service, use a [private file](#use-a-private-key-file). To store the workspace key directly in macOS Keychain or Linux Secret Service without creating a passphrase, set `STUDIO_KEY_STORE=keyring` when creating or encrypting a workspace. Existing OS-managed workspaces keep using that store automatically. An explicit `STUDIO_KEY_FILE` takes precedence.
+
+### Remember a passphrase
+
+After you create a passphrase or manually unlock Studio at startup, the terminal offers to save the passphrase in macOS Keychain or Linux Secret Service. Press Enter to decline. Enter **y** or **yes** only on a trusted computer. Anyone with access to your unlocked keychain could open the workspace. Keep a separate [recovery key](#back-up-and-recover).
+
+On the next start, Studio tries the saved passphrase for that workspace location. Your operating system may ask for permission. If the entry is missing, outdated or unavailable, enter your passphrase manually. Moving or copying the workspace requires a new unlock. If Studio cannot confirm a save, it still opens the workspace.
+
+To stop the offer, turn off **Settings → Security → Ask to save this workspace’s passphrase in the system keychain**. This preference applies to the current workspace. To suppress the offer from the first launch, run `STUDIO_KEYCHAIN_PROMPT=0 ags serve`, or export that variable in your shell configuration. The switch stays off while this override is set. Unset the variable to return to the workspace preference.
+
+Both controls affect only the offer. To stop automatic unlock, remove the **Agent Studio workspace passphrase** entry for this workspace in your system keychain. The account identifier is the SHA-256 digest of the resolved evidence directory path followed by the workspace header bytes. If you have several entries, use the following local command from the workspace directory to identify the correct one.
+
+```sh
+python3 - <<'PYTHON'
+import hashlib, os, pathlib
+os.chdir(".agent-studio")
+print(hashlib.sha256(os.getcwdb() + pathlib.Path("mlkem1024").read_bytes()).hexdigest())
+PYTHON
+```
+
+Changing a passphrase and exporting a recovery key still require manual unlock in passphrase mode. Changing the passphrase invalidates the previous entry for the new header. Studio tries to remove the previous saved passphrase before offering to save the new one.
 
 ### Change the passphrase or switch from a keychain
 

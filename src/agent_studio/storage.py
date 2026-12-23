@@ -29,6 +29,9 @@ WRAPPED_SIZE = len(WRAPPED) + 16 + 12 + 64 + 16 + HEADER_SIZE
 DATABASE = "history.sqlite"
 STAGING = ".agent-studio-staging"
 SERVICE = "Agent Studio"
+PASSPHRASES = "Agent Studio workspace passphrase"
+REMEMBERED = "keychain-passphrase"
+NO_PROMPT = "no-keychain-prompt"
 AUDIO = "CREATE TABLE {}recordings(name TEXT PRIMARY KEY, audio BLOB NOT NULL)"
 
 
@@ -111,7 +114,101 @@ def _wrap(key, header):
     data = WRAPPED + salt + nonce + sealed + header
     if _unwrap(data, password).private_bytes_raw() != key.private_bytes_raw():
         raise ValueError("Workspace key verification failed")
-    return data
+    return data, password
+
+
+def keychain_prompt(folder):
+    """None means the operator has disabled the offer for this process."""
+    if os.getenv("STUDIO_KEYCHAIN_PROMPT", "1").strip().lower() not in ("1", "yes", "true", "on"):
+        return None
+    return not (folder / NO_PROMPT).exists()
+
+
+def set_keychain_prompt(folder, enabled):
+    if unlock_mode(folder) != "passphrase" or keychain_prompt(folder) is None:
+        raise ValueError("The keychain prompt is unavailable for this workspace.")
+    path = folder / NO_PROMPT
+    try:
+        if enabled:
+            path.unlink(missing_ok=True)
+        elif not path.exists():
+            write_private(path, b"")
+    except OSError:
+        raise ValueError(
+            "Could not save the prompt setting. Check workspace write access."
+        ) from None
+    return {"enabled": enabled}
+
+
+def _account(folder, data):
+    # Copies and previous passphrases must not silently unlock a different workspace.
+    if sys.platform == "darwin":
+        # resolve() preserves the caller's spelling on case-insensitive APFS.
+        fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            path = fcntl.fcntl(fd, fcntl.F_GETPATH, bytes(1024)).split(b"\0", 1)[0]
+        finally:
+            os.close(fd)
+    else:
+        path = os.fsencode(folder.resolve())
+    return hashlib.sha256(path + data).hexdigest()
+
+
+def _offer(folder, data, password):
+    if password is None or not keychain_prompt(folder) or not sys.stdin or not sys.stdin.isatty():
+        return
+    store = "macOS Keychain" if sys.platform == "darwin" else "Linux Secret Service"
+    try:
+        print(
+            "Anyone with access to your unlocked keychain could open this workspace.",
+            file=sys.stderr,
+        )
+        # Team commands reserve stdout for JSON, even with an interactive stdin.
+        print(
+            f"Save this workspace passphrase in {store} for future starts? [y/N] ",
+            file=sys.stderr,
+            end="",
+            flush=True,
+        )
+        answer = input()
+    except (EOFError, OSError):
+        return
+    if answer.strip().lower() not in ("y", "yes"):
+        return
+    written = False
+    try:
+        account = _account(folder, data)
+        ring = _keyring()
+        ring.set_password(PASSPHRASES, account, password)
+        written = True
+        if ring.get_password(PASSPHRASES, account) != password:
+            raise ValueError
+        if not (folder / REMEMBERED).exists():
+            write_private(folder / REMEMBERED, b"")
+    except Exception:  # noqa: BLE001 - never print backend errors containing credentials
+        if written:
+            with suppress(Exception):
+                ring.delete_password(PASSPHRASES, account)
+                written = False
+        print(
+            "Could not confirm keychain storage. Keep your passphrase for next time.",
+            file=sys.stderr,
+        )
+        if written:
+            print("The keychain may still contain a copy. Check it manually.", file=sys.stderr)
+    else:
+        print(f"Passphrase saved in {store}. Keep a separate recovery copy.", file=sys.stderr)
+
+
+def _unlock(folder, data, startup):
+    if startup and (folder / REMEMBERED).is_file():
+        with suppress(Exception):
+            saved = _keyring().get_password(PASSPHRASES, _account(folder, data))
+            if saved:
+                return _unwrap(data, saved), None
+        print("Saved passphrase unavailable. Unlock manually.", file=sys.stderr)
+    password = _prompt("Unlock workspace with passphrase: ")
+    return _unwrap(data, password), password
 
 
 def _key(root, header):
@@ -121,8 +218,6 @@ def _key(root, header):
         return MLKEM1024PrivateKey.from_seed_bytes(read_private(file, 65))
     if header is None:
         return MLKEM1024PrivateKey.generate()
-    if len(header) == WRAPPED_SIZE:
-        return _unwrap(header, _prompt("Unlock workspace with passphrase: "))
     with suppress(Exception):  # Backends raise platform-specific errors containing key details.
         seed = _keyring().get_password(SERVICE, hashlib.sha256(header).hexdigest())
         if seed:
@@ -142,11 +237,12 @@ def _new_secret(root, folder):
     key = _key(root, None)
     secret, header = key.public_key().encapsulate()
     data = header
+    password = None
     store = os.getenv("STUDIO_KEY_STORE", DEFAULT_STORE)
     if os.getenv("STUDIO_KEY_FILE"):
         key = _key(root, header)
     elif store == "passphrase":
-        data = _wrap(key, header)
+        data, password = _wrap(key, header)
     elif store == "keyring":
         try:
             _keyring().set_password(
@@ -161,7 +257,7 @@ def _new_secret(root, folder):
         raise ValueError("Workspace key verification failed")
     with (folder / HEADER).open("xb") as f:
         _write_header(f, data)
-    return "x'" + secret.hex() + "'", (key, data)
+    return "x'" + secret.hex() + "'", (key, data), password
 
 
 @contextmanager
@@ -218,29 +314,40 @@ def unlock_mode(folder):
     return "passphrase" if path.stat().st_size == WRAPPED_SIZE else "keyring"
 
 
-def _open(root, folder, created_key=None):
+def _open(root, folder, created_key=None, *, startup=False):
     path = folder / DATABASE
     header = folder / HEADER
     if path.is_symlink() or header.is_symlink() or not path.is_file() or not path.stat().st_size:
         raise ValueError("Incomplete evidence directory. Restore the original backup.")
-    key = raw = None
+    key = raw = password = None
     if header.exists():
         if not header.is_file():
             raise ValueError("Invalid ML-KEM header")
         data = _header(header)
-        if created_key is None:
-            key = _key(root, data)
-        else:
+        if created_key is not None:
             key, expected = created_key
             if data != expected:
                 raise ValueError("Workspace key header verification failed")
+        elif len(data) == WRAPPED_SIZE and not os.getenv("STUDIO_KEY_FILE"):
+            key, password = _unlock(folder, data, startup)
+        else:
+            key = _key(root, data)
         raw = "x'" + key.decapsulate(data[-HEADER_SIZE:]).hex() + "'"
     try:
-        return _connect(path, raw), key
+        db = _connect(path, raw)
     except sql.DatabaseError:
         raise ValueError(
             "Cannot open history. Check the original key, header and database."
         ) from None
+
+    try:
+        if startup and key is not None:
+            _authenticate(db)
+            _offer(folder, data, password)
+        return db, key
+    except BaseException:
+        db.close()
+        raise
 
 
 def _authenticate(db):
@@ -254,12 +361,14 @@ def staged_history(root, *, plaintext=False):
     stage = root / STAGING
     stage.mkdir(mode=0o700)
     try:
-        raw, key = (None, None) if plaintext else _new_secret(root, stage)
+        raw, key, password = (None, None, None) if plaintext else _new_secret(root, stage)
         with closing(_connect(stage / DATABASE, raw)) as db:
             db.execute("CREATE TABLE runs(id TEXT PRIMARY KEY, body TEXT NOT NULL)")
             if raw:
                 db.execute(AUDIO.format(""))
         yield stage, key
+        if password is not None:
+            _offer(root / ".agent-studio", key[1], password)
     finally:
         if stage.exists():
             shutil.rmtree(stage)
@@ -274,13 +383,11 @@ def storage(root, *, initial_key=None):
         else:
             created_key = initial_key
         del initial_key
-        db, key = _open(root, folder, created_key)
+        db, key = _open(root, folder, created_key, startup=True)
         del created_key
         encrypted = key is not None
         del key
         with closing(db):
-            if encrypted:
-                _authenticate(db)
             yield db, encrypted
 
 
@@ -292,7 +399,8 @@ def set_passphrase(root):
                 raise ValueError("Use encrypt to protect a plaintext workspace")
             _authenticate(db)
             path = folder / HEADER
-            data = _wrap(key, _header(path)[-HEADER_SIZE:])
+            previous = _header(path)
+            data, password = _wrap(key, previous[-HEADER_SIZE:])
             with tempfile.NamedTemporaryFile(dir=folder, delete=False) as tmp:
                 try:
                     _write_header(tmp, data)
@@ -300,6 +408,13 @@ def set_passphrase(root):
                     sync_directory(folder)
                 finally:
                     Path(tmp.name).unlink(missing_ok=True)
+            if (folder / REMEMBERED).is_file():
+                try:
+                    (folder / REMEMBERED).unlink()
+                    _keyring().delete_password(PASSPHRASES, _account(folder, previous))
+                except Exception:  # noqa: BLE001 - the replacement header already invalidates the entry
+                    print("Check your keychain for the previous passphrase.", file=sys.stderr)
+            _offer(folder, data, password)
 
 
 def backup_key(root, output):
@@ -386,7 +501,7 @@ def encrypt(root, backup):
                 raise ValueError("Choose a backup on the same filesystem")
             stage.mkdir(mode=0o700)
             try:
-                raw, key = _new_secret(root, stage)
+                raw, key, password = _new_secret(root, stage)
                 source.execute("ATTACH DATABASE ? AS vault KEY ?", (str(stage / DATABASE), raw))
                 source.execute("SELECT sqlcipher_export('vault')")
                 source.execute(AUDIO.format("vault."))
@@ -412,6 +527,7 @@ def encrypt(root, backup):
                 except OSError:
                     (backup / ".agent-studio").rename(folder)
                     raise
+                _offer(folder, key[1], password)
             finally:
                 if stage.exists() and folder.exists():
                     shutil.rmtree(stage)

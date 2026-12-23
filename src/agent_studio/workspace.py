@@ -33,7 +33,7 @@ from .plugins import RolePlugin, load_role
 from .providers import Account, CatalogEntry, HostedTargetError, profile_names
 from .schema import Project, digest, parse
 from .sdk import MAX_EVENT_SIZE, Event
-from .storage import locked, staged_history, storage, sync_directory, unlock_mode
+from .storage import keychain_prompt, locked, staged_history, storage, sync_directory, unlock_mode
 from .verification import GatePolicy, github_link, launch_results, outcome, regressions, report
 from .voice_worker import PcmCall, VapiCall, VapiTransportError
 
@@ -634,6 +634,7 @@ class Workspace:
         return {
             "encrypted": self.encrypted,
             "unlock_mode": unlock_mode(self.directory),
+            "keychain_prompt": keychain_prompt(self.directory),
             "credentials_enabled": self.credentials_enabled,
             "managed_roles": sorted(self.managed),
             "integration_revision": self.integration_revision(),

@@ -423,3 +423,61 @@ test("a late Settings read cannot replace a newer account list", async ({
   await expect(button(page, "Add account")).toBeEnabled();
   await expect(newer).toBeEnabled({ timeout: 750 });
 });
+
+for (const colorScheme of ["dark", "light"] as const) {
+  test(
+    "control the terminal keychain offer in " + colorScheme,
+    async ({ page }) => {
+      await page.emulateMedia({ colorScheme });
+      if (colorScheme === "dark")
+        await page.setViewportSize({ width: 375, height: 740 });
+      const { project: p } = await workspace(page);
+      p.unlock_mode = "passphrase";
+      p.keychain_prompt = true;
+      const writes: boolean[] = [];
+      await page.route("**/api/settings/keychain-prompt", (route) => {
+        const { enabled } = route.request().postDataJSON();
+        expect(route.request().postDataJSON()).toEqual({
+          enabled: expect.any(Boolean),
+        });
+        writes.push(enabled);
+        p.keychain_prompt = enabled;
+        return route.fulfill({ json: { enabled } });
+      });
+      const toggle = page.getByRole("checkbox", {
+        name: /Ask to save this workspace/,
+      });
+      await settings(page);
+      await button(page, "Security").press("Enter");
+      await expect(toggle).toBeChecked();
+      await expect(toggle).toHaveAccessibleDescription(/automatic unlock/);
+      await toggle.press("Space");
+      await expect(toggle).not.toBeChecked();
+      await expect(toggle).toBeFocused();
+      await page.screenshot({
+        path: "test-results/keychain-" + colorScheme + ".png",
+      });
+      await page.reload();
+      await button(page, "Settings").click();
+      await button(page, "Security").click();
+      await expect(toggle).not.toBeChecked();
+      await toggle.click();
+      await expect(toggle).toBeChecked();
+      expect(writes).toEqual([false, true]);
+      await button(page, "Back to workspace").click();
+      p.keychain_prompt = null;
+      await settings(page);
+      await button(page, "Security").click();
+      await expect(toggle).toBeDisabled();
+      await expect(toggle).not.toBeChecked();
+      await expect(toggle).toHaveAccessibleDescription(
+        /STUDIO_KEYCHAIN_PROMPT/,
+      );
+      await button(page, "Back to workspace").click();
+      p.unlock_mode = "keyring";
+      await settings(page);
+      await button(page, "Security").click();
+      await expect(toggle).toHaveCount(0);
+    },
+  );
+}

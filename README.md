@@ -12,7 +12,7 @@ Use Python 3.14, [uv](https://docs.astral.sh/uv/concepts/projects/run/), Node 26
 uv run --locked ags serve
 ```
 
-On the first start, uv installs the Python packages and Studio builds the browser app from the checkout. Choose a passphrase to create an encrypted workspace. Keep the terminal open. Later starts use the same workspace and ask for its passphrase once.
+On the first start, uv installs the Python packages and Studio builds the browser app from the checkout. Choose a passphrase to create an encrypted workspace. Keep the terminal open. Enter **y** at the optional [keychain prompt](docs/src/content/docs/guides/encryption.md#remember-a-passphrase) to unlock automatically on later starts. Press Enter to keep unlocking manually.
 
 Open [Agent Studio](http://127.0.0.1:8765/). New workspaces start empty. Choose **Create scenario** to define your first test. To try the [offline walkthrough](docs/src/content/docs/guides/quickstart.md#try-the-examples) without provider credentials, choose **Add example scenarios**. This adds two fictional tests and a suite. Nothing runs until you start a test.
 

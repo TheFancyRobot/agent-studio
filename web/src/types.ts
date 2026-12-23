@@ -30,6 +30,7 @@ export type SpeechRole = "tts" | "stt";
 export type Project = {
   encrypted: boolean;
   credentials_enabled: boolean;
+  keychain_prompt: boolean | null;
   unlock_mode: "file" | "passphrase" | "keyring" | "plaintext";
   managed_roles: string[];
   integration_revision: string;

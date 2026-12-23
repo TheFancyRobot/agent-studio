@@ -15,7 +15,7 @@ From the checkout, start Studio with one command.
 uv run --locked ags serve
 ```
 
-The first start needs internet access for the locked Python and browser dependencies. Studio builds the browser app from the trusted checkout when assets are missing or outdated. Enter a new passphrase of at least 12 characters and confirm it. Nothing appears as you type. On later starts, enter the passphrase once to open the same workspace. [Back up your key](/agent-studio/guides/encryption/#back-up-and-recover) separately.
+The first start needs internet access for the locked Python and browser dependencies. Studio builds the browser app from the trusted checkout when assets are missing or outdated. Enter a new passphrase of at least 12 characters and confirm it. Nothing appears as you type. Choose **y** to [remember the passphrase](/agent-studio/guides/encryption/#remember-a-passphrase) or press Enter to keep unlocking manually. [Back up your key](/agent-studio/guides/encryption/#back-up-and-recover) separately.
 
 Keep the terminal open and visit [the local console](http://127.0.0.1:8765/). For Pipecat voice support, start with `uv run --locked --extra voice ags serve`.
 
