@@ -205,7 +205,7 @@ export function Settings({
       <div className="w-full max-w-5xl mx-auto overflow-y-auto scroll-py-2 grid md:grid-cols-[12rem_minmax(0,1fr)] gap-5 md:gap-12 px-4 md:px-8 py-5 md:py-9">
         <nav
           aria-label="Settings"
-          className="grid grid-cols-2 md:flex md:flex-col gap-1"
+          className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,8rem),1fr))] md:flex md:flex-col gap-1"
         >
           {["Integrations", "Security", "Preferences", "Plugins"].map(
             (name) => (

@@ -39,6 +39,12 @@ A milestone is complete when its dependencies, deliverables, acceptance tests an
 - **M3, M7** · [Contrast checks](web/tests/studio.spec.ts) cover destructive confirmations in both themes. [Account tests](web/tests/credentials.spec.ts) check that Remove loses its active color while the list is stale and regains it after refresh.
 - **Remaining verification** · Browser fixtures cover keyboard interaction, both themes and narrow screens. A local check verified Vapi target discovery and model listing on a configured inference server. Live account deletion, screen reader checks and participant validation remain open.
 
+## Phase 4 UX verification
+
+- **M5** · [Workspace navigation](docs/src/content/docs/guides/quickstart.md#navigate-recorded-evidence) reaches Edit from search in three keystrokes with 100 scenarios and 100 runs. [Browser tests](web/tests/workspace.spec.ts) cover focus, current rows, same-minute runs, contrast and Settings at 320 CSS pixels with enlarged text. [Stream tests](web/tests/workflow.spec.ts) exercise stale responses and updates to the selected run.
+- **M5, M9** · [History search](docs/src/content/docs/guides/automation.md#find-an-earlier-run) finds the latest owner or disposition beyond the first 100 runs. [API tests](tests/test_changes.py) cover paging, literal matching and exclusion of note and transcript text. With 100 scenarios, 100 runs and 100 transcript events, a one-minute idle Chromium sample dropped from 99 reads (4,812,357 uncompressed JSON bytes) to 18 (874,974 bytes). A second client's triage change appeared on return without moving keyboard focus.
+- **Remaining verification** · These are controlled fixtures. Test physical phone keyboards, spoken screen reader output, participant tasks and performance with production histories separately. Milestone acceptance remains open.
+
 ## Phase 3 UX verification
 
 - **M4** · [Scenario editing](docs/src/content/docs/guides/write-a-test.md#preview-changes-before-saving) keeps Form and YAML drafts separate. [Workflow tests](web/tests/workflow.spec.ts) cover discard decisions, linked corrections and the reviewed source. [Draft tests](web/tests/draft.spec.ts) cover Back during a pending save, a revision conflict and a late success. [API tests](tests/test_studio.py) compare changes to turns, checks, mock values and shared references with the file saved.

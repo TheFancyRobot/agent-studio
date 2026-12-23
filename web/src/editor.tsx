@@ -72,7 +72,7 @@ export function Modal({
         if (!busy) close();
       }}
     >
-      <div className="sticky top-0 z-10 bg-base-100 flex justify-between items-center px-5 py-3 border-b border-base-300">
+      <div className="modal-heading sticky top-0 z-10 bg-base-100 flex justify-between items-center gap-2 border-b border-base-300">
         <h2 className="min-w-0 wrap-anywhere">{title}</h2>
         <button
           className="btn btn-sm btn-ghost"
@@ -80,7 +80,14 @@ export function Modal({
           aria-label={page ? "Back to workspace" : "Close"}
           onClick={close}
         >
-          {page ? "Back to workspace" : <X />}
+          {page ? (
+            <>
+              <span className="max-sm:hidden">Back to workspace</span>
+              <X className="sm:hidden" />
+            </>
+          ) : (
+            <X />
+          )}
         </button>
       </div>
       {children}

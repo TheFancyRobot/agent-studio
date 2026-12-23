@@ -32,8 +32,15 @@ const metrics = [
   ["cancelled", "cancelled", "Cancelled"],
 ] as const;
 
-export function Changes({ open }: { open: (id: string) => void }) {
-  const [search, setSearch] = useState("");
+export function Changes({
+  open,
+  historySearch,
+}: {
+  open: (id: string) => void;
+  historySearch?: string;
+}) {
+  const allRuns = historySearch !== undefined;
+  const [search, setSearch] = useState(historySearch ?? "");
   const [offset, page] = useState(0);
   const [selected, select] = useState<string>();
   const [runOffset, runPage] = useState(0);
@@ -64,7 +71,9 @@ export function Changes({ open }: { open: (id: string) => void }) {
       params.set("change", selected);
       if (metric) params.set("metric", metric);
     }
-    api<Coverage | Summary[]>((listing ? "changes?" : "runs?") + params)
+    api<Coverage | Summary[]>(
+      (listing && !allRuns ? "changes?" : "runs?") + params,
+    )
       .then((data) => {
         if (current) setResult(data);
       })
@@ -74,16 +83,16 @@ export function Changes({ open }: { open: (id: string) => void }) {
     return () => {
       current = false;
     };
-  }, [start, search, selected, listing, refresh, metric]);
+  }, [start, search, selected, listing, refresh, metric, allRuns]);
   const runs = Array.isArray(result) ? result : undefined;
   const coverage = Array.isArray(result) ? undefined : result;
   const count = runs?.length ?? coverage?.items.length;
   return (
-    <section className="p-4 space-y-3">
-      <div className="flex gap-2 items-center">
+    <section className="p-[min(4vw,1rem)] space-y-3">
+      <div className="flex flex-wrap gap-2 items-center">
         {listing ? (
           <form
-            className="flex gap-2 flex-1 min-w-0"
+            className="contents"
             onSubmit={(event) => {
               event.preventDefault();
               setSearch(input.current?.value.trim() ?? "");
@@ -93,11 +102,11 @@ export function Changes({ open }: { open: (id: string) => void }) {
           >
             <input
               type="search"
-              className="input input-sm w-full min-w-0"
+              className="input input-sm flex-auto w-auto min-w-[min(100%,7rem)]"
               ref={input}
               defaultValue={search}
-              aria-label="Find a change"
-              placeholder="Find a change…"
+              aria-label={allRuns ? "Search run history" : "Find a change"}
+              placeholder={allRuns ? "Find a run…" : "Find a change…"}
               maxLength={200}
             />
             <button className="btn btn-sm">Search</button>
@@ -119,6 +128,12 @@ export function Changes({ open }: { open: (id: string) => void }) {
           <RefreshCw />
         </button>
       </div>
+      {allRuns && (
+        <p className="muted">
+          Search all runs by ID, scenario, change, target, status, owner or
+          disposition. Results are shown 100 at a time.
+        </p>
+      )}
       {selected !== undefined && (
         <div className="flex items-center justify-between flex-wrap gap-2">
           <h3 className="wrap-anywhere">{selected || "Untagged runs"}</h3>
@@ -172,10 +187,36 @@ export function Changes({ open }: { open: (id: string) => void }) {
       )}
       {count === 0 && (
         <p role="status">
-          {listing && !search && !offset
-            ? "Enter a change reference when you run a scenario or suite to group the results here."
-            : "No results on this page."}
+          {allRuns && !offset
+            ? "No matching runs in this workspace."
+            : listing && !search && !offset
+              ? "Enter a change reference when you run a scenario or suite to group the results here."
+              : "No results on this page."}
         </p>
+      )}
+      {allRuns && !!count && (
+        <p role="status">
+          Showing runs {start + 1}–{start + count}
+        </p>
+      )}
+      {(start > 0 || count === 100) && (
+        <div className="flex flex-wrap gap-2 items-center justify-between">
+          <button
+            className="btn btn-sm"
+            disabled={!start}
+            onClick={() => move(start - 100)}
+          >
+            Previous
+          </button>
+          <span role="status">Page {start / 100 + 1}</span>
+          <button
+            className="btn btn-sm"
+            disabled={count !== 100}
+            onClick={() => move(start + 100)}
+          >
+            Next
+          </button>
+        </div>
       )}
       <div className="divide-y divide-base-300">
         {coverage?.items.map((c) => (
@@ -228,7 +269,9 @@ export function Changes({ open }: { open: (id: string) => void }) {
         {runs?.map((r) => (
           <button key={r.id} className="row" onClick={() => open(r.id)}>
             <span className="grow min-w-0">
-              <strong>{r.name}</strong>
+              <strong>{r.name}</strong>{" "}
+              <code title={r.id}>{r.id.slice(0, 8)}</code>
+              {allRuns && r.change && <span className="block">{r.change}</span>}
               <span className="block muted">
                 {new Date(r.started).toLocaleString()} · {r.actor} ·{" "}
                 {recordedTarget(r)}
@@ -251,25 +294,6 @@ export function Changes({ open }: { open: (id: string) => void }) {
           </button>
         ))}
       </div>
-      {(start > 0 || count === 100) && (
-        <div className="flex gap-2 items-center justify-between">
-          <button
-            className="btn btn-sm"
-            disabled={!start}
-            onClick={() => move(start - 100)}
-          >
-            Previous
-          </button>
-          <span role="status">Page {start / 100 + 1}</span>
-          <button
-            className="btn btn-sm"
-            disabled={count !== 100}
-            onClick={() => move(start + 100)}
-          >
-            Next
-          </button>
-        </div>
-      )}
     </section>
   );
 }

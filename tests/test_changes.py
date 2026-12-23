@@ -117,3 +117,45 @@ async def test_change_filters_over_http_and_mcp(tmp_path, monkeypatch):
             assert [json.loads(row.text)["change"] for row in response.content] == [REF]
             response = await agent.call_tool("changes", {"search": REF, "offset": 1})
             assert json.loads(response.content[0].text)["items"][0]["change"] == REF
+
+
+@pytest.mark.asyncio
+async def test_search_older_run_summaries(tmp_path):
+    init(tmp_path)
+    workspace = Workspace(tmp_path)
+    try:
+        for i in range(101):
+            workspace.store(
+                {
+                    "id": f"{i:032x}",
+                    "scenario": {"id": "demo", "name": "Example"},
+                    "target": "local",
+                    "change": "release_1%",
+                    "grading_error": None if i else "Rejudging interrupted.",
+                    "events": ["private conversation"],
+                    "triage": []
+                    if i
+                    else [
+                        {"owner": "Previous", "disposition": "new"},
+                        {"owner": "Équipe QA", "disposition": "resolved", "note": "sensitive"},
+                    ],
+                }
+            )
+    finally:
+        await workspace.stop()
+    with TestClient(create_app(tmp_path), base_url="http://127.0.0.1") as client:
+
+        def search(term, offset=0):
+            return (
+                client.get("/api/runs", params={"search": term, "offset": offset})
+                .raise_for_status()
+                .json()
+            )
+
+        oldest = "0" * 32
+        assert oldest not in [row["id"] for row in search("")]
+        for term in ("équipe qa", "RESOLVED", oldest, "Grading interrupted"):
+            assert [row["id"] for row in search(term)] == [oldest]
+        assert search("release_1%", 100)[0]["id"] == oldest
+        for term in ("previous", "sensitive", "private conversation", "release%"):
+            assert search(term) == []

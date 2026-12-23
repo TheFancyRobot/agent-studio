@@ -71,7 +71,11 @@ Only the request ID survives a reload in the same tab. After reloading, check st
 
 ## Navigate recorded evidence
 
-Use **Search workspace** to narrow the scenario list by name or ID. Open a run and select a graded check with an evidence number. Press Enter to move keyboard focus to its first cited event. Studio highlights every citation for that check. Use **Back to check** on the first event to return to the judgment. On small screens, use **Toggle navigation** to reach search. Tab stays in the drawer until you choose an item or close it. Escape and **Close** return focus to the toggle.
+On small screens, open **Toggle navigation**. **Search workspace** filters scenarios, suites and the 100 most recent runs. Check the match count or use **Clear search** to restore the lists. For older results, select **Search all runs**. It carries over your query. Change the text and press Enter to search again. For repeated tests, compare the short run ID, time and target in **Recent runs**. Hover or focus a row to inspect its details.
+
+To skip long lists, press Tab from the search field, then Enter on **Skip results**. Selecting a scenario or run also moves focus to its heading. Tab reaches the actions. Shift+Tab, then Enter on **Back to search**, returns to your query. Escape or **Close** in the navigation drawer returns to the toggle.
+
+Open a run and select a graded check with an evidence number. Press Enter to move keyboard focus to its first cited event. Studio highlights every citation for that check. Use **Back to check** on the first event to return to the judgment.
 
 Use **Add triage note** to start in the owner field. Tab through the disposition and note. Saving or cancelling returns focus to **Add triage note**. Press Escape in a report preview to return to **Preview report** when no publication is running.
 
