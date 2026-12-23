@@ -1459,8 +1459,8 @@ function App() {
       if (path.startsWith("pin")) update(await api<Project>("project"));
     });
   }
-  const term = filter.trim().toLowerCase();
-  const includes = (t?: string | null) => t?.toLowerCase().includes(term);
+  const term = filter.trim().toUpperCase();
+  const includes = (t?: string | null) => t?.toUpperCase().includes(term);
   const matches = scenarios.filter((a) => includes(a.name) || includes(a.id));
   const suites = Object.entries(p.definition.suites).filter(([key]) =>
     includes(key),

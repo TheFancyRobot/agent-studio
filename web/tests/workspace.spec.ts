@@ -125,7 +125,7 @@ test("same-minute runs retain target, time, ID and change", async ({
   ).json();
   const row = {
     ...(await (await request.get("/api/runs")).json())[0],
-    change: "release",
+    change: "release Straße",
     target: "demo",
     owner: "Latest owner",
     disposition: "resolved",
@@ -156,6 +156,8 @@ test("same-minute runs retain target, time, ID and change", async ({
   const search = page.getByLabel("Search workspace");
   await search.fill(row.name + " " + row.scenario);
   await expect(nav).toContainText("No recent runs match.");
+  await search.fill("STRASSE");
+  await expect(current).toBeVisible();
   await search.fill("latest owner");
   await expect(current).toBeVisible();
   await current.focus();

@@ -475,7 +475,7 @@ class Workspace:
         self.db.create_function(
             "history_match",
             -1,
-            lambda term, *fields: any(term in (v or "").casefold() for v in fields),
+            lambda term, *fields: any(term in (v or "").upper() for v in fields),
         )
         self.db.executescript("""
         CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY, body TEXT NOT NULL);
@@ -945,7 +945,7 @@ class Workspace:
             ORDER BY rowid DESC LIMIT 100 OFFSET :offset""",
                 {
                     "ref": change.strip() if change is not None else None,
-                    "search": search.strip().casefold(),
+                    "search": search.strip().upper(),
                     "metric": metric,
                     "offset": offset,
                 },

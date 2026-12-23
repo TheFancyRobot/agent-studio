@@ -130,7 +130,7 @@ async def test_search_older_run_summaries(tmp_path):
                     "id": f"{i:032x}",
                     "scenario": {"id": "demo", "name": "Example"},
                     "target": "local",
-                    "change": "release_1%",
+                    "change": "release_1% Straße",
                     "grading_error": None if i else "Rejudging interrupted.",
                     "events": ["private conversation"],
                     "triage": []
@@ -157,5 +157,6 @@ async def test_search_older_run_summaries(tmp_path):
         for term in ("équipe qa", "RESOLVED", oldest, "Grading interrupted"):
             assert [row["id"] for row in search(term)] == [oldest]
         assert search("release_1%", 100)[0]["id"] == oldest
+        assert search("STRASSE", 100)[0]["id"] == oldest
         for term in ("previous", "sensitive", "private conversation", "release%"):
             assert search(term) == []
