@@ -11,7 +11,9 @@ Use a **Vapi voice** target when you want to check what the agent actually says.
 Use a dedicated test organization with isolated tools and no phone transfers. Each attempt can create a separate live call, even if recognition fails. Check the [maximum call duration](https://docs.vapi.ai/documentation/assistants/conversation-behavior/call-timeout-settings) and recording policy in Vapi before testing. Studio’s local recording switch only controls Studio’s copy. Anyone who can start a run on this server can use every enabled target.
 :::
 
-**Verification status.** Studio tested a live GPT-Live 1.1 assistant using local macOS synthesis and recognition. A separate live squad test passed using macOS synthesis and Wyoming Faster Whisper 3.13.0 for transcription. Studio kept the greeting separate and cited the spoken reply. Vapi confirmed the call ended and reported its cost. Interruptions and recording have loopback coverage. A transfer between assistants still needs separate verification.
+**Verification status.** Studio tested a live GPT-Live 1.1 assistant using local macOS synthesis and recognition. A separate live squad test passed using macOS synthesis and Wyoming Faster Whisper 3.13.0 for transcription. Studio kept the greeting separate and cited the spoken reply. Vapi confirmed the call ended and reported its cost. Interruptions and recording have loopback coverage.
+
+The [Juniper Pizza demo](/agent-studio/guides/vapi-pizza/) verified handoffs and pricing in a browser call using the Vapi Web SDK. Live handoffs through Studio’s direct audio transport still need separate verification.
 
 ## Enable a test account
 
