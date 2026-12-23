@@ -87,6 +87,7 @@ function Readiness({
     return profile && slot?.provider && !slot.active ? [id] : [];
   });
   const transcription = voice?.speech.stt?.[0]?.provider;
+  const appleIssue = transcription === "apple" && project.speech_issue;
   const setup = project.transcription_setup?.find(
     ({ port }) =>
       transcription?.startsWith("wyoming://") &&
@@ -113,7 +114,7 @@ function Readiness({
         {account.voice &&
           (!voice
             ? " · Voice unavailable"
-            : needsKey.length || setup
+            : needsKey.length || setup || appleIssue
               ? " · Default voice setup incomplete"
               : " · Voice targets available")}
       </p>
@@ -130,6 +131,23 @@ function Readiness({
           </button>
         );
       })}
+      {!setup && (appleIssue || transcription?.startsWith("wyoming://")) && (
+        <a
+          className="link"
+          target="_blank"
+          rel="noreferrer"
+          href={
+            "https://thefancyrobot.github.io/agent-studio/guides/speech-profiles/#" +
+            (appleIssue
+              ? "helper-cache-and-troubleshooting"
+              : "use-local-wyoming-services")
+          }
+        >
+          {appleIssue
+            ? "Troubleshoot Apple recognition"
+            : "Check Wyoming transcription"}
+        </a>
+      )}
       {setup && setup.action !== "busy" && (
         <button
           className="link"

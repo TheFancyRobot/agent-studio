@@ -64,7 +64,11 @@ export function useSettingsEdit(
   const [discard, setDiscard] = useState<() => void>();
   const lastField = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
-    if (!discard) lastField.current?.focus();
+    const field = lastField.current;
+    if (!discard && field) {
+      // Loading the catalog replaces the manual model field with a combobox.
+      (field.isConnected ? field : document.getElementById(field.id))?.focus();
+    }
   }, [discard]);
   const focus = useRef<string[]>(initialKey ? ["key-field-" + initialKey] : []);
 

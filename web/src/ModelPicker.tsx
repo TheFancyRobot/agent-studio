@@ -107,6 +107,7 @@ export function ModelPicker({
         <label className="field">
           {azure ? "Deployment name" : "Model ID"}
           <input
+            id="model-input"
             name="model"
             className="input"
             required
@@ -207,6 +208,7 @@ function ModelList({
       <label className="field">
         Model
         <input
+          id="model-input"
           ref={input}
           className="input pr-10"
           role="combobox"

@@ -167,8 +167,13 @@ for (const [colorScheme, endpoint] of [
       await expect(key).toHaveAccessibleDescription(
         new RegExp(new URL(endpoint).host),
       );
+      await panel.getByLabel("Model ID").fill("fixture:model");
       await button("Load models").press("Enter");
       const model = panel.getByRole("combobox", { name: "Model", exact: true });
+      await expect(model).toBeVisible();
+      await button("Security").press("Enter");
+      await button("Stay").press("Enter");
+      await expect(model).toBeFocused();
       await expect(panel.getByLabel("Filter models")).toHaveCount(0);
       await model.click();
       const list = panel.getByRole("listbox", { name: "Models" });

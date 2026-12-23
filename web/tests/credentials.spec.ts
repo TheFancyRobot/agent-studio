@@ -330,6 +330,19 @@ test("an audio target can still need a key and local transcription setup", async
   await expect(
     page.getByText("Use Faster Whisper on port 10300?"),
   ).toBeFocused();
+  await button(page, "Back to workspace").click();
+  p.transcription_setup = [];
+  await settings(page);
+  await expect(
+    row.getByRole("link", { name: "Check Wyoming transcription" }),
+  ).toHaveAttribute("href", /#use-local-wyoming-services$/);
+  await button(page, "Back to workspace").click();
+  p.targets["vapi-voice.qa"].speech.stt![0].provider = "apple";
+  p.speech_issue = "Apple recognition unavailable.";
+  await settings(page);
+  await expect(
+    row.getByRole("link", { name: "Troubleshoot Apple recognition" }),
+  ).toHaveAttribute("href", /#helper-cache-and-troubleshooting$/);
 });
 
 test("saving a missing suite key preserves the draft until explicit review", async ({
