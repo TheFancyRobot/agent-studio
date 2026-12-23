@@ -25,6 +25,7 @@ export type SpeechProfile = {
   provider: string;
   model: string;
   voice: string;
+  launch_issue?: string;
 };
 export type SpeechRole = "tts" | "stt";
 export type Project = {

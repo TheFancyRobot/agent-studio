@@ -395,7 +395,7 @@ export function Editor({
   scenario?: Scenario;
   focusAttempts?: boolean;
   template?: Scenario;
-  dirtyDraft: Ref<boolean>;
+  dirtyDraft: Ref<boolean | "saving">;
   close: () => void;
   saved: (p: Project, id: string) => void;
 }) {
@@ -496,8 +496,7 @@ export function Editor({
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty]);
-  // Once a generated draft has been submitted, navigation cannot cancel its PUT.
-  useImperativeHandle(dirtyDraft, () => dirty && !(busy && preview));
+  useImperativeHandle(dirtyDraft, () => (busy && preview ? "saving" : dirty));
   const [removing, remove] = useState<number>();
   const turnInputs = useRef<(HTMLInputElement | null)[]>([]);
   function applyRemoval(turn: number, next: Scenario) {

@@ -715,6 +715,17 @@ class Workspace:
             return "Use one scenario at a time for SIP. Wait for the current run or evaluation to finish."
         return None
 
+    def speech_launch_issue(self, role, profile):
+        if role == "stt" and profile.url == "apple":
+            return self.speech_issue
+        return None
+
+    def _profile_option(self, role, profile):
+        option = profile.identity()
+        if issue := self.speech_launch_issue(role, profile):
+            option["launch_issue"] = issue
+        return option
+
     def project(self):
         source = self.path.read_text()
         return {
@@ -748,7 +759,7 @@ class Workspace:
                     **self.target_labels.get(name, {}),
                     **({"launch_issue": issue} if (issue := self.target_issue(name)) else {}),
                     "speech": {
-                        role: [profile.identity() for profile in options.values()]
+                        role: [self._profile_option(role, profile) for profile in options.values()]
                         for role, options in self.speech.get(name, {}).items()
                     },
                 }
@@ -1093,8 +1104,8 @@ class Workspace:
             speech = {}
             for role, options in profiles.items():
                 profile = options[overrides.get(role, next(iter(options)))]
-                if role == "stt" and profile.url == "apple" and self.speech_issue:
-                    raise ValueError(self.speech_issue)
+                if issue := self.speech_launch_issue(role, profile):
+                    raise ValueError(issue)
                 if profile.key_role and not self.inference_keys.get(profile.key_role, {}).get(
                     "active"
                 ):

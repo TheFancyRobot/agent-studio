@@ -50,6 +50,8 @@ For an unnamed default, set `STUDIO_STT_URL=apple`. The optional `STUDIO_STT_MOD
 
 ### Helper cache and troubleshooting
 
+If native Apple recognition is unavailable, choose another configured profile under **Reply transcription** to run without the Apple helper. Studio checks the selected profile and never switches it automatically.
+
 Studio builds the helper once in `~/Library/Caches/com.thefancyrobot.agent-studio.speech/` for your macOS account. Workspaces reuse the same app. At startup, Studio verifies the app’s local signature and rebuilds a missing or damaged helper. Changes to the helper code, app metadata or CPU architecture also trigger a new build. A new build may prompt for permission again.
 
 To force a rebuild, stop all Studio services on this Mac, move the helper cache folder above to the Trash and restart Studio. The cache contains only app files. Clearing it leaves your workspaces, recordings and test results intact.

@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
 
 for (const theme of ["light", "dark"] as const)
   test(
@@ -88,12 +88,8 @@ test("Back dismisses a draft with private caller turns", async ({ page }) => {
   await expect(page.getByRole("dialog")).toHaveCount(0);
 });
 
-test("a late save cannot replace another draft after Back and Forward", async ({
-  page,
-  request,
-}) => {
+async function saveGeneratedDraft(page: Page) {
   const btn = (name: string) => page.getByRole("button", { name, exact: true });
-  const project = await (await request.get("/api/project")).json();
   await page.goto("/");
   await btn("Run test").click();
   await btn("Create test from failure").click();
@@ -110,7 +106,38 @@ test("a late save cannot replace another draft after Back and Forward", async ({
       : route.continue(),
   );
   await btn("Save changes").click();
-  const save = await pending.promise;
+  return pending.promise;
+}
+
+test("Back keeps edits when a pending draft save later fails", async ({
+  page,
+}) => {
+  const save = await saveGeneratedDraft(page);
+  const url = page.url();
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await page.goBack();
+  await save.fulfill({
+    status: 422,
+    json: { detail: "The file changed. Reload before saving." },
+  });
+  await expect(page).toHaveURL(url);
+  await expect(page.getByRole("alert")).toContainText("The file changed");
+  await page.getByRole("button", { name: "Back to edit" }).click();
+  await expect(page.getByLabel("Name", { exact: true })).toHaveValue(
+    "First draft",
+  );
+  await expect(page.getByLabel("Scenario ID")).toHaveValue("first");
+});
+
+test("a late save cannot replace another draft after Back and Forward", async ({
+  page,
+  request,
+}) => {
+  const btn = (name: string) => page.getByRole("button", { name, exact: true });
+  const project = await (await request.get("/api/project")).json();
+  const save = await saveGeneratedDraft(page);
+  const name = page.getByLabel("Name", { exact: true });
+  page.once("dialog", (dialog) => dialog.accept());
   await page.goBack();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await page.goForward();

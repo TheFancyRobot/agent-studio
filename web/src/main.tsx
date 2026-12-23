@@ -247,6 +247,43 @@ function historyStatus(
   return run.verdict;
 }
 
+function SuiteStatus({ id }: { id: string }) {
+  const [message, setMessage] = useState("Suite accepted.");
+  useEffect(() => {
+    // Verification includes every original result, even outside recent history.
+    const controller = new AbortController();
+    let timer: number;
+    async function refresh() {
+      try {
+        const { passed, failed, incomplete, pending } = await api<Gate>(
+          "runs/" + id + "/verification",
+          undefined,
+          "GET",
+          false,
+          controller.signal,
+        );
+        const done = passed + failed + incomplete;
+        setMessage(
+          pending
+            ? `Suite running. ${done} of ${done + pending} finished.`
+            : `Suite finished. ${passed} passed, ${failed} failed, ${incomplete} incomplete.`,
+        );
+        if (!pending) return;
+      } catch {
+        if (controller.signal.aborted) return;
+        setMessage("Suite status unavailable. Retrying…");
+      }
+      timer = window.setTimeout(refresh, 1800);
+    }
+    void refresh();
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [id]);
+  return message;
+}
+
 function Status({ v }: { v: string }) {
   const Icon =
     v === "fail"
@@ -456,18 +493,19 @@ function speechSetup(
       </p>,
     );
   }
-  const unavailableSpeech = targets.some((target) => {
+  const speechIssues = targets.map((target) => {
     const profiles = target?.speech?.stt;
     const selected = values.stt
       ? profiles?.find((v) => v.name === values.stt)
       : profiles?.[0];
-    return selected?.provider === "apple" && project.speech_issue;
+    return selected?.launch_issue;
   });
-  if (unavailableSpeech) {
+  for (const issue of new Set(speechIssues)) {
+    if (!issue) continue;
     missing = true;
     fields.push(
-      <p key="apple" role="alert">
-        {project.speech_issue} Check Speech in Settings.
+      <p key={"speech-" + issue} role="alert">
+        {issue} Check Speech in Settings.
       </p>,
     );
   }
@@ -744,7 +782,7 @@ function App() {
   });
   const [history, list] = useState<Summary[]>([]);
   const [starting, setStarting] = useState(false);
-  const [acceptedId, accept] = useState("");
+  const [acceptedIds, accept] = useState<string[]>([]);
   const [editAttempts, focusAttempts] = useState(false);
   const [selected, pick] = useState<string>(
     () => window.history.state?.scenario ?? "",
@@ -856,7 +894,7 @@ function App() {
     if (value !== id || (!value && scenarioId !== selected)) {
       navigation.current++;
       open(value);
-      accept("");
+      accept([]);
       view(undefined);
     }
     reset();
@@ -885,12 +923,16 @@ function App() {
     media.addEventListener("change", sync);
     return () => media.removeEventListener("change", sync);
   }, [theme]);
-  const dirtyDraft = useRef(false);
+  const dirtyDraft = useRef<boolean | "saving">(false);
   const restoreHistory = useEffectEvent(() => {
     if (
       dialog === "draft" &&
       dirtyDraft.current &&
-      !window.confirm("Discard your unsaved draft and leave this run?")
+      !window.confirm(
+        dirtyDraft.current === "saving"
+          ? "Leave while saving? The save will continue. If it fails, your edits will be lost."
+          : "Discard your unsaved draft and leave this run?",
+      )
     ) {
       window.history.pushState(null, "", "#" + id);
       return;
@@ -1043,7 +1085,7 @@ function App() {
     };
     return () => source.close();
   }, [id, run?.busy]);
-  const finished = run && !run.busy && run.id === acceptedId;
+  const finished = run && !run.busy && run.id === acceptedIds[0];
   useLayoutEffect(() => {
     if (finished && document.activeElement === document.body)
       heading.current?.focus({ preventScroll: true });
@@ -1252,7 +1294,7 @@ function App() {
       if (generation !== navigation.current) return;
       setFollow(false);
       show(ids[0]);
-      accept(ids[0]);
+      accept(ids);
       choose("");
     });
   }
@@ -1325,7 +1367,7 @@ function App() {
       const updated = await api<Run>("runs/" + id);
       if (generation !== navigation.current) return;
       if (path === "rejudge" || path === "manual-grade") {
-        accept("");
+        accept([]);
         selectEdition(-1);
         inspect(undefined);
       }
@@ -1535,13 +1577,19 @@ function App() {
               starting && id ? "p-3 font-medium bg-primary/10" : "sr-only"
             }
           >
-            {starting
-              ? "Starting…"
-              : id && id === acceptedId
-                ? !run || run.busy
-                  ? "Run accepted."
-                  : "Run finished. " + historyStatus(run)
-                : ""}
+            {starting ? (
+              "Starting…"
+            ) : id && id === acceptedIds[0] ? (
+              acceptedIds.length > 1 ? (
+                <SuiteStatus key={id} id={id} />
+              ) : !run || run.busy ? (
+                "Run accepted."
+              ) : (
+                "Run finished. " + historyStatus(run)
+              )
+            ) : (
+              ""
+            )}
           </div>
           {pending && (
             <section className="p-3 space-y-2 wrap-anywhere bg-warning/10">
@@ -1974,8 +2022,9 @@ function App() {
                             ? "Type a message or record up to 30 seconds per turn."
                             : "Send messages one at a time."}{" "}
                           Choose End and evaluate to grade the turns. Cancel run
-                          stops the session and keeps any evidence already
-                          collected.
+                          stops the session and keeps saved transcript events.
+                          {setup.values.record &&
+                            " Cancelling discards the pending call recording."}
                           {s.interrupt &&
                             " Scripted interruptions are off in interactive mode."}
                         </p>
@@ -2792,10 +2841,16 @@ function App() {
               <p>
                 {evaluating
                   ? "Stop the current evaluation without saving a new grade. Existing results stay in history."
-                  : "Stop this run and keep the evidence collected so far. Incomplete attempts can still be graded. Missing evidence may make results inconclusive."}
+                  : "Stop this run. Saved transcript events stay in history. Incomplete attempts can still be graded and may be inconclusive."}
               </p>
             ) : (
               <p>End this conversation and evaluate the turns you sent.</p>
+            )}
+            {confirmStop === "cancel" && !evaluating && run.record && (
+              <p>
+                Any pending recording will be discarded. Recordings from
+                completed attempts stay in history.
+              </p>
             )}
             {capturing && (
               <p>

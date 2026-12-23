@@ -171,7 +171,7 @@ export function VoiceTurn({
             Record a temporary clip for up to 30 seconds. Preview or discard
             before sending.{" "}
             {run.record
-              ? "Call recording is on. Both voices are saved locally."
+              ? "Call recording is on. Studio saves both voices locally after the attempt completes."
               : "Call recording is off. Sent audio goes to the target."}
             {run.live && " End and evaluate returns when the agent finishes."}
           </p>

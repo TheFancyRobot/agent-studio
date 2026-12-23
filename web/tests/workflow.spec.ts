@@ -147,6 +147,52 @@ test("slow launch announces acceptance and the final verdict with reduced motion
     announcements.filter((a) => a.startsWith("Run finished")),
   ).toHaveLength(1);
 });
+test("suite announcement waits for all original results even when the first run passes", async ({
+  page,
+  request,
+}) => {
+  const { ids } = await (
+    await request.post("/api/runs", { data: { selection: "booking" } })
+  ).json();
+  // Open the passing member first, then release the real mixed result.
+  const path = "/api/runs/" + ids[1];
+  await expect
+    .poll(async () => (await (await request.get(path)).json()).verdict)
+    .toBe("pass");
+  await page.route("**/api/runs", (r) =>
+    r.request().method() === "POST"
+      ? r.fulfill({ status: 202, json: { ids: [ids[1], ids[0]] } })
+      : r.continue(),
+  );
+  let pending = true;
+  await page.route("**" + path + "/verification", (r) =>
+    pending
+      ? r.fulfill({
+          json: {
+            passed: 1,
+            failed: 0,
+            incomplete: 0,
+            pending: 1,
+            decision: "pending",
+            policy: "block",
+          },
+        })
+      : r.continue(),
+  );
+  await page.goto("/");
+  await page.getByRole("button", { name: /^booking/ }).click();
+  await button(page, "Run suite").click();
+  const status = page.getByRole("status", { name: "Run status" });
+  await expect(button(page, "Run again")).toBeVisible();
+  await expect(status).toHaveText("Suite running. 1 of 2 finished.");
+  pending = false;
+  await expect(status).toHaveText(
+    "Suite finished. 1 passed, 1 failed, 0 incomplete.",
+  );
+  await page.goBack();
+  await expect(status).toBeEmpty();
+});
+
 test("phone composer follows five replies and protects the final unsent turn", async ({
   page,
 }) => {
@@ -235,7 +281,16 @@ test("scripted persona and unavailable Apple recognition block incompatible star
     ...p.targets.demo,
     mode: "audio",
     speech: {
-      stt: [{ name: "default", provider: "apple", model: "", voice: "" }],
+      stt: [
+        {
+          name: "default",
+          provider: "apple",
+          model: "",
+          voice: "",
+          launch_issue: "Apple recognition unavailable",
+        },
+        { name: "hosted", provider: "apple", model: "whisper", voice: "" },
+      ],
     },
   };
   p.speech_issue = "Apple recognition unavailable";
@@ -259,6 +314,9 @@ test("scripted persona and unavailable Apple recognition block incompatible star
     .selectOption("test");
   await expect(button(page, "Start session")).toBeDisabled();
   await expect(page.getByText(/Apple recognition unavailable/)).toBeVisible();
+  await page.getByLabel("Reply transcription").selectOption("hosted");
+  await expect(button(page, "Start session")).toBeEnabled();
+  await expect(page.getByText(/Apple recognition unavailable/)).toHaveCount(0);
   await page
     .getByRole("combobox", { name: "Target", exact: true })
     .selectOption("busy");
@@ -392,6 +450,60 @@ test("a stale YAML edit shows the revision conflict directly and retains the sou
     "The file changed. Reload before saving.",
   );
   await expect(source).toHaveValue(text);
+});
+
+test("cancelling a recording distinguishes pending audio from saved evidence", async ({
+  page,
+  request,
+}) => {
+  const { targets } = await (await request.get("/api/project")).json();
+  test.skip(!targets.websocket, "Requires voice extra");
+  await page.setViewportSize({ width: 375, height: 740 });
+  await page.goto("/");
+  await page
+    .getByRole("combobox", { name: "Target", exact: true })
+    .selectOption("websocket");
+  await button(page, "Interactive").click();
+  const warning = page.getByText(
+    /Cancelling discards the pending call recording/,
+  );
+  await expect(warning).toHaveCount(0);
+  await page.getByRole("checkbox", { name: /Save call audio/ }).press("Space");
+  await expect(warning).toBeVisible();
+  await button(page, "Start session").click();
+  await page.waitForURL(/#[a-f0-9]+$/);
+  const path = "/api/runs/" + new URL(page.url()).hash.slice(1);
+  const read = async () => (await request.get(path)).json();
+  try {
+    await expect(page.getByText(/Call recording is on/)).toContainText(
+      "after the attempt completes",
+      { timeout: 20000 },
+    );
+    expect((await read()).attempts[0].recording).toBe("pending");
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme });
+      await button(page, "Cancel run").press("Enter");
+      const dialog = page.getByRole("dialog");
+      await expect(dialog).toContainText("Saved transcript");
+      await expect(dialog).toContainText(
+        "Recordings from completed attempts stay",
+      );
+      await expect(dialog).toContainText(
+        "Any pending recording will be discarded",
+      );
+      await expect(button(page, "Confirm cancellation")).toBeInViewport();
+      await page.keyboard.press("Tab");
+      await expect(button(page, "Keep running")).toBeFocused();
+      if (colorScheme === "light") await page.keyboard.press("Enter");
+    }
+    await button(page, "Confirm cancellation").press("Enter");
+    await expect
+      .poll(async () => (await read()).attempts[0].recording)
+      .toBe("unavailable");
+    expect((await read()).execution).toBe("cancelled");
+  } finally {
+    if ((await read()).busy) await request.post(path + "/cancel", { data: {} });
+  }
 });
 
 test("cancelling a rejudge stops grading and a suite start is visible from history", async ({

@@ -308,6 +308,28 @@ def test_browser_launch_rejects_stale_recipient_and_preserves_retries(tmp_path):
         assert stale.status_code == 422 and "Integrations changed" in stale.text
 
 
+def test_native_apple_issue_does_not_block_hosted_transcription(tmp_path, monkeypatch):
+    pytest.importorskip("pipecat")
+    monkeypatch.setenv("STUDIO_PIPECAT_URL", "ws://127.0.0.1:1234")
+    monkeypatch.setenv("STUDIO_TTS_URL", "apple")
+    monkeypatch.setenv("STUDIO_STT_URL", "apple")
+    monkeypatch.setenv("STUDIO_STT_PROFILES", "hosted")
+    monkeypatch.setenv("STUDIO_STT_HOSTED_URL", "https://apple")
+    monkeypatch.setenv("STUDIO_STT_HOSTED_MODEL", "whisper")
+    monkeypatch.setattr("agent_studio.workspace._apple_helper", lambda: (None, "Missing helper"))
+    monkeypatch.setattr(Workspace, "schedule", lambda self, run, work: work.close())
+    init(tmp_path, examples=True)
+    with server(tmp_path) as client:
+        project = client.get("/api/project").json()
+        native, hosted = project["targets"]["pipecat-speech"]["speech"]["stt"]
+        assert native["provider"] == hosted["provider"] == "apple"
+        assert native["launch_issue"] == "Missing helper"
+        assert "launch_issue" not in hosted
+        body = {"selection": "confirm", "target": "pipecat-speech"}
+        assert client.post("/api/runs", json=body).status_code == 422
+        assert client.post("/api/runs", json={**body, "stt": "hosted"}).status_code == 202
+
+
 def test_restored_apple_recognition_can_be_replaced(tmp_path, monkeypatch):
     from unittest.mock import AsyncMock
 
