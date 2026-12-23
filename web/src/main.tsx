@@ -1367,7 +1367,8 @@ function App() {
       const updated = await api<Run>("runs/" + id);
       if (generation !== navigation.current) return;
       if (path === "rejudge" || path === "manual-grade") {
-        accept([]);
+        // A later grade cannot change the suite’s original launch results.
+        if (acceptedIds.length === 1) accept([]);
         selectEdition(-1);
         inspect(undefined);
       }

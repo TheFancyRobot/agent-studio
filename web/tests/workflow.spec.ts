@@ -185,6 +185,9 @@ test("suite announcement waits for all original results even when the first run 
   const status = page.getByRole("status", { name: "Run status" });
   await expect(button(page, "Run again")).toBeVisible();
   await expect(status).toHaveText("Suite running. 1 of 2 finished.");
+  await button(page, "Rejudge").click();
+  await expect(page.getByLabel("Grading version")).toHaveValue("1");
+  await expect(status).toHaveText("Suite running. 1 of 2 finished.");
   pending = false;
   await expect(status).toHaveText(
     "Suite finished. 1 passed, 1 failed, 0 incomplete.",
