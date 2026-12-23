@@ -33,6 +33,13 @@ Expect two completed runs with passing verdicts. Without `--wait` you get run ID
 
 Automation can pass `integration_revision` from `project` to `run` or `POST /api/runs` alongside the definition’s `revision`. Include `--integration_revision` for the CLI. A new request with stale settings is rejected before selecting a provider.
 
+A rejected launch returns HTTP 422. Check `reason` alongside `detail`. The CLI and MCP include the same reason in the error message.
+
+- `unknown_selection` means the scenario or suite is unavailable. Read `project` and choose a current ID.
+- `queue_full` means this request started no runs. Wait for active jobs to finish, then retry the same request with the same `key` (CLI `--key`).
+
+If the response was lost, check `GET /api/launches/{key}` before trying again. Reuse the original key and request to avoid duplicate calls.
+
 To run against a discovered Vapi or Retell target, find its account and display name in `project.targets`. Pass the exact target key as `--target` or `target`. A target passed to a suite launch applies to all members for that launch. See [account refresh commands](/agent-studio/guides/accounts/#automate-setup) to retrieve a changed catalog.
 
 For CI, [use `--gate`](/agent-studio/guides/verification/) to return only counts and a decision under the project or suite policy.

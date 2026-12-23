@@ -22,7 +22,7 @@ from .providers import KEY_ROLE, Account, AccountRef
 from .schema import Name, Schema, Text
 from .storage import set_keychain_prompt
 from .verification import Incomplete
-from .workspace import Workspace
+from .workspace import LaunchRejected, Workspace
 
 
 class ProjectRevision(Schema):
@@ -176,6 +176,8 @@ def create_app(root: Path, *, created_key=None):
     @app.exception_handler(RecursionError)
     @app.exception_handler(TypeError)
     async def invalid(request, exc):
+        if isinstance(exc, LaunchRejected):
+            return JSONResponse({"detail": str(exc), "reason": exc.reason}, 422)
         if isinstance(exc, ValidationError):
             msg = " | ".join(
                 ".".join(map(str, e["loc"])) + " " + e["msg"] for e in exc.errors()[:4]
@@ -186,6 +188,11 @@ def create_app(root: Path, *, created_key=None):
             msg = "Invalid YAML or unsupported value"
             if mark := getattr(exc, "problem_mark", None):
                 msg += f" at line {mark.line + 1}"
+        if (
+            request.url.path in ("/api/project", "/api/project/preview")
+            and type(exc) is not ValueError
+        ):
+            return JSONResponse({"detail": msg, "reason": "invalid_project"}, 422)
         return JSONResponse({"detail": msg}, 422)
 
     @app.get("/api/plugins")

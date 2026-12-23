@@ -140,6 +140,9 @@ h2 {
   box-shadow: none;
   background: var(--color-base-100);
 }
+.editor-body .input[aria-invalid="true"] {
+  border-color: var(--color-error);
+}
 .input::placeholder,
 .textarea::placeholder {
   color: var(--muted);

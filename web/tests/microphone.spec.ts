@@ -114,6 +114,33 @@ test("preview, discard and send a microphone turn through Pipecat", async ({
   await page.goForward();
   await expect(button("Record")).toBeVisible();
 
+  await button("Record").click();
+  await expect(button("Stop")).toBeVisible();
+  await button("Cancel run").click();
+  await expect(page.getByRole("dialog")).toContainText("Unsent audio");
+  await button("Keep running").click();
+  expect(await active()).toBe(true);
+  const release = Promise.withResolvers<void>();
+  await page.route(
+    "**/cancel",
+    async (r) => {
+      await release.promise;
+      await r.fulfill({
+        status: 422,
+        json: { detail: "Synthetic cancellation failure" },
+      });
+    },
+    { times: 1 },
+  );
+  try {
+    await button("Cancel run").click();
+    await button("Confirm cancellation").click();
+    await expect.poll(active).toBe(false);
+  } finally {
+    release.resolve();
+  }
+  await expect(button("Record")).toBeEnabled();
+
   await page.evaluate(() => {
     const capture = navigator.mediaDevices.getUserMedia;
     navigator.mediaDevices.getUserMedia = async (constraints) => {
@@ -135,11 +162,11 @@ test("preview, discard and send a microphone turn through Pipecat", async ({
     };
   });
   await button("Record").click();
-  await expect(page.getByRole("alert")).toContainText(
-    "Check microphone access",
-  );
+  await expect(
+    page.getByRole("alert").filter({ hasText: "Check microphone access" }),
+  ).toBeVisible();
   await expect(page.getByLabel("Caller message")).toBeEditable();
-  await button("End").click();
+  await button("End and evaluate").click();
   await expect(button("Run again")).toBeVisible({ timeout: 10000 });
   expect(sends).toBe(1);
 });
@@ -351,7 +378,7 @@ test("partial recognition updates one row until the target sends evidence", asyn
     kind: "recognition",
     text: "Friday",
   });
-  await button("End").click();
+  await button("End and evaluate").click();
   await expect(button("Run again")).toBeVisible({ timeout: 10000 });
 });
 
@@ -430,7 +457,7 @@ test("interrupt a speaking agent with an explicit microphone send", async ({
   expect(events[1].data.duration_ms).toBeGreaterThanOrEqual(1000);
   expect(events[2].data.elapsed_ms).toBeGreaterThanOrEqual(1000);
   expect((await submit(payload)).status()).toBe(422);
-  await button("End").click();
+  await button("End and evaluate").click();
   await expect(button("Run again")).toBeVisible({ timeout: 10000 });
 });
 
@@ -467,7 +494,7 @@ test("a missed live interruption requires a separate send", async ({
     timeout: 10000,
   });
   expect(uploads).toBe(1);
-  await button("End").click();
+  await button("End and evaluate").click();
   await expect(button("Run again")).toBeVisible({ timeout: 10000 });
 });
 
@@ -497,6 +524,6 @@ test("another client interrupting keeps the browser's unsent reply", async ({
   await expect(preview).toHaveText(duration);
   await button("Discard").click();
   await expect(button("Record")).toBeVisible();
-  await button("End").click();
+  await button("End and evaluate").click();
   await expect(button("Run again")).toBeVisible({ timeout: 10000 });
 });

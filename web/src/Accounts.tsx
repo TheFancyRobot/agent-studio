@@ -87,7 +87,7 @@ function Readiness({
     return profile && slot?.provider && !slot.active ? [id] : [];
   });
   const transcription = voice?.speech.stt?.[0]?.provider;
-  const appleIssue = transcription === "apple" && project.speech_issue;
+  const appleIssue = voice?.speech.stt?.[0]?.launch_issue;
   const setup = project.transcription_setup?.find(
     ({ port }) =>
       transcription?.startsWith("wyoming://") &&
