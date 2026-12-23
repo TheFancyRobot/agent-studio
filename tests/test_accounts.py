@@ -122,6 +122,41 @@ def test_encrypted_account_lifecycle(tmp_path, requests):
         )
 
 
+def test_first_catalog_discovery_preserves_launch_until_account_edit(tmp_path, monkeypatch):
+    async def catalog(client, kind):
+        yield {"id": VAPI[f"{kind}_id"], "orgId": VAPI["org_id"], "name": kind}
+
+    monkeypatch.setattr(providers, "_vapi_catalog", catalog)
+    init(tmp_path, examples=True)
+    with serve(tmp_path) as client:
+        assert client.post("/api/accounts", json=VAPI).is_success
+
+    with serve(tmp_path) as client:
+        project = client.get("/api/project").json()
+        account = project["accounts"][0]
+        assert not account["catalog_loaded"]
+        ref = {k: account[k] for k in ("provider", "name", "revision")}
+        revision = project["integration_revision"]
+        launch = {"selection": "confirm", "integration_revision": revision}
+        refreshed = client.post("/api/accounts/refresh", json=ref).json()
+        assert refreshed["catalog_count"] == 2 and refreshed["revision"] != ref["revision"]
+        assert client.post("/api/accounts/remove", json=ref).status_code == 422
+        assert client.get("/api/project").json()["integration_revision"] == revision
+        assert client.post("/api/runs", json=launch).is_success
+
+        rotated = client.post(
+            "/api/accounts", json=dict(VAPI, revision=refreshed["revision"], key="rotated-key")
+        ).json()
+        stale = client.post("/api/runs", json=launch)
+        assert stale.status_code == 422 and "Integrations changed" in stale.text
+        launch["integration_revision"] = client.get("/api/project").json()["integration_revision"]
+        assert client.post(
+            "/api/accounts/remove", json=dict(ref, revision=rotated["revision"])
+        ).is_success
+        stale = client.post("/api/runs", json=launch)
+        assert stale.status_code == 422 and "Integrations changed" in stale.text
+
+
 def test_plaintext_rejects_valid_account(tmp_path, requests):
     init(tmp_path, plaintext=True)
     with serve(tmp_path) as client:
@@ -390,11 +425,21 @@ def test_discovered_vapi_targets_persist_and_switch(tmp_path, monkeypatch):
         assert client.get("/api/project").json()["accounts"] == [saved]
         lists["/assistant"][0]["name"] = "Reception renamed"
         lists["/squad"] = []
+        revision = client.get("/api/project").json()["integration_revision"]
         refreshed = client.post("/api/accounts/refresh", json=ref).json()
         current = client.get("/api/project").json()
         assert refreshed["catalog_count"] == 1 and refreshed["revision"] != saved["revision"]
         assert current["targets"][targets["assistant"]]["label"] == "Reception renamed"
         assert targets["squad"] not in current["targets"]
+        missing = client.post(
+            "/api/runs",
+            json={
+                "selection": "confirm",
+                "target": targets["squad"],
+                "integration_revision": revision,
+            },
+        )
+        assert missing.status_code == 422 and "not configured" in missing.text
         assert client.get("/api/runs/" + launched_squad["id"]).json()["target_label"] == "Support"
         row = next(row for row in client.get("/api/runs").json() if row["id"] == original["id"])
         assert row["target_label"] == "Reception"

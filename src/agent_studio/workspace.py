@@ -165,6 +165,8 @@ class Workspace:
         self.livekit_slot = asyncio.Lock()
         self.grading_slots = asyncio.Semaphore(4)
         self.preview_session = uuid4().hex
+        # Catalog refreshes rotate account write tokens without changing launch settings.
+        self.account_edits = 0
 
     def _load_providers(self):
         self.managed = managed_roles()
@@ -508,6 +510,7 @@ class Workspace:
             account, catalog = await account.discover()
         self.check_change(ref)
         self.activate(account.model_copy(update={"revision": uuid4().hex}), now(), catalog)
+        self.account_edits += 1
         return self.accounts[account.label]
 
     def _saved_account(self, ref):
@@ -533,6 +536,7 @@ class Workspace:
             self.db.execute("DELETE FROM accounts WHERE label=?", (ref.label,))
             self.db.execute("DELETE FROM account_catalogs WHERE label=?", (ref.label,))
         self.deactivate(ref.label)
+        self.account_edits += 1
         self._check_speech()
         return {"removed": True}
 
@@ -617,7 +621,9 @@ class Workspace:
         )
 
     def integration_revision(self):
-        return digest([self.preview_session, self.integrations, self.accounts, self.inference_keys])
+        return digest(
+            [self.preview_session, self.integrations, self.account_edits, self.inference_keys]
+        )
 
     def project(self):
         source = self.path.read_text()
