@@ -1,11 +1,16 @@
 ---
-title: Write a scheduling test
-description: Turn a conversation into observable checks with a fictional appointment.
+title: Write a test
+description: Define what the caller says, which agent to test and how to check the response.
 sidebar:
   order: 1
 ---
 
-Use this example when a caller asks to reschedule an appointment. It tests whether the agent saves the day the caller asked for. Use a fictional booking in a test environment.
+1. In an empty workspace, choose **Create scenario**. To add another, use **New scenario** beside **Scenarios**.
+2. Enter a **Name** and a unique **Scenario ID** such as `greeting`. Choose a **Default target**. If you need to [configure an integration](/agent-studio/guides/settings/), do that before opening the editor.
+3. Under **Caller turns**, enter the first message. For example, ask a test agent to say “hello”. Add an **Agent says** check for `hello` to verify the reply.
+4. Choose **Preview** and review the proposed changes. Save the scenario. Review the target and any external tools in **Test setup** before choosing **Run test**.
+
+The [optional examples](/agent-studio/guides/quickstart/#try-the-examples) below use a fictional booking to show how to test an action separately from the spoken reply.
 
 ## Define the interaction
 
@@ -29,9 +34,17 @@ A **fixture** shares scripted caller turns. A **rubric** shares a set of checks.
 2. Choose **New scenario**. Give it a new name and ID. Select **demo-fixed**, then choose `status` and `date`. Review the linked text and checks. Preview the file to see the names in place of lists. Save and run the new scenario.
 3. To make a one-off exception, reopen the saved scenario and choose **Only this scenario**. Edit the local copy and preview before saving. While choosing between alternatives in an unsaved form, returning to this option restores the original local fields.
 
-To update every linked scenario, edit the shared lists in **Project YAML**. Check all uses of the ID before saving. Removing a turn leaves shared rubric turn numbers unchanged. Cancel the confirmation and detach the rubric first to adjust only this scenario. A check beyond the script can still apply to a simulated or interactive turn. The next run uses the updated lists. **Rejudge** applies the current rubric to the existing evidence. It never replays changed caller turns. Earlier grades and original launch gates stay intact.
+To update every linked scenario, edit the shared lists in **Project YAML**. Check all uses of the ID before saving. The next run uses the updated lists. **Rejudge** applies the current rubric to the existing evidence. It never replays changed caller turns. Earlier grades and original launch gates stay intact.
 
 Keep shared content fictional. It lives in the same unencrypted file as other tests. See the [project file example](/agent-studio/reference/definitions/#shared-fixtures-and-rubrics) for automation.
+
+## Remove a caller turn
+
+When a removal affects checks or an interruption, review the changes before choosing **Apply removal**. This changes the form draft only. Cancel or press Escape to keep the original line.
+
+- For each local check on the removed line, choose another turn, **Any turn** or **Delete check**. Later scripted turns take their local checks with them. Checks beyond the original script keep their numbers for simulated or interactive calls.
+- A shared rubric keeps its turn numbers. Review which line each affected check would now evaluate and explicitly accept that change. To adjust the checks for just this test, cancel and select **Only this scenario** under **Evaluation rubric** first.
+- If the interrupting line disappears or becomes the first turn, choose a new interrupting turn or remove the interruption. A reassigned interruption keeps its delay.
 
 ## Preview changes before saving
 

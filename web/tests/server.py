@@ -134,5 +134,5 @@ with tempfile.TemporaryDirectory() as temp, serve(bot, "127.0.0.1", 0) as server
         env["STUDIO_WEBSOCKET_KEY"] = "local-fixture"
     root = Path(temp) / "workspace"
     subprocess.run([exe, "keygen", env["STUDIO_KEY_FILE"]], env=env, check=True)
-    subprocess.run([exe, "init", root], env=env, check=True)
+    subprocess.run([exe, "init", root, "--examples"], env=env, check=True)
     subprocess.run([exe, "serve", root], env={**env, "STUDIO_PORT": "18765"}, check=True)

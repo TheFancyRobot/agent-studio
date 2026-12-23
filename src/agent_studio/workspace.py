@@ -16,7 +16,7 @@ from uuid import uuid4
 import yaml
 from pydantic import SecretStr, TypeAdapter
 
-from . import apple
+from . import apple, transcription
 from .adapters import (
     PipecatResult,
     adapters,
@@ -25,6 +25,7 @@ from .adapters import (
     configured_model,
     preset_model,
     speech_profiles,
+    voice_requirements,
 )
 from .evaluation import InferenceError, calibration, evaluate, now, score
 from .integrations import Integration, managed_roles
@@ -34,10 +35,21 @@ from .schema import Project, digest, parse
 from .sdk import MAX_EVENT_SIZE, Event
 from .storage import locked, staged_history, storage, sync_directory, unlock_mode
 from .verification import GatePolicy, github_link, launch_results, outcome, regressions, report
-from .voice_worker import PcmCall, VapiCall
+from .voice_worker import PcmCall, VapiCall, VapiTransportError
 
 MAX_AUDIO_BYTES = 128 * 1024 * 1024
 ACCOUNT_CATALOG = TypeAdapter(list[CatalogEntry])
+EMPTY_PROJECT = "version: 1\nproject: Agent tests\nscenarios: []\n"
+
+
+def _apple_helper():
+    try:
+        return apple.build(), None
+    except (OSError, ValueError):
+        return (
+            None,
+            "Apple recognition unavailable. Check macOS and Command Line Tools or change Reply transcription in Settings.",
+        )
 
 
 def _caller(events, turn, text):
@@ -53,7 +65,7 @@ def _caller(events, turn, text):
     events.append(caller)
 
 
-def init(root, *, plaintext=False):
+def init(root, *, plaintext=False, examples=False):
     root.mkdir(parents=True, exist_ok=True)
     definition = root / "studio.yaml"
     ignore = root / ".gitignore"
@@ -69,7 +81,11 @@ def init(root, *, plaintext=False):
             staged_history(root, plaintext=plaintext) as (stage, created_key),
             tempfile.NamedTemporaryFile(dir=root) as draft,
         ):
-            draft.write(Path(__file__).with_name("studio.yaml").read_bytes())
+            draft.write(
+                Path(__file__).with_name("studio.yaml").read_bytes()
+                if examples
+                else EMPTY_PROJECT.encode()
+            )
             draft.flush()
             os.link(draft.name, definition)
             try:
@@ -141,6 +157,7 @@ class Workspace:
             )
             self._load_providers()
             self.resources = stack.pop_all()
+        self.transcription_pending = None
         self.jobs = {}
         self.queues = {}
         self.live = {}
@@ -148,6 +165,8 @@ class Workspace:
         self.livekit_slot = asyncio.Lock()
         self.grading_slots = asyncio.Semaphore(4)
         self.preview_session = uuid4().hex
+        # Catalog refreshes rotate account write tokens without changing launch settings.
+        self.account_edits = 0
 
     def _load_providers(self):
         self.managed = managed_roles()
@@ -216,18 +235,87 @@ class Workspace:
                     else None
                 )
                 self.activate(account, checked, items, restoring=True)
-        self.speech_issue = None
-        if any(
+        self._check_speech()
+
+    def _check_voice(self):
+        self.voice_issue = None
+        if any(a["voice"] and not a["overridden"] for a in self.accounts.values()):
+            self.voice_issue = voice_requirements(self.active)
+
+    def _settings_revision(self):
+        # Discovery can remove the last target using a speech profile.
+        return self.integration_revision(), tuple(a["revision"] for a in self.accounts.values())
+
+    async def recheck_settings(self, services=None):
+        self._check_voice()
+        revision = self._settings_revision()
+        offers = {}
+        issues = await transcription.check(self.active, services, offers=offers)
+        if revision != self._settings_revision():
+            return
+        self.transcription_issues = issues
+        self.transcription_setup = [
+            {"port": port, "action": action} for port, action in sorted(offers.items())
+        ]
+        if services is None and self._uses_apple():
+            result = await asyncio.to_thread(_apple_helper)
+            if revision == self._settings_revision():
+                self.apple_helper, self.speech_issue = result
+
+    def _uses_apple(self):
+        return (self.active.get("stt") and self.active["stt"].url == "apple") or any(
             profile.url == "apple"
             for roles in self.speech.values()
             for profile in roles.get("stt", {}).values()
-        ):
-            try:
-                self.apple_helper = apple.build()
-            except ValueError:
-                if "stt" not in self.active:
-                    raise
-                self.speech_issue = "Apple recognition unavailable. Check macOS and Command Line Tools or change Reply transcription in Settings."
+        )
+
+    def _check_speech(self):
+        self._check_voice()
+        self.transcription_issues = None
+        self.transcription_setup = []
+        self.apple_helper, self.speech_issue = (
+            _apple_helper() if self._uses_apple() else (None, None)
+        )
+
+    def settings_issues(self):
+        issues = [self.speech_issue] if self.speech_issue else []
+        issues.extend(self.transcription_issues or [])
+        unavailable = []
+        for label, account in self.accounts.items():
+            if account["overridden"]:
+                continue
+            if not account["targets"]:
+                issues.append(f"{label} has no targets. Check provider access and refresh targets.")
+            if account["voice"] and (
+                self.voice_issue
+                or (account["targets"] and not any(t in self.speech for t in account["targets"]))
+            ):
+                unavailable.append(label)
+        if unavailable:
+            action = self.voice_issue or "Restart Studio to enable voice calls."
+            issues.append(f"Voice calls unavailable for {', '.join(unavailable)}. {action}")
+        titles = {
+            "target": "Chat target",
+            "caller": "Simulated caller",
+            "judge": "Judge",
+            "tts": "Caller voice",
+            "stt": "Reply transcription",
+        }
+        for role, slot in self.inference_keys.items():
+            if slot["active"]:
+                continue
+            kind, _, name = role.partition(".")
+            title = titles.get(kind, kind) + (f" · {name}" if name else "")
+            if slot.get("saved_provider"):
+                issues.append(f"{title} has an inactive key. Check the server provider.")
+            elif slot.get("provider"):
+                action = (
+                    "Add it in Integrations."
+                    if self.credentials_enabled
+                    else "Review credential storage in Security first."
+                )
+                issues.append(f"{title} needs an API key. {action}")
+        return issues
 
     def integration_connection(self, setting):
         if not setting.use_saved_key:
@@ -332,10 +420,8 @@ class Workspace:
                 profiles = {target.partition(".")[2] for target in targets}
                 add_voice(targets, speech, sorted(profiles), self.active)
             except (ValueError, PackageNotFoundError):
-                if not restoring and not self.accounts.get(label, {}).get("voice"):
-                    raise ValueError(
-                        "Install the voice extra and configure TTS and STT first."
-                    ) from None
+                # Chat stays usable. Report missing voice prerequisites in Settings.
+                pass
             for target in speech:
                 name, suffix = target.split(".", 1)
                 text = f"{name.removesuffix('-voice')}.{suffix}"
@@ -344,8 +430,6 @@ class Workspace:
         if self.configured.intersection(targets):
             raise ValueError("Account conflicts with a configured target.")
         if not restoring:
-            if any(p.url == "apple" for roles in speech.values() for p in roles["stt"].values()):
-                self.apple_helper = apple.build()
             # SecretStr masks its value on ordinary serialization. Only this write includes it.
             body = account.model_dump(mode="json")
             body["key"] = account.key.get_secret_value()
@@ -380,6 +464,8 @@ class Workspace:
             "catalog_loaded": catalog is not None,
             "catalog_count": len(catalog or ()) if not shadowed else 0,
         }
+        if not restoring:
+            self._check_speech()
 
     def deactivate(self, label):
         if old := self.accounts.pop(label, None):
@@ -428,6 +514,7 @@ class Workspace:
             account, catalog = await account.discover()
         self.check_change(ref)
         self.activate(account.model_copy(update={"revision": uuid4().hex}), now(), catalog)
+        self.account_edits += 1
         return self.accounts[account.label]
 
     def _saved_account(self, ref):
@@ -453,6 +540,8 @@ class Workspace:
             self.db.execute("DELETE FROM accounts WHERE label=?", (ref.label,))
             self.db.execute("DELETE FROM account_catalogs WHERE label=?", (ref.label,))
         self.deactivate(ref.label)
+        self.account_edits += 1
+        self._check_speech()
         return {"removed": True}
 
     def _key_slot(self, role, provider, model):
@@ -536,7 +625,9 @@ class Workspace:
         )
 
     def integration_revision(self):
-        return digest([self.preview_session, self.integrations, self.accounts, self.inference_keys])
+        return digest(
+            [self.preview_session, self.integrations, self.account_edits, self.inference_keys]
+        )
 
     def project(self):
         source = self.path.read_text()
@@ -547,6 +638,12 @@ class Workspace:
             "managed_roles": sorted(self.managed),
             "integration_revision": self.integration_revision(),
             "speech_issue": self.speech_issue,
+            "settings_issues": self.settings_issues(),
+            "transcription_setup": (
+                [{"port": self.transcription_pending, "action": "busy"}]
+                if self.transcription_pending is not None
+                else self.transcription_setup
+            ),
             "integrations": self.integrations,
             "gate_policy": self.gate.model_dump(),
             "accounts": list(self.accounts.values()),
@@ -577,6 +674,20 @@ class Workspace:
                 for key, id, grade in self.db.execute("SELECT scenario,id,grade FROM pins")
             },
         }
+
+    def add_examples(self, revision):
+        current = self.path.read_text()
+        project = parse(current)
+        if project.scenarios:
+            raise ValueError("Examples can only be added to an empty project.")
+        source = Path(__file__).with_name("studio.yaml").read_text()
+        if current == EMPTY_PROJECT:
+            # Keep the exact same source revision as init --examples.
+            return self.save(revision, source, None)
+        examples = parse(source)
+        definition = project.model_dump(exclude_none=True)
+        definition.update(scenarios=examples.scenarios, suites=examples.suites)
+        return self.save(revision, None, definition)
 
     def _draft(self, revision, source, definition):
         if (source is None) == (definition is None):
@@ -704,6 +815,8 @@ class Workspace:
                 json_extract(body,'$.change') AS change, json_extract(body,'$.actor') AS actor,
                 json_extract(body,'$.target') AS target, json_extract(body,'$.busy') AS busy,
                 json_extract(body,'$.target_label') AS target_label,
+                json_extract(body,'$.target_account') AS target_account,
+                json_extract(body,'$.mode') AS mode,
                 json_extract(body,'$.grading_error') AS grading_error,
                 json_extract(body,'$.triage[#-1].owner') AS owner,
                 json_extract(body,'$.triage[#-1].disposition') AS disposition
@@ -760,6 +873,14 @@ class Workspace:
         await asyncio.gather(*list(self.jobs.values()), return_exceptions=True)
         self.resources.close()
 
+    def launch_ids(self, key, fingerprint=None):
+        row = self.db.execute("SELECT fingerprint,ids FROM requests WHERE key=?", (key,)).fetchone()
+        if not row:
+            return []
+        if fingerprint is not None and row[0] != fingerprint:
+            raise ValueError("Request key already used with different parameters")
+        return json.loads(row[1])
+
     def launch(
         self,
         selection,
@@ -800,18 +921,10 @@ class Workspace:
             params.append(provenance)
         if required_policy is not None:
             params.append({"required_policy": required_policy})
-        saved = None
         fingerprint = digest(params)
-        if key:
-            row = self.db.execute(
-                "SELECT fingerprint,ids FROM requests WHERE key=?", (key,)
-            ).fetchone()
-            if row:
-                if row[0] != fingerprint:
-                    raise ValueError("Request key already used with different parameters")
-                saved = json.loads(row[1])
-                if required_policy is None:
-                    return saved
+        saved = self.launch_ids(key, fingerprint) if key else []
+        if saved and required_policy is None:
+            return saved
         if integration_revision is not None and integration_revision != self.integration_revision():
             raise ValueError("Integrations changed. Check provider settings before launching.")
         source = self.path.read_text()
@@ -831,7 +944,7 @@ class Workspace:
                 or required_policy != policy
             ):
                 raise ValueError("Check the approved suite, revisions and gate policy.")
-            if saved is not None:
+            if saved:
                 return saved
         choices = project.resolved
         ids = project.suites.get(selection, [selection])
@@ -848,6 +961,8 @@ class Workspace:
             if s.persona and not manual and not self.caller:
                 raise ValueError("Configure a caller model for this persona")
             adapter = self.registry[name]
+            if self.voice_issue and name in self.speech and name not in self.configured:
+                raise ValueError(self.voice_issue)
             if name == "livekit-sip" and (
                 len(ids) != 1
                 or s.repeats != 1
@@ -917,6 +1032,7 @@ class Workspace:
             )
             if name in self.target_labels:
                 runs[-1]["target_label"] = self.target_labels[name]["label"]
+                runs[-1]["target_account"] = self.target_labels[name]["account"]
         result = [r["id"] for r in runs]
         for run in runs:
             run["launch"] = {"selection": selection, "ids": result, "incomplete": policy}
@@ -1250,17 +1366,30 @@ class Workspace:
             live = run["manual"] and run["target"] in self.speech
             if live:
                 session.live = True
-            async with asyncio.timeout(60):
-                if isinstance(session, VapiCall):
-                    attempt["call_id"] = await session.create()
-                    self.store(run)
-                await session.start()
-                if isinstance(session, PcmCall):
-                    if session.greeting_unavailable:
-                        attempt["greeting_unavailable"] = True
-                    elif session.greeting:
-                        attempt["greeting"] = session.greeting
-                    self.store(run)
+            try:
+                async with asyncio.timeout(60):
+                    if isinstance(session, VapiCall):
+                        attempt["call_id"] = await session.create()
+                        self.store(run)
+                    await session.start()
+                    if isinstance(session, PcmCall):
+                        if session.greeting_unavailable:
+                            attempt["greeting_unavailable"] = True
+                        elif session.greeting:
+                            attempt["greeting"] = session.greeting
+                        self.store(run)
+            except VapiTransportError as exc:
+                attempt["call_id"] = exc.call_id
+                raise
+            except TimeoutError:
+                if not isinstance(session, VapiCall):
+                    raise
+                if "call_id" in attempt:
+                    raise VapiTransportError(attempt["call_id"], "Audio setup timed out.") from None
+                raise HostedTargetError(
+                    "Call setup timed out. Studio could not confirm whether Vapi created the "
+                    "call. Check Vapi call logs before retrying."
+                ) from None
             if run["target"] in self.speech:
                 self.live[run["id"]] = session
             limit = 50 if run["manual"] else (s.max_turns if s.persona else len(s.turns))

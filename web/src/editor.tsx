@@ -59,6 +59,7 @@ export function Modal({
       className={page ? "settings-page" : undefined}
       aria-label={title}
       onCancel={(event) => {
+        event.stopPropagation();
         event.preventDefault();
         if (!busy) close();
       }}
@@ -138,6 +139,169 @@ function Library({
 
 type Preview = { source: string; diff: string | null };
 
+function keepFocusVisible(body: HTMLElement | null) {
+  if (!body) return;
+  const observer = new ResizeObserver(() => {
+    const active = document.activeElement;
+    if (active?.closest(".editor-body, dialog") === body)
+      active.scrollIntoView({ block: "nearest" });
+  });
+  observer.observe(body);
+  return () => observer.disconnect();
+}
+
+// A check beyond the script can target a simulated or interactive turn.
+function affectedByRemoval(turn: number, length: number) {
+  return (c: Check): c is Check & { turn: number } =>
+    c.turn !== undefined && c.turn >= turn && c.turn <= length;
+}
+
+function RemoveTurn({
+  scenario,
+  turn,
+  shared,
+  close,
+  apply,
+}: {
+  scenario: Scenario;
+  turn: number;
+  shared?: Check[];
+  close: () => void;
+  apply: (scenario: Scenario) => void;
+}) {
+  const { checks, interrupt } = scenario;
+  const turns = scenario.turns.filter((_, i) => i + 1 !== turn);
+  const affected = affectedByRemoval(turn, scenario.turns.length);
+  const linked = shared?.filter(affected);
+  const cut = interrupt && interrupt.turn >= turn ? interrupt.turn : undefined;
+  const lostCut = cut === turn || cut === 2;
+  function destination(label: string, field: string, interruption = false) {
+    return (
+      <label className="field">
+        {label}
+        <select
+          className="select min-w-0"
+          required
+          name={field}
+          defaultValue=""
+        >
+          <option value="" disabled>
+            Choose what to do
+          </option>
+          {turns.map(
+            (line, i) =>
+              (!interruption || i > 0) && (
+                <option key={i} value={i + 1}>
+                  Turn {i + 1} · {line}
+                </option>
+              ),
+          )}
+          {!interruption && <option value="any">Any turn</option>}
+          <option value="remove">
+            {interruption ? "Remove interruption" : "Delete check"}
+          </option>
+        </select>
+      </label>
+    );
+  }
+  return (
+    <Modal title={"Remove turn " + turn + "?"} close={close}>
+      <form
+        ref={keepFocusVisible}
+        className="editor-body space-y-3 p-5 wrap-anywhere"
+        id="remove-turn"
+        onSubmit={(event) => {
+          event.preventDefault();
+          const data = new FormData(event.currentTarget);
+          let nextCut = interrupt;
+          if (cut && interrupt) {
+            const choice = data.get("interrupt");
+            nextCut =
+              choice === "remove"
+                ? undefined
+                : {
+                    ...interrupt,
+                    turn: lostCut ? Number(choice) : cut - 1,
+                  };
+          }
+          apply({
+            ...scenario,
+            turns,
+            interrupt: nextCut,
+            checks: checks.flatMap((c, i) => {
+              if (!affected(c)) return [c];
+              if (c.turn !== turn) return [{ ...c, turn: c.turn - 1 }];
+              const value = data.get(String(i));
+              return value === "remove"
+                ? []
+                : [{ ...c, turn: value === "any" ? undefined : Number(value) }];
+            }),
+          });
+        }}
+      >
+        <p>{scenario.turns[turn - 1]}</p>
+        {!!linked?.length && (
+          <>
+            <h3>Shared rubric</h3>
+            {linked.map((c) => (
+              <p key={c.name}>
+                {c.name} · Turn {c.turn} will refer to{" "}
+                {c.turn <= turns.length
+                  ? "“" + turns[c.turn - 1] + "”"
+                  : "a turn beyond the script"}
+                .
+              </p>
+            ))}
+            <label className="flex gap-2">
+              <input
+                type="checkbox"
+                required
+                className="checkbox checkbox-sm checkbox-primary"
+              />
+              Keep shared turn numbers. To edit them, cancel and choose Only
+              this scenario under Evaluation rubric.
+            </label>
+          </>
+        )}
+        {shared && checks.some(affected) && (
+          <h3>Local checks if you switch back to Only this scenario</h3>
+        )}
+        {checks.map(
+          (c, i) =>
+            affected(c) && (
+              <div key={i}>
+                {c.turn === turn ? (
+                  destination(c.name || "Check " + (i + 1), String(i))
+                ) : (
+                  <p>
+                    {c.name || "Check " + (i + 1)} · Turn {c.turn} →{" "}
+                    {c.turn - 1}
+                  </p>
+                )}
+              </div>
+            ),
+        )}
+        {cut &&
+          (lostCut ? (
+            destination("Interruption on turn " + cut, "interrupt", true)
+          ) : (
+            <p>
+              Interruption · Turn {cut} → {cut - 1}
+            </p>
+          ))}
+      </form>
+      <div className="flex flex-wrap justify-end gap-2 p-4 border-t border-base-300">
+        <button className="btn" onClick={close}>
+          Cancel
+        </button>
+        <button className="btn btn-primary" form="remove-turn">
+          Apply removal
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
 export function Editor({
   project: initialProject,
   scenario,
@@ -200,6 +364,14 @@ export function Editor({
   const [error, fail] = useState("");
   const [busy, lock] = useState(false);
   const [preview, review] = useState<Preview>();
+  const [removing, remove] = useState<number>();
+  const turnInputs = useRef<(HTMLInputElement | null)[]>([]);
+  function applyRemoval(turn: number, next: Scenario) {
+    remove(undefined);
+    set(next);
+    const index = Math.min(turn, next.turns.length) - 1;
+    requestAnimationFrame(() => turnInputs.current[index]?.focus());
+  }
   function update(i: number, changes: Partial<Check>) {
     set({
       ...s,
@@ -329,7 +501,7 @@ export function Editor({
     };
     return (
       <Modal busy={busy} key="preview" title="Preview changes" close={back}>
-        <div className="p-5 space-y-3">
+        <div className="editor-body p-5 space-y-3">
           {preview.diff === "" ? (
             <p>No changes to studio.yaml.</p>
           ) : preview.diff === null ? (
@@ -381,7 +553,7 @@ export function Editor({
             </>
           )}
         </div>
-        <div className="sticky bottom-0 p-4 bg-base-100 border-t border-base-300 flex flex-wrap items-center gap-2">
+        <div className="p-4 bg-base-100 border-t border-base-300 flex flex-wrap items-center gap-2">
           {error && (
             <span role="alert" className="text-error">
               {error}
@@ -407,7 +579,20 @@ export function Editor({
       title={scenario ? "Edit scenario" : "New scenario"}
       close={close}
     >
-      <div inert={busy} className="p-5 space-y-4">
+      <div
+        ref={keepFocusVisible}
+        inert={busy}
+        className="editor-body p-5 space-y-4"
+      >
+        {removing && (
+          <RemoveTurn
+            scenario={s}
+            turn={removing}
+            shared={linkedChecks}
+            close={() => remove(undefined)}
+            apply={(next) => applyRemoval(removing, next)}
+          />
+        )}
         {template ? (
           <p>
             Review each failed check and supply fictional caller turns. Saving
@@ -437,7 +622,7 @@ export function Editor({
                 <input
                   className="input"
                   disabled={!!scenario}
-                  placeholder="move-booking"
+                  placeholder="first-response"
                   value={s.id}
                   onChange={(e) => set({ ...s, id: e.target.value })}
                 />
@@ -530,6 +715,9 @@ export function Editor({
                   <div className="flex gap-2 items-center" key={i}>
                     <span className="muted">{i + 1}</span>
                     <input
+                      ref={(node) => {
+                        turnInputs.current[i] = node;
+                      }}
                       aria-label={"Turn " + (i + 1)}
                       className="input w-full"
                       value={line}
@@ -547,33 +735,21 @@ export function Editor({
                       disabled={s.turns.length === 1}
                       aria-label={"Remove turn " + (i + 1)}
                       onClick={() => {
+                        const affected = affectedByRemoval(
+                          i + 1,
+                          s.turns.length,
+                        );
                         if (
-                          linkedChecks?.some(
-                            (c) => c.turn && c.turn >= i + 1,
-                          ) &&
-                          !window.confirm(
-                            "Remove turn " +
-                              (i + 1) +
-                              "? The shared rubric keeps its turn numbers. Checks may refer to a different turn or have no evidence. Cancel and choose Only this scenario under Evaluation rubric to adjust a local copy.",
-                          )
+                          s.checks.some(affected) ||
+                          linkedChecks?.some(affected) ||
+                          (s.interrupt && s.interrupt.turn > i)
                         )
-                          return;
-                        const cut = s.interrupt;
-                        const turn =
-                          cut && i + 1 < cut.turn ? cut.turn - 1 : cut?.turn;
-                        set({
-                          ...s,
-                          turns: s.turns.filter((_, j) => i !== j),
-                          checks: s.checks.map((check) =>
-                            check.turn && check.turn > i + 1
-                              ? { ...check, turn: check.turn - 1 }
-                              : check,
-                          ),
-                          interrupt:
-                            cut && turn && turn > 1 && cut.turn !== i + 1
-                              ? { ...cut, turn }
-                              : undefined,
-                        });
+                          remove(i + 1);
+                        else
+                          applyRemoval(i + 1, {
+                            ...s,
+                            turns: s.turns.filter((_, j) => j !== i),
+                          });
                       }}
                     >
                       <Trash2 />
@@ -947,7 +1123,7 @@ export function Editor({
           </>
         )}
       </div>
-      <div className="sticky bottom-0 p-4 bg-base-100 border-t border-base-300 flex flex-wrap items-center gap-2">
+      <div className="p-4 bg-base-100 border-t border-base-300 flex flex-wrap items-center gap-2">
         {error && (
           <span className="text-error" role="alert">
             {error}

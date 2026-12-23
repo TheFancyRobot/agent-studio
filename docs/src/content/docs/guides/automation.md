@@ -13,7 +13,7 @@ For an end-to-end exercise, [verify a local Pipecat agent across four clients](/
 
 For a policy check at launch and on retries, send `required_policy` (`block` or `warn`), `revision`, `integration_revision` and a suite name. CLI uses `--required_policy`, `--revision` and `--integration_revision`. Studio checks them before returning saved IDs. Refresh `integration_revision` from `project` after a server restart. The project also reports the default and suite-specific `gate_policy`.
 
-From the repository root, use the environment created by uv.
+The following commands use the [optional examples](/agent-studio/guides/quickstart/#try-the-examples). From the repository root, use the environment created by uv.
 
 ```sh
 .venv/bin/agent-studio project
@@ -144,9 +144,11 @@ Use JSON bodies and `Content-Type: application/json`, including `{}` for actions
 | POST /api/accounts | save_account | [Verify and import a profile](/agent-studio/guides/accounts/#automate-setup) from the client environment for CLI or MCP. REST supplies the credentials directly |
 | POST /api/accounts/remove | remove_account | Provider, name and account revision |
 | POST /api/project/preview | preview | [Preview changes](/agent-studio/guides/write-a-test/#preview-changes-before-saving) using the same fields as save, without writing |
+| POST /api/project/examples | REST | Supply the current project `revision` to [add the examples](/agent-studio/guides/quickstart/#try-the-examples). Requires an empty scenario list. Returns the updated project without launching a run |
 | PUT /api/project | save | Current revision plus source YAML, or definition object via REST |
 | GET /api/changes | changes | [Workspace coverage and grouped outcomes](/agent-studio/guides/changes/), optional search and offset |
 | GET /api/runs | runs | Optional exact change, [metric](/agent-studio/guides/changes/#open-the-runs-behind-a-count) and offset, up to 100 newest first |
+| GET /api/launches/{key} | REST | Look up the run IDs for a launch request key without starting work |
 | POST /api/runs | run | selection, optional change, target override, manual, key, tts, stt, record, [commit, edits, deployment](/agent-studio/guides/changes/#record-the-agent-version), required_policy, integration_revision and [project revision](/agent-studio/guides/mocks/#automate-safely) |
 | GET /api/runs/{id}/regressions | regressions | [Compare launches](/agent-studio/guides/regressions/) by scenario, optional baseline run ID |
 | GET /api/runs/{id}/verification | verification | Original launch decision, policy and counts |
@@ -185,4 +187,8 @@ Use a new key for each intended launch. Reusing a key with the original paramete
 curl -fsS -H 'Content-Type: application/json' \
   -d '{"selection":"reschedule","key":"api-01"}' \
   http://127.0.0.1:8765/api/runs
+
+curl -fsS http://127.0.0.1:8765/api/launches/api-01
 ```
+
+Expect the same `ids` array from both requests. An empty lookup means no committed launch matches that request key yet. The original request may still be in flight. Use an opaque request ID, never a provider credential. The lookup does not recheck an approval policy. For an approved suite, repeat the original policy check before relying on its result.

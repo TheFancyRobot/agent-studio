@@ -49,7 +49,7 @@ Scenario files select registered targets. They cannot install Python packages or
 
 The operator supplies any [custom inference or speech base URL](/agent-studio/guides/settings/#connect-an-openai-compatible-endpoint). A role can send its assigned key and test data to that address, including private network hosts. HTTP leaves requests readable in transit. Studio sends requests directly without following redirects or using proxy settings from the environment. Scenarios cannot supply these URLs.
 
-Model lookup sends the connection credentials to its catalog endpoint and receives public model IDs and names. It sends no test data and saves no draft connection. Reuse of a saved key requires the same role, provider and stored revision. The configured address and chosen model ID can appear in project metadata. Keep credentials in the key field.
+Settings requests a model list only when you select **Load models**, **Refresh model list** or **Retry model list**. The lookup sends the connection credentials to the catalog endpoint and receives public model IDs and names. It sends no test data and saves no draft connection. Reuse of a saved key requires the same role, provider and stored revision. The configured address and chosen model ID can appear in project metadata. Keep credentials in the key field.
 
 [Provider account discovery](/agent-studio/guides/accounts/) sends the private key to the provider's fixed API. Studio stores the discovered list with the account and exposes display names and target keys to local clients. A Vapi catalog must match one organization. Once known, that organization is checked on refresh and each launch. Discovery never starts a conversation. A saved list can become stale and a visible target can still be rejected at launch.
 

@@ -41,11 +41,11 @@ import {
 } from "lucide-react";
 import {
   api,
+  ApiError,
   mocksSupported,
   type Project,
   type Scenario,
   type SpeechRole,
-  type SpeechProfile,
   type Summary,
   type Run,
   type Item,
@@ -53,7 +53,13 @@ import {
 } from "./types";
 import { Triage } from "./Triage";
 import { Changes } from "./Changes";
-import { TargetChoices, targetLabel } from "./Targets";
+import {
+  TargetChoices,
+  describeProfile,
+  recordedTarget,
+  targetLabel,
+  setupSummary,
+} from "./Targets";
 
 import { Editor, Modal, passRate, Seg } from "./editor";
 import "./style.css";
@@ -225,6 +231,13 @@ function ManualReview({
   );
 }
 
+function historyStatus(run: Summary) {
+  if (run.busy) return "Running";
+  if (run.grading_error) return "Grading interrupted";
+  if (run.execution === "error") return "Execution error";
+  return run.verdict;
+}
+
 function Status({ v }: { v: string }) {
   const Icon =
     v === "fail"
@@ -355,10 +368,6 @@ function keepSpeech(
       result[role] = value;
   }
   return result;
-}
-
-function describeProfile(p: SpeechProfile) {
-  return [p.name, p.voice, p.model, p.provider].filter(Boolean).join(" · ");
 }
 
 function speechSetup(
@@ -636,10 +645,50 @@ function FailureDraft({
   );
 }
 
+const narrow = window.matchMedia("(max-width: 780px)");
+
+function WorkspaceNavigation({
+  open,
+  close,
+  children,
+}: {
+  open: boolean;
+  close: () => void;
+  children: React.ReactNode;
+}) {
+  const nav = (
+    <nav id="workspace-nav" aria-label="Workspace" className="sidebar">
+      {children}
+    </nav>
+  );
+  if (!open) return nav;
+  return (
+    <Modal title="Workspace navigation" close={close}>
+      {nav}
+    </Modal>
+  );
+}
+
+// Keep only the lookup key across reloads. Launch details can include private
+// change references and must stay in memory.
+type PendingLaunch = { key: string; description?: string; body?: object };
+
+function setupChangedSince(previous: Project, next: Project) {
+  return (
+    previous.revision !== next.revision ||
+    previous.integration_revision !== next.integration_revision
+  );
+}
+
 function App() {
   const [theme, setTheme] = useState(localStorage.theme ?? "System");
   const [home, setHome] = useState(localStorage.home ?? "Scenarios");
   const [project, setProject] = useState<Project>();
+  const [reviewed, review] = useState<Project>();
+  const [pending, setPending] = useState<PendingLaunch | undefined>(() => {
+    const key = sessionStorage.getItem("pendingLaunch");
+    return key ? { key } : undefined;
+  });
   const [history, list] = useState<Summary[]>([]);
   const [selected, pick] = useState<string>(
     () => window.history.state?.scenario ?? "",
@@ -658,7 +707,6 @@ function App() {
   const versionForm = useRef<HTMLFormElement>(null);
   const suiteVersionForm = useRef<HTMLFormElement>(null);
   const [filter, search] = useState("");
-  const [mobile, drawer] = useState(false);
   const [dialog, modal] = useState("");
   const [template, setTemplate] = useState<{
     draft: Scenario;
@@ -666,12 +714,12 @@ function App() {
   }>();
   const [error, fail] = useState("");
   const [refreshError, refreshFailed] = useState("");
-  const [text, write] = useState("");
+  const [message, write] = useState({ text: "" });
   const [loading, lock] = useState(false);
   const [refreshingTargets, setRefreshingTargets] = useState(false);
   const [targetStatus, setTargetStatus] = useState("");
   const attemptedCatalogs = useRef(new Set<string>());
-  const [attempt, selectAttempt] = useState(0);
+  const [chosenAttempt, selectAttempt] = useState<number>();
   const [edition, selectEdition] = useState(-1);
   const [selectedCheck, inspect] = useState<number>();
   const [baseline, compare] = useState<Comparison>();
@@ -683,18 +731,28 @@ function App() {
   const projectRequests = useRef(0);
   const appliedProject = useRef(0);
   const navigation = useRef(0);
-  const narrow = () => window.innerWidth <= 780;
+  function closeNavigation() {
+    modal((current) => (current === "navigation" ? "" : current));
+  }
+  useEffect(() => {
+    narrow.addEventListener("change", closeNavigation);
+    return () => narrow.removeEventListener("change", closeNavigation);
+  }, []);
   function update(next: Project, ticket = ++projectRequests.current) {
     if (ticket <= appliedProject.current) return;
     appliedProject.current = ticket;
     setProject(next);
+    // Keep discovered target names current until a setup change needs review.
+    review((previous) =>
+      previous && setupChangedSince(previous, next) ? previous : next,
+    );
   }
   function reset() {
     inspect(undefined);
-    selectAttempt(0);
+    selectAttempt(undefined);
     selectEdition(-1);
     compare(undefined);
-    write("");
+    write({ text: "" });
   }
   function show(value: string, scenarioId = "") {
     if (
@@ -712,9 +770,9 @@ function App() {
       view(undefined);
     }
     reset();
-    drawer(false);
+    closeNavigation();
     fail("");
-    if (narrow()) window.scrollTo(0, 0);
+    if (narrow.matches) window.scrollTo(0, 0);
   }
   function scenario(value: string) {
     show("", value);
@@ -754,7 +812,9 @@ function App() {
     window.addEventListener("popstate", back);
     return () => window.removeEventListener("popstate", back);
   }, []);
+  const settingsOpen = dialog === "settings";
   useEffect(() => {
+    let checkSettings = settingsOpen;
     let active = true,
       timer: number;
     const generation = navigation.current;
@@ -764,7 +824,7 @@ function App() {
       const projectTicket = ++projectRequests.current;
       try {
         const [p, rows, current] = await Promise.all([
-          api<Project>("project"),
+          api<Project>(checkSettings ? "project?settings=true" : "project"),
           api<Summary[]>("runs"),
           id ? api<Run>("runs/" + encodeURIComponent(id)) : undefined,
         ]);
@@ -774,6 +834,7 @@ function App() {
           generation !== navigation.current
         )
           return;
+        checkSettings = false;
         refreshFailed("");
         update(p, projectTicket);
         list(rows);
@@ -798,7 +859,7 @@ function App() {
       active = false;
       clearTimeout(timer);
     };
-  }, [id, selected, follow]);
+  }, [id, selected, follow, settingsOpen, theme, home]);
   async function refreshTargets(
     accounts: Project["accounts"],
     encrypted: boolean,
@@ -904,15 +965,23 @@ function App() {
       typeof v.checks === "string" ? p.definition.rubrics[v.checks] : v.checks,
   }));
   const s =
-    run?.scenario ?? scenarios.find((s) => s.id === selected) ?? scenarios[0];
-  const current = scenarios.find((v) => v.id === s.id);
-  const name = target || current?.target || s.target;
+    run?.scenario ??
+    scenarios.find((s) => s.id === selected) ??
+    scenarios.at(0);
+  const current = scenarios.find((v) => v.id === s?.id);
+  const name = target || current?.target || s?.target || "";
   const adapter = Object.hasOwn(p.targets, name) ? p.targets[name] : undefined;
-  const missingMocks = !mocksSupported(s.mocks, adapter);
+  const missingMocks = !mocksSupported(s?.mocks, adapter);
   const grade = run?.grades.at(edition);
-  const threshold = grade?.policy.threshold ?? s.threshold ?? 1;
+  // Execution stops at the first error. Show the corresponding call receipt.
+  const failedAttempt =
+    run?.execution === "error"
+      ? run.attempts.findIndex((part) => part.execution === "error")
+      : -1;
+  const attempt = chosenAttempt ?? Math.max(0, failedAttempt);
+  const threshold = grade?.policy.threshold ?? s?.threshold ?? 1;
   const gradePart = grade?.attempts[attempt];
-  const checks = gradePart?.checks ?? s.checks;
+  const checks = gradePart?.checks ?? s?.checks ?? [];
   const events = run?.attempts[attempt]?.events ?? [];
   const part = run?.attempts[attempt];
   const recordingPath = "recordings/" + (attempt + 1);
@@ -920,12 +989,12 @@ function App() {
     selectedCheck !== undefined
       ? gradePart?.checks[selectedCheck]
       : gradePart?.checks.find((c) => c.outcome === "fail");
-  const pin = p.pins[s.id];
+  const pin = s && p.pins[s.id];
   const version = edition === -1 ? (run?.grades.length ?? 0) : edition + 1;
   const calibration = run?.calibration?.[version - 1];
   const suggestion = history.find(
     (r) =>
-      r.scenario === s.id &&
+      r.scenario === s?.id &&
       r.id !== id &&
       r.verdict === "pass" &&
       !r.grading_error &&
@@ -954,8 +1023,75 @@ function App() {
   const suiteChanged =
     suiteRevision?.definition !== p.revision ||
     suiteRevision.integrations !== p.integration_revision;
+  const setupChanged = reviewed && setupChangedSince(reviewed, p);
+
+  function saved(next: Project, key: string) {
+    update(next);
+    if (!setupChanged && p.integration_revision === next.integration_revision)
+      review(next);
+    scenario(key);
+  }
+
+  function addExamples() {
+    if (
+      p.source.includes("#") &&
+      !window.confirm(
+        "Adding examples reformats studio.yaml and removes comments. Continue?",
+      )
+    )
+      return;
+    const generation = navigation.current;
+    void action(async () => {
+      const next = await api<Project>("project/examples", {
+        revision: p.revision,
+      });
+      if (generation === navigation.current)
+        saved(next, next.definition.scenarios[0].id);
+    });
+  }
+
+  function clearLaunch() {
+    sessionStorage.removeItem("pendingLaunch");
+    setPending(undefined);
+  }
+
+  function resolveLaunch(attempt: PendingLaunch, check = false) {
+    void action(async () => {
+      const generation = navigation.current;
+      sessionStorage.setItem("pendingLaunch", attempt.key);
+      let ids: string[];
+      try {
+        const result =
+          check || !attempt.body
+            ? await api<{ ids: string[] }>(
+                "launches/" + encodeURIComponent(attempt.key),
+              )
+            : await api<{ ids: string[] }>("runs", attempt.body);
+        ids = result.ids;
+        if (!ids?.length)
+          throw Error(
+            "No matching launch yet. Check again before starting another.",
+          );
+      } catch (e) {
+        // A rejected retry cannot tell us whether the first attempt was accepted.
+        if (!pending && e instanceof ApiError && e.status === 422) {
+          clearLaunch();
+          throw e;
+        }
+        setPending(attempt);
+        if (pending) throw e;
+        return;
+      }
+      clearLaunch();
+      if (generation !== navigation.current) return;
+      setFollow(false);
+      show(ids[0]);
+      choose("");
+    });
+  }
+
   function launch(selection: string, suite = false) {
-    if (suite && suiteChanged) return;
+    if (!s || pending || (suite ? suiteChanged : setupChanged)) return;
     const form = (suite ? suiteVersionForm : versionForm).current;
     if (!form) return;
     if (!form.checkValidity()) {
@@ -965,9 +1101,18 @@ function App() {
     }
     const version = new FormData(form);
     if (suite) modal("");
-    void action(async () => {
-      const generation = navigation.current;
-      const { ids } = await api<{ ids: string[] }>("runs", {
+    const key = crypto.randomUUID();
+    resolveLaunch({
+      key,
+      description: suite
+        ? "Suite " +
+          selection +
+          " · " +
+          (suiteTarget
+            ? targetLabel(suiteTarget, p.targets)
+            : "Scenario defaults")
+        : s.name + " · " + targetLabel(name, p.targets) + " · " + mode,
+      body: {
         selection,
         revision: p.revision,
         integration_revision: p.integration_revision,
@@ -978,23 +1123,28 @@ function App() {
         target: suite ? suiteTarget || null : name,
         ...(suite ? batch : setup).values,
         manual: !suite && mode === "Interactive",
-        key: crypto.randomUUID(),
-      });
-      if (generation !== navigation.current) return;
-      setFollow(false);
-      show(ids[0]);
-      choose("");
+        key,
+      },
     });
   }
-  function request(path: string, data: unknown = {}, accepted?: () => void) {
+  function request(
+    path: string,
+    data: unknown = {},
+    accepted?: () => void,
+    rejected?: () => void,
+  ) {
     void action(async () => {
       const generation = navigation.current;
-      await api("runs/" + id + "/" + path, data);
+      try {
+        await api("runs/" + id + "/" + path, data);
+      } catch (error) {
+        if (generation === navigation.current) rejected?.();
+        throw error;
+      }
       accepted?.();
       const before = runUpdates.current;
       const updated = await api<Run>("runs/" + id);
       if (generation !== navigation.current) return;
-      if (path === "turn") write("");
       if (path === "rejudge" || path === "manual-grade") {
         selectEdition(-1);
         inspect(undefined);
@@ -1012,9 +1162,12 @@ function App() {
     <>
       <header className="flex gap-3 items-center border-b border-base-300 px-4 h-[60px]">
         <button
-          className="btn btn-sm btn-ghost min-[781px]:hidden"
+          className="btn btn-sm btn-ghost navigation-toggle"
           aria-label="Toggle navigation"
-          onClick={() => drawer(!mobile)}
+          aria-controls="workspace-nav"
+          aria-haspopup="dialog"
+          aria-expanded={dialog === "navigation"}
+          onClick={() => modal("navigation")}
         >
           <PanelLeft />
         </button>
@@ -1022,8 +1175,6 @@ function App() {
         <strong className="text-[17px] tracking-tight whitespace-nowrap">
           Agent Studio
         </strong>
-        <span className="max-sm:hidden muted">/</span>
-        <span className="max-sm:hidden truncate">{p.definition.project}</span>
         <div className="ml-auto flex items-center gap-1">
           <span className="muted hidden sm:flex items-center gap-2 mr-4">
             <span className="size-2 bg-success rounded-full" />
@@ -1050,9 +1201,9 @@ function App() {
         </div>
       </header>
       <div className="layout">
-        <nav
-          aria-label="Workspace"
-          className={"sidebar " + (!mobile ? "max-[780px]:hidden!" : "")}
+        <WorkspaceNavigation
+          open={dialog === "navigation"}
+          close={closeNavigation}
         >
           <label className="input input-sm w-full">
             <Search />
@@ -1075,12 +1226,18 @@ function App() {
                 <Plus />
               </button>
             </div>
+            {!scenarios.length && id && (
+              <button className="row" onClick={() => scenario("")}>
+                <FlaskConical />
+                Set up scenarios
+              </button>
+            )}
             {scenarios
               .filter((s) => includes(s.name + " " + s.id))
               .map((a) => (
                 <button
                   key={a.id}
-                  className={"row " + (!id && a.id === s.id ? "selected" : "")}
+                  className={"row " + (!id && a.id === s?.id ? "selected" : "")}
                   onClick={() => scenario(a.id)}
                 >
                   <FlaskConical />
@@ -1141,7 +1298,9 @@ function App() {
                     r.change,
                     r.target,
                     r.target_label,
+                    r.target_account,
                     r.verdict,
+                    historyStatus(r),
                     r.id,
                     r.owner,
                     r.disposition,
@@ -1163,20 +1322,20 @@ function App() {
                       <span
                         className={
                           "meta shrink-0 font-medium capitalize " +
-                          (r.grading_error ? "inconclusive" : r.verdict)
+                          (r.grading_error
+                            ? "inconclusive"
+                            : r.execution === "error"
+                              ? "error"
+                              : r.verdict)
                         }
                       >
-                        {r.busy
-                          ? "Running"
-                          : r.grading_error
-                            ? "Grading interrupted"
-                            : r.verdict}
+                        {historyStatus(r)}
                       </span>
                       <small className="truncate">
-                        {r.target_label && `${r.target_label} · `}
                         {r.change || date(r.started)}
                       </small>
                     </div>
+                    <small className="block mt-1">{recordedTarget(r)}</small>
                     {r.disposition && (
                       <div className="truncate muted text-xs">
                         {r.disposition} · {r.owner || "Unassigned"}
@@ -1186,8 +1345,54 @@ function App() {
                 </button>
               ))}
           </div>
-        </nav>
+        </WorkspaceNavigation>
         <main className="flex flex-col min-w-0 min-h-0">
+          {pending && (
+            <section className="p-3 space-y-2 wrap-anywhere bg-warning/10">
+              <p role="alert">
+                <strong>Launch unconfirmed.</strong> Your test may already be
+                running. Check its status before starting another.
+              </p>
+              {pending.description && <p>{pending.description}</p>}
+              <p className="muted">
+                Request ID · <code>{pending.key}</code>
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  className="btn btn-sm btn-primary"
+                  disabled={loading}
+                  onClick={() => resolveLaunch(pending, true)}
+                >
+                  Check status
+                </button>
+                {pending.body && (
+                  <button
+                    className="btn btn-sm"
+                    disabled={loading}
+                    onClick={() => resolveLaunch(pending)}
+                  >
+                    Retry same request
+                  </button>
+                )}
+                <button
+                  className="btn btn-sm btn-ghost"
+                  disabled={loading}
+                  onClick={() => {
+                    if (
+                      window.confirm(
+                        "Stop tracking this request? A new launch can repeat real actions. This will not cancel a running test.",
+                      )
+                    ) {
+                      clearLaunch();
+                      fail("");
+                    }
+                  }}
+                >
+                  Prepare new launch
+                </button>
+              </div>
+            </section>
+          )}
           {refreshError && (
             <div role="status" className="p-3 bg-warning/10 wrap-anywhere">
               Refresh failed. Results may be out of date. Retrying…{" "}
@@ -1201,6 +1406,39 @@ function App() {
           )}
           {id && !run ? (
             <p className="p-6">Opening run…</p>
+          ) : !s ? (
+            <section className="pane flex-1">
+              <div className="scenario-start max-w-lg mx-auto my-[clamp(1rem,12vh,9rem)]">
+                <div>
+                  <h1>Create your first scenario</h1>
+                  <p className="mt-3 text-base text-pretty">
+                    Choose an agent, write a message and set checks for the
+                    reply.
+                  </p>
+                  <button
+                    className="btn btn-primary min-h-11 mt-5"
+                    disabled={loading}
+                    onClick={() => modal("new")}
+                  >
+                    <Plus aria-hidden="true" /> Create scenario
+                  </button>
+                </div>
+                <div className="mt-8 pt-6 border-t border-base-300">
+                  <h2>Explore with examples</h2>
+                  <p className="muted mt-2 text-pretty">
+                    Add two booking scenarios and a suite for the built-in demo
+                    agent. Nothing runs until you start a test.
+                  </p>
+                  <button
+                    className="btn min-h-11 mt-4"
+                    disabled={loading}
+                    onClick={addExamples}
+                  >
+                    <Layers aria-hidden="true" /> Add example scenarios
+                  </button>
+                </div>
+              </div>
+            </section>
           ) : (
             <>
               <div className="px-5 lg:px-8 py-5 border-b border-base-300 flex flex-wrap items-center justify-between gap-4">
@@ -1214,6 +1452,12 @@ function App() {
                     </span>
                   </div>
                   <h1>{s.name}</h1>
+                  {run && !current && (
+                    <p className="muted mt-2">
+                      This scenario is no longer in the project. Restore it to
+                      rejudge or run again.
+                    </p>
+                  )}
                 </div>
                 <div className="flex gap-2 flex-wrap">
                   {run ? (
@@ -1305,6 +1549,8 @@ function App() {
                         className="btn btn-primary"
                         disabled={
                           loading ||
+                          !!pending ||
+                          setupChanged ||
                           !adapter ||
                           missingMocks ||
                           setup.missing ||
@@ -1335,6 +1581,47 @@ function App() {
                           choose={modeSet}
                         />
                       </div>
+                      {setupChanged && (
+                        <div className="mt-4 p-3 bg-warning/10 rounded-box space-y-2">
+                          <p role="alert">
+                            <strong>Test setup changed.</strong>{" "}
+                            {reviewed.integration_revision !==
+                              p.integration_revision &&
+                              "Integrations changed. Check the current provider settings. "}
+                            Review the destination and tools before running.
+                          </p>
+                          <p
+                            role="group"
+                            aria-label="Setup review"
+                            className="wrap-anywhere"
+                          >
+                            Previous ·{" "}
+                            {setupSummary(
+                              reviewed,
+                              selected,
+                              target,
+                              speech,
+                              mode === "Interactive",
+                            )}
+                            <br />
+                            Current ·{" "}
+                            {setupSummary(
+                              p,
+                              selected,
+                              target,
+                              speech,
+                              mode === "Interactive",
+                            )}
+                          </p>
+                          <button
+                            className="btn btn-sm"
+                            disabled={!adapter}
+                            onClick={() => review(p)}
+                          >
+                            Use updated setup
+                          </button>
+                        </div>
+                      )}
                       <div className="flex gap-3 flex-wrap items-end mt-5">
                         <label className="field min-w-52">
                           Target
@@ -1380,6 +1667,11 @@ function App() {
                           />
                         </label>
                       </div>
+                      {adapter?.account && (
+                        <p className="mt-2 wrap-anywhere">
+                          {targetLabel(name, p.targets)}
+                        </p>
+                      )}
                       {targetStatus && (
                         <p className="muted mt-2" role="status">
                           {targetStatus}
@@ -1503,19 +1795,53 @@ function App() {
                   ) : (
                     <>
                       <div className="flex flex-wrap gap-2 items-center">
+                        {run.execution === "error" && (
+                          <>
+                            <span className="pill error">
+                              <AlertTriangle aria-hidden="true" /> Execution
+                              error
+                            </span>
+                            <small>Agent verdict</small>
+                          </>
+                        )}
                         <Status v={grade?.verdict ?? run.verdict} />
-                        <small className="capitalize">
-                          {run.execution}
-                          {run.busy && run.execution === "completed"
-                            ? " · grading"
-                            : ""}
-                        </small>
+                        {run.execution !== "error" && (
+                          <small className="capitalize">
+                            {run.execution}
+                            {run.busy && run.execution === "completed"
+                              ? " · grading"
+                              : ""}
+                          </small>
+                        )}
                         <small className="ml-auto">{date(run.started)}</small>
                       </div>
+                      {run.error && (
+                        <div
+                          role="alert"
+                          className="mt-3 rounded-box bg-error/10 p-3 text-error"
+                        >
+                          {failedAttempt >= 0 && attempt !== failedAttempt ? (
+                            <button
+                              className="link"
+                              onClick={() => {
+                                selectAttempt(failedAttempt);
+                                inspect(undefined);
+                              }}
+                            >
+                              View error on attempt {failedAttempt + 1}
+                            </button>
+                          ) : run.error ===
+                            "Unexpected Vapi transport. Check the Vapi dashboard." ? (
+                            "Vapi created the call, but Studio rejected the audio connection details. This older run did not save the call ID. Check Vapi’s call logs for this time before retrying."
+                          ) : (
+                            run.error
+                          )}
+                        </div>
+                      )}
                       <div className="muted flex items-center flex-wrap gap-2 mt-3">
                         <Bot />
-                        {run.target_label || run.target} · {run.actor} ·{" "}
-                        {run.mode} · {run.tool_policy} tools{" "}
+                        {recordedTarget(run)} · {run.actor} · {run.mode} ·{" "}
+                        {run.tool_policy} tools{" "}
                         {run.change && (
                           <>
                             <GitBranch />
@@ -1554,11 +1880,6 @@ function App() {
                           )
                         );
                       })}
-                      {run.error && (
-                        <p role="alert" className="text-error my-3">
-                          {run.error}
-                        </p>
-                      )}
                       {run.grading_error && !run.busy && (
                         <p role="alert" className="text-error my-3">
                           {run.grading_error}
@@ -1697,6 +2018,12 @@ function App() {
                         </p>
                       )}
                       <h2 className="mt-6">Transcript</h2>
+                      {attempt === failedAttempt && !events.length && (
+                        <p className="muted mt-2">
+                          No conversation was captured for this attempt. There
+                          is no reply to evaluate.
+                        </p>
+                      )}
                       <div className="thread">
                         {events.map((e) => (
                           <Entry
@@ -1727,8 +2054,16 @@ function App() {
                               className="flex gap-2 flex-wrap"
                               onSubmit={(e) => {
                                 e.preventDefault();
-                                if (!run.live && text.trim())
-                                  request("turn", { text });
+                                if (run.live || loading || !message.text.trim())
+                                  return;
+                                // An edited draft can also be empty.
+                                const blank = { text: "" };
+                                write(blank);
+                                request("turn", message, undefined, () =>
+                                  write((draft) =>
+                                    draft === blank ? message : draft,
+                                  ),
+                                );
                               }}
                             >
                               <VoiceTurn
@@ -1751,12 +2086,14 @@ function App() {
                                   className="input flex-1 min-w-40"
                                   placeholder="Message the agent…"
                                   aria-label="Caller message"
-                                  value={text}
-                                  onChange={(e) => write(e.target.value)}
+                                  value={message.text}
+                                  onChange={(e) =>
+                                    write({ text: e.target.value })
+                                  }
                                 />
                                 <button
                                   className="btn btn-primary"
-                                  disabled={!text.trim() || loading}
+                                  disabled={!message.text.trim() || loading}
                                 >
                                   <Send />
                                   Send
@@ -2175,8 +2512,7 @@ function App() {
             )
               return;
             setTemplate(undefined);
-            update(v);
-            scenario(key);
+            saved(v, key);
             modal("");
           }}
         />
@@ -2184,6 +2520,12 @@ function App() {
       {dialog.startsWith("suite:") && (
         <Modal title={"Run suite · " + dialog.slice(6)} close={() => modal("")}>
           <div className="space-y-4 p-5">
+            {pending && (
+              <p role="alert">
+                A previous launch is unconfirmed. Close this dialog to check its
+                status.
+              </p>
+            )}
             {!suite && (
               <p role="alert">
                 This suite was removed. Close this dialog to choose another.
@@ -2278,6 +2620,7 @@ function App() {
               disabled={
                 !suite ||
                 suiteChanged ||
+                !!pending ||
                 loading ||
                 batch.missing ||
                 unavailableTargets.length > 0 ||

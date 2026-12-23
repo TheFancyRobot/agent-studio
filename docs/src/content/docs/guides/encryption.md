@@ -17,6 +17,8 @@ Studio checks encrypted database pages before serving evidence. Large recording 
 
 Studio decrypts evidence while running. Local clients, processes with key access and trusted plugins can read it. Use a trusted workstation and full-disk encryption. Protect data sent to providers separately. HTTP and Wyoming caller synthesis use memory. macOS `say` needs a temporary caller WAV in a private system temporary directory. Studio removes it before playback on normal completion. A hard crash can leave temporary data behind.
 
+The [local Faster Whisper helper](/agent-studio/guides/speech-profiles/#start-faster-whisper-with-studio) can write temporary, unencrypted reply audio even when **Save call audio** is off. Studio gives its helper a private temporary directory and removes it after stopping the helper on normal shutdown. A hard crash can leave these files behind. Independently started speech services manage their own temporary files.
+
 ## Choose where to keep the key
 
 **Startup passphrase** is the default. At `init`, `encrypt` or first serve of a checkout with no history, enter a unique passphrase of at least 12 characters twice in the terminal. Use a password manager. Enter it once each time the server starts. Opening another tab, refreshing the page and running tests against the same server require no additional prompts. The server starts only after a successful unlock. A failed prompt never creates plaintext history.

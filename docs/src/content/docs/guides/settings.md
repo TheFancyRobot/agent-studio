@@ -7,34 +7,37 @@ sidebar:
 
 [Start Studio](/agent-studio/guides/quickstart/) and select **Settings → Integrations**. On a narrow screen, use the settings icon next to Docs. The storage indicator at the top opens **Security**. Make changes between runs. Select **Back to workspace** or press Escape to return.
 
+A warning at the top of Settings describes missing requirements for saved connections. Studio checks them when you open Settings and after each change. Editing a draft leaves the warning unchanged. These local checks do not send keys, list models or start calls. For automation, `GET /api/project?settings=true` rechecks local dependencies and returns the messages in `settings_issues`.
+
 ## Try a local model
 
 1. Start Ollama on this machine with at least one installed model.
-2. Next to **Chat target**, select **Configure**. Choose **Ollama** and pick an installed model from **Model**. Select **Save integration**. Studio uses `http://127.0.0.1:11434/v1` without a key.
-3. Return to the workspace. Choose **chat** under **Target**, select **Interactive** and start a session. Send a short question and check the reply in the transcript. End the session.
+2. Next to **Chat target**, select **Configure**. Choose **Ollama**, select **Load models** and pick an installed model from **Model**. Select **Save integration**. Studio uses `http://127.0.0.1:11434/v1` without a key.
+3. Return to the workspace and open a scenario. If the workspace is empty, [create a scenario](/agent-studio/guides/write-a-test/) first. Choose **chat** under **Target**, select **Interactive** and start a session. Send a short question and check the reply in the transcript. End the session.
 4. Repeat the setup for **Simulated caller** to generate turns from a persona, or **Judge** to grade rubric checks. Review which provider will receive each conversation before running it.
 
 ## Connect an OpenAI-compatible endpoint
 
 1. Configure **Chat target**, **Simulated caller** or **Judge** and choose **OpenAI-compatible endpoint**.
 2. Enter the service's **Base URL** as seen from the machine running Studio. Use its IP address or hostname and include any API prefix. For example, use `http://10.0.0.42:8011/v1` or `https://models.example.org/inference/v1`. Omit the final `/chat/completions` route.
-3. Add an **API key** if the service requires one. Choose a model when the catalog loads. Select **Save integration**, then run a fictional test using that role to verify access.
+3. Check the destination and add an **API key** if the service requires one. Select **Load models** and choose a model, or enter a **Model ID** directly. Select **Save integration**, then run a fictional test using that role to verify access.
 
 Studio lists models at the base URL plus `/models`. HTTP sends API keys and test data without transport encryption. Use a service you trust and check that the Studio machine can reach it if lookup fails.
 
 ## Connect speech and an agent
 
 - Set **Caller voice** to synthesize caller text and **Reply transcription** to recognize replies. Choose an installed Apple voice or locale on macOS, a loopback Wyoming service, an OpenAI-compatible endpoint, Deepgram or ElevenLabs. OpenAI is also available for transcription. See [speech prerequisites and examples](/agent-studio/guides/speech-profiles/).
-- For Deepgram synthesis, choose the model that corresponds to the voice. For ElevenLabs and compatible synthesis endpoints, choose a model and enter the separate **Voice ID**. For Apple or Wyoming recognition, set **Locale** when needed. For Wyoming, use the actual bridge address, such as `wyoming://127.0.0.1:10300`.
-- Install the voice extra for audio targets. Under **Provider accounts**, [add a test Vapi or Retell account](/agent-studio/guides/accounts/). For Vapi, select **Enable voice calls** after setting both speech roles. **Verify and save** makes a read-only provider request. Starting a call can cost money and trigger tools.
+- For hosted or compatible speech services, select **Load models** or enter a **Model ID** directly. For Deepgram synthesis, choose the model that corresponds to the voice. For ElevenLabs and compatible synthesis endpoints, choose a model and enter the separate **Voice ID**. For Apple recognition, set **Locale** when needed. For Wyoming, leave **Model name** blank unless your service requires it. Enter the actual bridge address, such as `wyoming://127.0.0.1:10300`.
+- Save a Wyoming transcription address even if the service is offline. For a dedicated, unused port, choose **Install and start** to approve [local Faster Whisper setup](/agent-studio/guides/speech-profiles/#start-faster-whisper-with-studio), or **Not now** to keep the address without downloads. Studio reuses a service that advertises an installed Wyoming recognizer and starts an installed helper on future launches.
+- Install the voice extra for audio targets. Under **Provider accounts**, [add a test Vapi or Retell account](/agent-studio/guides/accounts/). You can select **Enable voice calls** and save a Vapi account before configuring speech. **Verify and save** makes a read-only provider request. Chat remains available while you finish speech setup. Save each missing role to update the warning and enable eligible voice targets. Starting a call can cost money and trigger tools.
 
 ## Use a hosted model
 
-Choose an [inference preset](/agent-studio/guides/inference/) and enter a dedicated test key. Include a resource name for Azure OpenAI or a region for Bedrock. Studio loads model choices after you enter the connection details. Use **Filter models** when shown to search by name or ID. Use **Refresh model list** after changing models at the provider or **Retry model list** after a failed lookup.
+Choose an [inference preset](/agent-studio/guides/inference/) and enter a dedicated test key. Include a resource name for Azure OpenAI or a region for Bedrock. Check the destination and select **Load models**, or enter a model ID directly. For Azure, enter the **Deployment name** instead. Open **Model** and type a name or ID to filter the visible choices. The list shows the match count and current selection. Use the arrow keys and Enter to choose, or Escape to keep the previous selection. Only **Save integration** applies the change. Use **Refresh model list** after changing models at the provider or **Retry model list** after a failed lookup.
 
 If the provider returns no models or the key lacks list access, enter the model ID directly. You can also use **Enter model ID manually** to enter an ID absent from the list. Azure OpenAI needs the deployment name from Azure because its resource key cannot use the [Azure Resource Manager deployment list](https://learn.microsoft.com/en-us/rest/api/aiservices/accountmanagement/deployments/list).
 
-Model lookup makes a read-only request with the connection details. It sends no prompts and runs no inference. The list shows what the provider reports. Test the selected model to verify it can perform the role. Model IDs, base URLs, provider labels and voice names can appear in project metadata. Use the key field for credentials.
+Typing, reopening a saved role and cancelling do not start a lookup. Loading, refreshing or retrying the list sends a read-only request to the selected provider using the entered or retained API key, if any. It sends no prompts, runs no inference and saves no settings. The list shows what the provider reports. Test the selected model to verify it can perform the role. Model IDs, base URLs, provider labels and voice names can appear in project metadata. Use the key field for credentials.
 
 **Managed by server** means environment settings or a configured target plugin take precedence. The saved settings stay inactive while that override exists. To return control to Settings, stop Studio, remove the relevant role variables from the server environment and restart. Use [server configuration](/agent-studio/guides/connect/) for transport endpoints, additional named speech profiles or plugins. A server preset using [workspace keys](/agent-studio/guides/inference-keys/) has separate key controls below the role list.
 

@@ -1,6 +1,6 @@
 ---
 title: Run your first test
-description: Build from source and reproduce a scheduling bug without credentials.
+description: Start a workspace, create a test for your agent or try two offline examples without credentials.
 sidebar:
   order: 0
 ---
@@ -17,13 +17,30 @@ uv run --locked ags serve
 
 The first start needs internet access for the locked Python and browser dependencies. Studio builds the browser app from the trusted checkout when assets are missing or outdated. Enter a new passphrase of at least 12 characters and confirm it. Nothing appears as you type. On later starts, enter the passphrase once to open the same workspace. [Back up your key](/agent-studio/guides/encryption/#back-up-and-recover) separately.
 
-Keep the terminal open and visit [the local console](http://127.0.0.1:8765/). The example uses a deterministic mock and needs no provider keys. For Pipecat voice support, start with `uv run --locked --extra voice ags serve`.
+Keep the terminal open and visit [the local console](http://127.0.0.1:8765/). For Pipecat voice support, start with `uv run --locked --extra voice ags serve`.
+
+New workspaces open on **Create your first scenario** with no scenarios or suites. Choose **Create scenario** to [write your first test](/agent-studio/guides/write-a-test/) or [try the examples](#try-the-examples). Opening an existing workspace keeps its scenarios, integrations and run history, including any examples from earlier versions.
 
 ### Choose a workspace
 
 With no path, `ags serve` opens the current directory if it contains `studio.yaml`. Otherwise it opens the default workspace at `~/.local/share/agent-studio/workspace`. If `XDG_DATA_HOME` is an absolute directory, Studio uses that location in place of `~/.local/share`. The directories at the data home, Agent Studio, and workspace levels must belong to you. Only your account may write to the first two or access the workspace. The Agent Studio directory and workspace must be actual directories. The server prints the path it opened.
 
-To choose a different path, use `uv run --locked ags serve ../booking-lab`. If that workspace is new, run `uv run --locked ags init ../booking-lab` once before serving it. On a headless machine, [configure a private key file](/agent-studio/guides/encryption/#use-a-private-key-file) before starting. Installed wheels with bundled browser assets do not need Node or npm at startup.
+For a new directory of your choice, run `uv run --locked ags init ../my-tests` once, then `uv run --locked ags serve ../my-tests`. On a headless machine, [configure a private key file](/agent-studio/guides/encryption/#use-a-private-key-file) before starting. Installed wheels with bundled browser assets do not need Node or npm at startup.
+
+## Try the examples
+
+In an empty workspace, select **Add example scenarios**. This saves **Reschedule an appointment**, **Confirm an existing booking** and the **booking** suite. Both scenarios use the local **demo** target. Adding them starts no tests and requires no provider keys.
+
+If you customized an empty `studio.yaml`, adding examples keeps the project name, fixtures and rubrics but reformats the file and removes comments. Cancel the confirmation if you want to keep comments.
+
+The guides use `../booking-lab` for the example files. If you already have scenarios and want to follow the walkthrough separately, stop Studio and run these commands from the checkout using a new directory.
+
+```sh
+uv run --locked ags init ../booking-lab --examples
+uv run --locked ags serve ../booking-lab
+```
+
+The `--examples` flag adds the same tests during initialization. Skip `init` when reopening a workspace. If you already added the examples elsewhere, use that path in place of `../booking-lab` throughout the guides.
 
 ## Reproduce and fix the regression
 
@@ -32,15 +49,27 @@ To choose a different path, use `uv run --locked ags serve ../booking-lab`. If t
 3. Choose **Pin this run**. Select **Run again**, choose **demo-fixed**, add a change reference such as `fix-17` and choose **Run test**.
 4. Expect **Pass**. Compare with the pinned run. The caller turns and criteria stayed the same. The tool arguments changed.
 
-To try an unscripted conversation, choose **Interactive** and **Start session**. Type a caller message, wait for a reply and choose **End** to evaluate. The demo only recognizes a few scheduling phrases. [Configure models and speech in Settings](/agent-studio/guides/settings/) or [connect a real agent](/agent-studio/guides/connect/) for natural conversation.
+To try an unscripted conversation, choose **Interactive** and **Start session**. Type a caller message, wait for a reply and choose **End** to evaluate. You can draft the next message as soon as the input returns. A late acknowledgment preserves newer text. If a send fails, check the transcript before resending. The demo only recognizes a few scheduling phrases. [Configure models and speech in Settings](/agent-studio/guides/settings/) or [connect a real agent](/agent-studio/guides/connect/) for natural conversation.
+
+## Check a launch
+
+If the project or integrations change while test setup is open, compare the previous and current destinations, speech profiles, evaluation services and tool policies. Check the provider settings and any version labels. **Use updated setup** accepts the current setup without running it. Reopen an affected suite and review each member.
+
+If Studio shows **Launch unconfirmed**, the server may already have started the test. This also applies to suites.
+
+- **Check status** reads the original request ID. When a match exists, Studio opens the first run. An empty result can mean the original request is still in flight.
+- **Retry same request** resubmits the original inputs and request ID, even if you edited the form afterward. This can start the test if it never reached the server. A matching accepted request returns the existing runs.
+- **Prepare new launch** stops tracking the request after confirmation. It does not cancel anything. A new launch can repeat charges or tool actions.
+
+Only the request ID survives a reload in the same tab. After reloading, check status or look in **Recent runs**. If you closed the tab, check history before starting another test.
 
 ## Navigate recorded evidence
 
-Use **Search workspace** to narrow the scenario list by name or ID. Open a run and select a graded check with an evidence number. Press Enter to move keyboard focus to its first cited event. Studio highlights every citation for that check. Use **Back to check** on the first event to return to the judgment. On small screens, use **Toggle navigation** to reach search.
+Use **Search workspace** to narrow the scenario list by name or ID. Open a run and select a graded check with an evidence number. Press Enter to move keyboard focus to its first cited event. Studio highlights every citation for that check. Use **Back to check** on the first event to return to the judgment. On small screens, use **Toggle navigation** to reach search. Tab stays in the drawer until you choose an item or close it. Escape and **Close** return focus to the toggle.
 
 Use **Add triage note** to start in the owner field. Tab through the disposition and note. Saving or cancelling returns focus to **Add triage note**. Press Escape in a report preview to return to **Preview report** when no publication is running.
 
-If a workspace refresh fails, Studio shows a warning and retries the read automatically. The last visible results can be stale. The warning clears after a successful refresh. A separate action error stays visible until dismissed or you take another action. If a launch request lost its response, check **Recent runs** before starting another test. Automatic refresh never repeats the launch.
+If a workspace refresh fails, Studio shows a warning and retries the read automatically. The last visible results can be stale. The warning clears after a successful refresh. A separate action error stays visible until dismissed or you take another action. Automatic refresh never repeats the launch.
 
 ## Keep your evidence
 

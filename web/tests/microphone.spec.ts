@@ -144,6 +144,43 @@ test("preview, discard and send a microphone turn through Pipecat", async ({
   expect(sends).toBe(1);
 });
 
+test("the recording prompt identifies the original provider account", async ({
+  page,
+  request,
+}) => {
+  const { ids } = await (
+    await request.post("/api/runs", { data: { selection: "confirm" } })
+  ).json();
+  const path = "/api/runs/" + ids[0];
+  await expect
+    .poll(async () => (await (await request.get(path)).json()).busy)
+    .toBe(false);
+  const run = await (await request.get(path)).json();
+  await page.route("**" + path + "/events", (route) => route.abort());
+  await page.route("**" + path, (route) =>
+    route.fulfill({
+      json: {
+        ...run,
+        busy: true,
+        execution: "waiting",
+        audio_turn: 2,
+        target: "vapi-voice.qa.1234567890",
+        target_label: "Booking desk",
+        target_account: "vapi.qa",
+        mode: "audio",
+      },
+    }),
+  );
+  await page.setViewportSize({ width: 375, height: 667 });
+  await page.goto("/#" + ids[0]);
+  await page.getByRole("button", { name: "Record", exact: true }).click();
+  await expect(
+    page.getByText(
+      /Voice to vapi\.qa · Booking desk · Assistant · Voice · 34567890/,
+    ),
+  ).toBeVisible();
+});
+
 test("the audio processor stops at 30 seconds even without a Stop click", async ({
   page,
 }) => {
@@ -206,6 +243,10 @@ test("schedule an interruption and inspect the target report", async ({
     const scopes = page.getByRole("spinbutton", { name: "Turn", exact: true });
     await scopes.last().fill("3");
     await button("Remove turn 2").click();
+    const removal = page.getByRole("dialog", { name: "Remove turn 2?" });
+    await expect(removal).toContainText("Interruption · Turn 3 → 2");
+    await removal.getByLabel("Confirm the requested day").selectOption("2");
+    await button("Apply removal").click();
     await expect(interrupt).toHaveValue("2");
     await expect(scopes.last()).toHaveValue("2");
     await expect(scopes.nth(0)).toHaveValue("1");

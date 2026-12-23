@@ -11,7 +11,7 @@ For scenario-level differences between two requests, [compare launches](/agent-s
 
 ## Try a passing and a failing gate
 
-[Start the demo workspace](/agent-studio/guides/quickstart/). Use a second terminal from the repository root.
+[Start Studio with the example scenarios](/agent-studio/guides/quickstart/#try-the-examples). Use a second terminal from the repository root.
 
 ```sh
 .venv/bin/agent-studio run booking --target demo-fixed --change fix-17 --gate
@@ -83,13 +83,13 @@ Use `agent-studio github-check` in a trusted GitHub.com Actions job when the sam
 
 1. Review the repository, exact commit under test, suite, target configuration and tool effects. For a [pull request event](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request), GitHub normally sets `GITHUB_SHA` to the test merge commit. Use the full lowercase 40 or 64 character ID. A commit label cannot verify a running deployment.
 2. In a private terminal, inspect the reviewed workspace with `agent-studio project`. Copy the top-level `revision` for the test definition. Check `gate_policy` for the suite override or project default. Keep the full project output out of CI logs.
-3. Store an approval as a protected environment secret called `STUDIO_GITHUB_APPROVAL` in your trusted workflow environment. Replace the sample repository ID and commit. The revision below matches the unedited booking example. The default policy requires complete evidence and the default report prints nothing.
+3. Store an approval as a protected environment secret called `STUDIO_GITHUB_APPROVAL` in your trusted workflow environment. Replace the sample repository ID, commit and revision with the reviewed values. The revision below matches a new workspace initialized with `--examples`. The default policy requires complete evidence and the default report prints nothing.
 
 ```json
 {
   "repository_id": "123456",
   "commit": "0123456789abcdef0123456789abcdef01234567",
-  "revision": "c326bdc7d4d53e10d8c0a46071999f227ae6376ca9218171a5fefbf6f5a3b73b",
+  "revision": "0f1874f2bc8f89e6c8e94763291659f85051b1934cf94bc146252e148e1f283e",
   "suite": "booking",
   "target": "demo-fixed",
   "incomplete": "block",

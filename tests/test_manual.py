@@ -4,7 +4,7 @@ from agent_studio.workspace import Workspace, init
 
 
 async def test_manual_review_appends_a_grade_with_a_citation(tmp_path):
-    init(tmp_path)
+    init(tmp_path, examples=True)
     w = Workspace(tmp_path)
     try:
         p = w.project()

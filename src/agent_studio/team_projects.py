@@ -110,11 +110,13 @@ def publish(db, cipher, scope, source, expected):
     with source.open("rb") as stream:
         data = stream.read(1024001)
     try:
-        parse(editor_text(data))
+        project = parse(editor_text(data))
     except Exception:  # noqa: BLE001 - YAML constructors can echo source in non-YAMLError exceptions.
         raise ValueError(
             "Invalid project. Validate the definition locally before publishing."
         ) from None
+    if not project.scenarios:
+        raise ValueError("Add at least one scenario before publishing a team project.")
     # Serialize the first publish as well as updates. No implicit overwrite on retry.
     if not db.execute(
         "SELECT 1 FROM studio.environments WHERE (org,project,environment)=(%s,%s,%s) FOR UPDATE",

@@ -17,15 +17,19 @@ Every local client with access to Studio can use configured targets and change a
 
 1. [Start Studio](/agent-studio/guides/quickstart/). Open **Settings → Integrations → Provider accounts**. If the workspace uses plaintext history, [encrypt it first](/agent-studio/guides/encryption/#encrypt-an-existing-workspace).
 2. Select **Add account**. Choose the provider and a public profile name such as `qa`. Start with a lowercase letter and use up to 32 lowercase letters, digits or underscores. The name `default` is reserved. Use a different name for each environment.
-3. Enter the private API key. For [Vapi voice](/agent-studio/guides/vapi/), install the voice extra, configure [both speech roles in Settings](/agent-studio/guides/settings/#connect-speech-and-an-agent) and select **Enable voice calls**. Voice is off by default.
+3. Enter the private API key. For [Vapi voice](/agent-studio/guides/vapi/), select **Enable voice calls**. Voice is off by default. You can finish speech setup after saving.
 4. Select **Verify and save**. Studio discovers the [Vapi assistants](https://docs.vapi.ai/api-reference/assistants/list), [Vapi squads](https://docs.vapi.ai/api-reference/squads/list) or [Retell chat agents](https://docs.retellai.com/api-references/list-chat-agents) the key can read. For Vapi, Studio takes the organization from the provider response when targets are listed. Discovery opens no chat or call.
-5. Choose **Back to workspace**. In **Test setup → Target**, pick an assistant, squad or chat agent by name under its account. Review the target's tools and whether you chose **Chat** or **Voice** before running.
+5. Choose **Back to workspace**. If you have no tests, choose **Create scenario** and [save one](/agent-studio/guides/write-a-test/). In **Test setup → Target**, pick an assistant, squad or chat agent by name under its account. Review the target's tools and whether you chose **Chat** or **Voice** before running.
 
 ## Switch or refresh targets
 
 Change **Target** for the next run without editing the account or the scenario. In the suite dialog, choose **Target override** to run all members against one target. **Use scenario defaults** keeps each member's saved target.
 
-Studio saves the target list with the account so it is available after restart. Choose **Refresh targets** in **Test setup** to load provider changes. Older saved accounts keep their existing targets and Studio tries discovery when you open the workspace. If a saved target is now unavailable, choose another for the run or edit the scenario to change its default. Refresh leaves existing run evidence intact.
+Check the provider profile, agent name and chat or voice mode together. Two profiles may both contain a “Booking desk”. Within a profile, check **Assistant** or **Squad** and the short target ID when available. For discovered targets, new runs record the profile and label at launch. Older history can show the original target key beside its label. Refreshing or removing an account never relabels a previous run.
+
+Studio saves the target list with the account so it is available after restart. Choose **Refresh targets** in **Test setup** to load provider changes. For older accounts without a saved list, Studio tries discovery when you open the workspace.
+
+Refreshing the list alone leaves **Run test** available if your selected target is still ready. If the target disappears, choose another for the run or edit the scenario to change its default. If someone saves or removes an account while test setup is open, [review the updated setup](/agent-studio/guides/quickstart/#check-a-launch) before running.
 
 Keys and discovered targets use the workspace's [storage policy](/agent-studio/guides/encryption/). Encryption is the default. Prefixes such as `vapi.qa` and `retell.qa` on older scenarios and explicit environment profiles keep their existing meaning. For automation, read the exact current target key from `project`.
 
@@ -61,4 +65,4 @@ For REST, use the loopback server with JSON. Build the request in memory from yo
 
 - **Empty list or discovery failed** — check that the private key has read access to the intended test account. Retell lists chat agents. Add targets at the provider, then use **Refresh targets**. Studio checks the selected target again before starting a session.
 - **Using environment settings** — a profile in the server’s `STUDIO_VAPI_PROFILES` or `STUDIO_RETELL_PROFILES` takes precedence over the entire saved profile of the same provider and name. IDs and keys never mix between sources. Remove the server override and restart to use the saved account again. Removing the saved copy leaves the override active.
-- **Voice unavailable** — after a restart without both speech profiles or the voice extra, saved chat targets remain available. Restore the missing setup and restart. For a saved account, the checkbox controls voice. `STUDIO_VAPI_VOICE_PROFILES` applies to server environment profiles.
+- **Voice calls unavailable** — Studio saves the verified account and keeps its chat targets available. Check the warning at the top of Settings. Configure any missing [speech roles](/agent-studio/guides/settings/#connect-speech-and-an-agent) and watch the warning update after each save. If the voice extra is missing, install it and restart Studio. For a saved account, the checkbox controls voice. `STUDIO_VAPI_VOICE_PROFILES` applies to server environment profiles.

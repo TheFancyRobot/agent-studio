@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Mic, MicOff, Play, Send, Square } from "lucide-react";
 import type { Run } from "./types";
+import { recordedTarget } from "./Targets";
 
 function encode(samples: Float32Array) {
   const pcm = new DataView(new ArrayBuffer(samples.length * 2));
@@ -186,8 +187,8 @@ export function VoiceTurn({
   return (
     <>
       {status}
-      <p className="w-full muted">
-        Voice to <strong>{run.target_label || run.target}</strong> ·{" "}
+      <p className="w-full muted wrap-anywhere">
+        Voice to <strong>{recordedTarget(run)}</strong> ·{" "}
         {run.record ? "Call recording on" : "Call recording off"}
       </p>
       {clip ? (

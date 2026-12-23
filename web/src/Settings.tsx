@@ -1,4 +1,5 @@
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { TriangleAlert } from "lucide-react";
 import { api, type Project } from "./types";
 import { Accounts } from "./Accounts";
 import { Plugins } from "./Plugins";
@@ -24,6 +25,7 @@ export function Settings({
   const [section, select] = useState("Integrations");
   const [editing, edit] = useState<Role>();
   const [message, report] = useState("");
+  const [review, setReview] = useState<string>();
   const opener = useRef<HTMLButtonElement | null>(null);
   useLayoutEffect(() => {
     if (editing === undefined) opener.current?.focus();
@@ -34,13 +36,38 @@ export function Settings({
     keyring: "OS key store",
     plaintext: "Plaintext",
   }[project.unlock_mode];
-  function done(status = "") {
+  function done(status = "", savedTranscription?: string) {
     edit(undefined);
     report(status);
+    setReview(savedTranscription);
   }
+  const transcription = (
+    <TranscriptionSetup
+      key={project.integrations.stt?.revision}
+      project={project}
+      update={update}
+      review={!!review && review === project.integrations.stt?.revision}
+    />
+  );
   return (
     <Modal title="Settings" close={close} page>
-      <div className="max-w-5xl mx-auto grid md:grid-cols-[12rem_minmax(0,1fr)] gap-5 md:gap-12 px-4 md:px-8 py-5 md:py-9">
+      <div
+        role="status"
+        aria-label="Configuration warnings"
+        className="shrink-0 max-h-[22dvh] overflow-y-auto bg-warning/10 text-sm wrap-anywhere empty:hidden"
+      >
+        {project.settings_issues.length > 0 && (
+          <div className="max-w-5xl mx-auto flex items-start gap-2 px-4 md:px-8 py-2">
+            <TriangleAlert className="text-warning mt-0.5" aria-hidden="true" />
+            <ul className="space-y-1">
+              {project.settings_issues.map((issue) => (
+                <li key={issue}>{issue}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </div>
+      <div className="w-full max-w-5xl mx-auto overflow-y-auto scroll-py-2 grid md:grid-cols-[12rem_minmax(0,1fr)] gap-5 md:gap-12 px-4 md:px-8 py-5 md:py-9">
         <nav
           aria-label="Settings"
           className="grid grid-cols-2 md:flex md:flex-col gap-1"
@@ -59,6 +86,7 @@ export function Settings({
                   select(name);
                   edit(undefined);
                   report("");
+                  setReview(undefined);
                 }}
               >
                 {name}
@@ -99,11 +127,7 @@ export function Settings({
                   )}
                 </p>
               )}
-              {project.speech_issue && (
-                <p role="alert" className="text-warning">
-                  {project.speech_issue}
-                </p>
-              )}
+              {!project.credentials_enabled && transcription}
               {project.credentials_enabled && (
                 <>
                   <p className="muted">
@@ -168,6 +192,7 @@ export function Settings({
                                       onClick={(e) => {
                                         opener.current = e.currentTarget;
                                         report("");
+                                        setReview(undefined);
                                         edit(role);
                                       }}
                                     >
@@ -184,6 +209,9 @@ export function Settings({
                                     done={done}
                                   />
                                 )}
+                                {role === "stt" &&
+                                  editing !== role &&
+                                  transcription}
                               </div>
                             );
                           })}
@@ -198,6 +226,123 @@ export function Settings({
         </div>
       </div>
     </Modal>
+  );
+}
+
+type Setup = NonNullable<Project["transcription_setup"]>[number];
+
+function TranscriptionSetup({
+  project,
+  update,
+  review,
+}: Props & { review: boolean }) {
+  const [pending, setPending] = useState<Setup>();
+  const [error, fail] = useState("");
+  const [started, setStarted] = useState<number>();
+  const notice = useRef<HTMLElement>(null);
+  const offers = project.transcription_setup ?? [];
+  const busy = pending ?? offers.find((offer) => offer.action === "busy");
+  useLayoutEffect(() => {
+    if (review && notice.current) {
+      notice.current.focus({ preventScroll: true });
+      notice.current.closest("details")?.scrollIntoView({ block: "center" });
+    }
+  }, [review]);
+
+  async function approve({ action, port }: Setup) {
+    setPending({ action, port });
+    fail("");
+    try {
+      update(
+        await api<Project>("integrations/transcription", {
+          integration_revision: project.integration_revision,
+          port,
+          action,
+          approved: true,
+        }),
+      );
+      setStarted(port);
+    } catch (e) {
+      fail((e as Error).message);
+      // A component may have finished installing before the request failed.
+      await api<Project>("project?settings=true").then(update, () => {});
+    } finally {
+      setPending(undefined);
+    }
+  }
+
+  if (busy)
+    return (
+      <p role="status">
+        {busy.action === "install"
+          ? "Installing Faster Whisper and downloading missing model files"
+          : busy.action === "start"
+            ? "Starting Faster Whisper"
+            : "Setting up Faster Whisper"}{" "}
+        on port {busy.port}…
+      </p>
+    );
+  if (!offers.length && !started && !error) return null;
+  return (
+    <div className="space-y-2">
+      {started && !offers.some(({ port }) => port === started) && (
+        <p role="status" className="text-success">
+          Wyoming transcription is ready on port {started}.
+        </p>
+      )}
+      {error && (
+        <p role="alert" tabIndex={-1} autoFocus className="text-error">
+          {error}
+        </p>
+      )}
+      {offers.map(({ port, action }) => (
+        <details
+          key={port + action}
+          open
+          aria-labelledby={"setup-" + port}
+          className="bg-base-200 rounded-box p-3 space-y-2"
+        >
+          <summary
+            ref={notice}
+            id={"setup-" + port}
+            className="cursor-pointer font-semibold"
+            aria-describedby={"disclosure-" + port}
+          >
+            Use Faster Whisper on port {port}?
+          </summary>
+          <p id={"disclosure-" + port}>
+            {action === "install" &&
+              "If needed, Studio uses uv to install Faster Whisper and its dependencies from PyPI and downloads Systran’s base model from Hugging Face (148 MB plus packages). "}
+            Studio starts English transcription locally on your CPU now and at
+            startup. Faster Whisper may create temporary WAV files.
+            {action === "start" &&
+              " Not now defers this start until you restart Studio."}
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <button
+              className="btn btn-sm"
+              onClick={(event) => {
+                const details = event.currentTarget.closest("details")!;
+                details.open = false;
+                details.querySelector("summary")?.focus();
+                fail("");
+              }}
+            >
+              Not now
+            </button>
+            <button
+              className="btn btn-sm btn-primary"
+              aria-describedby={`setup-${port} disclosure-${port}`}
+              onClick={() => void approve({ action, port })}
+            >
+              {action === "install"
+                ? "Install and start"
+                : "Start Faster Whisper"}
+            </button>
+          </div>
+        </details>
+      ))}
+    </div>
   );
 }
 
@@ -293,12 +438,15 @@ function IntegrationForm({
   update,
   role,
   done,
-}: Props & { role: Role; done: (message?: string) => void }) {
+}: Props & {
+  role: Role;
+  done: (message?: string, savedTranscription?: string) => void;
+}) {
   const saved = project.integrations[role];
   const managed = project.managed_roles.includes(role);
   const tts = role === "tts";
   const audio = tts || role === "stt";
-  const options = tts
+  const options: Record<string, string> = tts
     ? speech
     : audio
       ? { ...speech, openai: "OpenAI" }
@@ -322,6 +470,11 @@ function IntegrationForm({
   const azure = provider === "azure";
   const regional = azure || provider === "bedrock";
   const base = endpoint.trim();
+  const httpOrigin =
+    httpEndpoint.test(base) && URL.canParse(base) ? new URL(base).origin : "";
+  const lookupTarget = custom
+    ? httpOrigin || "the base URL above"
+    : options[provider];
   const destination = regional
     ? `${provider}:${location.trim()}`
     : custom || provider === "wyoming"
@@ -333,7 +486,7 @@ function IntegrationForm({
   const ready =
     !removing &&
     !device &&
-    (!custom || httpEndpoint.test(base)) &&
+    (!custom || !!httpOrigin) &&
     (!regional || !!location.trim()) &&
     (custom || provider === "ollama" || !!key || keepKey);
 
@@ -357,7 +510,7 @@ function IntegrationForm({
     const data = new FormData(form);
     if (
       !removing &&
-      ((custom && !httpEndpoint.test(base)) ||
+      ((custom && !httpOrigin) ||
         (provider === "wyoming" && !base.startsWith("wyoming://")))
     ) {
       fail(
@@ -370,9 +523,10 @@ function IntegrationForm({
     }
     const ref = { role, revision: saved?.revision ?? "" };
     try {
+      let result;
       if (removing) await api("integrations/remove", ref);
       else
-        await api(
+        result = await api<{ revision: string }>(
           "integrations",
           {
             ...ref,
@@ -387,7 +541,10 @@ function IntegrationForm({
         );
       form.reset();
       if (!form.isConnected) return;
-      done(roles[role] + (removing ? " removed." : " saved."));
+      done(
+        roles[role] + (removing ? " removed." : " saved."),
+        role === "stt" ? result?.revision : undefined,
+      );
       update(await api<Project>("project"));
     } catch (e) {
       fail((e as Error).message);
@@ -469,6 +626,23 @@ function IntegrationForm({
                   encryption.
                 </p>
               )}
+              {!device && (
+                <p id="lookup-help" className="muted">
+                  {azure ? (
+                    "This key can’t list Azure deployments. Enter the deployment name."
+                  ) : (
+                    <>
+                      Load models contacts <strong>{lookupTarget}</strong>
+                      {keepKey
+                        ? " with your saved API key"
+                        : provider !== "ollama" &&
+                          " with any API key you enter"}
+                      . It saves nothing. You can also enter a model ID
+                      directly.
+                    </>
+                  )}
+                </p>
+              )}
               {!device && provider !== "ollama" && (
                 <label className="field">
                   API key{custom ? " (optional)" : ""}
@@ -476,6 +650,7 @@ function IntegrationForm({
                     type="password"
                     className="input"
                     name="key"
+                    aria-describedby="lookup-help"
                     required={!custom && !keepKey}
                     maxLength={4096}
                     autoComplete="new-password"
@@ -499,14 +674,22 @@ function IntegrationForm({
               {device ? (
                 !tts && (
                   <label className="field">
-                    Locale (optional)
+                    {provider === "wyoming"
+                      ? "Model name (optional)"
+                      : "Locale (optional)"}
                     <input
                       key={destination}
                       name="model"
                       className="input"
                       defaultValue={originalValues?.model}
-                      placeholder="en-US"
+                      placeholder={provider === "apple" ? "en-US" : undefined}
                     />
+                    {provider === "wyoming" && (
+                      <span className="muted">
+                        Leave blank for local Faster Whisper (English). Only
+                        enter a name if your Wyoming server needs one.
+                      </span>
+                    )}
                   </label>
                 )
               ) : (
@@ -536,8 +719,7 @@ function IntegrationForm({
               )}
             </div>
             <p className="muted">
-              {!device && "Model lookup makes a read-only request. "}Anyone who
-              can run tests here can use this integration.
+              Anyone who can run tests here can use this integration.
             </p>
             {!project.encrypted && (
               <p className="text-warning">Saved in plaintext.</p>

@@ -41,7 +41,7 @@ def test_settings_live_and_reopened(tmp_path, monkeypatch):
         )
 
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", reply)
-    init(tmp_path)
+    init(tmp_path, examples=True)
     with server(tmp_path) as client:
         assert client.post(CONSENT, json={"enabled": True}).status_code == 422
         saved = client.post(SAVE, json=TARGET)
@@ -176,7 +176,7 @@ async def test_custom_judge_runs_with_saved_endpoint(tmp_path, monkeypatch, endp
         )
 
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", reply)
-    init(tmp_path)
+    init(tmp_path, examples=True)
     with server(tmp_path) as client:
         saved = client.post(
             SAVE, json={**TARGET, "role": "judge", "provider": endpoint, "key": key}
@@ -268,16 +268,25 @@ async def test_speech_roles_feed_vapi_and_recover(tmp_path, monkeypatch):
         )
         assert w.speech["vapi-voice.qa"]["tts"]["default"].key.get_secret_value() == KEY
         assert KEY not in str(w.project())
+        assert not w.project()["settings_issues"]
+        adapter = w.registry["vapi-voice.qa"]
+        await w.recheck_settings()
+        assert w.registry["vapi-voice.qa"] is adapter
         w.change_integration(IntegrationRef(role="stt", revision=stt["revision"]))
         assert "vapi-voice.qa" not in w.registry and "vapi.qa" in w.registry
+        issues = " ".join(w.project()["settings_issues"])
+        assert (
+            "vapi.qa" in issues and "Reply transcription" in issues and "Caller voice" not in issues
+        )
         w.change_integration(Integration(role="stt", provider="wyoming://127.0.0.1:10300"))
         assert "vapi-voice.qa" in w.registry
+        assert not w.project()["settings_issues"]
     finally:
         await w.stop()
 
 
 def test_browser_launch_rejects_stale_recipient_and_preserves_retries(tmp_path):
-    init(tmp_path)
+    init(tmp_path, examples=True)
     with server(tmp_path) as c:
         p = c.get("/api/project").json()
         params = {
@@ -300,13 +309,15 @@ def test_browser_launch_rejects_stale_recipient_and_preserves_retries(tmp_path):
 
 
 def test_restored_apple_recognition_can_be_replaced(tmp_path, monkeypatch):
+    from unittest.mock import AsyncMock
+
     pytest.importorskip("pipecat")
     from agent_studio import apple
 
     monkeypatch.setenv("STUDIO_PIPECAT_URL", "ws://127.0.0.1:1234")
     monkeypatch.setenv("STUDIO_TTS_URL", "apple")
     monkeypatch.setattr(apple, "build", lambda: "test-helper")
-    init(tmp_path)
+    init(tmp_path, examples=True)
     with server(tmp_path) as client:
         saved = client.post(SAVE, json={"role": "stt", "provider": "apple"}).json()
 
@@ -314,10 +325,17 @@ def test_restored_apple_recognition_can_be_replaced(tmp_path, monkeypatch):
         raise ValueError("missing tools")
 
     monkeypatch.setattr(apple, "build", unavailable)
+    monkeypatch.setattr("agent_studio.transcription._listening", AsyncMock(return_value=False))
     with server(tmp_path) as client:
-        assert client.get("/api/project").json()["speech_issue"]
+        project = client.get("/api/project").json()
+        assert project["speech_issue"] and project["settings_issues"] == [project["speech_issue"]]
         r = client.post("/api/runs", json={"selection": "confirm", "target": "pipecat-speech"})
         assert r.status_code == 422 and "Apple recognition unavailable" in r.text
+        monkeypatch.setattr(apple, "build", lambda: "repaired-helper")
+        assert client.get("/api/project").json()["speech_issue"]
+        assert not client.get("/api/project?settings=true").json()["settings_issues"]
+        monkeypatch.setattr(apple, "build", unavailable)
+        assert client.get("/api/project?settings=true").json()["speech_issue"]
         fixed = client.post(
             SAVE,
             json={
@@ -326,4 +344,6 @@ def test_restored_apple_recognition_can_be_replaced(tmp_path, monkeypatch):
                 "provider": "wyoming://127.0.0.1:10300",
             },
         )
-        assert fixed.is_success and not client.get("/api/project").json()["speech_issue"]
+        updated = client.get("/api/project").json()
+        assert fixed.is_success and not updated["speech_issue"]
+        assert len(updated["settings_issues"]) == 1 and "Wyoming" in updated["settings_issues"][0]

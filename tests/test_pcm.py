@@ -787,7 +787,7 @@ async def test_speech_service_outage_keeps_partial_results_private(
                 f"http://127.0.0.1:{http.sockets[0].getsockname()[1]}/private-route",
             )
             monkeypatch.setenv(f"STUDIO_{role}_KEY", "private-key")
-        init(tmp_path)
+        init(tmp_path, examples=True)
         studio = Workspace(tmp_path)
         try:
             (id,) = studio.launch("confirm", "", "websocket", False, None, record=True)

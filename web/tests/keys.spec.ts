@@ -98,7 +98,7 @@ test("retry a failed project refresh without repeating a key change", async ({
     offline = true;
     return route.continue();
   });
-  await page.route("**/api/project", (route) =>
+  await page.route(/\/api\/project(\?settings=true)?$/, (route) =>
     offline ? route.abort() : route.continue(),
   );
   const key = section.getByLabel("New simulated caller API key");

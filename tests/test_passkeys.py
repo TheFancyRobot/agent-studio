@@ -521,10 +521,10 @@ async def verify_jobs(agent, studio, flags, target, catalog, lab, client, auth):
             check=False,
         )
         assert r.returncode == expected, r.stderr
-        assert "Appointment desk" not in r.stdout + r.stderr
+        assert "Agent tests" not in r.stdout + r.stderr
         return r.stdout
 
-    await run("init", workspace)
+    await run("init", workspace, "--examples")
     submit = [
         "team",
         "submit",

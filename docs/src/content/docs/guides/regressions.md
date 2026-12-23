@@ -9,7 +9,7 @@ Use this report to answer “Which scenarios started failing?” Studio reads sa
 
 ## Reproduce a regression
 
-[Start the sample workspace](/agent-studio/guides/quickstart/). In a second terminal run the fixed implementation first, followed by the version with the booking bug.
+[Start Studio with the example scenarios](/agent-studio/guides/quickstart/#try-the-examples). In a second terminal run the fixed implementation first, followed by the version with the booking bug.
 
 ```sh
 .venv/bin/agent-studio run booking --target demo-fixed --change good --wait

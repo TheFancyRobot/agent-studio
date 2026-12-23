@@ -33,7 +33,11 @@ export type Project = {
   unlock_mode: "file" | "passphrase" | "keyring" | "plaintext";
   managed_roles: string[];
   integration_revision: string;
-  speech_issue: string | null;
+  settings_issues: string[];
+  transcription_setup?: {
+    port: number;
+    action: "install" | "start" | "busy";
+  }[];
   integrations: Record<
     string,
     {
@@ -95,7 +99,7 @@ export type Project = {
   >;
   evaluator?: { model: string; version: string } | null;
   judge?: { model: string; plugin?: string; version?: string; host?: string };
-  caller?: { model: string };
+  caller?: { model: string; plugin?: string; version?: string; host?: string };
   pins: Record<string, { id: string; grade: number }>;
 };
 export type Summary = {
@@ -109,6 +113,8 @@ export type Summary = {
   change: string;
   target: string;
   target_label?: string | null;
+  target_account?: string | null;
+  mode?: string;
   busy: boolean;
   grading_error?: string | null;
   owner?: string | null;
@@ -152,6 +158,7 @@ export type Run = Omit<Summary, "scenario"> & {
   scenario: Scenario;
   revision: string;
   attempts: {
+    execution: string;
     events: Item[];
     recording_error?: string;
     call_id?: string;
@@ -197,6 +204,14 @@ export type Run = Omit<Summary, "scenario"> & {
   tool_policy: string;
   mode: string;
 };
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
 export async function api<T>(
   url: string,
   body?: unknown,
@@ -216,10 +231,11 @@ export async function api<T>(
   });
   const data = await response.json();
   if (!response.ok)
-    throw Error(
+    throw new ApiError(
       typeof data.detail === "string"
         ? data.detail
         : (data.detail?.[0]?.msg ?? "Check your configuration"),
+      response.status,
     );
   return data;
 }

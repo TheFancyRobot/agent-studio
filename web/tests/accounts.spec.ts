@@ -27,6 +27,84 @@ function savedAccount(revision: string, targets: string[], voice = false) {
   };
 }
 
+test("show voice configuration warnings only for saved settings on mobile", async ({
+  page,
+  request,
+}) => {
+  await page.setViewportSize({ width: 375, height: 667 });
+  const project: Project = await (await request.get("/api/project")).json();
+  let saved: Project["accounts"][number] | undefined;
+  let issue = "Configure Caller voice and Reply transcription for vapi.qa.";
+  await page.route(/\/api\/project(\?settings=true)?$/, (route) =>
+    route.fulfill({
+      json: {
+        ...project,
+        accounts: saved ? [saved] : [],
+        targets: saved
+          ? {
+              ...project.targets,
+              [assistant]: {
+                ...registered,
+                kind: "assistant",
+                label: "Reception",
+              },
+            }
+          : project.targets,
+        settings_issues: saved?.voice ? [issue] : [],
+      },
+    }),
+  );
+  await page.route("**/api/accounts", async (route) => {
+    const data = route.request().postDataJSON();
+    expect(data).toEqual({
+      provider: "vapi",
+      name: "qa",
+      key: saved ? "" : "fictional-key",
+      revision: saved?.revision ?? "",
+      voice: !saved,
+    });
+    saved = savedAccount(saved ? "2" : "1", [assistant], data.voice);
+    await route.fulfill({ json: saved });
+  });
+
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  const account = page.getByRole("region", { name: "Provider accounts" });
+  const voice = account.getByRole("checkbox", { name: /Enable voice calls/ });
+  const warning = page.getByRole("status", { name: "Configuration warnings" });
+  await page.goto("/");
+  await button("Settings").click();
+  await button("Add account").click();
+  await account.getByLabel("Profile name").fill("qa");
+  await account.getByLabel("Private API key").fill("fictional-key");
+  await voice.check();
+  await expect(warning).toBeHidden();
+  await button("Verify and save").click();
+  await expect(account.getByText("1 target discovered")).toBeVisible();
+  await expect(warning).toContainText(issue);
+  await expect(warning).toBeInViewport({ ratio: 1 });
+  await button("Preferences").click();
+  await expect(warning).toContainText(issue);
+  await button("Back to workspace").click();
+
+  // A dependency changed outside this page. Reopening must refresh the check.
+  issue = "Configure Reply transcription for vapi.qa.";
+  await button("Settings").click();
+  await expect(warning).toContainText(issue);
+  await account.getByRole("button", { name: "Manage" }).click();
+  await expect(voice).toBeChecked();
+  await voice.uncheck();
+  await button("Verify and save").scrollIntoViewIfNeeded();
+  await expect(warning).toContainText(issue);
+  await expect(warning).toBeInViewport({ ratio: 1 });
+  expect((await warning.boundingBox())!.y).toBeLessThan(
+    page.viewportSize()!.height / 3,
+  );
+  await button("Verify and save").click();
+  await expect(warning).toBeHidden();
+  await expect(account.getByText("1 target discovered")).toBeVisible();
+});
+
 for (const theme of ["Dark", "Light"]) {
   test(
     "connect and choose discovered provider targets in " + theme,
@@ -45,7 +123,7 @@ for (const theme of ["Dark", "Light"]) {
         [squad]: { ...registered, kind: "squad", label: "Support team" },
       };
       let saved: Project["accounts"][number] | undefined;
-      await page.route("**/api/project", async (route) => {
+      await page.route(/\/api\/project(\?settings=true)?$/, async (route) => {
         const response = await route.fetch();
         const project: Project = await response.json();
         await route.fulfill({
@@ -149,10 +227,12 @@ for (const theme of ["Dark", "Light"]) {
         exact: true,
       });
       await target.selectOption({
-        label: "Scheduling desk · Assistant · Chat",
+        label: "vapi.qa · Scheduling desk · Assistant · Chat",
       });
       await expect(target).toHaveValue(assistant);
-      await target.selectOption({ label: "Support team · Squad · Chat" });
+      await target.selectOption({
+        label: "vapi.qa · Support team · Squad · Chat",
+      });
       await expect(target).toHaveValue(squad);
       await button("Refresh targets").click();
       await expect(
@@ -160,7 +240,7 @@ for (const theme of ["Dark", "Light"]) {
       ).toBeVisible();
       await expect(
         target.getByRole("option", {
-          name: "New assistant · Assistant · Chat",
+          name: "vapi.qa · New assistant · Assistant · Chat",
         }),
       ).toHaveCount(1);
       await expect(target).toHaveValue(squad);
@@ -237,7 +317,7 @@ test("keep common speech profiles and reset recording when switching voice targe
       stt: [profile("squad-stt"), profile("shared-stt")],
     },
   };
-  await page.route("**/api/project", (route) =>
+  await page.route(/\/api\/project(\?settings=true)?$/, (route) =>
     route.fulfill({ json: project }),
   );
   await page.route("**/api/runs", (route) =>
@@ -254,11 +334,15 @@ test("keep common speech profiles and reset recording when switching voice targe
   const voice = page.getByLabel("Caller voice");
   const recognition = page.getByLabel("Reply transcription");
   const record = page.getByRole("checkbox", { name: /Save call audio/ });
-  await target.selectOption({ label: "Scheduling desk · Assistant · Voice" });
+  await target.selectOption({
+    label: "vapi.qa · Scheduling desk · Assistant · Voice",
+  });
   await voice.selectOption("shared-voice");
   await recognition.selectOption("shared-stt");
   await record.check();
-  await target.selectOption({ label: "Support team · Squad · Voice" });
+  await target.selectOption({
+    label: "vapi.qa · Support team · Squad · Voice",
+  });
   await expect(voice).toHaveValue("shared-voice");
   await expect(recognition).toHaveValue("shared-stt");
   await expect(record).not.toBeChecked();
@@ -273,6 +357,43 @@ test("keep common speech profiles and reset recording when switching voice targe
     stt: "shared-stt",
     record: false,
   });
+});
+
+test("first discovery keeps launch ready and identifies the target in a later review", async ({
+  page,
+  request,
+}) => {
+  const project: Project = await (await request.get("/api/project")).json();
+  project.accounts = [{ ...savedAccount("1", []), catalog_loaded: false }];
+  await page.route("**/api/project", (route) =>
+    route.fulfill({ json: project }),
+  );
+  await page.route("**/api/accounts/refresh", (route) => {
+    project.accounts = [savedAccount("2", [assistant])];
+    project.targets[assistant] = {
+      ...registered,
+      kind: "assistant",
+      label: "Reception",
+    };
+    return route.fulfill({ json: project.accounts[0] });
+  });
+
+  await page.goto("/");
+  await expect(page.getByText("Target list updated.")).toBeVisible();
+  const run = page.getByRole("button", { name: "Run test", exact: true });
+  await expect(run).toBeEnabled();
+  await page
+    .getByRole("combobox", { name: "Target", exact: true })
+    .selectOption(assistant);
+  await expect(run).toBeEnabled();
+
+  project.integration_revision = "e".repeat(64);
+  project.accounts = [savedAccount("3", [assistant])];
+  project.targets[assistant].label = "New reception";
+  await expect(page.getByRole("group", { name: "Setup review" })).toContainText(
+    /Previous.*vapi\.qa · Reception.*Current.*vapi\.qa · New reception/,
+  );
+  await expect(run).toBeDisabled();
 });
 
 test("a delayed poll cannot restore targets removed by a refresh", async ({
@@ -307,7 +428,7 @@ test("a delayed poll cannot restore targets removed by a refresh", async ({
   const releaseOldPoll = Promise.withResolvers<void>();
   const nextPollStarted = Promise.withResolvers<void>();
   const releaseNextPoll = Promise.withResolvers<void>();
-  await page.route("**/api/project", async (route) => {
+  await page.route(/\/api\/project(\?settings=true)?$/, async (route) => {
     ++reads;
     if (reads === 2) {
       oldPollStarted.resolve();
@@ -366,7 +487,7 @@ test("suite overrides include server targets and require audio for interruptions
       tts: [{ name: "qa-voice", provider: "fixture", model: "", voice: "" }],
     },
   };
-  await page.route("**/api/project", (route) =>
+  await page.route(/\/api\/project(\?settings=true)?$/, (route) =>
     route.fulfill({ json: project }),
   );
   await page.goto("/");
@@ -428,7 +549,7 @@ for (const update of ["account save", "poll"] as const) {
     let reads = 0;
     let refreshing = false;
     let saved = false;
-    await page.route("**/api/project", async (route) => {
+    await page.route(/\/api\/project(\?settings=true)?$/, async (route) => {
       if (++reads === 2) {
         pollStarted.resolve();
         await releasePoll.promise;

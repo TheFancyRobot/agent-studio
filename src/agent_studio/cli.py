@@ -15,6 +15,7 @@ import sqlcipher3
 from cryptography.exceptions import UnsupportedAlgorithm
 
 from . import team, team_keys
+from .startup import studio_port
 
 CLIENT = "cli"
 
@@ -24,7 +25,7 @@ class StudioInputError(ValueError):
 
 
 def call(method, path, **body):
-    port = int(os.getenv("STUDIO_PORT", "8765"))
+    port = studio_port()
     r = httpx.request(
         method,
         f"http://127.0.0.1:{port}/api/{path}",
@@ -206,7 +207,7 @@ def recording(id: str, attempt: int = 1):
     parts = show(id)["attempts"]
     if not 1 <= attempt <= len(parts) or parts[attempt - 1].get("recording") != "available":
         raise StudioInputError("Recording unavailable")
-    port = int(os.getenv("STUDIO_PORT", "8765"))
+    port = studio_port()
     return {"url": f"http://127.0.0.1:{port}/api/{path(id)}/recordings/{attempt}"}
 
 
@@ -487,6 +488,9 @@ def main(*, quick_start=False):
         sub.add_argument("directory", nargs="?", default=default, type=Path)
         if name == "init":
             sub.add_argument("--plaintext", action="store_true", help="Store evidence unencrypted")
+            sub.add_argument(
+                "--examples", action="store_true", help="Include the two example booking scenarios"
+            )
         if name == "encrypt":
             sub.add_argument(
                 "--backup",
@@ -549,7 +553,7 @@ def main(*, quick_start=False):
         if cmd == "init":
             from .workspace import init
 
-            init(args["directory"], plaintext=args["plaintext"])
+            init(args["directory"], plaintext=args["plaintext"], examples=args["examples"])
             return
         if cmd in {"encrypt", "keygen", "backup-key"}:
             from .storage import backup_key, encrypt, keygen
@@ -585,7 +589,7 @@ def main(*, quick_start=False):
             uvicorn.run(
                 app,
                 host="127.0.0.1",
-                port=int(os.getenv("STUDIO_PORT", "8765")),
+                port=studio_port(),
                 proxy_headers=False,
             )
             return

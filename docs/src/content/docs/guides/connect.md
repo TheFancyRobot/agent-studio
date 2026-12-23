@@ -122,7 +122,7 @@ Can a caller correct a date while the bot is still talking? Choose a bot that sp
 3. Choose **Add check**, enter a name and select **Target reports interruption**. Set **Turn** to **2**. Add a separate **Agent says** check for “Friday” on turn 2 to verify the correction.
 4. Save changes and launch a **Scripted** run. Select the interruption check to highlight the send and the target report in the transcript.
 
-If you remove a caller line in the form, later lines and their checks move up together. Checks set to **Any** stay unscoped. Checks on the removed line keep their turn number, so review them before saving.
+When you [remove a caller turn](/agent-studio/guides/write-a-test/#remove-a-caller-turn), review the affected checks and interruption. Reassign or remove any interruption that loses its line or moves to turn 1.
 
 Studio prepares both lines with the selected caller voice before the first send. The measured delay runs from the target’s speech signal to local playback dispatch. Network and audio buffering can change when the bot hears the caller. The first turn’s latency includes preparation of both lines.
 
@@ -134,7 +134,7 @@ Use [the YAML example](/agent-studio/reference/definitions/#scripted-interruptio
 
 Enable **pipecat-speech** by configuring both synthesis and recognition. On a Mac, [transcribe replies on device](/agent-studio/guides/speech-profiles/#transcribe-replies-on-a-mac) with `STUDIO_STT_URL=apple`. Studio checks permission and Dictation before connecting.
 
-For Wyoming, set `STUDIO_STT_URL` to the recognition server, for example `wyoming://127.0.0.1:10300`. Optionally set `STUDIO_STT_MODEL`. For [Wyoming Apple Speech](/agent-studio/guides/speech-profiles/#use-wyoming-apple-speech-on-a-mac), choose the language on the bridge.
+For Wyoming, set `STUDIO_STT_URL` to the recognition server, for example `wyoming://127.0.0.1:10300`. To [set up Faster Whisper](/agent-studio/guides/speech-profiles/#start-faster-whisper-with-studio), leave `STUDIO_STT_MODEL` unset and review the download in **Settings → Integrations**. Other servers can accept a model name in `STUDIO_STT_MODEL`. For [Wyoming Apple Speech](/agent-studio/guides/speech-profiles/#use-wyoming-apple-speech-on-a-mac), choose the language on the bridge.
 
 For HTTP, set `STUDIO_STT_URL` to the base URL of your compatible transcription service and `STUDIO_STT_MODEL` to its model name. Optionally supply `STUDIO_STT_KEY`. Studio posts WAV segments to `/audio/transcriptions`. For [hosted recognition](/agent-studio/guides/speech-profiles/#transcribe-replies-with-a-hosted-service), choose Deepgram, ElevenLabs or OpenAI. Each receives audio and can incur charges.
 

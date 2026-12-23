@@ -31,7 +31,7 @@ def test_uncertain_claim_never_dispatches(tmp_path, monkeypatch):
     key = tmp_path / "key"
     storage.keygen(key)
     monkeypatch.setenv("STUDIO_KEY_FILE", str(key))
-    init(path)
+    init(path, examples=True)
     w = Workspace(path)
     spec = team_jobs.Submission(version=1, revision=w.project()["revision"], selection="booking")
 
@@ -68,7 +68,7 @@ def test_recovery_keeps_first_verdict_after_rejudge(tmp_path, monkeypatch):
     storage.keygen(key)
     monkeypatch.setenv("STUDIO_KEY_FILE", str(key))
     path = tmp_path / "workspace"
-    init(path)
+    init(path, examples=True)
     w = Workspace(path)
     spec = team_jobs.Submission(version=1, revision=w.project()["revision"], selection="confirm")
 
@@ -135,7 +135,7 @@ def test_deadline_before_staging_and_during_claim_commit(tmp_path, monkeypatch):
     storage.keygen(key)
     monkeypatch.setenv("STUDIO_KEY_FILE", str(key))
     path = tmp_path / "workspace"
-    init(path)
+    init(path, examples=True)
     w = Workspace(path)
     try:
         spec = team_jobs.Submission(

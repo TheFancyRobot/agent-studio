@@ -156,6 +156,18 @@ h2 {
   gap: 18px;
   padding: 18px 12px;
 }
+.btn.navigation-toggle {
+  display: none;
+}
+dialog:has(> .sidebar) {
+  margin: 0;
+  height: 100dvh;
+  max-height: none;
+  width: min(90vw, 320px);
+  border-radius: 0;
+  background: var(--color-base-200);
+  scroll-padding-top: 64px;
+}
 .row {
   display: flex;
   align-items: center;
@@ -315,7 +327,26 @@ dialog.settings-page {
   height: 100dvh;
   max-height: none;
   border-radius: 0;
-  scroll-padding-top: 72px;
+}
+dialog.settings-page[open] {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+dialog[open]:has(> .editor-body) {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
+  overflow: hidden;
+}
+.editor-body {
+  overflow: auto;
+  scroll-padding-block: 8px;
+}
+.editor-body + div [role="alert"] {
+  max-height: 18dvh;
+  overflow: auto;
+  overflow-wrap: anywhere;
 }
 dialog::backdrop {
   background: #0a152579;
@@ -333,6 +364,20 @@ label.field {
 pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+@media (min-width: 36rem) and (max-height: 32rem) {
+  .scenario-start {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 1.5rem;
+    max-width: 44rem;
+    margin-block: 0;
+  }
+  .scenario-start > div + div {
+    margin-top: 0;
+    padding: 0 0 0 1.5rem;
+    border-width: 0 0 0 1px;
+  }
 }
 @media (max-width: 1080px) {
   .layout {
@@ -359,12 +404,11 @@ pre {
   main {
     min-height: calc(100dvh - 60px);
   }
-  .sidebar {
-    position: absolute;
-    inset: 60px auto 0 0;
-    width: min(85vw, 320px);
-    z-index: 4;
-    box-shadow: 0 50px 120px #0006;
+  .layout > .sidebar {
+    display: none;
+  }
+  .btn.navigation-toggle {
+    display: inline-flex;
   }
   .work {
     overflow: visible;

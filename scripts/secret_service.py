@@ -113,7 +113,7 @@ if __name__ == "__main__":
             if sys.argv[1] == "demo":
                 asyncio.run(demo())
             elif sys.argv[1] == "init":
-                subprocess.run(["agent-studio", "init", "lab"], check=True)
+                subprocess.run(["agent-studio", "init", "lab", "--examples"], check=True)
             else:
                 subprocess.run(
                     ["agent-studio", "backup-key", "lab", "--output", "recovery.key"], check=True

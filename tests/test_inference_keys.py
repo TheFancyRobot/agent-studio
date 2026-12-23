@@ -41,12 +41,15 @@ def server(root):
 
 
 def test_key_lifecycle_and_target_isolation(tmp_path, keys):
-    init(tmp_path)
+    init(tmp_path, examples=True)
     data = {"role": "target", "provider": "azure:fictional", "key": KEY}
     with server(tmp_path) as c:
-        assert "chat" not in c.get("/api/project").json()["targets"]
+        project = c.get("/api/project").json()
+        assert "chat" not in project["targets"]
+        assert "Chat target" in " ".join(project["settings_issues"])
         saved = c.post(SAVE, json=data)
         assert saved.is_success and KEY not in saved.text
+        assert "Chat target" not in " ".join(c.get("/api/project").json()["settings_issues"])
         revision = saved.json()["revision"]
         assert c.post(SAVE, json=data).status_code == 422
         rotated = c.post(SAVE, json=data | {"revision": revision, "key": KEY + "-2"}).json()
@@ -87,6 +90,7 @@ def test_provider_changes_and_environment_override(tmp_path, role, monkeypatch):
     with server(tmp_path) as c:
         project = c.get("/api/project").json()
         assert not project[role] and not project["inference_keys"][role]["active"]
+        assert "inactive key" in " ".join(project["settings_issues"])
         assert (
             c.post(
                 SAVE, json=data | {"provider": "azure:other", "revision": saved["revision"]}
@@ -106,6 +110,7 @@ def test_provider_changes_and_environment_override(tmp_path, role, monkeypatch):
 def test_no_plaintext_or_invalid_secrets(tmp_path):
     init(tmp_path, plaintext=True)
     with server(tmp_path) as c:
+        assert "Security" in " ".join(c.get("/api/project").json()["settings_issues"])
         data = {"role": "judge", "provider": "azure:fictional", "key": KEY}
         for body in [data, data | {"extra": KEY}, data | {"key": None}, data | {"key": KEY * 500}]:
             response = c.post(SAVE, json=body)
@@ -114,7 +119,7 @@ def test_no_plaintext_or_invalid_secrets(tmp_path):
 
 
 def test_wrong_destination_and_busy_workspace(tmp_path):
-    init(tmp_path)
+    init(tmp_path, examples=True)
     with server(tmp_path) as c:
         data = {"role": "judge", "provider": "azure:fictional", "key": KEY}
         for body in [data | {"provider": "azure:other"}, data | {"key": KEY + "\n"}]:

@@ -7,7 +7,7 @@ sidebar:
 
 Studio uses the inference services you provide. It never installs a model or falls back to a hosted service. These settings control text generation for the chat target, the simulated caller and the judge. For voice input and output use [speech profiles](/agent-studio/guides/speech-profiles/).
 
-To choose from your provider's model list and save a connection without restarting Studio, use [Settings](/agent-studio/guides/settings/). Studio queries the model catalog once the connection is ready. A listing can include models the account cannot run or models that lack capabilities needed for a specific role. Verify access with a fictional test. For server-managed presets, [save a key for each role](/agent-studio/guides/inference-keys/). For a custom protocol, [install an inference plugin](/agent-studio/reference/plugins/#add-an-inference-provider) for one or more roles.
+To choose from your provider's model list and save a connection without restarting Studio, use [Settings](/agent-studio/guides/settings/). Review the destination, then choose **Load models** to query its catalog or enter the model ID directly. A listing can include models the account cannot run or models that lack capabilities needed for a specific role. Verify access with a fictional test. For server-managed presets, [save a key for each role](/agent-studio/guides/inference-keys/). For a custom protocol, [install an inference plugin](/agent-studio/reference/plugins/#add-an-inference-provider) for one or more roles.
 
 ## Start with a local judge
 
@@ -22,7 +22,7 @@ export STUDIO_JUDGE_MODEL=qwen2.5:7b
 
 The shorthand uses the loopback API without authentication. A leftover key stops startup. Use the full compatible URL for another port or an authenticated proxy. Verify the model runs locally if sensitive data must stay on the machine. A loopback service can still forward requests elsewhere.
 
-In the [demo workspace](/agent-studio/guides/quickstart/), edit **Reschedule an appointment**. Add an **LLM judge** check named **Requested day**. Enter `The tool saves the day the caller requested.` Save and test against **demo** and **demo-fixed**. Compare the judgment with the exact argument check. Inspect cited events before trusting the result.
+In a workspace with [example scenarios](/agent-studio/guides/quickstart/#try-the-examples), edit **Reschedule an appointment**. Add an **LLM judge** check named **Requested day**. Enter `The tool saves the day the caller requested.` Save and test against **demo** and **demo-fixed**. Compare the judgment with the exact argument check. Inspect cited events before trusting the result.
 
 ## Run a simulated conversation
 

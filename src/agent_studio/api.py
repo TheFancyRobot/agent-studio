@@ -2,7 +2,7 @@ import asyncio
 import json
 import re
 from collections import Counter
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -14,6 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import Field, SecretStr, ValidationError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from . import transcription
 from .integrations import Integration, IntegrationConnection, IntegrationRef
 from .model_catalog import list_models
 from .plugins import discover
@@ -23,8 +24,11 @@ from .verification import Incomplete
 from .workspace import Workspace
 
 
-class Write(Schema):
+class ProjectRevision(Schema):
     revision: str
+
+
+class Write(ProjectRevision):
     source: str | None = None
     definition: dict | None = None
 
@@ -97,6 +101,13 @@ class PlaintextConsent(Schema):
     enabled: bool
 
 
+class TranscriptionSetup(Schema):
+    integration_revision: str = Field(pattern=r"^[0-9a-f]{64}$")
+    port: int = Field(ge=1, le=65535)
+    action: Literal["install", "start"]
+    approved: bool
+
+
 class KeyRef(Schema):
     role: str = Field(pattern=KEY_ROLE)
     provider: str = Field(min_length=1, max_length=128)
@@ -122,9 +133,13 @@ def create_app(root: Path, *, created_key=None):
 
     @asynccontextmanager
     async def lifespan(app):
-        w.recover()
-        yield
-        await w.stop()
+        async with AsyncExitStack() as services:
+            try:
+                w.recover()
+                await w.recheck_settings(services)
+                yield {"services": services}
+            finally:
+                await w.stop()
 
     app = FastAPI(title="Agent Studio", lifespan=lifespan, docs_url=None, redoc_url=None)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
@@ -177,12 +192,18 @@ def create_app(root: Path, *, created_key=None):
         return discover()
 
     @app.get("/api/project")
-    async def project():
+    async def project(settings: bool = False):
+        if settings or w.transcription_issues is None:
+            await w.recheck_settings()
         return w.project()
 
     @app.post("/api/project/preview")
     async def preview(body: Write):
         return w.preview(**body.model_dump())
+
+    @app.post("/api/project/examples")
+    async def examples(body: ProjectRevision):
+        return w.add_examples(body.revision)
 
     @app.put("/api/project")
     async def save(body: Write):
@@ -224,6 +245,33 @@ def create_app(root: Path, *, created_key=None):
     async def integration_models(request: Request):
         setting = await account_body(request, IntegrationConnection)
         return await list_models(w.integration_connection(setting))
+
+    @app.post("/api/integrations/transcription")
+    async def setup_transcription(request: Request, body: TranscriptionSetup):
+        if (
+            not body.approved
+            or request.headers.get("x-studio-client") != "web"
+            or request.headers.get("origin") != "http://" + request.headers["host"]
+        ):
+            raise HTTPException(403, "Approve local transcription setup in Settings first.")
+
+        def current():
+            return body.integration_revision == w.integration_revision()
+
+        offer = {"port": body.port, "action": body.action}
+        if w.transcription_pending is not None:
+            raise HTTPException(409, "Transcription setup is already in progress.")
+        if not current() or offer not in w.transcription_setup:
+            raise HTTPException(409, "Transcription setup changed. Reopen Settings to review.")
+        w.transcription_pending = body.port
+        try:
+            await transcription.setup(
+                w.active, body.port, body.action, request.state.services, current
+            )
+        finally:
+            w.transcription_pending = None
+            await w.recheck_settings()
+        return w.project()
 
     @app.post("/api/integrations/remove")
     async def remove_integration(request: Request):
@@ -270,6 +318,10 @@ def create_app(root: Path, *, created_key=None):
     @app.post("/api/runs", status_code=202)
     async def launch(body: Launch, request: Request):
         return {"ids": w.launch(actor=client_name(request), **body.model_dump())}
+
+    @app.get("/api/launches/{key}")
+    async def launch_status(key: Name):
+        return {"ids": w.launch_ids(key)}
 
     @app.get("/api/runs/{id}/regressions")
     async def regressions(id: str, baseline: str = ""):
