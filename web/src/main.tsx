@@ -1460,27 +1460,26 @@ function App() {
     });
   }
   const term = filter.trim().toLowerCase();
-  const includes = (t: string) => t.toLowerCase().includes(term);
-  const matches = scenarios.filter((a) => includes(a.name + " " + a.id));
+  const includes = (t?: string | null) => t?.toLowerCase().includes(term);
+  const matches = scenarios.filter((a) => includes(a.name) || includes(a.id));
   const suites = Object.entries(p.definition.suites).filter(([key]) =>
     includes(key),
   );
   const recent = history.filter((r) =>
-    includes(
-      [
-        r.name,
-        r.scenario,
-        r.change,
-        r.target,
-        r.target_label,
-        r.target_account,
-        r.verdict,
-        historyStatus(r),
-        r.id,
-        r.owner,
-        r.disposition,
-      ].join(" "),
-    ),
+    [
+      r.name,
+      r.scenario,
+      r.change,
+      r.target,
+      r.target_label,
+      r.target_account,
+      r.verdict,
+      historyStatus(r),
+      !r.busy && !r.grading_error ? r.execution : null,
+      r.id,
+      r.owner,
+      r.disposition,
+    ].some(includes),
   );
   const count = matches.length + suites.length + recent.length;
   return (

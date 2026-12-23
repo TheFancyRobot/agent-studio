@@ -153,6 +153,11 @@ test("same-minute runs retain target, time, ID and change", async ({
   await expect(current).toContainText("release");
   await expect(current).toContainText("resolved · Latest owner");
   await expect(nav.getByText("deadbeef", { exact: true })).toBeVisible();
+  const search = page.getByLabel("Search workspace");
+  await search.fill(row.name + " " + row.scenario);
+  await expect(nav).toContainText("No recent runs match.");
+  await search.fill("latest owner");
+  await expect(current).toBeVisible();
   await current.focus();
   await expect(current).toHaveAccessibleDescription(new RegExp(ids[0]));
 });
