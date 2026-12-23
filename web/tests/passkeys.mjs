@@ -25,6 +25,12 @@ try {
     },
   );
   await page.goto(url);
+  const logo = page.locator("main img");
+  await logo.evaluate((image) => image.decode());
+  await expect(page.locator('link[rel="icon"]')).toHaveAttribute(
+    "href",
+    await logo.getAttribute("src"),
+  );
   const button = (name) => page.getByRole("button", { name });
   const login = button("Sign in with a passkey");
   await expect(login).toBeEnabled();

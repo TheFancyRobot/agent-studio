@@ -6,6 +6,7 @@ export default defineConfig({
   base: '/agent-studio/',
   integrations: [starlight({
     title: 'Agent Studio',
+    favicon: '/agent-studio.svg',
     social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/TheFancyRobot/agent-studio' }],
     editLink: { baseUrl: 'https://github.com/TheFancyRobot/agent-studio/edit/main/docs/' },
     sidebar: [
