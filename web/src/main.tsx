@@ -760,6 +760,13 @@ function App() {
       previous && setupChangedSince(previous, next) ? previous : next,
     );
   }
+  async function refreshProject(settings = false) {
+    const ticket = ++projectRequests.current;
+    update(
+      await api<Project>(settings ? "project?settings=true" : "project"),
+      ticket,
+    );
+  }
   function reset() {
     inspect(undefined);
     selectAttempt(undefined);
@@ -891,8 +898,7 @@ function App() {
           ),
         ),
       );
-      const projectTicket = ++projectRequests.current;
-      update(await api<Project>("project"), projectTicket);
+      await refreshProject();
       const failed = accounts.filter(
         (_, i) => results[i].status === "rejected",
       );
@@ -2462,6 +2468,7 @@ function App() {
       )}
       {settingsOpen && (
         <Settings
+          refreshSettings={() => refreshProject(true)}
           initialKey={settingsKey}
           key={p.unlock_mode}
           project={p}
@@ -2547,15 +2554,33 @@ function App() {
                 This suite was removed. Close this dialog to choose another.
               </p>
             )}
-            {suite && suiteChanged && (
-              <p role="alert">
-                {suiteRevision?.definition === p.revision
-                  ? "Integrations changed."
-                  : "The project changed."}{" "}
-                Reopen this suite and check the targets and version before
-                running.
-              </p>
-            )}
+            {suite &&
+              suiteChanged &&
+              (suiteRevision?.definition === p.revision ? (
+                <div className="space-y-2 p-3 bg-warning/10 rounded-box">
+                  <p role="alert">
+                    Integrations changed. Check each target, speech profile,
+                    tool policy and version before running.
+                  </p>
+                  <button
+                    className="btn btn-sm"
+                    disabled={unavailableTargets.length > 0}
+                    onClick={() =>
+                      setSuiteRevision({
+                        definition: p.revision,
+                        integrations: p.integration_revision,
+                      })
+                    }
+                  >
+                    Use updated setup
+                  </button>
+                </div>
+              ) : (
+                <p role="alert">
+                  The project changed. Reopen this suite and check the targets
+                  and version before running.
+                </p>
+              ))}
             {suite && Object.keys(p.targets).length > 0 && (
               <label className="field">
                 Target override

@@ -63,7 +63,9 @@ function Readiness({
   account,
   project,
   configure,
+  editor,
 }: {
+  editor: Editor;
   account: Account;
   project: Project;
   configure: (role: Role) => void;
@@ -75,8 +77,20 @@ function Readiness({
   const chat = account.targets.some(
     (key) => project.targets[key]?.mode === "text",
   );
-  const voice = account.targets.some(
-    (key) => project.targets[key]?.mode === "audio",
+  const voice = account.targets
+    .map((key) => project.targets[key])
+    .find((target) => target?.mode === "audio");
+  const needsKey = (["tts", "stt"] as const).flatMap((role) => {
+    const profile = voice?.speech[role]?.[0];
+    const id = role + "." + profile?.name;
+    const slot = project.inference_keys[id];
+    return profile && slot?.provider && !slot.active ? [id] : [];
+  });
+  const transcription = voice?.speech.stt?.[0]?.provider;
+  const setup = project.transcription_setup?.find(
+    ({ port }) =>
+      transcription?.startsWith("wyoming://") &&
+      transcription.endsWith(":" + port),
   );
   const missing = (["tts", "stt"] as const).filter(
     (role) =>
@@ -97,8 +111,39 @@ function Readiness({
       <p>
         {chat ? "Chat available" : "No chat targets"}
         {account.voice &&
-          (voice ? " · Voice configured" : " · Voice unavailable")}
+          (!voice
+            ? " · Voice unavailable"
+            : needsKey.length || setup
+              ? " · Default voice setup incomplete"
+              : " · Voice targets available")}
       </p>
+      {needsKey.map((role) => {
+        const slot = project.inference_keys[role];
+        return (
+          <button
+            key={role}
+            className="link mr-3"
+            onClick={() => editor.open(keyEdit(role, slot))}
+          >
+            {slot.saved_provider ? "Review inactive key for" : "Add key for"}{" "}
+            {keyName(role)}
+          </button>
+        );
+      })}
+      {setup && setup.action !== "busy" && (
+        <button
+          className="link"
+          onClick={() =>
+            editor.leave(() =>
+              requestAnimationFrame(() =>
+                document.getElementById("setup-" + setup.port)?.focus(),
+              ),
+            )
+          }
+        >
+          Review local transcription setup
+        </button>
+      )}
       {account.voice &&
         !voice &&
         missing.map((role) => (
@@ -361,6 +406,7 @@ export function Accounts({
                   </strong>
                   <Readiness
                     account={a}
+                    editor={editor}
                     project={project}
                     configure={configure}
                   />
@@ -536,7 +582,7 @@ function InferenceKey({
               disabled={busy}
               className="btn btn-sm"
               onClick={editor.finish}
-              id={"key-field-" + role}
+              id={removing ? "key-field-" + role : undefined}
               autoFocus={!!removing}
             >
               Cancel

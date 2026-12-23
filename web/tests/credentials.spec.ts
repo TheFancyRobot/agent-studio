@@ -140,6 +140,7 @@ test("one draft at a time, including preset keys and switching providers", async
   await key.fill("temporary-secret");
   await button(page, "Add account").click();
   await button(page, "Stay").click();
+  await expect(key).toBeFocused();
   await expect(key).toHaveValue("temporary-secret");
   await button(page, "Add account").click();
   await button(page, "Discard changes").click();
@@ -235,7 +236,18 @@ test("server-managed caller separates the active preset from inactive local sett
 }) => {
   await page.setViewportSize({ width: 375, height: 740 });
   const { project: p } = await workspace(page);
-  p.managed_roles = ["caller"];
+  p.managed_roles = ["caller", "target"];
+  p.targets.chat = {
+    version: JSON.stringify({
+      host: "chat.example.test",
+      model: "chat-model",
+      temperature: 0,
+    }),
+    tools: "none",
+    mock_tools: [],
+    mode: "text",
+    speech: {},
+  };
   p.settings_issues = [];
   p.integrations.caller = {
     role: "caller",
@@ -253,6 +265,9 @@ test("server-managed caller separates the active preset from inactive local sett
   };
   await settings(page);
   const action = button(page, "Remove inactive settings for Simulated caller");
+  await expect(
+    page.getByText("Managed by server · chat.example.test · chat-model"),
+  ).toBeVisible();
   await action.scrollIntoViewIfNeeded();
   await expect(
     page.getByText(/Managed by server.*openai.*server-model/),
@@ -270,4 +285,128 @@ test("server-managed caller separates the active preset from inactive local sett
   await expect(page.getByRole("checkbox", { name: /plaintext/ })).toHaveCount(
     0,
   );
+});
+
+test("an audio target can still need a key and local transcription setup", async ({
+  page,
+}) => {
+  const { project: p } = await workspace(page);
+  p.accounts = [{ ...account("qa"), voice: true, targets: ["vapi-voice.qa"] }];
+  p.inference_keys["tts.aura"] = {
+    active: false,
+    provider: "deepgram",
+    model: "test",
+    revision: "",
+  };
+  p.transcription_setup = [{ port: 10300, action: "install" }];
+  p.targets["vapi-voice.qa"] = {
+    mode: "audio",
+    tools: "external",
+    mock_tools: [],
+    version: "test",
+    speech: {
+      tts: [
+        { name: "aura", provider: "deepgram", model: "test", voice: "test" },
+      ],
+      stt: [
+        {
+          name: "default",
+          provider: "wyoming://127.0.0.1:10300",
+          model: "",
+          voice: "",
+        },
+      ],
+    },
+  };
+  await settings(page);
+  const row = page.getByRole("group", { name: "vapi.qa" });
+  await expect(row).toContainText("Default voice setup incomplete");
+  await row.getByRole("button", { name: /Add key for Caller voice/ }).click();
+  await expect(page.getByLabel("New API key for aura")).toBeFocused();
+  await button(page, "Cancel").click();
+  await row
+    .getByRole("button", { name: "Review local transcription setup" })
+    .click();
+  await expect(
+    page.getByText("Use Faster Whisper on port 10300?"),
+  ).toBeFocused();
+});
+
+test("saving a missing suite key preserves the draft until explicit review", async ({
+  page,
+}) => {
+  const { project: p } = await workspace(page);
+  test.skip(!p.targets.websocket, "Requires voice extra");
+  await page.route("**/api/inference-keys", (r) => {
+    expect(r.request().postDataJSON().role).toBe("tts.aura");
+    p.integration_revision = "b".repeat(64);
+    const key = p.inference_keys["tts.aura"];
+    Object.assign(key, {
+      active: true,
+      saved_provider: key.provider,
+      revision: "saved",
+    });
+    p.settings_issues = [];
+    return r.fulfill({ json: key });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: /^booking/ }).click();
+  const suite = page.getByRole("dialog", { name: /Run suite/ });
+  const target = suite.getByLabel("Target override");
+  const voice = suite.getByRole("combobox", {
+    name: "Caller voice",
+    exact: true,
+  });
+  await target.selectOption("websocket");
+  await voice.selectOption("aura");
+  await suite.getByLabel("Change reference").fill("keep-me");
+  await suite.getByText("Agent version (optional)").press("Enter");
+  await suite.getByLabel("Deployment label").fill("suite-version");
+  await suite
+    .getByRole("button", { name: /Add key in Settings/ })
+    .press("Enter");
+  await page.getByLabel("New API key for aura").fill("fixture-only");
+  await button(page, "Save key").click();
+  await button(page, "Back to workspace").click();
+  await expect(target).toHaveValue("websocket");
+  await expect(voice).toHaveValue("aura");
+  await expect(suite.getByLabel("Change reference")).toHaveValue("keep-me");
+  await expect(suite.getByLabel("Deployment label")).toHaveValue(
+    "suite-version",
+  );
+  const run = suite.getByRole("button", { name: "Run suite", exact: true });
+  await expect(run).toBeDisabled();
+  await suite.getByRole("button", { name: "Use updated setup" }).click();
+  await expect(run).toBeEnabled();
+});
+
+test("a late Settings read cannot replace a newer account list", async ({
+  page,
+}) => {
+  const { project } = await workspace(page);
+  let pending = false;
+  const release = Promise.withResolvers<void>();
+  await page.route("**/api/accounts", (route) => {
+    pending = true;
+    return route.fulfill({ json: account("qa") });
+  });
+  await page.route("**/api/project?settings=true", async (route) => {
+    if (!pending) return route.fallback();
+    project.accounts = [account("qa"), account("second")];
+    await release.promise;
+    return route.fulfill({ json: { ...project, accounts: [account("qa")] } });
+  });
+  await settings(page);
+  await button(page, "Add account").click();
+  await page.getByLabel("Profile name").fill("qa");
+  await page.getByLabel("Private API key").fill("fake");
+  await button(page, "Verify and save").click();
+  const newer = button(page, "Manage vapi.second");
+  try {
+    await expect(newer).toBeDisabled();
+  } finally {
+    release.resolve();
+  }
+  await expect(button(page, "Add account")).toBeEnabled();
+  await expect(newer).toBeEnabled({ timeout: 750 });
 });

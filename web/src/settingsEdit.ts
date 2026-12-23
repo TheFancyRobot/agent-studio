@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { api, type Project } from "./types";
+import type { Project } from "./types";
 
 export const roles = {
   target: "Chat target",
@@ -47,7 +47,7 @@ type Receipt = { message: string; transcription?: string };
 
 export function useSettingsEdit(
   project: Project,
-  update: (p: Project) => void,
+  refreshSettings: () => Promise<void>,
   initialKey?: string,
 ) {
   const [active, edit] = useState<Edit | undefined>(() =>
@@ -62,7 +62,10 @@ export function useSettingsEdit(
   const [receipt, report] = useState<Receipt>();
   const [stale, markStale] = useState(false);
   const [discard, setDiscard] = useState<() => void>();
-  const dirty = useRef(false);
+  const lastField = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (!discard) lastField.current?.focus();
+  }, [discard]);
   const focus = useRef<string[]>(initialKey ? ["key-field-" + initialKey] : []);
 
   useLayoutEffect(() => {
@@ -93,7 +96,7 @@ export function useSettingsEdit(
   }, [active, busy, stale, receipt, error]);
 
   function clear() {
-    dirty.current = false;
+    lastField.current = null;
     fail("");
     report(undefined);
     edit(undefined);
@@ -104,7 +107,7 @@ export function useSettingsEdit(
       clear();
       next();
     };
-    if (active && dirty.current) setDiscard(() => proceed);
+    if (active && lastField.current) setDiscard(() => proceed);
     else proceed();
   }
   function open(next: Edit, enter?: () => void) {
@@ -149,7 +152,7 @@ export function useSettingsEdit(
   async function refresh() {
     lock(true);
     try {
-      update(await api<Project>("project?settings=true"));
+      await refreshSettings();
       markStale(false);
     } catch {
       markStale(true);
@@ -188,8 +191,8 @@ export function useSettingsEdit(
     refresh,
     discard,
     setDiscard,
-    markDirty: () => {
-      if (active) dirty.current = true;
+    markDirty: (field: Element | null = document.activeElement) => {
+      if (active && field instanceof HTMLElement) lastField.current = field;
     },
   };
 }

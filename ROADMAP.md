@@ -34,7 +34,7 @@ A milestone is complete when its dependencies, deliverables, acceptance tests an
 
 ## Phase 2 UX verification
 
-- **M3, M6, M7** · [Account and credential tests](web/tests/credentials.spec.ts) cover reserved names, read-only refresh after a committed change, keyboard focus, server overrides, affected tests and suites, and one unsaved form at a time. [Security](docs/src/content/docs/guides/encryption.md#plaintext-labs) lists the records blocking plaintext opt-out, including keyless integrations.
+- **M3, M6, M7** · [Account and credential tests](web/tests/credentials.spec.ts) cover reserved names, read-only refresh after a committed change, keyboard focus, server overrides, affected tests and suites, and one unsaved form at a time. A delayed settings read cannot replace newer account data. Suites preserve selected speech profiles and targets through key setup and require explicit review of changed integrations. [Security](docs/src/content/docs/guides/encryption.md#plaintext-labs) lists the records blocking plaintext opt-out, including keyless integrations.
 - **M2, M6** · [Settings](web/tests/settings.spec.ts) distinguishes the selected model from filtered matches, keeps pending saves open and reports role-specific errors. [Speech key tests](web/tests/keys.spec.ts) exercise a blocked launch, direct field focus and return to the same setup. [Account setup](docs/src/content/docs/guides/accounts.md) separates target discovery from voice prerequisites.
 - **Remaining verification** · Browser fixtures cover keyboard interaction, both themes and narrow screens. Live provider access, screen reader checks and participant validation remain open for these workflows.
 

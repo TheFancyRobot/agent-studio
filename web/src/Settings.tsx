@@ -32,7 +32,19 @@ function serverSource(project: Project, role: Role) {
       .join(" · ");
   if (model)
     return [model.host, model.plugin, model.model].filter(Boolean).join(" · ");
-  if (role === "target") return project.targets.chat?.version;
+  if (role === "target") {
+    const version = project.targets.chat?.version;
+    if (!version) return;
+    // Built-in chat stores the public model identity as its adapter version.
+    try {
+      const { model, host, plugin } = JSON.parse(version);
+      if (typeof model === "string")
+        return [host, plugin, model].filter(Boolean).join(" · ");
+    } catch {
+      // Plugin versions can be plain text.
+    }
+    return "Chat adapter · " + version;
+  }
   if (role === "tts" || role === "stt") {
     const profiles = Object.values(project.targets).find(
       (t) => t.speech?.[role]?.length,
@@ -58,11 +70,17 @@ export function Settings({
   close,
   children,
   initialKey,
-}: Props & { close: () => void; children: ReactNode; initialKey?: string }) {
+  refreshSettings,
+}: Props & {
+  refreshSettings: () => Promise<void>;
+  close: () => void;
+  children: ReactNode;
+  initialKey?: string;
+}) {
   const [section, select] = useState(
     initialKey && !project.credentials_enabled ? "Security" : "Integrations",
   );
-  const editor = useSettingsEdit(project, update, initialKey);
+  const editor = useSettingsEdit(project, refreshSettings, initialKey);
   const { active, receipt, busy, stale, discard } = editor;
   const editing = active?.kind === "role" ? active.role : undefined;
   const review = receipt?.transcription;
@@ -228,7 +246,7 @@ export function Settings({
                   target.role === "combobox"
                 )
                   return;
-                editor.markDirty();
+                editor.markDirty(target);
               }}
             >
               <div className="flex flex-wrap justify-between gap-2 items-center">
