@@ -1,0 +1,236 @@
+import { expect, test } from "@playwright/test";
+
+test.afterEach(async ({ request }) => {
+  const project = await (await request.get("/api/project")).json();
+  project.definition.scenarios = project.definition.scenarios.filter(
+    (scenario: { id: string }) =>
+      !/^case-plan-fixture-(light|dark)$/.test(scenario.id),
+  );
+  await expect(
+    await request.put("/api/project", {
+      data: { revision: project.revision, definition: project.definition },
+    }),
+  ).toBeOK();
+});
+
+for (const colorScheme of ["light", "dark"] as const) {
+  test(
+    "preview case imports and recover a mock launch plan in " + colorScheme,
+    async ({ page, request }) => {
+      await page.emulateMedia({ colorScheme });
+      if (colorScheme === "dark")
+        await page.setViewportSize({ width: 320, height: 780 });
+      await page.goto("/");
+      if (colorScheme === "dark")
+        await page
+          .getByRole("button", { name: "Toggle navigation" })
+          .press("Enter");
+      await page
+        .getByRole("button", { name: "Datasets and test plans" })
+        .press("Enter");
+      const dialog = page.getByRole("dialog", {
+        name: "Datasets and test plans",
+      });
+      const name = "booking-" + colorScheme;
+      await dialog.getByLabel("Dataset name").fill(name);
+      await dialog.getByLabel("Import file (optional)").setInputFiles({
+        name: "invalid.csv",
+        mimeType: "text/csv",
+        buffer: Buffer.from([0xc3, 0x28]),
+      });
+      await expect(dialog.getByRole("alert")).toContainText("UTF-8");
+      await dialog
+        .getByLabel("Case source")
+        .fill("id,input.day\ncase-a,Friday\ncase-a,Thursday");
+      await dialog
+        .getByRole("button", { name: "Preview import" })
+        .press("Enter");
+      await expect(dialog.getByRole("alert")).toContainText(
+        "Row 3 · Duplicate case ID",
+      );
+      await expect(
+        dialog.getByRole("button", { name: "Save revision" }),
+      ).toHaveCount(0);
+      await dialog
+        .getByLabel("Case source")
+        .fill("id,input.day,tags\ncase-a,Friday,booking");
+      await dialog
+        .getByRole("button", { name: "Preview import" })
+        .press("Enter");
+      await expect(dialog.getByRole("status")).toContainText(
+        "1 case · 1 added",
+      );
+      const before = (await (await request.get("/api/runs")).json()).length;
+      await expect(await request.get("/api/datasets/" + name)).not.toBeOK();
+      await dialog
+        .getByRole("button", { name: "Save revision" })
+        .press("Enter");
+      await expect(dialog.getByRole("status")).toContainText(
+        "Saved dataset revision",
+      );
+      const project = await (await request.get("/api/project")).json();
+      const template = {
+        ...project.definition.scenarios[0],
+        id: "case-plan-fixture-" + colorScheme,
+        name: "Case plan fixture in " + colorScheme,
+      };
+      project.definition.scenarios.push(template);
+      template.turns = [
+        "I need to move my appointment.",
+        "{{input.day}} morning, please.",
+      ];
+      const updated = await request.put("/api/project", {
+        data: { revision: project.revision, definition: project.definition },
+      });
+      expect(updated.ok()).toBe(true);
+      await dialog
+        .getByRole("button", { name: "Launch plan", exact: true })
+        .press("Enter");
+      await dialog.getByLabel("Use saved cases (optional)").selectOption(name);
+      await dialog.getByLabel("Scenario template").selectOption(template.id);
+      await dialog
+        .getByRole("button", { name: "Preview launch plan" })
+        .press("Enter");
+      const review = dialog.getByRole("region", {
+        name: "Launch plan preview",
+      });
+      await expect(review).toContainText(
+        "2 planned attempts · local mock text",
+      );
+      await review.getByText("Inspect resolved cases").press("Enter");
+      await expect(
+        review.getByText("Friday morning, please.", { exact: true }),
+      ).toBeVisible();
+      expect((await (await request.get("/api/runs")).json()).length).toBe(
+        before,
+      );
+      const path = "**/api/launch-plans";
+      const keys: string[] = [];
+      await page.route(path, async (route) => {
+        keys.push(route.request().postDataJSON().key);
+        if (keys.length === 1) {
+          return route.fulfill({
+            status: 422,
+            json: {
+              reason: "queue_full",
+              detail: "Wait for active runs and retry.",
+            },
+          });
+        }
+        if (keys.length === 2) {
+          expect((await route.fetch()).status()).toBe(202);
+          return route.abort();
+        }
+        return route.continue();
+      });
+      await review
+        .getByRole("button", { name: "Start 2 attempts" })
+        .press("Enter");
+      await expect(dialog.getByRole("alert")).toContainText(
+        "Wait for active runs",
+      );
+      const retry = review.getByRole("button", { name: "Retry same request" });
+      await retry.press("Enter");
+      await expect(dialog.getByRole("alert")).toContainText("Failed to fetch");
+      await expect(retry).toBeEnabled();
+      await retry.press("Enter");
+      const receipt = dialog.getByRole("region", { name: "Launch receipt" });
+      await expect(receipt.getByRole("status")).toContainText(
+        "2 of 2 runs finished",
+      );
+      expect(keys).toHaveLength(3);
+      expect(new Set(keys).size).toBe(1);
+      expect((await (await request.get("/api/runs")).json()).length).toBe(
+        before + 2,
+      );
+      await expect(dialog).toHaveJSProperty(
+        "scrollWidth",
+        await dialog.evaluate((element) => element.clientWidth),
+      );
+      await receipt
+        .getByRole("button", { name: /Open run/ })
+        .last()
+        .press("Enter");
+      await expect(dialog).toHaveCount(0);
+      await expect(
+        page.getByText(/Dataset .*revision .*case case-a/),
+      ).toBeVisible();
+      const rejudge = page.getByRole("button", {
+        name: "Rejudge",
+        exact: true,
+      });
+      await expect(rejudge).toBeEnabled();
+      await rejudge.press("Enter");
+      await expect(page.getByLabel("Grading version")).toHaveValue("1");
+      await page
+        .getByRole("button", { name: "Plan another test" })
+        .press("Enter");
+      await expect(dialog.getByLabel("Use saved cases (optional)")).toHaveValue(
+        name,
+      );
+      await expect(dialog.getByLabel("Scenario template")).toHaveValue(
+        template.id,
+      );
+      await expect(dialog.getByLabel("Dataset revision")).toBeVisible();
+    },
+  );
+}
+
+test("a response from a closed plan preserves the next plan recovery key", async ({
+  page,
+}) => {
+  let releaseFirst!: () => void;
+  const held = new Promise<void>((resolve) => {
+    releaseFirst = resolve;
+  });
+  const keys: string[] = [];
+  await page.route("**/api/launch-plans", async (route) => {
+    keys.push(route.request().postDataJSON().key);
+    if (keys.length !== 1) return route.abort();
+    const response = await route.fetch();
+    await held;
+    await route.fulfill({ response });
+  });
+  await page.goto("/");
+  const open = page.getByRole("button", { name: "Datasets and test plans" });
+  const dialog = page.getByRole("dialog", { name: "Datasets and test plans" });
+  async function setup() {
+    await dialog
+      .getByRole("button", { name: "Launch plan", exact: true })
+      .click();
+    await dialog
+      .getByRole("combobox", { name: /^Scenario or suite/ })
+      .selectOption("reschedule");
+    await dialog.getByRole("button", { name: "Preview launch plan" }).click();
+    await dialog.getByRole("button", { name: "Start 2 attempts" }).click();
+  }
+  try {
+    await open.click();
+    await setup();
+    await expect.poll(() => keys.length).toBe(1);
+    await dialog.getByRole("button", { name: "Close" }).click();
+    await open.click();
+    await dialog
+      .getByRole("button", { name: "Launch plan", exact: true })
+      .click();
+    page.once("dialog", (confirm) => confirm.accept());
+    await dialog.getByRole("button", { name: "Discard recovery key" }).click();
+    await setup();
+    await expect(dialog.getByRole("alert")).toContainText("Failed to fetch");
+    const oldResponse = page.waitForResponse(
+      (response) =>
+        response.request().postDataJSON()?.key === keys[0] &&
+        response.url().endsWith("/api/launch-plans"),
+    );
+    releaseFirst();
+    await (await oldResponse).finished();
+    await page.reload();
+    await open.click();
+    await dialog
+      .getByRole("button", { name: "Launch plan", exact: true })
+      .click();
+    await expect(dialog.getByRole("status")).toContainText(keys[1]);
+  } finally {
+    releaseFirst();
+  }
+});

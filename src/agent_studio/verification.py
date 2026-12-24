@@ -105,6 +105,11 @@ def launch_results(launch, get):
                 "provenance": run.get("provenance"),
                 "planned": run["scenario"]["repeats"],
                 "attempts": [a["verdict"] for a in grade["attempts"]] if grade else None,
+                **(
+                    {"case": {k: run["case"][k] for k in ("id", "dataset", "revision", "template")}}
+                    if run.get("case")
+                    else {}
+                ),
             },
             setup,
             run["manual"],
