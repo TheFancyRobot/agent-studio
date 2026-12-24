@@ -631,13 +631,15 @@ def recognition_service():
     class Recognition(SegmentedSTTService):
         sample = None
         segments = 0
+        sent_at = 0
 
         async def run_stt(self, audio):
             start = time.monotonic()
             text = await transcribe(audio)
             if text.strip():
-                self.segments += 1
-                self.sample = (start, text.strip(), round((time.monotonic() - start) * 1000))
+                if start >= self.sent_at:
+                    self.segments += 1
+                    self.sample = (text.strip(), round((time.monotonic() - start) * 1000))
                 yield TranscriptionFrame(text, "agent", time_now_iso8601())
 
     model = os.getenv("STUDIO_STT_MODEL")

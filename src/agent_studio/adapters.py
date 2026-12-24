@@ -262,18 +262,18 @@ class Pipecat:
 
             def input_sent(self):
                 self.last_final = None
-                if speech:
-                    speech.segments = 0
                 super().input_sent()
+                if speech:
+                    speech.sent_at = self.input_sent_at
+                    speech.segments = 0
 
             async def append(self, event):
-                # Pipecat can combine transcripts or queue another reply before we read this one.
-                if speech and event["type"] == "response":
-                    if speech.segments == 1:
-                        start, text, ms = speech.sample
-                        if start >= self.input_sent_at and text == event["text"].strip():
-                            event["recognition_ms"] = ms
-                    speech.segments = 0
+                # More than one pending segment makes later matches ambiguous until the next send.
+                if speech and event["type"] == "response" and speech.segments == 1:
+                    text, ms = speech.sample
+                    if text == event["text"].strip():
+                        event["recognition_ms"] = ms
+                        speech.segments = 0
                 await super().append(event)
 
             def rtvi_message_to_event(self, message):

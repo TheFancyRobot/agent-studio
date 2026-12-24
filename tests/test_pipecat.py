@@ -528,6 +528,8 @@ async def test_spoken_timing_stays_with_its_reply(monkeypatch):
         return BytesIO()
 
     async def transcribe(segment):
+        if segment == b"interrupted":
+            bot.stream.input_sent()
         await asyncio.sleep(0.03)
         return segment.decode()
 
@@ -538,6 +540,10 @@ async def test_spoken_timing_stays_with_its_reply(monkeypatch):
     speech = create.call_args.kwargs["bot_stt"]
 
     async def play(_):
+        # Pipecat drops this previous turn's transcript after the caller interrupts.
+        async for frame in speech.run_stt(b"interrupted"):
+            assert frame.text == "interrupted"
+        assert not speech.segments
         # Queue all replies before the caller sees any of them.
         for text in ("stale", "first", "second", "third and fourth"):
             if text == "first":
@@ -553,10 +559,22 @@ async def test_spoken_timing_stays_with_its_reply(monkeypatch):
             async for _ in speech.run_stt(b"same"):
                 pass
         await bot.stream.bot_turn_stopped("same")
+        # Recognition 3 can finish before Pipecat closes the second reply.
+        async for _ in speech.run_stt(b"same"):
+            pass
+        await bot.stream.bot_turn_stopped("same")
+        await bot.stream.bot_turn_stopped("same")
 
     fake.play.side_effect = play
     replies = [e async for e in bot.turn("hello")]
-    assert [e.text for e in replies] == ["first", "second", "third and fourth", "same"]
+    assert [e.text for e in replies] == [
+        "first",
+        "second",
+        "third and fourth",
+        "same",
+        "same",
+        "same",
+    ]
     first, second = [e.data["voice_timing"] for e in replies[:2]]
     assert first["caller_prepare_ms"] >= 15
     assert second["caller_prepare_ms"] is None
@@ -567,4 +585,6 @@ async def test_spoken_timing_stays_with_its_reply(monkeypatch):
         assert timing["caller_end_to_first_audio_ms"] is None
         assert timing["reply_packet_span_ms"] is None
         assert timing["reply_end_to_recognition_ms"] is None
-    assert replies[2].data == replies[3].data == {"source": "audio"}
+    assert all(event.data == {"source": "audio"} for event in replies[2:])
+    again = [e async for e in bot.turn("next")]
+    assert again[0].data["voice_timing"]["recognition_ms"] >= 25
