@@ -192,7 +192,9 @@ Use chat-capable agents. A phone-only configuration may reject a chat. Studio do
 
 ### Check a Retell chat tool call
 
-Use a designated chat agent with a harmless test tool. Run one fictional conversation and open the saved transcript. When a [chat completion](https://docs.retellai.com/api-references/create-chat-completion) includes a `tool_call_invocation`, Studio records the tool name and JSON arguments at that point in the turn. Choose an argument check to inspect its cited event. The arguments become part of the transcript and can reach a judge. Keep them free of secrets.
+Use a designated chat agent with a harmless test tool. Run one fictional conversation and open the saved transcript. When a [chat completion](https://docs.retellai.com/api-references/create-chat-completion) includes a `tool_call_invocation`, Studio records the tool name and JSON arguments at that point in the turn. The arguments become part of the transcript and can reach a judge. Keep them free of secrets.
+
+For an argument check, try tool `reschedule`, field `day` and expected value `Friday`. Open the check to inspect its cited event. Tool and field names in checks must start with an ASCII letter or digit and can include underscores, dots and hyphens. Each name can have up to 80 characters. You can still read other names in the transcript.
 
 Studio skips raw tool replies, call identifiers and provider reasoning metadata from these messages. An observed invocation does not prove that the tool succeeded. Missing tool evidence leaves checks for unobserved calls inconclusive. Invalid invocation arguments can stop the run. Studio still requests [End Chat](https://docs.retellai.com/api-references/end-chat) after an error if it has the chat ID. Verify cleanup in the provider dashboard before repeating a failed chat.
 
