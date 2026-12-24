@@ -420,6 +420,7 @@ export function Editor({
       ? {
           ...scenario,
           persona: original?.persona,
+          max_turns: original?.max_turns,
           caller_profile_revision: undefined,
         }
       : (template ?? {
@@ -654,9 +655,6 @@ export function Editor({
       caller_profile:
         (profile.source === "+" ? profile.name : profile.source) || undefined,
       persona: profile.source ? undefined : s.persona,
-      max_turns: profile.source
-        ? undefined
-        : (original?.max_turns ?? s.max_turns),
     };
     lock(true);
     const scenarios = scenario

@@ -312,6 +312,13 @@ test("reuse a versioned caller profile across scenarios", async ({
   const read = async () => (await request.get("/api/project")).json();
   const original = await read();
   try {
+    const definition = structuredClone(original.definition);
+    definition.scenarios[0].max_turns = 11;
+    await expect(
+      await request.put("/api/project", {
+        data: { revision: original.revision, definition },
+      }),
+    ).toBeOK();
     await page.goto("/");
     await page
       .getByRole("button", { name: "Edit", exact: true })
@@ -339,6 +346,7 @@ test("reuse a versioned caller profile across scenarios", async ({
       .press("Enter");
     await expect(editor).toHaveCount(0);
     const initial = await (await request.get("/api/project")).json();
+    expect(initial.definition.scenarios[0].max_turns).toBe(11);
     const ids = initial.definition.scenarios.map(
       (scenario: { id: string }) => scenario.id,
     );
