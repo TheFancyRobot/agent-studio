@@ -1,4 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type Dispatch,
+  type SetStateAction,
+} from "react";
 import { api, ApiError, type Project, type Run } from "./types";
 import { Modal, Seg } from "./editor";
 import {
@@ -78,7 +84,7 @@ export function CasePlans({
   openRun: (id: string) => void;
   replay?: Replay | "curate";
   staged: StagedFailure[];
-  stage: (rows: StagedFailure[]) => void;
+  stage: Dispatch<SetStateAction<StagedFailure[]>>;
   openSource: (source: FailureSource) => void;
 }) {
   const [tab, setTab] = useState(

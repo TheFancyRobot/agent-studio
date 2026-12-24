@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type Dispatch, type SetStateAction } from "react";
 import { api } from "./types";
 import type { Case, Dataset, DatasetSummary } from "./CasePlans";
 
@@ -32,7 +32,7 @@ export function FailureCases({
 }: {
   datasets: DatasetSummary[];
   staged: StagedFailure[];
-  change: (rows: StagedFailure[]) => void;
+  change: Dispatch<SetStateAction<StagedFailure[]>>;
   saved: (dataset: Dataset) => void;
   open: (source: FailureSource) => void;
 }) {
@@ -72,7 +72,8 @@ export function FailureCases({
           preview: preview.preview,
         });
         saved(result);
-        edit([]);
+        change((current) => current.filter((row) => !staged.includes(row)));
+        setPreview(undefined);
         fail("Saved " + rows.length + " cases to " + result.name + ".");
       } else {
         // Read the current destination even if another client edited it.

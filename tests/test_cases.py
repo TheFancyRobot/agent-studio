@@ -292,4 +292,16 @@ def test_curate_five_failures_saves_only_reviewed_fictional_cases(tmp_path):
         sources = client.get(path + "/sources", params={"revision": revision}).json()
         assert sources["example-0"] == rows[0]["source"]
         assert len(sources) == 4
+
+        updated = saved.json()["cases"]
+        updated[1]["inputs"]["request"] = "Reused ID with a different purpose."
+        updated.pop(2)
+        replacement = {"format": "jsonl", "source": source(updated), "previous": revision}
+        new = client.post(path + "/preview", json=replacement).json()["revision"]
+        assert client.put(path, json={**replacement, "revision": new}).status_code == 200
+        inherited = client.get(path + "/sources", params={"revision": new}).json()
+        assert set(inherited) == {"example-0", "example-3"}
+        retry = client.post(path + "/curation", json={**body, "preview": review["preview"]})
+        assert retry.json()["revision"] == revision
+        assert client.get(path).json()["revisions"] == [new, revision]
         assert "private-token" not in (tmp_path / "studio.yaml").read_text()

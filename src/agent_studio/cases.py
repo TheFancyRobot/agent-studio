@@ -188,7 +188,7 @@ class Datasets:
         db.execute("""
             CREATE TABLE IF NOT EXISTS case_sources(
                 name TEXT NOT NULL, revision TEXT NOT NULL, body TEXT NOT NULL,
-                PRIMARY KEY(name, revision)
+                request TEXT UNIQUE, PRIMARY KEY(name, revision)
             )
         """)
 
@@ -255,16 +255,30 @@ class Datasets:
             "changed": sorted(id for id in before.keys() & after.keys() if before[id] != after[id]),
         }
 
-    def _insert(self, draft):
+    def _insert(self, draft, sources=None, request=None):
+        name = draft["name"]
+        revision = draft["revision"]
+        changed = set(draft["changed"]) | set(draft["removed"])
+        links = {
+            id: source
+            for id, source in self.sources(name, draft["previous"]).items()
+            if id not in changed
+        }
+        links.update(sources or {})
         self.db.execute(
             "INSERT INTO datasets VALUES(?,?,?,?)",
             (
-                draft["name"],
-                draft["revision"],
+                name,
+                revision,
                 now(),
                 json.dumps(draft["cases"], ensure_ascii=False),
             ),
         )
+        if links or request:
+            self.db.execute(
+                "INSERT INTO case_sources VALUES(?,?,?,?)",
+                (name, revision, json.dumps(links, ensure_ascii=False), request),
+            )
 
     def sources(self, name, revision):
         row = self.db.execute(
@@ -304,23 +318,26 @@ class Datasets:
                 sources[case["id"]] = item.source.model_dump()
         if len(cases) > MAX_CASES:
             errors.append({"line": 0, "message": "Use at most 100 cases in a dataset."})
+        elif len(json.dumps(cases, ensure_ascii=False, separators=(",", ":"))) > MAX_CASE_SOURCE:
+            errors.append({"line": 0, "message": "Keep the dataset within 500,000 characters."})
         cases.sort(key=lambda case: case["id"])
         draft = self._diff(name, body.previous, earlier, cases, errors)
         draft["preview"] = digest([draft["revision"], sources]) if not errors else None
         return draft, sources
 
     def curate_commit(self, name, body, validate_source):
+        request = digest([name, body.model_dump()])
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
+            saved = self.db.execute(
+                "SELECT revision FROM case_sources WHERE request=?", (request,)
+            ).fetchone()
+            if saved:
+                return self.get(name, saved[0])
             draft, sources = self.curate_preview(name, body, validate_source)
             if draft["preview"] != body.preview:
                 raise ValueError("The curation changed or has errors. Preview it again.")
-            self._insert(draft)
-            earlier = self.sources(name, body.previous)
-            self.db.execute(
-                "INSERT INTO case_sources VALUES(?,?,?)",
-                (name, draft["revision"], json.dumps(earlier | sources, ensure_ascii=False)),
-            )
+            self._insert(draft, sources, request)
         return self.get(name, draft["revision"])
 
     def commit(self, name, body):

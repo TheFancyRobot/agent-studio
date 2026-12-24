@@ -68,3 +68,62 @@ test("stage failures with fictional values and open private source evidence", as
     .press("Enter");
   await expect(page).toHaveURL(new RegExp(ids[1] + "\\?grade=1&attempt=1"));
 });
+
+test("a delayed curation save preserves failures staged after closing the dialog", async ({
+  page,
+  request,
+}) => {
+  const ids: string[] = [];
+  for (const _ of [0, 1]) {
+    const run = await request.post("/api/runs", {
+      data: { selection: "reschedule", target: "demo" },
+    });
+    await expect(run).toBeOK();
+    ids.push((await run.json()).ids[0]);
+  }
+  const panel = page.getByRole("dialog", { name: "Datasets and test plans" });
+  async function stage() {
+    await page
+      .getByRole("button", { name: "Create test from failure" })
+      .click();
+    await page.getByRole("button", { name: "Stage dataset case" }).click();
+  }
+  let release!: () => void;
+  const paused = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let accepted = false;
+  await page.route("**/api/datasets/late-curation/curation", async (route) => {
+    const response = await route.fetch();
+    expect(response.ok()).toBe(true);
+    accepted = true;
+    await paused;
+    await route.fulfill({ response });
+  });
+  try {
+    await page.goto("/#" + ids[0]);
+    await stage();
+    await panel
+      .getByLabel("Fictional caller input")
+      .fill("Move a fictional booking.");
+    await panel.getByLabel("Fictional expected value").fill("Friday");
+    await panel.getByLabel("Destination dataset").fill("late-curation");
+    await panel.getByRole("button", { name: "Preview curated cases" }).click();
+    await panel.getByRole("button", { name: "Save curated revision" }).click();
+    await expect.poll(() => accepted).toBe(true);
+    await panel.getByRole("button", { name: "Close" }).click();
+    await page.evaluate((id) => {
+      location.hash = id;
+    }, ids[1]);
+    await expect(page).toHaveURL(new RegExp(ids[1] + "$"));
+    await stage();
+    await expect(panel.getByLabel("Case ID")).toHaveCount(2);
+    release();
+    await expect(panel.getByLabel("Case ID")).toHaveCount(1);
+    await expect(panel.getByLabel("Case ID")).toHaveValue(
+      "failure-" + ids[1].slice(0, 8) + "-1-1",
+    );
+  } finally {
+    release();
+  }
+});
