@@ -83,6 +83,12 @@ Open **Triage, reports and baseline** in Evaluation. Studio remembers whether yo
 
 If a workspace refresh fails, Studio shows a warning and retries the read automatically. The last visible results can be stale. The warning clears after a successful refresh. A separate action error stays visible until dismissed or you take another action. Automatic refresh never repeats the launch.
 
+### Check review with a screen reader
+
+Use the fictional [booking example](#reproduce-and-fix-the-regression). Run **Reschedule an appointment** on **demo**. Listen for the failed verdict and check that focus lands on the run heading. In **Evaluation**, find the **Book the requested day** button with **Evidence #4** in its name. Activate it. Verify that you can identify **Evidence event 4**, read Thursday in the tool arguments and use **Back to check** to return to the same button.
+
+In the optional [team review](/agent-studio/reference/team-jobs/#review-a-shared-result), check that both readers can distinguish the **Human review** decision from the original execution and verdict. Only the reviewer in this exercise should find **Review outcome** and **Save review**. Record the browser and screen reader versions and any missed or repeated announcements. Keep personal evidence out of reports.
+
 ## Keep your evidence
 
 Commit `studio.yaml` to your project. Leave `.agent-studio/` private. It holds transcripts, tool data and any [call recordings](/agent-studio/guides/connect/#review-call-audio) you opt to save. [Back up your key separately or migrate an existing plaintext workspace](/agent-studio/guides/encryption/). Stop the server before backing up this directory. Run one server per workspace. To reopen, repeat only the serve command. Use **Settings → Preferences** for the starting view or theme.
