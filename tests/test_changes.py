@@ -185,22 +185,22 @@ def test_optional_change_review_is_independent_of_automated_results(tmp_path):
         request = {
             **ref,
             "revision": 0,
-            "decision": "accepted",
+            "decision": "pass",
+            "reviewer": "Fixture reviewer",
             "note": "Private rationale.",
-            "run_id": ids[0],
+            "run_ids": [ids[0]],
         }
-        assert client.post(review, json={**request, "run_id": ids[1]}).status_code == 422
+        assert client.post(review, json={**request, "run_ids": [ids[1]]}).status_code == 422
         assert client.post(review, json={**request, "revision": 10**100}).status_code == 422
         accepted = client.post(review, json=request).json()
-        assert accepted["revision"] == 1 and accepted["entries"][0]["run_id"] == ids[0]
+        assert accepted["revision"] == 1 and accepted["entries"][0]["run_ids"] == [ids[0]]
+        assert accepted["entries"][0]["reviewer"] == "Fixture reviewer"
         assert client.post(review, json=request).json() == accepted
-        assert (
-            client.post(review, json={**request, "decision": "changes_requested"}).status_code
-            == 422
-        )
+        assert client.post(review, json={**request, "decision": "needs_work"}).status_code == 422
         item = client.get("/api/changes", params={"search": REF}).json()["items"][-1]
-        assert item["review"] == "accepted" and item["failed"] == 1
+        assert item["review"] == "pass" and item["failed"] == 1
         assert request["note"] not in str(item) and ids[0] not in str(item)
+        assert request["reviewer"] not in str(item)
         assert client.get(gate).json() == before
         assert (
             client.post(
@@ -210,7 +210,7 @@ def test_optional_change_review_is_independent_of_automated_results(tmp_path):
                     "revision": 1,
                     "decision": "cleared",
                     "note": "",
-                    "run_id": "",
+                    "run_ids": [],
                 },
             ).json()["revision"]
             == 2

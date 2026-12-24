@@ -119,8 +119,8 @@ Both lists return up to 100 entries, newest first. Use **Next** or increment `of
 
 ## Record an optional human review
 
-Open a change reference in **Changes** and expand **Human review**. You can record **Accepted** or **Changes requested** with an optional run from that reference and a short note. Choose **Clear current outcome** to remove the current label. The previous decisions stay in local review history. A review can record work done outside Studio without a run link.
+Open a change reference in **Changes** and expand **Human review**. You can record **Pass**, **Needs work** or **Inconclusive**. Add an optional reviewer label, a short note and up to ten evidence run IDs from that change. The reviewer label is supplied by the person recording the outcome. Choose **Clear current outcome** to remove the current label. The previous decisions stay in local review history. A review can record work done outside Studio without a run link.
 
-Use **Copy review summary** to share the saved change reference, decision and time. Notes are included only when you choose **Include review note in copied summary**. Run data and private transcript evidence remain in the workspace. If two clients update the same review, Studio asks the second client to load the latest outcome before applying its draft.
+Expand **Share review summary** to preview the exact text before copying. It includes the decision and time. Choose separately whether to include the note and whether to include the change reference, reviewer label and evidence run IDs. Run data and private transcript evidence remain in the workspace. If two clients update the same review, Studio asks the second client to load the latest outcome before applying its draft.
 
 Teams may skip this step. Human review outcomes are recorded separately from test verdicts, coverage counts and CI gates. Use `GET /api/change-review?change=REF` to read the current revision, then `POST /api/change-review` with `change`, `revision` and `decision` to record a local outcome. The matching CLI and MCP commands are `change_review` and `save_change_review`.

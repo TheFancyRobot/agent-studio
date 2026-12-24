@@ -3,8 +3,9 @@ import { Copy } from "./Evidence";
 import { api } from "./types";
 
 export const decisions = {
-  accepted: "Accepted",
-  changes_requested: "Changes requested",
+  pass: "Pass",
+  needs_work: "Needs work",
+  inconclusive: "Inconclusive",
   cleared: "Cleared",
 } as const;
 
@@ -14,7 +15,8 @@ type ReviewEntry = {
   revision: number;
   decision: ReviewDecision;
   note: string;
-  run_id: string;
+  run_ids: string[];
+  reviewer: string;
   client: string;
   at: string;
 };
@@ -26,12 +28,14 @@ export function ChangeReview({
   refresh,
   restoreRevision,
   restoreScroll,
+  restoreRun,
   open,
 }: {
   change: string;
   refresh: number;
   restoreRevision?: number;
   restoreScroll?: number;
+  restoreRun?: string;
   open: (id: string, revision: number) => void;
 }) {
   const [review, setReview] = useState<Review>();
@@ -40,8 +44,10 @@ export function ChangeReview({
   const pending = useRef(restoreRevision);
   const [decision, choose] = useState<ReviewDecision | "">("");
   const [note, setNote] = useState("");
-  const [run, setRun] = useState("");
+  const [runs, setRuns] = useState("");
+  const [reviewer, setReviewer] = useState("");
   const [shareNote, includeNote] = useState(false);
+  const [shareIds, includeIds] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, fail] = useState("");
   const [status, report] = useState("");
@@ -89,11 +95,12 @@ export function ChangeReview({
       return;
     if (dialog && restoreScroll !== undefined) dialog.scrollTop = restoreScroll;
     const link =
-      root.querySelector<HTMLElement>(`[data-review-link="${revision}"]`) ??
-      root.querySelector<HTMLElement>("summary");
+      root.querySelector<HTMLElement>(
+        `[data-review-link="${revision}:${restoreRun}"]`,
+      ) ?? root.querySelector<HTMLElement>("summary");
     link?.focus({ preventScroll: true });
     link?.scrollIntoView({ block: "nearest" });
-  }, [review, restoreScroll]);
+  }, [review, restoreRun, restoreScroll]);
   async function save(reload = false) {
     setBusy(true);
     fail("");
@@ -106,13 +113,16 @@ export function ChangeReview({
             revision: review?.revision ?? 0,
             decision,
             note: note.trim(),
-            run_id: run.trim(),
+            reviewer: reviewer.trim(),
+            run_ids: runs.trim().split(/\s+/).filter(Boolean),
           });
       apply(next);
       includeNote(false);
+      includeIds(false);
       if (!reload) {
         setNote("");
-        setRun("");
+        setRuns("");
+        setReviewer("");
         choose("");
         report("Review outcome recorded.");
       } else report("Latest review loaded. Your draft is still here.");
@@ -124,6 +134,20 @@ export function ChangeReview({
   }
   const latest = review?.entries[0];
   const recorded = latest && latest.decision !== "cleared";
+  const summary = latest
+    ? [
+        "Human review · " + decisions[latest.decision],
+        "Recorded " + latest.at,
+        ...(shareIds
+          ? [
+              "Change " + change,
+              ...(latest.reviewer ? ["Reviewer label " + latest.reviewer] : []),
+              ...latest.run_ids.map((id) => "Evidence run " + id),
+            ]
+          : []),
+        ...(shareNote && latest.note ? [latest.note] : []),
+      ].join("\n")
+    : "";
   return (
     <details ref={details} className="cardline p-3 space-y-3">
       <summary className="cursor-pointer font-semibold">
@@ -156,21 +180,31 @@ export function ChangeReview({
               }
             >
               <option value="">Choose an outcome</option>
-              <option value="accepted">Accepted</option>
-              <option value="changes_requested">Changes requested</option>
-              {recorded && !refreshing && (
+              <option value="pass">Pass</option>
+              <option value="needs_work">Needs work</option>
+              <option value="inconclusive">Inconclusive</option>
+              {recorded && (
                 <option value="cleared">Clear current outcome</option>
               )}
             </select>
           </label>
           <label className="field grid-cols-1">
-            Evidence run ID (optional)
+            Reviewer label (optional)
             <input
-              className="input font-mono"
-              maxLength={32}
-              pattern="[a-f0-9]{32}"
-              value={run}
-              onChange={(event) => setRun(event.target.value)}
+              className="input"
+              maxLength={80}
+              value={reviewer}
+              onChange={(event) => setReviewer(event.target.value)}
+            />
+          </label>
+          <label className="field grid-cols-1">
+            Evidence run IDs (optional)
+            <textarea
+              className="textarea w-full font-mono"
+              maxLength={400}
+              placeholder="One run ID per line"
+              value={runs}
+              onChange={(event) => setRuns(event.target.value)}
             />
           </label>
           <label className="field grid-cols-1">
@@ -200,8 +234,18 @@ export function ChangeReview({
         </div>
       )}
       {status && <p role="status">{status}</p>}
-      {recorded && (
-        <div className="space-y-2">
+      {recorded && !refreshing && (
+        <details className="space-y-2">
+          <summary className="cursor-pointer">Share review summary</summary>
+          <label className="flex items-start gap-2">
+            <input
+              className="checkbox checkbox-sm"
+              type="checkbox"
+              checked={shareIds}
+              onChange={(event) => includeIds(event.target.checked)}
+            />
+            Include change reference, reviewer label and evidence IDs
+          </label>
           {latest.note && (
             <label className="flex items-start gap-2">
               <input
@@ -213,16 +257,14 @@ export function ChangeReview({
               Include review note in copied summary
             </label>
           )}
-          <Copy
-            label="Copy review summary"
-            value={[
-              change,
-              "Human review · " + decisions[latest.decision],
-              "Recorded " + latest.at,
-              ...(shareNote && latest.note ? [latest.note] : []),
-            ].join("\n")}
-          />
-        </div>
+          <pre
+            aria-label="Review summary preview"
+            className="whitespace-pre-wrap wrap-anywhere"
+          >
+            {summary}
+          </pre>
+          <Copy label="Copy review summary" value={summary} />
+        </details>
       )}
       {review?.entries.length ? (
         <section className="space-y-2">
@@ -233,21 +275,23 @@ export function ChangeReview({
                 <strong>{decisions[entry.decision]}</strong>
                 <p className="muted">
                   {new Date(entry.at).toLocaleString()} · {entry.client}
+                  {entry.reviewer && " · " + entry.reviewer}
                 </p>
                 {entry.note && (
                   <p className="whitespace-pre-wrap wrap-anywhere">
                     {entry.note}
                   </p>
                 )}
-                {entry.run_id && (
+                {entry.run_ids.map((id) => (
                   <button
-                    className="linkbtn"
-                    data-review-link={entry.revision}
-                    onClick={() => open(entry.run_id, entry.revision)}
+                    key={id}
+                    className="linkbtn block"
+                    data-review-link={entry.revision + ":" + id}
+                    onClick={() => open(id, entry.revision)}
                   >
-                    Open evidence run {entry.run_id.slice(0, 8)}
+                    Open evidence run {id.slice(0, 8)}
                   </button>
-                )}
+                ))}
               </li>
             ))}
           </ol>

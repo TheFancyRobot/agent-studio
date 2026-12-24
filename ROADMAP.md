@@ -54,7 +54,7 @@ A milestone is complete when its dependencies, deliverables, acceptance tests an
 
 ## M5 · Optional human review
 
-[Change outcomes](docs/src/content/docs/guides/changes.md#record-an-optional-human-review) cover the first CA-10 and CA-11 slice. A local reviewer can record an outcome, cite a run in that change, retain history and copy a summary. [Workspace tests](tests/test_changes.py) and [browser tests](web/tests/change-review.spec.ts) cover conflicts and check that an accepted change leaves the automated gate result intact. Sharing and evidence access across team accounts, guided walkthroughs and reviewer assignment remain open. Each workflow is opt-in.
+[Change outcomes](docs/src/content/docs/guides/changes.md#record-an-optional-human-review) cover the first CA-10 and CA-11 slice. A local reviewer can record an outcome, cite a run in that change, retain history and copy a summary. [Workspace tests](tests/test_changes.py) and [browser tests](web/tests/change-review.spec.ts) cover conflicts and check that a human pass leaves the automated gate result intact. Sharing and evidence access across team accounts, guided walkthroughs and reviewer assignment remain open. Each workflow is opt-in.
 
 ## Phase 4 UX verification
 

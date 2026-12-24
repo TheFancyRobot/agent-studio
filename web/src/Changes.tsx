@@ -227,6 +227,7 @@ export function Changes({
           refresh={refresh}
           restoreRevision={restore?.reviewRevision}
           restoreScroll={restore?.scroll}
+          restoreRun={restore?.row}
           open={openEvidence}
         />
       )}

@@ -480,7 +480,8 @@ class Workspace:
         self.db.executescript("""
         CREATE TABLE IF NOT EXISTS change_reviews(
             reference TEXT NOT NULL, revision INTEGER NOT NULL, decision TEXT NOT NULL,
-            note TEXT NOT NULL, run_id TEXT NOT NULL, client TEXT NOT NULL, at TEXT NOT NULL,
+            note TEXT NOT NULL, run_ids TEXT NOT NULL, reviewer TEXT NOT NULL,
+            client TEXT NOT NULL, at TEXT NOT NULL,
             PRIMARY KEY(reference, revision)
         );
         CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY, body TEXT NOT NULL);
@@ -933,36 +934,41 @@ class Workspace:
             raise ValueError("Enter a change reference.")
         entries = _records(
             self.db.execute(
-                """SELECT revision, decision, note, run_id, client, at FROM change_reviews
+                """SELECT revision, decision, note, run_ids, reviewer, client, at FROM change_reviews
             WHERE reference=? ORDER BY revision DESC LIMIT 30""",
                 (reference,),
             )
         )
+        for entry in entries:
+            entry["run_ids"] = json.loads(entry["run_ids"])
         return {
             "change": reference,
             "revision": entries[0]["revision"] if entries else 0,
             "entries": entries,
         }
 
-    def save_change_review(self, change, revision, decision, note, run_id, actor):
+    def save_change_review(self, change, revision, decision, note, run_ids, reviewer, actor):
         reference = change.strip()
+        if len(set(run_ids)) != len(run_ids):
+            raise ValueError("Choose distinct evidence runs.")
+        receipt = decision, note, json.dumps(run_ids), reviewer.strip(), actor
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
             state = self.change_review(reference)
             if state["revision"] != revision:
                 saved = self.db.execute(
-                    """SELECT decision,note,run_id,client FROM change_reviews
+                    """SELECT decision,note,run_ids,reviewer,client FROM change_reviews
                     WHERE reference=? AND revision=?""",
                     (reference, revision + 1),
                 ).fetchone()
-                if saved == (decision, note, run_id, actor):
+                if saved == receipt:
                     return state
                 raise ValueError("The review changed. Load the latest review before saving.")
-            if run_id and self.get(run_id).get("change", "").strip() != reference:
+            if any(self.get(id).get("change", "").strip() != reference for id in run_ids):
                 raise ValueError("Choose an evidence run for this change reference.")
             self.db.execute(
-                "INSERT INTO change_reviews VALUES (?,?,?,?,?,?,?)",
-                (reference, revision + 1, decision, note, run_id, actor, now()),
+                "INSERT INTO change_reviews VALUES (?,?,?,?,?,?,?,?)",
+                (reference, revision + 1, *receipt, now()),
             )
         return self.change_review(reference)
 

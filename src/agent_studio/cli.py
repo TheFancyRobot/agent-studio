@@ -132,8 +132,10 @@ def change_review(change: str):
     return call("GET", "change-review?" + str(httpx.QueryParams(change=change)))
 
 
-def save_change_review(change: str, revision: int, decision: str, note: str = "", run_id: str = ""):
-    """Record accepted, changes_requested or cleared for a local change reference."""
+def save_change_review(
+    change: str, revision: int, decision: str, note: str = "", reviewer: str = "", run_ids: str = ""
+):
+    """Record pass, needs_work, inconclusive or cleared. Supply comma-separated evidence run IDs."""
     return call(
         "POST",
         "change-review",
@@ -141,7 +143,8 @@ def save_change_review(change: str, revision: int, decision: str, note: str = ""
         revision=revision,
         decision=decision,
         note=note,
-        run_id=run_id,
+        reviewer=reviewer,
+        run_ids=[value.strip() for value in run_ids.split(",")] if run_ids else [],
     )
 
 

@@ -32,14 +32,15 @@ for (const theme of ["light", "dark"] as const) {
         .getByRole("button", { name: new RegExp(change) })
         .press("Enter");
       await dialog.getByText("Human review", { exact: true }).press("Enter");
-      await dialog.getByLabel("Review outcome").selectOption("accepted");
-      await dialog.getByLabel("Evidence run ID (optional)").fill(id);
+      await dialog.getByLabel("Review outcome").selectOption("pass");
+      await dialog.getByLabel("Evidence run IDs (optional)").fill(id);
+      await dialog.getByLabel("Reviewer label (optional)").fill("QA fixture");
       await dialog
         .getByLabel("Review note (optional)")
         .fill("Private review note.");
       await expect(
         await request.post("/api/change-review", {
-          data: { change, revision: 0, decision: "changes_requested" },
+          data: { change, revision: 0, decision: "needs_work" },
         }),
       ).toBeOK();
       await dialog
@@ -61,11 +62,20 @@ for (const theme of ["light", "dark"] as const) {
         .getByRole("button", { name: "Save review outcome" })
         .press("Enter");
       await expect(
-        dialog.getByText("Human review · Accepted", { exact: true }),
+        dialog.getByText("Human review · Pass", { exact: true }),
       ).toBeVisible();
+      await dialog
+        .getByText("Share review summary", { exact: true })
+        .press("Enter");
       await expect(
         dialog.getByLabel("Include review note in copied summary"),
       ).not.toBeChecked();
+      await expect(
+        dialog.getByLabel(/Include change reference/),
+      ).not.toBeChecked();
+      await expect(
+        dialog.getByLabel("Review summary preview"),
+      ).not.toContainText(change);
       await page
         .context()
         .grantPermissions(["clipboard-read", "clipboard-write"]);
@@ -73,11 +83,21 @@ for (const theme of ["light", "dark"] as const) {
       await copy.press("Enter");
       const clipboard = () =>
         page.evaluate(() => navigator.clipboard.readText());
-      await expect.poll(clipboard).toContain("Human review · Accepted");
+      await expect.poll(clipboard).toContain("Human review · Pass");
       expect(await clipboard()).not.toContain("Private review note.");
+      expect(await clipboard()).not.toContain(change);
+      expect(await clipboard()).not.toContain("QA fixture");
       await dialog.getByLabel("Include review note in copied summary").check();
       await copy.press("Enter");
       await expect.poll(clipboard).toContain("Private review note.");
+      expect(await clipboard()).not.toContain(id);
+      await dialog.getByLabel(/Include change reference/).check();
+      await expect(dialog.getByLabel("Review summary preview")).toContainText(
+        id,
+      );
+      await copy.press("Enter");
+      await expect.poll(clipboard).toContain(id);
+      expect(await clipboard()).toContain("QA fixture");
       expect(await (await request.get(gate)).json()).toEqual(before);
       expect(
         await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth),
@@ -99,14 +119,14 @@ for (const theme of ["light", "dark"] as const) {
         .fill("Draft after opening evidence");
       await expect(
         await request.post("/api/change-review", {
-          data: { change, revision: 2, decision: "changes_requested" },
+          data: { change, revision: 2, decision: "inconclusive" },
         }),
       ).toBeOK();
       await dialog
         .getByRole("button", { name: "Refresh results" })
         .press("Enter");
       await expect(
-        dialog.getByText("Human review · Changes requested", { exact: true }),
+        dialog.getByText("Human review · Inconclusive", { exact: true }),
       ).toBeVisible();
       await expect(dialog.getByLabel("Review note (optional)")).toHaveValue(
         "Draft after opening evidence",
@@ -115,7 +135,7 @@ for (const theme of ["light", "dark"] as const) {
         .getByRole("button", { name: "All changes", exact: true })
         .press("Enter");
       await expect(
-        row.getByText("Human review · Changes requested", { exact: true }),
+        row.getByText("Human review · Inconclusive", { exact: true }),
       ).toBeVisible();
     },
   );

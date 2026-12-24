@@ -93,9 +93,12 @@ class Triage(Schema):
 class ChangeReview(Schema):
     change: str = Field(min_length=1, max_length=200)
     revision: int = Field(ge=0, le=2**53 - 2)
-    decision: Literal["accepted", "changes_requested", "cleared"]
+    decision: Literal["pass", "needs_work", "inconclusive", "cleared"]
     note: str = Field(default="", max_length=2000)
-    run_id: str = Field(default="", pattern=r"^(?:[a-f0-9]{32})?$")
+    reviewer: str = Field(default="", max_length=80)
+    run_ids: list[Annotated[str, Field(pattern=r"^[a-f0-9]{32}$")]] = Field(
+        default_factory=list, max_length=10
+    )
 
 
 class Calibration(Schema):
