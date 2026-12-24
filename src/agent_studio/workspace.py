@@ -1328,7 +1328,9 @@ class Workspace:
             return self.plan_status(body.key)
         preview, groups, scenarios = self._plan(body.selection, actor)
         if preview["preview"] != body.preview:
-            raise ValueError("The launch preview changed. Review it again before starting.")
+            raise LaunchRejected(
+                "plan_stale", "The launch preview changed. Review it again before starting."
+            )
         if sum(map(len, groups)) + len(self.jobs) > 100:
             raise LaunchRejected("queue_full", "Wait for active runs and retry with the same key.")
         receipt = {

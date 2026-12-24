@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { api, ApiError, type Project } from "./types";
+import { api, ApiError, type Project, type Run } from "./types";
 import { Modal, Seg } from "./editor";
 
 type Case = {
@@ -57,17 +57,20 @@ type Receipt = {
   }[];
 };
 const maxSource = 500_000;
+type Replay = NonNullable<Run["case"]>;
 
 export function CasePlans({
   project,
   close,
   openRun,
+  replay,
 }: {
   project: Project;
   close: () => void;
   openRun: (id: string) => void;
+  replay?: Replay;
 }) {
-  const [tab, setTab] = useState("Datasets");
+  const [tab, setTab] = useState(replay ? "Launch plan" : "Datasets");
   const [datasets, setDatasets] = useState<DatasetSummary[]>([]);
   const [error, fail] = useState("");
   useEffect(() => {
@@ -112,7 +115,12 @@ export function CasePlans({
           />
         </div>
         <div hidden={tab !== "Launch plan"}>
-          <LaunchPlan project={project} datasets={datasets} openRun={openRun} />
+          <LaunchPlan
+            project={project}
+            datasets={datasets}
+            openRun={openRun}
+            replay={replay}
+          />
         </div>
       </div>
     </Modal>
@@ -288,19 +296,26 @@ function DatasetLibrary({
               event.target.value = "";
               if (!file) return;
               changed();
-              if (file.size > maxSource) {
-                fail("Choose a file up to 500 KB.");
+              if (file.size > maxSource * 4 + 3) {
+                fail("Choose a file up to 500,000 characters.");
                 return;
               }
               setBusy(true);
               try {
-                setSource(await file.text());
+                const decoded = new TextDecoder("utf-8", {
+                  fatal: true,
+                }).decode(await file.arrayBuffer());
+                if ([...decoded].length > maxSource) {
+                  fail("Choose a file up to 500,000 characters.");
+                  return;
+                }
+                setSource(decoded);
                 if (file.name.toLowerCase().endsWith(".jsonl"))
                   setFormat("jsonl");
                 else if (file.name.toLowerCase().endsWith(".csv"))
                   setFormat("csv");
               } catch {
-                fail("Couldn’t read the file.");
+                fail("Choose a readable UTF-8 file.");
               } finally {
                 setBusy(false);
               }
@@ -341,9 +356,10 @@ function DatasetLibrary({
           ) : (
             <>
               <p role="status">
-                {preview.cases.length} {preview.cases.length === 1 ? "case" : "cases"} · {preview.added.length} added ·{" "}
-                {preview.changed.length} changed · {preview.removed.length}{" "}
-                removed
+                {preview.cases.length}{" "}
+                {preview.cases.length === 1 ? "case" : "cases"} ·{" "}
+                {preview.added.length} added · {preview.changed.length} changed
+                · {preview.removed.length} removed
               </p>
               {preview.removed.length > 0 && (
                 <p>Removed from this revision · {preview.removed.join(", ")}</p>
@@ -400,14 +416,22 @@ function LaunchPlan({
   project,
   datasets,
   openRun,
+  replay,
 }: {
   project: Project;
   datasets: DatasetSummary[];
   openRun: (id: string) => void;
+  replay?: Replay;
 }) {
-  const [dataset, setDataset] = useState<DatasetSummary>();
+  const [dataset, setDataset] = useState<DatasetSummary | undefined>(
+    replay && { name: replay.dataset, revision: replay.revision, count: 0 },
+  );
   const [versions, setVersions] = useState<Dataset>();
-  const [selection, setSelection] = useState("");
+  const [selection, setSelection] = useState(
+    project.definition.scenarios.some((item) => item.id === replay?.template)
+      ? replay!.template
+      : "",
+  );
   const [targets, setTargets] = useState(["demo", "demo-fixed"]);
   const [attempts, setAttempts] = useState(1);
   const [change, setChange] = useState("");
@@ -416,8 +440,36 @@ function LaunchPlan({
   const [lookup, setLookup] = useState(
     () => sessionStorage.getItem("lastLaunchPlan") ?? "",
   );
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(!!replay);
   const [error, fail] = useState("");
+  useEffect(() => {
+    if (!replay) return;
+    const controller = new AbortController();
+    api<Dataset>(
+      "datasets/" +
+        encodeURIComponent(replay.dataset) +
+        "?revision=" +
+        replay.revision,
+      undefined,
+      "GET",
+      false,
+      controller.signal,
+    ).then(
+      (detail) => {
+        if (controller.signal.aborted) return;
+        setVersions(detail);
+        setBusy(false);
+      },
+      (e) => {
+        if (controller.signal.aborted) return;
+        setDataset(undefined);
+        setSelection("");
+        fail(e.message);
+        setBusy(false);
+      },
+    );
+    return () => controller.abort();
+  }, [replay]);
   const [uncertain, setUncertain] = useState(
     () => sessionStorage.getItem("pendingCasePlan") ?? "",
   );
@@ -478,7 +530,11 @@ function LaunchPlan({
         }
       }
     } catch (e) {
-      if (action === "start" && e instanceof ApiError && e.status === 422) {
+      if (
+        action === "start" &&
+        e instanceof ApiError &&
+        e.reason === "plan_stale"
+      ) {
         pending.current = undefined;
         recover("");
         setPreview(undefined);

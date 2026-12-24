@@ -125,7 +125,7 @@ def dataset(name: str, revision: str = ""):
 
 def _read_case_source(path):
     try:
-        with Path(path).open(encoding="utf-8") as file:
+        with Path(path).open(encoding="utf-8", newline="") as file:
             source = file.read(MAX_CASE_SOURCE + 1)
     except (OSError, UnicodeError) as exc:
         raise argparse.ArgumentTypeError("Cannot read the UTF-8 case file.") from exc

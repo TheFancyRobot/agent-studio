@@ -1,5 +1,18 @@
 import { expect, test } from "@playwright/test";
 
+test.afterEach(async ({ request }) => {
+  const project = await (await request.get("/api/project")).json();
+  project.definition.scenarios = project.definition.scenarios.filter(
+    (scenario: { id: string }) =>
+      !/^case-plan-fixture-(light|dark)$/.test(scenario.id),
+  );
+  await expect(
+    await request.put("/api/project", {
+      data: { revision: project.revision, definition: project.definition },
+    }),
+  ).toBeOK();
+});
+
 for (const colorScheme of ["light", "dark"] as const) {
   test(
     "preview case imports and recover a mock launch plan in " + colorScheme,
@@ -20,6 +33,12 @@ for (const colorScheme of ["light", "dark"] as const) {
       });
       const name = "booking-" + colorScheme;
       await dialog.getByLabel("Dataset name").fill(name);
+      await dialog.getByLabel("Import file (optional)").setInputFiles({
+        name: "invalid.csv",
+        mimeType: "text/csv",
+        buffer: Buffer.from([0xc3, 0x28]),
+      });
+      await expect(dialog.getByRole("alert")).toContainText("UTF-8");
       await dialog
         .getByLabel("Case source")
         .fill("id,input.day\ncase-a,Friday\ncase-a,Thursday");
@@ -50,7 +69,11 @@ for (const colorScheme of ["light", "dark"] as const) {
         "Saved dataset revision",
       );
       const project = await (await request.get("/api/project")).json();
-      const template = { ...project.definition.scenarios[0], id: name };
+      const template = {
+        ...project.definition.scenarios[0],
+        id: "case-plan-fixture-" + colorScheme,
+        name: "Case plan fixture in " + colorScheme,
+      };
       project.definition.scenarios.push(template);
       template.turns = [
         "I need to move my appointment.",
@@ -82,26 +105,41 @@ for (const colorScheme of ["light", "dark"] as const) {
         before,
       );
       const path = "**/api/launch-plans";
-      await page.route(
-        path,
-        async (route) => {
-          const accepted = await route.fetch();
-          expect(accepted.status()).toBe(202);
-          await route.abort();
-        },
-        { times: 1 },
-      );
+      const keys: string[] = [];
+      await page.route(path, async (route) => {
+        keys.push(route.request().postDataJSON().key);
+        if (keys.length === 1) {
+          return route.fulfill({
+            status: 422,
+            json: {
+              reason: "queue_full",
+              detail: "Wait for active runs and retry.",
+            },
+          });
+        }
+        if (keys.length === 2) {
+          expect((await route.fetch()).status()).toBe(202);
+          return route.abort();
+        }
+        return route.continue();
+      });
       await review
         .getByRole("button", { name: "Start 2 attempts" })
         .press("Enter");
-      await expect(dialog.getByRole("alert")).toBeVisible();
+      await expect(dialog.getByRole("alert")).toContainText(
+        "Wait for active runs",
+      );
       const retry = review.getByRole("button", { name: "Retry same request" });
+      await retry.press("Enter");
+      await expect(dialog.getByRole("alert")).toContainText("Failed to fetch");
       await expect(retry).toBeEnabled();
       await retry.press("Enter");
       const receipt = dialog.getByRole("region", { name: "Launch receipt" });
       await expect(receipt.getByRole("status")).toContainText(
         "2 of 2 runs finished",
       );
+      expect(keys).toHaveLength(3);
+      expect(new Set(keys).size).toBe(1);
       expect((await (await request.get("/api/runs")).json()).length).toBe(
         before + 2,
       );
@@ -117,6 +155,23 @@ for (const colorScheme of ["light", "dark"] as const) {
       await expect(
         page.getByText(/Dataset .*revision .*case case-a/),
       ).toBeVisible();
+      const rejudge = page.getByRole("button", {
+        name: "Rejudge",
+        exact: true,
+      });
+      await expect(rejudge).toBeEnabled();
+      await rejudge.press("Enter");
+      await expect(page.getByLabel("Grading version")).toHaveValue("1");
+      await page
+        .getByRole("button", { name: "Plan another test" })
+        .press("Enter");
+      await expect(dialog.getByLabel("Use saved cases (optional)")).toHaveValue(
+        name,
+      );
+      await expect(dialog.getByLabel("Scenario template")).toHaveValue(
+        template.id,
+      );
+      await expect(dialog.getByLabel("Dataset revision")).toBeVisible();
     },
   );
 }

@@ -2126,7 +2126,7 @@ function App() {
                   <h1 ref={heading} tabIndex={-1}>
                     {s.name}
                   </h1>
-                  {run && !current && (
+                  {run && !current && !run.case && (
                     <p className="muted mt-2">
                       This scenario is no longer in the project. Restore it to
                       rejudge or run again.
@@ -2149,7 +2149,7 @@ function App() {
                         <>
                           <button
                             className="btn"
-                            disabled={!current || loading}
+                            disabled={(!current && !run.case) || loading}
                             onClick={() => {
                               const recipients = [];
                               if (
@@ -2194,23 +2194,33 @@ function App() {
                             <RefreshCw />
                             Rejudge
                           </button>
-                          <button
-                            className="btn btn-primary"
-                            disabled={!current}
-                            onClick={() => {
-                              scenario(s.id);
-                              choose(run.target);
-                              setSpeech({
-                                tts: run.speech?.tts?.name,
-                                stt: run.speech?.stt?.name,
-                              });
-                              ref(run.change);
-                              modeSet(run.manual ? "Interactive" : "Scripted");
-                            }}
-                          >
-                            <Play />
-                            Run again
-                          </button>
+                          {run.case ? (
+                            <button
+                              className="btn btn-primary"
+                              onClick={() => modal("case-replay")}
+                            >
+                              <Play />
+                              Plan another test
+                            </button>
+                          ) : (
+                            <button
+                              className="btn btn-primary"
+                              disabled={!current}
+                              onClick={() => {
+                                scenario(s.id);
+                                choose(run.target);
+                                setSpeech({
+                                  tts: run.speech?.tts?.name,
+                                  stt: run.speech?.stt?.name,
+                                });
+                                ref(run.change);
+                                modeSet(run.manual ? "Interactive" : "Scripted");
+                              }}
+                            >
+                              <Play />
+                              Run again
+                            </button>
+                          )}
                         </>
                       )}
                     </>
@@ -3264,9 +3274,10 @@ function App() {
           )}
         </main>
       </div>
-      {dialog === "case-plans" && (
+      {(dialog === "case-plans" || dialog === "case-replay") && (
         <CasePlans
           project={p}
+          replay={dialog === "case-replay" ? run?.case : undefined}
           close={() => modal("")}
           openRun={(member) => selectRun(member)}
         />

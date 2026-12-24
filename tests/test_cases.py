@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 
 from agent_studio.api import create_app
 from agent_studio.cases import DatasetCommit, DatasetImport, PlanSelection, PlanStart, parse_cases
+from agent_studio.storage import encrypt
 from agent_studio.workspace import Workspace, init
 
 
@@ -197,5 +198,37 @@ async def test_matrix_preview_pins_setup_and_cancels_remaining_without_losing_re
         assert w.start_plan(request, "web")["runs"] == statuses
         with pytest.raises(ValueError, match="different parameters"):
             w.start_plan(request.model_copy(update={"preview": "0" * 64}), "web")
+    finally:
+        await w.stop()
+
+
+async def test_encrypt_preserves_case_history_and_plan_receipt(tmp_path):
+    root = tmp_path / "workspace"
+    init(root, examples=True, plaintext=True)
+    w = Workspace(root)
+    try:
+        install_template(w)
+        first = commit(w, records(1))
+        second = commit(w, records(1, "Monday"), first)
+        selection = PlanSelection(
+            selection="reschedule", dataset="bookings", dataset_revision=first, targets=["demo"]
+        )
+        preview = w.plan_preview(selection)
+        request = PlanStart(selection=selection, preview=preview["preview"], key="booking")
+        w.start_plan(request, "api")
+        await asyncio.gather(*w.jobs.values())
+        receipt = w.plan_status("booking")
+    finally:
+        await w.stop()
+
+    encrypt(root, tmp_path / "plaintext-backup")
+
+    w = Workspace(root)
+    try:
+        assert w.encrypted
+        assert w.datasets.get("bookings")["revisions"] == [second, first]
+        assert w.datasets.get("bookings", first)["cases"] == records(1)
+        assert w.start_plan(request, "api") == receipt
+        assert not w.jobs
     finally:
         await w.stop()
