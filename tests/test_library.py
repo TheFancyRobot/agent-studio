@@ -116,25 +116,30 @@ async def test_shared_caller_profile_has_a_revision_and_preserves_previous_runs(
         definition["caller_profiles"] = {
             "booking": {"behavior": "correction", "goal": "Correct the booked day.", "max_turns": 2}
         }
+        definition["scenarios"].append({**definition["scenarios"][1], "id": "third"})
+        definition["suites"]["both"].append("third")
         for scenario in definition["scenarios"]:
             scenario["caller_profile"] = "booking"
         saved = w.save(w.project()["revision"], None, definition)
         previous = saved["resolved_callers"]["first"]
         assert saved["resolved_callers"]["second"] == previous
+        assert saved["resolved_callers"]["third"] == previous
         ids = w.launch("both", "", None, False, None)
         await asyncio.gather(*w.jobs.values())
         before = w.get(ids[0])
         assert before["scenario"]["caller_profile_revision"] == previous["caller_profile_revision"]
         assert "Correct the booked day." in before["scenario"]["persona"]
         assert before["scenario"]["max_turns"] == 2
-        assert len(caller.prompts) == 2
+        assert len(caller.prompts) == 3
         assert all("correct it once" in prompt for prompt in caller.prompts)
 
         definition["caller_profiles"]["booking"].update(
             goal="Ask for one handoff.", behavior="handoff"
         )
         preview = w.preview(saved["revision"], None, definition)
-        assert any("caller profiles" in line for line in preview["summary"])
+        assert "Changed caller profiles · booking" in preview["summary"]
+        for scenario in ("first", "second", "third"):
+            assert f"{scenario} · New revision of caller profile booking" in preview["summary"]
         after = w.save(saved["revision"], preview["source"], None)
         current = after["resolved_callers"]["first"]
         assert current["caller_profile_revision"] != previous["caller_profile_revision"]

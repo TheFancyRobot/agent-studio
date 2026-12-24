@@ -183,6 +183,13 @@ def change_summary(before: Project, after: Project) -> list[str]:
         ):
             if getattr(previous, field) != getattr(spec, field):
                 changes.append(f"{label} changed")
+        if (
+            spec.caller_profile
+            and previous.caller_profile == spec.caller_profile
+            and before.resolved[spec.id].caller_profile_revision
+            != after.resolved[spec.id].caller_profile_revision
+        ):
+            changes.append(f"New revision of caller profile {spec.caller_profile}")
         if digest(previous.mocks) != digest(spec.mocks):
             changes.append("Mock responses changed")
         if changes:
