@@ -6,6 +6,7 @@ import json
 import os
 import re
 import tempfile
+import time
 import wave
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -547,12 +548,15 @@ async def synthesize(text, transport=None):
 
 
 async def speak(client, text, boundary):
+    start = time.monotonic()
     if isinstance(text, dict):
         audio = _caller_wav(base64.b64decode(text["pcm"], validate=True))
     else:
         audio = await synthesize(text)
+    prepared = round((time.monotonic() - start) * 1000)
     boundary()
     await client.play(audio)
+    return prepared
 
 
 async def transcribe(audio, transport=None):
@@ -625,9 +629,15 @@ def recognition_service():
     from pipecat.utils.time import time_now_iso8601
 
     class Recognition(SegmentedSTTService):
+        sample = None
+        segments = 0
+
         async def run_stt(self, audio):
+            start = time.monotonic()
             text = await transcribe(audio)
             if text.strip():
+                self.segments += 1
+                self.sample = (start, text.strip(), round((time.monotonic() - start) * 1000))
                 yield TranscriptionFrame(text, "agent", time_now_iso8601())
 
     model = os.getenv("STUDIO_STT_MODEL")

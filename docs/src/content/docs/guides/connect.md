@@ -165,14 +165,16 @@ Studio calculates positions from the recorded packets and the recorder’s pause
 
 ### Inspect observed voice timing
 
-Open **Voice timing** above the transcript in a saved voice attempt. Supported PCM targets record stages on the Studio audio worker’s monotonic clock. The view shows p50 and p95 using nearest rank, and the sample count for each stage. Choose **Slowest reply** to inspect its evidence event.
+Open **Voice timing** above the transcript in a saved voice attempt. Supported PCM targets and Pipecat two-way speech record stages on the Studio audio worker’s monotonic clock. The view shows p50 and p95 using nearest rank, and the sample count for each stage. Choose **Slowest reply** to inspect its evidence event.
 
 - **Prepare caller audio** measures local preparation, including speech synthesis for scripted text or resampling for a supplied clip. Interrupted and deferred clips may lack this measurement.
 - **Caller end to first non-silent reply packet** starts after Studio sends the final caller clip frame and ends at the first non-silent reply packet it observes. This includes any network delay and provider processing. Studio leaves the value unavailable when audio overlaps.
 - **First to last non-silent reply packet** measures arrival times. It may be zero for a single packet and can differ from the duration heard in playback.
 - **Last non-silent reply packet to recognition start** includes Studio’s reply-boundary wait and recognition input preparation. **Recognize reply** measures the recognition call itself.
 
-The attempt’s `voice_timing` map in REST is keyed by saved reply event ID. It identifies `pcm-observed-v1` and `worker-monotonic`. Greetings and ambiguous audio do not supply samples. Earlier runs, Pipecat modes and other adapters without these checkpoints report unavailable. In **Compare launches**, expand **Compare voice timing** to see the baseline and current percentiles. The comparison groups matching setups by saved target, adapter and mode, and counts absent or incompatible measurements as missing. The exported comparison includes the stage aggregates without adding transcripts. The existing **Latency** check still uses its send-to-reply metric.
+With **pipecat-speech**, check **Prepare caller audio** and **Recognize reply**. Studio times preparation before handing audio to Pipecat. It counts this once, on the first spoken reply to the caller. An interruption starts a new input without a preparation sample. Recognition time is available when a single segment recognized since the send matches the complete spoken reply. Combined or ambiguous transcripts have no timing. The three packet stages are unavailable because Pipecat handles buffering and playback. Generated text and speaking notifications cannot supply these measurements.
+
+The attempt’s `voice_timing` map in REST is keyed by saved reply event ID. It identifies `pcm-observed-v1` and `worker-monotonic`. Greetings and ambiguous audio do not supply samples. Earlier runs, Pipecat without reply recognition and other adapters without these checkpoints report unavailable. Open **Triage, reports and baseline**, choose **Compare launches**, then expand **Compare voice timing** to see the baseline and current percentiles. The comparison groups matching setups by saved target, adapter and mode, and counts absent or incompatible measurements as missing. The exported comparison includes the stage aggregates without adding transcripts. The existing **Latency** check still uses its send-to-reply metric.
 
 ## Hosted voice calls
 

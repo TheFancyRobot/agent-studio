@@ -510,3 +510,61 @@ async def test_tool_can_finish_after_the_only_reply(completion, tool_only):
     async with asyncio.timeout(3):
         kinds = [event.kind async for event in bot.turn("Remind me")]
     assert kinds == ["agent", "tool"] + (["result"] if completion else [])
+
+
+async def test_spoken_timing_stays_with_its_reply(monkeypatch):
+    from unittest.mock import AsyncMock, Mock
+
+    pytest.importorskip("pipecat")
+    from pipecat.evals import client
+
+    fake = AsyncMock()
+    create = Mock(spec=client.EvalClient, return_value=fake)
+    monkeypatch.setattr(client, "EvalClient", create)
+    monkeypatch.setenv("STUDIO_STT_MODEL", "fixture")
+
+    async def prepare(_):
+        await asyncio.sleep(0.02)
+        return BytesIO()
+
+    async def transcribe(segment):
+        await asyncio.sleep(0.03)
+        return segment.decode()
+
+    monkeypatch.setattr("agent_studio.providers.synthesize", prepare)
+    monkeypatch.setattr("agent_studio.providers.transcribe", transcribe)
+    bot = Pipecat("ws://localhost", audio=True, listen=True)
+    await bot.start()
+    speech = create.call_args.kwargs["bot_stt"]
+
+    async def play(_):
+        # Queue all replies before the caller sees any of them.
+        for text in ("stale", "first", "second", "third and fourth"):
+            if text == "first":
+                await bot.stream.append(
+                    bot.stream.rtvi_message_to_event({"type": "bot-llm-started"})
+                )
+            for part in text.split(" and "):
+                async for frame in speech.run_stt(part.encode()):
+                    assert frame.text == part
+            await bot.stream.bot_turn_stopped(text)
+        # Two in-flight recognitions with the same words have no unique timing.
+        for _ in range(2):
+            async for _ in speech.run_stt(b"same"):
+                pass
+        await bot.stream.bot_turn_stopped("same")
+
+    fake.play.side_effect = play
+    replies = [e async for e in bot.turn("hello")]
+    assert [e.text for e in replies] == ["first", "second", "third and fourth", "same"]
+    first, second = [e.data["voice_timing"] for e in replies[:2]]
+    assert first["caller_prepare_ms"] >= 15
+    assert second["caller_prepare_ms"] is None
+    for timing in (first, second):
+        assert timing["definition"] == "pcm-observed-v1"
+        assert timing["clock"] == "worker-monotonic"
+        assert timing["recognition_ms"] >= 25
+        assert timing["caller_end_to_first_audio_ms"] is None
+        assert timing["reply_packet_span_ms"] is None
+        assert timing["reply_end_to_recognition_ms"] is None
+    assert replies[2].data == replies[3].data == {"source": "audio"}

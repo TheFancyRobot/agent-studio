@@ -177,8 +177,8 @@ export type VoiceTimingSample = {
   clock: string;
   caller_prepare_ms: number | null;
   caller_end_to_first_audio_ms: number | null;
-  reply_packet_span_ms: number;
-  reply_end_to_recognition_ms: number;
+  reply_packet_span_ms: number | null;
+  reply_end_to_recognition_ms: number | null;
   recognition_ms: number;
 };
 
