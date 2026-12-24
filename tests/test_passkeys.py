@@ -754,12 +754,15 @@ async def verify_jobs(agent, studio, flags, target, catalog, lab, client, auth):
         "--until",
         "2090-01-01T15:00:00Z",
     ]
+    await run(*schedule, "--retain-days", "0", expected=2)
+    schedule += ["--retain-days", "7"]
     assert "Scheduled" in await run(*schedule)
     await run(*schedule, expected=2)
     dispatch = ["team", "dispatch", "--workspace", workspace]
     assert "No job due" in await run(*dispatch)
     listing = ["team", "scheduled", "--workspace", workspace]
     [approval] = json.loads(await run(*listing))
+    assert approval["retain_days"] == 7
     assert approval["job"] == job and approval["at"] == "2090-01-01T14:00:00+00:00"
     await run("team", "unschedule", job, "--workspace", workspace)
     assert json.loads(await run(*listing)) == []
@@ -779,6 +782,14 @@ async def verify_jobs(agent, studio, flags, target, catalog, lab, client, auth):
         ("completed", "pass")
     ] * 2
     assert (await agent.call_tool("job_status", args)).structured_content == done
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("STUDIO_KEY_FILE", str(worker_key))
+        w = Workspace(workspace)
+        try:
+            (expires,) = w.db.execute("SELECT expires FROM team_expiry").fetchone()
+            assert 6 * 86400 < expires - time.time() <= 7 * 86400
+        finally:
+            w.resources.close()
     recent = (await agent.call_tool("recent_jobs", target)).structured_content
     assert recent["can_start"] and recent["can_cancel"] and recent["can_read"]
     assert recent["jobs"][0]["id"] == job and recent["jobs"][0]["selection"] == "booking"
@@ -808,7 +819,7 @@ async def verify_jobs(agent, studio, flags, target, catalog, lab, client, auth):
         db.execute(
             "UPDATE studio.summary_limits SET days=2 WHERE org='north' AND environment='dev'"
         )
-    assert json.loads(await run(*work, "booking", "--recover")) == done
+    assert json.loads(await run(*work, "booking", "--recover", "--retain-days", "7")) == done
     with pytest.MonkeyPatch.context() as patch:
         patch.setenv("STUDIO_KEY_FILE", str(worker_key))
         w = Workspace(workspace)
@@ -885,21 +896,63 @@ async def verify_jobs(agent, studio, flags, target, catalog, lab, client, auth):
     async with await asyncio.start_server(disconnect, "127.0.0.1", 0) as server:
         port = server.sockets[0].getsockname()[1]
         env.update(STUDIO_TARGET_URL=f"http://127.0.0.1:{port}/v1", STUDIO_TARGET_MODEL="fixture")
-        failure = json.loads(await run(*approved))
+        # Fail the result commit after finish_job returns, without rolling back the claim.
+        with team.connect("agent-studio") as db:
+            db.execute("""
+                CREATE FUNCTION studio.reject_finish() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN RAISE EXCEPTION 'unconfirmed'; END $$;
+                CREATE CONSTRAINT TRIGGER reject_finish AFTER UPDATE ON studio.jobs
+                DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.state = 'finished')
+                EXECUTE FUNCTION studio.reject_finish()
+            """)
+        await run(*approved, "--retain-days", "1", expected=2)
+        assert (await agent.call_tool("job_status", lost)).structured_content["state"] == "running"
+        with team.connect("agent-studio") as db:
+            db.execute(
+                "DROP TRIGGER reject_finish ON studio.jobs; DROP FUNCTION studio.reject_finish()"
+            )
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setenv("STUDIO_KEY_FILE", str(worker_key))
+            w = Workspace(workspace)
+            try:
+                assert w.db.execute("SELECT count(*) FROM team_expiry").fetchone() == (1,)
+            finally:
+                w.resources.close()
+        failure = json.loads(await run(*approved, "--recover"))
         assert failure["state"] == "finished"
         assert failure["summary"]["results"] == [
             {"scenario": "reschedule", "execution": "error", "verdict": "inconclusive"}
         ]
         assert (await agent.call_tool("job_status", lost)).structured_content == failure
-        # Simulate loss of the last queue transaction after recording the failed turn.
-        with team.connect("agent-studio") as db:
-            db.execute(
-                "UPDATE studio.jobs SET state='running',result=NULL WHERE id=%s", (lost["job"],)
-            )
-        assert json.loads(await run(*approved, "--recover")) == failure
         assert len(requests) == 1 and requests[0]["messages"][-1]["role"] == "user"
     env.pop("STUDIO_TARGET_URL")
     env.pop("STUDIO_TARGET_MODEL")
+    prune = ["team", "prune-worker", "--workspace", workspace]
+    assert json.loads(await run(*prune)) == {"eligible": 0, "removed": 0, "held": 0}
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("STUDIO_KEY_FILE", str(worker_key))
+        w = Workspace(workspace)
+        try:
+            with w.db:
+                assert w.db.execute("UPDATE team_expiry SET expires=1").rowcount == 1
+            before = w.db.execute("SELECT count(*) FROM runs").fetchone()[0]
+        finally:
+            w.resources.close()
+    assert json.loads(await run(*prune)) == {"eligible": 1, "removed": 0, "held": 0}
+    assert "No job due" in await run(*dispatch)
+    assert json.loads(await run(*prune, "--apply"))["removed"] == 0
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("STUDIO_KEY_FILE", str(worker_key))
+        w = Workspace(workspace)
+        try:
+            assert w.db.execute("SELECT count(*) FROM runs").fetchone()[0] == before - 2
+        finally:
+            w.resources.close()
+    assert (await agent.call_tool("job_status", args)).structured_content == done
+    assert (await agent.call_tool("submit_job", {**args, **spec})).structured_content[
+        "state"
+    ] == "accepted"
+    await run(*work, "booking", expected=2)
     with team.connect("agent-studio") as db:
         db.execute("""INSERT INTO studio.roles VALUES ('north','submitter','{project.read,run.start,run.cancel}');
             UPDATE studio.grants SET role='submitter' WHERE org='north' AND principal='00000000-0000-0000-0000-000000000002'""")

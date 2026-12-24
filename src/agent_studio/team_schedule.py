@@ -12,6 +12,11 @@ from .schema import digest
 
 
 def arguments(commands):
+    prune = commands.add_parser(
+        "prune-worker", allow_abbrev=False, help="Preview or remove expired worker launches"
+    )
+    prune.add_argument("--workspace", type=Path, required=True)
+    prune.add_argument("--apply", action="store_true")
     for operation in ("scheduled", "unschedule", "dispatch"):
         cmd = commands.add_parser(operation)
         cmd.add_argument("--workspace", type=Path, required=True)
@@ -36,9 +41,60 @@ def prepare(w):
     w.db.execute(
         "CREATE TABLE IF NOT EXISTS team_schedule(job TEXT PRIMARY KEY,due INTEGER,deadline INTEGER,approval TEXT)"
     )
+    w.db.execute(
+        "CREATE TABLE IF NOT EXISTS team_expiry(key TEXT PRIMARY KEY, expires REAL NOT NULL)"
+    )
+    w.db.execute("CREATE INDEX IF NOT EXISTS worker_due ON team_expiry(expires,key)")
 
 
-def schedule(w, job, scope, spec, target, at, until):
+def prune(w, apply):
+    # Keep whole launches and the request IDs that prevent a repeated dispatch.
+    batch = []
+    held = []
+    with w.db:
+        w.db.execute("BEGIN IMMEDIATE")
+        now = time.time()
+        due = w.db.execute(
+            "SELECT key FROM team_expiry WHERE expires<=? ORDER BY expires,key LIMIT 10", (now,)
+        )
+        for (key,) in due:
+            ids = w.launch_ids(key)
+            if not ids or not key.startswith("team/"):
+                raise ValueError("Check the expired worker receipt.")
+            referenced = w.db.execute(
+                """
+                SELECT 1 FROM json_each(?) WHERE value IN (
+                    SELECT id FROM pins
+                    UNION ALL SELECT json_extract(s.value,'$.run') FROM case_sources, json_each(body) s
+                    UNION ALL SELECT r.value FROM change_reviews, json_each(run_ids) r
+                ) LIMIT 1
+                """,
+                (json.dumps(ids),),
+            ).fetchone()
+            if referenced or any(
+                run["actor"] != "team"
+                or run["busy"]
+                or run["record"]
+                or run["launch"]["ids"] != ids
+                or run.get("triage")
+                or len(run["grades"]) > 1
+                for run in map(w.get, ids)
+            ):
+                held.append(key)
+                continue
+            batch.append((key, ids))
+        if apply:
+            # Held launches must not starve the rest of the backlog.
+            w.db.executemany(
+                "UPDATE team_expiry SET expires=? WHERE key=?", ((now + 86400, key) for key in held)
+            )
+            for key, ids in batch:
+                w.db.executemany("DELETE FROM runs WHERE id=?", ((i,) for i in ids))
+                w.db.execute("DELETE FROM team_expiry WHERE key=?", (key,))
+    return {"eligible": len(batch), "removed": len(batch) if apply else 0, "held": len(held)}
+
+
+def schedule(w, job, scope, spec, target, at, until, retain_days=None):
     prepare(w)
     if not time.time() < at < until:
         raise ValueError("Choose a future start and a later deadline.")
@@ -52,6 +108,8 @@ def schedule(w, job, scope, spec, target, at, until):
         "target": target,
         **spec.model_dump(),
     }
+    if retain_days is not None:
+        approval["retain_days"] = retain_days
     with w.db:
         if not w.db.execute(
             "INSERT OR IGNORE INTO team_schedule VALUES (?,?,?,?)",
@@ -61,13 +119,16 @@ def schedule(w, job, scope, spec, target, at, until):
     print("Scheduled", job.hex, "on this worker.")
 
 
-def execute(operation, workspace, job=None):
+def execute(operation, workspace, job=None, apply=False):
     from .team_jobs import process
     from .workspace import Workspace
 
     w = Workspace(workspace)
     try:
         prepare(w)
+        if operation == "prune-worker":
+            print(json.dumps(prune(w, apply)))
+            return
         if operation == "scheduled":
             rows = w.db.execute("SELECT * FROM team_schedule ORDER BY due,job")
             print(
@@ -98,6 +159,9 @@ def execute(operation, workspace, job=None):
             (time.time(),),
         ).fetchone()
         if not row:
+            result = prune(w, True)
+            if result["eligible"] or result["held"]:
+                print(json.dumps(result), file=sys.stderr)
             print("No job due.")
             return
         job_id, due, deadline, body = row

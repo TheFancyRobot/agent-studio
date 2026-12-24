@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Literal
 from uuid import UUID
 
+import sqlcipher3
 from cryptography.exceptions import InvalidTag
 from pydantic import Field, TypeAdapter
 
@@ -74,7 +75,7 @@ class Queue(Schema):
 
 def arguments(commands):
     worker = commands.add_parser(
-        "work", help="Approve one queued job on a dedicated encrypted workspace"
+        "work", allow_abbrev=False, help="Approve one queued job on a dedicated encrypted workspace"
     )
     worker.add_argument("job", type=UUID)
     worker.add_argument("--workspace", type=Path, required=True)
@@ -84,6 +85,11 @@ def arguments(commands):
     worker.add_argument("--selection", required=True)
     worker.add_argument("--target", required=True)
     worker.add_argument("--recover", action="store_true")
+    worker.add_argument(
+        "--retain-days",
+        type=int,
+        help="Expire this job’s local history after confirmation (1–3650 days, off by default)",
+    )
     worker.add_argument(
         "--at", type=team_schedule.timestamp, help="Approve a future run, ISO time with offset"
     )
@@ -286,8 +292,12 @@ def process(
     at=None,
     until=None,
     approved=None,
+    retain_days=None,
 ):
     import psycopg
+
+    if retain_days is not None and (type(retain_days) is not int or not 1 <= retain_days <= 3650):
+        raise ValueError("Choose 1 to 3650 days for local retention.")
 
     TypeAdapter(Name).validate_python(target, strict=True)
     if (at is None) != (until is None) or (recover and at is not None):
@@ -311,7 +321,7 @@ def process(
                 raise ValueError("Check the approved selection and published version.")
             if at is not None:
                 db.rollback()
-                team_schedule.schedule(w, job, scope, spec, target, at, until)
+                team_schedule.schedule(w, job, scope, spec, target, at, until, retain_days)
                 return
             if approved and approved[:2] != (spec.version, spec.revision):
                 raise ValueError("Scheduled approval no longer matches this job.")
@@ -328,6 +338,19 @@ def process(
                 raise ValueError("Result not accepted. Check the original job and worker.")
     except psycopg.Error:
         raise ValueError("Job state unconfirmed. Check its status before recovery.") from None
+    # The queue commit must succeed before this worker can expire recovery evidence.
+    if retain_days is not None:
+        try:
+            team_schedule.prepare(w)
+            with w.db:
+                w.db.execute(
+                    "INSERT OR REPLACE INTO team_expiry VALUES (?,?)",
+                    (key, time.time() + retain_days * 86400),
+                )
+        except sqlcipher3.DatabaseError:
+            raise ValueError(
+                "Job finished. Local retention unconfirmed. Check the worker workspace."
+            ) from None
     print(Receipt(id=job.hex, state="finished", version=version, summary=summary).model_dump_json())
 
 
@@ -346,6 +369,10 @@ async def execute(w, key, spec, target, recover, commit, window=None):
         raise ValueError("Choose an explicit worker target.")
     saved = w.db.execute("SELECT ids FROM requests WHERE key=?", (key,)).fetchone()
     if saved:
+        # A restored queue can reopen an older claim. Hold evidence until the new confirmation.
+        team_schedule.prepare(w)
+        with w.db:
+            w.db.execute("DELETE FROM team_expiry WHERE key=?", (key,))
         ids = json.loads(saved[0])
     elif recover:
         raise ValueError("No saved launch in this workspace. Never restart an uncertain job.")
@@ -363,7 +390,12 @@ async def execute(w, key, spec, target, recover, commit, window=None):
         await asyncio.gather(*(w.jobs[i] for i in ids), return_exceptions=True)
     results = []
     for run_id in ids:
-        run = w.get(run_id)
+        try:
+            run = w.get(run_id)
+        except ValueError:
+            raise ValueError(
+                "Local worker evidence unavailable. Check retention and job status before recovery."
+            ) from None
         if (
             run["target"] != target
             or run["revision"] != spec.revision
