@@ -356,9 +356,17 @@ test("an audio target can still need a key and local transcription setup", async
   p.targets["vapi-voice.qa"].speech.stt![0].provider = "apple";
   p.speech_issue = "Apple recognition unavailable.";
   await settings(page);
-  await expect(
-    row.getByRole("link", { name: "Troubleshoot Apple recognition" }),
-  ).toHaveAttribute("href", /#helper-cache-and-troubleshooting$/);
+  const help = row.getByRole("link", {
+    name: "Troubleshoot Apple recognition",
+  });
+  await expect(row).toBeVisible();
+  await expect(help).toHaveCount(0);
+  p.targets["vapi-voice.qa"].speech.stt![0].launch_issue = p.speech_issue;
+  await settings(page);
+  await expect(help).toHaveAttribute(
+    "href",
+    /#helper-cache-and-troubleshooting$/,
+  );
 });
 
 test("saving a missing suite key preserves the draft until explicit review", async ({

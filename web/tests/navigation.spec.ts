@@ -36,7 +36,7 @@ test("workspace drawer traps focus, restores the trigger and follows the layout 
   await expect(
     page.getByRole("heading", { name: "Confirm an existing booking" }),
   ).toBeVisible();
-  await expect(toggle).toBeFocused();
+  await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
   await toggle.click();
   await resize(781);
   await expect(drawer).toHaveCount(0);

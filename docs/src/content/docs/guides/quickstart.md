@@ -49,9 +49,15 @@ The `--examples` flag adds the same tests during initialization. Skip `init` whe
 3. Choose **Pin this run**. Select **Run again**, choose **demo-fixed**, add a change reference such as `fix-17` and choose **Run test**.
 4. Expect **Pass**. Compare with the pinned run. The caller turns and criteria stayed the same. The tool arguments changed.
 
-To try an unscripted conversation, choose **Interactive** and **Start session**. Type a caller message, wait for a reply and choose **End** to evaluate. You can draft the next message as soon as the input returns. A late acknowledgment preserves newer text. If a send fails, check the transcript before resending. The demo only recognizes a few scheduling phrases. [Configure models and speech in Settings](/agent-studio/guides/settings/) or [connect a real agent](/agent-studio/guides/connect/) for natural conversation.
+To try an unscripted conversation, choose **Interactive**. If the scenario has multiple attempts, **Edit attempts** takes you to the saved scenario setting. Changing it also affects scripted runs. Choose a single-attempt scenario to leave the original unchanged.
+
+Choose **Start session**. Type a caller message and choose **Send**. Scroll up to read earlier turns and use **Jump to latest reply** to catch up. Choose **End and evaluate** to grade the turns you sent. Studio asks before discarding unsent text. **Cancel run** stops the run after confirmation. Saved transcript events and recordings from completed attempts stay in history. Studio discards any pending recording and unsent microphone audio. A partial attempt may receive an inconclusive grade.
+
+You can draft the next message as soon as the input returns. A late acknowledgment preserves newer text. If a send fails, check the transcript before resending. The demo only recognizes a few scheduling phrases. [Configure models and speech in Settings](/agent-studio/guides/settings/) or [connect a real agent](/agent-studio/guides/connect/) for natural conversation.
 
 ## Check a launch
+
+For a suite with multiple scenarios, Studio opens the first run. While you stay on that page, the screen reader announcement tracks the whole suite. After every scenario finishes, it gives the original counts for passed, failed and incomplete runs. Choose **Check merge gate** to review those counts again.
 
 If the project or integrations change while test setup is open, compare the previous and current destinations, speech profiles, evaluation services and tool policies. Check the provider settings and any version labels. **Use updated setup** accepts the current setup without running it. For a suite, review each member before accepting integration changes. If the project definition changed, reopen the suite.
 
@@ -65,7 +71,11 @@ Only the request ID survives a reload in the same tab. After reloading, check st
 
 ## Navigate recorded evidence
 
-Use **Search workspace** to narrow the scenario list by name or ID. Open a run and select a graded check with an evidence number. Press Enter to move keyboard focus to its first cited event. Studio highlights every citation for that check. Use **Back to check** on the first event to return to the judgment. On small screens, use **Toggle navigation** to reach search. Tab stays in the drawer until you choose an item or close it. Escape and **Close** return focus to the toggle.
+On small screens, open **Toggle navigation**. **Search workspace** filters scenarios, suites and the 100 most recent runs. Check the match count or use **Clear search** to restore the lists. For older results, select **Search all runs**. It carries over your query. Change the text and press Enter to search again. For repeated tests, compare the short run ID, time and target in **Recent runs**. Hover or focus a row to inspect its details.
+
+To skip long lists, press Tab from the search field, then Enter on **Skip results**. Selecting a scenario or run also moves focus to its heading. Tab reaches the actions. Shift+Tab, then Enter on **Back to search**, returns to your query. Escape or **Close** in the navigation drawer returns to the toggle.
+
+Open a run and select a graded check with an evidence number. Press Enter to move keyboard focus to its first cited event. Studio highlights every citation for that check. Use **Back to check** on the first event to return to the judgment.
 
 Use **Add triage note** to start in the owner field. Tab through the disposition and note. Saving or cancelling returns focus to **Add triage note**. Press Escape in a report preview to return to **Preview report** when no publication is running.
 

@@ -1022,3 +1022,86 @@ def test_report_http_requires_server_preview_and_forbids_destination(client):
     ]:
         response = client.post(path + "publish-report", json=data)
         assert response.status_code == 422 and "private" not in response.text
+
+
+@pytest.mark.parametrize(
+    ("selection", "reason", "remedy"),
+    [
+        ("private-missing", "unknown_selection", "Choose a scenario or suite"),
+        ("confirm", "queue_full", "Wait for active runs"),
+    ],
+)
+async def test_launch_rejection_contract(client, monkeypatch, selection, reason, remedy):
+    from mcp import Client
+
+    from agent_studio import cli
+
+    launch = Workspace.launch
+
+    def at_capacity(self, **params):
+        self.jobs.update(dict.fromkeys(range(100)))
+        try:
+            return launch(self, **params)
+        finally:
+            self.jobs.clear()
+
+    monkeypatch.setattr(Workspace, "launch", at_capacity)
+    response = client.post("/api/runs", json={"selection": selection, "key": "retry-me"})
+    assert response.status_code == 422
+    assert response.json()["reason"] == reason
+    assert remedy in response.json()["detail"]
+    assert "private-missing" not in response.text
+    assert client.get("/api/launches/retry-me").json()["ids"] == []
+    monkeypatch.setattr(httpx, "request", lambda *args, **kwargs: response)
+    with pytest.raises(cli.StudioInputError, match=reason + ".*" + remedy):
+        cli.run(selection)
+    async with Client(mcp_server()) as session:
+        result = await session.call_tool("run", {"selection": selection})
+        assert result.is_error
+        assert reason in result.content[0].text and remedy in result.content[0].text
+
+
+def test_semantic_preview_names_changed_turns_rules_and_references(client):
+    p = client.get("/api/project").json()
+    d = p["definition"]
+    scenario = d["scenarios"][0]
+    scenario["turns"].pop()
+    removed = scenario["checks"].pop()
+    scenario["target"] = "demo-fixed"
+    d["fixtures"] = {"short": scenario["turns"]}
+    scenario["turns"] = "short"
+    body = {"revision": p["revision"], "definition": d}
+    preview = client.post("/api/project/preview", json=body).json()
+    summary = " ".join(preview["summary"])
+    for detail in ["reschedule", "Caller turns 2 → 1", removed["name"], "demo-fixed", "short"]:
+        assert detail in summary
+    assert client.get("/api/project").json()["source"] == p["source"]
+    body = {"revision": p["revision"], "source": preview["source"]}
+    assert client.put("/api/project", json=body).json()["source"] == preview["source"]
+
+
+def test_preview_distinguishes_boolean_and_numeric_mock_values(client):
+    p = client.get("/api/project").json()
+    d = p["definition"]
+    d["scenarios"][0]["mocks"] = {"book": {"result": True}}
+    saved = client.put("/api/project", json={"revision": p["revision"], "definition": d}).json()
+    d["scenarios"][0]["mocks"]["book"]["result"] = 1
+    body = {"revision": saved["revision"], "definition": d}
+    preview = client.post("/api/project/preview", json=body).json()
+    assert "Mock responses changed" in " ".join(preview["summary"])
+
+
+def test_preview_can_repair_invalid_on_disk_yaml(client, tmp_path):
+    from agent_studio.schema import digest
+
+    original = client.get("/api/project").json()["source"]
+    invalid = "scenarios: ["
+    (tmp_path / "studio.yaml").write_text(invalid)
+    body = {"revision": digest(invalid), "source": original}
+    preview = client.post("/api/project/preview", json=body)
+    assert preview.is_success
+    assert preview.json()["source"] == original and "-scenarios: [" in preview.json()["diff"]
+    assert "summary" not in preview.json()
+    assert (tmp_path / "studio.yaml").read_text() == invalid
+    assert client.post("/api/project/preview", json=body | {"source": invalid}).status_code == 422
+    assert client.put("/api/project", json=body).is_success

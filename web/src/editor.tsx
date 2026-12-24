@@ -1,8 +1,16 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useImperativeHandle,
+  type Ref,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { Plus, Trash2, X } from "lucide-react";
 import { TargetChoices } from "./Targets";
 import {
   api,
+  ApiError,
   mocksSupported,
   type Scenario,
   type Project,
@@ -64,7 +72,7 @@ export function Modal({
         if (!busy) close();
       }}
     >
-      <div className="sticky top-0 z-10 bg-base-100 flex justify-between items-center px-5 py-3 border-b border-base-300">
+      <div className="modal-heading sticky top-0 z-10 bg-base-100 flex justify-between items-center gap-2 border-b border-base-300">
         <h2 className="min-w-0 wrap-anywhere">{title}</h2>
         <button
           className="btn btn-sm btn-ghost"
@@ -72,7 +80,14 @@ export function Modal({
           aria-label={page ? "Back to workspace" : "Close"}
           onClick={close}
         >
-          {page ? "Back to workspace" : <X />}
+          {page ? (
+            <>
+              <span className="max-sm:hidden">Back to workspace</span>
+              <X className="sm:hidden" />
+            </>
+          ) : (
+            <X />
+          )}
         </button>
       </div>
       {children}
@@ -137,7 +152,72 @@ function Library({
   );
 }
 
-type Preview = { source: string; diff: string | null };
+type Preview = { source: string; diff: string | null; summary?: string[] };
+
+const validId = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}$/;
+function corrections(
+  s: Scenario,
+  duplicate: boolean,
+  sharedTurns: boolean,
+  sharedChecks: boolean,
+) {
+  const issues: Record<string, string> = {};
+  function text(
+    id: string,
+    label: string,
+    value: string,
+    prompt = "Enter text.",
+  ) {
+    if (!value.trim()) issues[id] = label + " · " + prompt;
+    else if (Array.from(value.trim()).length > 8000)
+      issues[id] = label + " · Use up to 8,000 characters.";
+  }
+  text("name", "Name", s.name, "Name this scenario.");
+  if (!s.id) issues.id = "Scenario ID · Enter a unique ID, such as greeting.";
+  else if (!validId.test(s.id))
+    issues.id =
+      "Scenario ID · Start with a letter or number. Use up to 80 letters, numbers, dots, dashes or underscores.";
+  else if (duplicate)
+    issues.id = "Scenario ID · Choose an ID that no scenario or suite uses.";
+  if (!sharedTurns)
+    s.turns.forEach((line, i) =>
+      text("turn-" + i, "Turn " + (i + 1), line, "Enter the caller’s message."),
+    );
+  const names = new Set<string>();
+  if (!sharedChecks)
+    s.checks.forEach((c, i) => {
+      const label = "Check " + (i + 1);
+      text("check-" + i, label + " name", c.name);
+      const name = c.name.trim();
+      if (name && names.has(name))
+        issues["check-" + i] = label + " · Choose a unique check name.";
+      names.add(name);
+      if (
+        c.turn != null &&
+        (!Number.isInteger(c.turn) || c.turn < 1 || c.turn > 50)
+      )
+        issues["scope-" + i] =
+          label + " · Enter a turn from 1 to 50 or leave it blank.";
+      if (c.kind === "latency" && !/^\d{1,9}$/.test(c.expect.trim()))
+        issues["expect-" + i] =
+          label + " · Enter milliseconds as 1 to 9 digits.";
+      else if (c.kind !== "tool" && c.kind !== "interruption")
+        text("expect-" + i, label + " expectation", c.expect);
+      if (["tool", "argument", "result"].includes(c.kind)) {
+        if (!validId.test(c.tool ?? ""))
+          issues["tool-" + i] = label + " · Enter a tool ID.";
+        if (c.kind !== "tool" && !validId.test(c.field ?? ""))
+          issues["field-" + i] = label + " · Enter a field ID.";
+      }
+    });
+  if (
+    !Number.isInteger(s.repeats ?? 1) ||
+    (s.repeats ?? 1) < 1 ||
+    (s.repeats ?? 1) > 20
+  )
+    issues.attempts = "Attempts · Enter a whole number from 1 to 20.";
+  return issues;
+}
 
 function keepFocusVisible(body: HTMLElement | null) {
   if (!body) return;
@@ -208,6 +288,13 @@ function RemoveTurn({
     <Modal title={"Remove turn " + turn + "?"} close={close}>
       <form
         ref={keepFocusVisible}
+        onFocus={(event) => {
+          if (
+            event.target.closest("dialog") ===
+            event.currentTarget.closest("dialog")
+          )
+            event.target.scrollIntoView({ block: "nearest" });
+        }}
         className="editor-body space-y-3 p-5 wrap-anywhere"
         id="remove-turn"
         onSubmit={(event) => {
@@ -304,18 +391,23 @@ function RemoveTurn({
 
 export function Editor({
   project: initialProject,
-  scenario,
+  scenario: initialScenario,
+  focusAttempts,
   template,
+  dirtyDraft,
   close,
   saved,
 }: {
   project: Project;
   scenario?: Scenario;
+  focusAttempts?: boolean;
   template?: Scenario;
+  dirtyDraft: Ref<boolean | "saving">;
   close: () => void;
   saved: (p: Project, id: string) => void;
 }) {
   const [project] = useState(initialProject);
+  const [scenario] = useState(initialScenario);
   const [s, set] = useState<Scenario>(
     scenario ??
       template ?? { id: "", name: "", target: "demo", turns: [""], checks: [] },
@@ -362,8 +454,56 @@ export function Editor({
   const [source, write] = useState(project.source);
   const [mode, modeSet] = useState("Form");
   const [error, fail] = useState("");
+  const [diagnostic, diagnose] = useState("");
   const [busy, lock] = useState(false);
   const [preview, review] = useState<Preview>();
+  useLayoutEffect(() => {
+    if (preview) document.getElementById("change-summary")?.focus();
+    else if (focusAttempts) document.getElementById("edit-attempts")?.focus();
+  }, [preview, focusAttempts]);
+  const form = JSON.stringify([s, fixture, rubric, rate, useMocks, responses]);
+  const [originalForm] = useState(form);
+  const formDirty = form !== originalForm;
+  const yamlDirty = source !== project.source;
+  const dirty = formDirty || yamlDirty;
+  const inactive =
+    mode === "Form" ? yamlDirty && "Project YAML" : formDirty && "Form";
+  const [leaving, ask] = useState(false);
+  const leave = () => (dirty ? ask(true) : close());
+  const [validate, showIssues] = useState(false);
+  const summary = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!busy && (error || validate)) summary.current?.focus();
+  }, [error, busy, validate]);
+  const issues =
+    mode === "Form"
+      ? corrections(
+          s,
+          !scenario &&
+            (d.scenarios.some((v) => v.id === s.id) ||
+              Object.hasOwn(d.suites, s.id)),
+          !!linkedTurns,
+          !!linkedChecks,
+        )
+      : {};
+  function field(key: string) {
+    const invalid = validate && Object.hasOwn(issues, key);
+    return {
+      id: "edit-" + key,
+      "aria-invalid": invalid,
+      "aria-describedby": invalid ? "issue-" + key : undefined,
+    };
+  }
+  useLayoutEffect(() => {
+    if (!dirty) return;
+    function warn(event: BeforeUnloadEvent) {
+      event.preventDefault();
+      event.returnValue = true;
+    }
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
+  useImperativeHandle(dirtyDraft, () => (busy && preview ? "saving" : dirty));
   const [removing, remove] = useState<number>();
   const turnInputs = useRef<(HTMLInputElement | null)[]>([]);
   function applyRemoval(turn: number, next: Scenario) {
@@ -380,6 +520,12 @@ export function Editor({
   }
   async function save(previewOnly = false) {
     fail("");
+    diagnose("");
+    showIssues(true);
+    if (Object.keys(issues).length) {
+      summary.current?.focus();
+      return;
+    }
     if (mode === "Form" && s.interrupt) {
       const delay = s.interrupt.after_ms;
       if (!Number.isInteger(delay) || delay < 0 || delay > 10000) {
@@ -446,8 +592,7 @@ export function Editor({
       ] as const) {
         if (
           link.source === "+" &&
-          (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}$/.test(link.name) ||
-            Object.hasOwn(items, link.name))
+          (!validId.test(link.name) || Object.hasOwn(items, link.name))
         ) {
           fail(
             Object.hasOwn(items, link.name)
@@ -482,14 +627,30 @@ export function Editor({
             ? { definition: { ...d, fixtures, rubrics, scenarios } }
             : { source }),
       };
-      if (previewOnly) {
+      if (
+        !preview &&
+        (previewOnly ||
+          inactive ||
+          (mode === "Form" && project.source.includes("#")))
+      ) {
         review(await api<Preview>("project/preview", payload));
         return;
       }
       const p = await api<Project>("project", payload, "PUT");
       saved(p, s.id);
     } catch (e) {
-      fail((e as Error).message);
+      if (e instanceof ApiError && e.reason === "invalid_project") {
+        diagnose(e.message);
+        fail(
+          e.message.includes("at line")
+            ? e.message
+            : mode === "Project YAML"
+              ? "Check the project YAML before saving."
+              : !scenario && d.scenarios.length >= 100
+                ? "This project already has 100 scenarios. Remove a scenario before adding another."
+                : "Check the scenario fields and shared references before saving.",
+        );
+      } else fail((e as Error).message);
     } finally {
       lock(false);
     }
@@ -502,20 +663,56 @@ export function Editor({
     return (
       <Modal busy={busy} key="preview" title="Preview changes" close={back}>
         <div className="editor-body p-5 space-y-3">
+          <section
+            id="change-summary"
+            tabIndex={-1}
+            className="space-y-2 wrap-anywhere"
+          >
+            <h3>Change summary</h3>
+            {inactive && (
+              <p className="text-warning">
+                Saving {mode} will discard your unsaved {inactive} draft. Go
+                back to keep editing both.
+              </p>
+            )}
+            {mode === "Form" && preview.diff !== "" && (
+              <p>
+                Saving the form reformats studio.yaml
+                {project.source.includes("#") ? " and removes comments" : ""}.
+              </p>
+            )}
+            {preview.summary?.length ? (
+              <ul className="list-disc pl-5">
+                {preview.summary.map((line, i) => (
+                  <li key={i}>{line}</li>
+                ))}
+              </ul>
+            ) : (
+              preview.diff !== "" && (
+                <p>
+                  No scenario or shared definition changes detected. Check
+                  formatting and comments below.
+                </p>
+              )
+            )}
+          </section>
+          <details open={preview.diff === null}>
+            <summary>Proposed source</summary>
+            <pre className="text-sm" aria-label="Proposed source">
+              {preview.source}
+            </pre>
+          </details>
           {preview.diff === "" ? (
             <p>No changes to studio.yaml.</p>
           ) : preview.diff === null ? (
             <>
               <p>This project is large. Review the proposed file in full.</p>
-              <pre className="text-sm">{preview.source}</pre>
             </>
           ) : (
             <>
               <p>
-                {mode === "Form"
-                  ? "Saving the form reformats studio.yaml and removes comments."
-                  : "Review changes to studio.yaml."}{" "}
-                <strong>−</strong> Removed · <strong>+</strong> Added
+                Review changes to studio.yaml. <strong>−</strong> Removed ·{" "}
+                <strong>+</strong> Added
               </p>
               <pre
                 className="text-sm"
@@ -577,10 +774,40 @@ export function Editor({
     <Modal
       busy={busy}
       title={scenario ? "Edit scenario" : "New scenario"}
-      close={close}
+      close={leave}
     >
+      {leaving && (
+        <Modal title="Discard unsaved changes?" close={() => ask(false)}>
+          <div className="p-5 space-y-4">
+            <p>
+              Closing will discard your{" "}
+              {formDirty && yamlDirty
+                ? "Form and Project YAML drafts"
+                : formDirty
+                  ? "Form draft"
+                  : "Project YAML draft"}
+              .
+            </p>
+            <div className="flex gap-2 flex-wrap justify-end">
+              <button autoFocus className="btn" onClick={() => ask(false)}>
+                Keep editing
+              </button>
+              <button className="btn btn-error" onClick={close}>
+                Discard changes
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
       <div
         ref={keepFocusVisible}
+        onFocus={(event) => {
+          if (
+            event.target.closest("dialog") ===
+            event.currentTarget.closest("dialog")
+          )
+            event.target.scrollIntoView({ block: "nearest" });
+        }}
         inert={busy}
         className="editor-body p-5 space-y-4"
       >
@@ -603,8 +830,63 @@ export function Editor({
           <Seg
             values={["Form", "Project YAML"]}
             current={mode}
-            choose={modeSet}
+            choose={(value) => {
+              modeSet(value);
+              fail("");
+              showIssues(false);
+            }}
           />
+        )}
+        {!template && (
+          <p className="muted text-sm">
+            {mode === "Form"
+              ? "Form edits one scenario. Saving reformats the project and removes comments."
+              : "Project YAML edits the whole file."}{" "}
+            Each tab has a separate draft. Only {mode} will be saved.
+            {inactive && (
+              <strong className="block">Unsaved {inactive} draft</strong>
+            )}
+          </p>
+        )}
+        {(error || (validate && Object.keys(issues).length > 0)) && (
+          <div
+            role="alert"
+            ref={summary}
+            tabIndex={-1}
+            className="bg-error/10 p-3 space-y-1 wrap-anywhere rounded-box"
+          >
+            {error ? (
+              <>
+                <p>{error}</p>
+                {diagnostic && (
+                  <details>
+                    <summary>
+                      {mode === "Project YAML"
+                        ? "YAML diagnostics"
+                        : "Validation details"}
+                    </summary>
+                    <pre>{diagnostic}</pre>
+                  </details>
+                )}
+              </>
+            ) : (
+              <>
+                <strong>Correct these fields</strong>
+                {Object.entries(issues).map(([key, text]) => (
+                  <button
+                    key={key}
+                    className="block link text-left"
+                    id={"issue-" + key}
+                    onClick={() =>
+                      document.getElementById("edit-" + key)?.focus()
+                    }
+                  >
+                    {text}
+                  </button>
+                ))}
+              </>
+            )}
+          </div>
         )}
         {mode === "Form" ? (
           <>
@@ -613,6 +895,7 @@ export function Editor({
                 Name
                 <input
                   className="input"
+                  {...field("name")}
                   value={s.name}
                   onChange={(e) => set({ ...s, name: e.target.value })}
                 />
@@ -623,6 +906,7 @@ export function Editor({
                   className="input"
                   disabled={!!scenario}
                   placeholder="first-response"
+                  {...field("id")}
                   value={s.id}
                   onChange={(e) => set({ ...s, id: e.target.value })}
                 />
@@ -720,6 +1004,7 @@ export function Editor({
                       }}
                       aria-label={"Turn " + (i + 1)}
                       className="input w-full"
+                      {...field("turn-" + i)}
                       value={line}
                       onChange={(e) =>
                         set({
@@ -908,6 +1193,7 @@ export function Editor({
                         Check name
                         <input
                           className="input"
+                          {...field("check-" + i)}
                           value={c.name}
                           onChange={(e) => update(i, { name: e.target.value })}
                         />
@@ -969,10 +1255,14 @@ export function Editor({
                           min={1}
                           className="input"
                           placeholder="Any"
+                          max={50}
+                          {...field("scope-" + i)}
                           value={c.turn ?? ""}
                           onChange={(e) =>
                             update(i, {
-                              turn: Number(e.target.value) || undefined,
+                              turn: e.target.value
+                                ? Number(e.target.value)
+                                : undefined,
                             })
                           }
                         />
@@ -984,6 +1274,7 @@ export function Editor({
                           Tool name
                           <input
                             className="input"
+                            {...field("tool-" + i)}
                             value={c.tool ?? ""}
                             onChange={(e) =>
                               update(i, {
@@ -1000,6 +1291,7 @@ export function Editor({
                             Field
                             <input
                               className="input"
+                              {...field("field-" + i)}
                               value={c.field ?? ""}
                               onChange={(e) =>
                                 update(i, { field: e.target.value })
@@ -1026,6 +1318,7 @@ export function Editor({
                           : "Expected value"}
                         <input
                           className="input"
+                          {...field("expect-" + i)}
                           value={c.expect}
                           onChange={(e) =>
                             update(i, { expect: e.target.value })
@@ -1080,7 +1373,7 @@ export function Editor({
                 </button>
               </>
             )}
-            <div className="flex items-end gap-3">
+            <div className="flex flex-wrap items-end gap-3">
               <label className="field">
                 Attempts
                 <input
@@ -1088,6 +1381,7 @@ export function Editor({
                   type="number"
                   min="1"
                   max="20"
+                  {...field("attempts")}
                   value={s.repeats ?? 1}
                   onChange={(e) => set({ ...s, repeats: +e.target.value })}
                 />
@@ -1105,14 +1399,9 @@ export function Editor({
                 />
               </label>
             </div>
-            <small>
-              Saving the form rewrites studio.yaml and removes comments. Only
-              the active editor is saved.
-            </small>
           </>
         ) : (
           <>
-            <p>Editing the entire project. Only the active editor is saved.</p>
             <textarea
               className="textarea font-mono w-full h-[55vh]"
               aria-label="Project source"
@@ -1124,11 +1413,6 @@ export function Editor({
         )}
       </div>
       <div className="p-4 bg-base-100 border-t border-base-300 flex flex-wrap items-center gap-2">
-        {error && (
-          <span className="text-error" role="alert">
-            {error}
-          </span>
-        )}
         {!template && (
           <button
             className="linkbtn"
@@ -1138,7 +1422,7 @@ export function Editor({
             Preview
           </button>
         )}
-        <button disabled={busy} className="btn ml-auto" onClick={close}>
+        <button disabled={busy} className="btn ml-auto" onClick={leave}>
           Cancel
         </button>
         <button

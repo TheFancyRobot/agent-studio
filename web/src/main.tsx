@@ -6,7 +6,13 @@ import { Regressions } from "./Regressions";
 import { AgentVersion, VersionFields } from "./Provenance";
 import { VoiceTurn } from "./VoiceTurn";
 import type { Comparison } from "./types";
-import { useState, useEffect, useEffectEvent, useRef } from "react";
+import {
+  useLayoutEffect,
+  useState,
+  useEffect,
+  useEffectEvent,
+  useRef,
+} from "react";
 import { createRoot } from "react-dom/client";
 import {
   AudioLines,
@@ -32,6 +38,7 @@ import {
   Pin,
   ChevronRight,
   CheckCircle2,
+  X,
   XCircle,
   CircleDashed,
   Clock3,
@@ -231,11 +238,51 @@ function ManualReview({
   );
 }
 
-function historyStatus(run: Summary) {
+function historyStatus(
+  run: Pick<Summary, "busy" | "grading_error" | "execution" | "verdict">,
+) {
   if (run.busy) return "Running";
   if (run.grading_error) return "Grading interrupted";
   if (run.execution === "error") return "Execution error";
+  if (run.execution === "cancelled") return "Cancelled";
   return run.verdict;
+}
+
+function SuiteStatus({ id }: { id: string }) {
+  const [message, setMessage] = useState("Suite accepted.");
+  useEffect(() => {
+    // Verification includes every original result, even outside recent history.
+    const controller = new AbortController();
+    let timer: number;
+    async function refresh() {
+      try {
+        const { passed, failed, incomplete, pending } = await api<Gate>(
+          "runs/" + id + "/verification",
+          undefined,
+          "GET",
+          false,
+          controller.signal,
+        );
+        const done = passed + failed + incomplete;
+        setMessage(
+          pending
+            ? `Suite running. ${done} of ${done + pending} finished.`
+            : `Suite finished. ${passed} passed, ${failed} failed, ${incomplete} incomplete.`,
+        );
+        if (!pending) return;
+      } catch {
+        if (controller.signal.aborted) return;
+        setMessage("Suite status unavailable. Retrying…");
+      }
+      timer = window.setTimeout(refresh, 1800);
+    }
+    void refresh();
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [id]);
+  return message;
 }
 
 function Status({ v }: { v: string }) {
@@ -409,30 +456,57 @@ function speechSetup(
     );
   });
   for (const role of speechRoles) {
-    const name =
-      values[role] ??
-      targets.find((t) => t?.speech?.[role])?.speech?.[role]?.[0]?.name;
-    const key = project.inference_keys?.[role + "." + name];
-    if (!name || !key?.provider || key.active) continue;
+    const names = new Set(
+      targets.map((t) => values[role] ?? t?.speech?.[role]?.[0]?.name),
+    );
+    for (const name of names) {
+      const key = project.inference_keys?.[role + "." + name];
+      if (!name || !key?.provider || key.active) continue;
+      missing = true;
+      fields.push(
+        <p key={role + "." + name} role="status">
+          {speechLabels[role]} · {name} needs a key.{" "}
+          <button
+            type="button"
+            className="link"
+            onClick={() => openKey(role + "." + name)}
+          >
+            {project.credentials_enabled
+              ? key.saved_provider
+                ? "Review inactive key"
+                : "Add key in Settings"
+              : "Review credential storage in Settings"}
+            <span className="sr-only">
+              {" "}
+              for {speechLabels[role]} · {name}
+            </span>
+          </button>
+        </p>,
+      );
+    }
+  }
+  for (const issue of new Set(targets.map((t) => t?.launch_issue))) {
+    if (!issue) continue;
     missing = true;
     fields.push(
-      <p key={role + "-key"} role="status">
-        {speechLabels[role]} · {name} needs a key.{" "}
-        <button
-          type="button"
-          className="link"
-          onClick={() => openKey(role + "." + name)}
-        >
-          {project.credentials_enabled
-            ? key.saved_provider
-              ? "Review inactive key"
-              : "Add key in Settings"
-            : "Review credential storage in Settings"}
-          <span className="sr-only">
-            {" "}
-            for {speechLabels[role]} · {name}
-          </span>
-        </button>
+      <p key={issue} role="alert">
+        {issue}
+      </p>,
+    );
+  }
+  const speechIssues = targets.map((target) => {
+    const profiles = target?.speech?.stt;
+    const selected = values.stt
+      ? profiles?.find((v) => v.name === values.stt)
+      : profiles?.[0];
+    return selected?.launch_issue;
+  });
+  for (const issue of new Set(speechIssues)) {
+    if (!issue) continue;
+    missing = true;
+    fields.push(
+      <p key={"speech-" + issue} role="alert">
+        {issue} Check Speech in Settings.
       </p>,
     );
   }
@@ -658,7 +732,7 @@ function FailureDraft({
   );
 }
 
-const narrow = window.matchMedia("(max-width: 780px)");
+const narrow = window.matchMedia("(max-width: 48.75rem)");
 
 function WorkspaceNavigation({
   open,
@@ -684,7 +758,12 @@ function WorkspaceNavigation({
 
 // Keep only the lookup key across reloads. Launch details can include private
 // change references and must stay in memory.
-type PendingLaunch = { key: string; description?: string; body?: object };
+type PendingLaunch = {
+  key: string;
+  description?: string;
+  body?: object;
+  full?: boolean;
+};
 
 function setupChangedSince(previous: Project, next: Project) {
   return (
@@ -703,11 +782,38 @@ function App() {
     return key ? { key } : undefined;
   });
   const [history, list] = useState<Summary[]>([]);
+  const [starting, setStarting] = useState(false);
+  const [acceptedIds, accept] = useState<string[]>([]);
+  const [editAttempts, focusAttempts] = useState(false);
   const [selected, pick] = useState<string>(
     () => window.history.state?.scenario ?? "",
   );
   const [id, open] = useState(location.hash.slice(1));
   const [run, view] = useState<Run>();
+  // A stream event can finish the run before history refreshes.
+  function display(snapshot?: Run, rows?: Summary[]) {
+    view(snapshot);
+    if (snapshot) {
+      const { id, execution, verdict, grading_error, busy } = snapshot;
+      // Poll summaries own the latest assignment. Only patch it between polls.
+      const triage = rows ? undefined : snapshot.triage?.at(-1);
+      list((previous) =>
+        (rows ?? previous).map((row) =>
+          row.id === id
+            ? {
+                ...row,
+                busy,
+                execution,
+                verdict,
+                grading_error,
+                owner: triage?.owner ?? row.owner,
+                disposition: triage?.disposition ?? row.disposition,
+              }
+            : row,
+        ),
+      );
+    } else if (rows) list(rows);
+  }
   const [target, choose] = useState("");
   const [suiteTarget, chooseSuiteTarget] = useState("");
   const [speech, setSpeech] = useState<SpeechChoices>({});
@@ -720,6 +826,8 @@ function App() {
   const versionForm = useRef<HTMLFormElement>(null);
   const suiteVersionForm = useRef<HTMLFormElement>(null);
   const [filter, search] = useState("");
+  const searchInput = useRef<HTMLInputElement>(null);
+  const focusDestination = useRef<"task" | "search" | "opening" | null>(null);
   const [dialog, modal] = useState("");
   const [template, setTemplate] = useState<{
     draft: Scenario;
@@ -727,6 +835,15 @@ function App() {
   }>();
   const [error, fail] = useState("");
   const [refreshError, refreshFailed] = useState("");
+  const [confirmStop, confirm] = useState<"cancel" | "end">();
+  const [capturing, capture] = useState(false);
+  const [clipVersion, resetClip] = useState(0);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const scrollback = useRef<HTMLDivElement>(null);
+  const composer = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const focusReply = useRef(false);
+  const [reading, readEarlier] = useState(false);
   const [message, write] = useState({ text: "" });
   const [loading, lock] = useState(false);
   const [refreshingTargets, setRefreshingTargets] = useState(false);
@@ -773,6 +890,9 @@ function App() {
     selectEdition(-1);
     compare(undefined);
     write({ text: "" });
+    focusReply.current = false;
+    confirm(undefined);
+    readEarlier(false);
   }
   function show(value: string, scenarioId = "") {
     if (
@@ -787,15 +907,16 @@ function App() {
     if (value !== id || (!value && scenarioId !== selected)) {
       navigation.current++;
       open(value);
+      accept([]);
       view(undefined);
     }
     reset();
-    closeNavigation();
     fail("");
     if (narrow.matches) window.scrollTo(0, 0);
   }
   function scenario(value: string) {
     show("", value);
+    closeNavigation();
     pick(value);
     choose("");
     setSpeech({});
@@ -815,7 +936,57 @@ function App() {
     media.addEventListener("change", sync);
     return () => media.removeEventListener("change", sync);
   }, [theme]);
+  function skipNavigation() {
+    if (dialog === "navigation") {
+      focusDestination.current = "task";
+      closeNavigation();
+    } else (heading.current ?? document.getElementById("opening-run"))?.focus();
+  }
+  function backToSearch() {
+    if (narrow.matches) {
+      focusDestination.current = "search";
+      modal("navigation");
+    } else searchInput.current?.focus();
+  }
+  function selectRun(key: string) {
+    focusDestination.current = "task";
+    modal("");
+    setFollow(false);
+    show(key);
+  }
+  function selectScenario(key: string) {
+    focusDestination.current = "task";
+    scenario(key);
+  }
+  useLayoutEffect(() => {
+    const destination = focusDestination.current;
+    if (!destination) return;
+    if (destination === "opening") {
+      if (!heading.current) return;
+      // Do not take focus back if the user moved away during the request.
+      if (document.activeElement === document.body) heading.current.focus();
+    } else if (destination === "search") searchInput.current?.focus();
+    else if (!heading.current) {
+      focusDestination.current = "opening";
+      document.getElementById("opening-run")?.focus();
+      return;
+    } else heading.current.focus();
+    focusDestination.current = null;
+  });
+  const dirtyDraft = useRef<boolean | "saving">(false);
   const restoreHistory = useEffectEvent(() => {
+    if (
+      dialog === "draft" &&
+      dirtyDraft.current &&
+      !window.confirm(
+        dirtyDraft.current === "saving"
+          ? "Leave while saving? The save will continue. If it fails, your edits will be lost."
+          : "Discard your unsaved draft and leave this run?",
+      )
+    ) {
+      window.history.pushState(null, "", "#" + id);
+      return;
+    }
     if (dialog === "failure" || dialog === "draft") {
       setTemplate(undefined);
       modal("");
@@ -834,12 +1005,15 @@ function App() {
   }, []);
   const [settingsKey, openKey] = useState<string>();
   const settingsOpen = dialog === "settings" || !!settingsKey;
+  const resumePolling = useRef<() => void>(undefined);
   useEffect(() => {
     let checkSettings = settingsOpen;
-    let active = true,
-      timer: number;
+    let active = true;
+    let idleReads = 0;
+    let timer: number | undefined;
     const generation = navigation.current;
     const poll = async () => {
+      timer = undefined;
       const ticket = ++serial.current;
       const before = runUpdates.current;
       const projectTicket = ++projectRequests.current;
@@ -858,16 +1032,33 @@ function App() {
         checkSettings = false;
         refreshFailed("");
         update(p, projectTicket);
-        list(rows);
         // Discard snapshots older than a stream event or a completed mutation.
-        if (before === runUpdates.current) view(current);
+        if (before === runUpdates.current) display(current, rows);
+        else
+          list((previous) => {
+            const latest = previous.find((row) => row.id === id);
+            return latest
+              ? rows.map((row) => (row.id === id ? latest : row))
+              : rows;
+          });
         if (first.current) {
           first.current = false;
           if (!id && rows.length && home === "Latest run") show(rows[0].id);
           if (home === "Follow runs") setFollow(true);
         }
         if (follow && rows.length && id !== rows[0].id) show(rows[0].id);
-        timer = window.setTimeout(poll, current?.busy ? 1200 : 1800);
+        const idle =
+          current &&
+          !current.busy &&
+          !follow &&
+          !settingsOpen &&
+          before === runUpdates.current &&
+          !rows.some((row) => row.busy);
+        idleReads = idle ? idleReads + 1 : 0;
+        timer = window.setTimeout(
+          poll,
+          current?.busy ? 1200 : idleReads >= 3 ? 12000 : 1800,
+        );
       } catch (e) {
         if (active && generation === navigation.current) {
           refreshFailed((e as Error).message);
@@ -875,8 +1066,23 @@ function App() {
         }
       }
     };
+    function resume() {
+      if (document.hidden || timer === undefined) return;
+      clearTimeout(timer);
+      idleReads = 0;
+      void poll();
+    }
+    // A rejudge can start while a completed run is on the slower timer.
+    resumePolling.current = () => {
+      if (idleReads >= 3) resume();
+    };
+    document.addEventListener("visibilitychange", resume);
+    window.addEventListener("focus", resume);
     void poll();
     return () => {
+      resumePolling.current = undefined;
+      document.removeEventListener("visibilitychange", resume);
+      window.removeEventListener("focus", resume);
       active = false;
       clearTimeout(timer);
     };
@@ -944,6 +1150,7 @@ function App() {
   }
   useEffect(() => {
     if (!id || !run?.busy) return;
+    resumePolling.current?.();
     const generation = navigation.current;
     const source = new EventSource(
       "/api/runs/" + encodeURIComponent(id) + "/events",
@@ -952,12 +1159,51 @@ function App() {
       const snapshot = JSON.parse(event.data) as Run;
       if (generation === navigation.current && snapshot.id === id) {
         runUpdates.current++;
-        view(snapshot);
+        display(snapshot);
       }
       if (!snapshot.busy) source.close();
     };
     return () => source.close();
   }, [id, run?.busy]);
+  const finished = run && !run.busy && run.id === acceptedIds[0];
+  useLayoutEffect(() => {
+    if (finished && document.activeElement === document.body)
+      heading.current?.focus({ preventScroll: true });
+  }, [finished]);
+  const evaluating =
+    run?.busy && !["queued", "running", "waiting"].includes(run.execution);
+  const interactive = run?.manual && run.busy;
+  const eventCount = run?.attempts[0]?.events.length;
+  function latest() {
+    const thread = scrollback.current;
+    if (thread) thread.scrollTop = thread.scrollHeight;
+  }
+  useLayoutEffect(() => {
+    if (!run?.busy) confirm(undefined);
+    if (!interactive) {
+      focusReply.current = false;
+      return;
+    }
+    if (!reading) latest();
+    if (focusReply.current && !loading && input.current) {
+      focusReply.current = false;
+      if (reading || document.querySelector("dialog[open]")) return;
+      const current = document.activeElement;
+      if (current === document.body || composer.current?.contains(current)) {
+        input.current.focus({ preventScroll: true });
+        composer.current?.scrollIntoView({ block: "nearest" });
+      }
+    }
+  }, [
+    interactive,
+    reading,
+    eventCount,
+    run?.partial_recognition?.text,
+    run?.execution,
+    run?.busy,
+    loading,
+    run?.live?.turn,
+  ]);
   if (!project)
     return (
       <div className="p-8">
@@ -1044,13 +1290,22 @@ function App() {
   const suiteChanged =
     suiteRevision?.definition !== p.revision ||
     suiteRevision.integrations !== p.integration_revision;
+  const attemptLimit = mode === "Interactive" && (s?.repeats ?? 1) !== 1;
+  const missingCaller = mode === "Scripted" && !!s?.persona && !p.caller;
+  const suiteCaller = !p.caller && members.some((m) => m.persona);
+  const sipLimit = name === "livekit-sip" && (s?.repeats ?? 1) !== 1;
+  const suiteSip = members.some(
+    (m) =>
+      (suiteTarget || m.target) === "livekit-sip" &&
+      (members.length !== 1 || (m.repeats ?? 1) !== 1),
+  );
   const setupChanged = reviewed && setupChangedSince(reviewed, p);
 
   function saved(next: Project, key: string) {
     update(next);
     if (!setupChanged && p.integration_revision === next.integration_revision)
       review(next);
-    scenario(key);
+    if (!editAttempts || key !== s?.id) scenario(key);
   }
 
   function addExamples() {
@@ -1080,6 +1335,7 @@ function App() {
     void action(async () => {
       const generation = navigation.current;
       sessionStorage.setItem("pendingLaunch", attempt.key);
+      setStarting(!check);
       let ids: string[];
       try {
         const result =
@@ -1095,24 +1351,48 @@ function App() {
           );
       } catch (e) {
         // A rejected retry cannot tell us whether the first attempt was accepted.
-        if (!pending && e instanceof ApiError && e.status === 422) {
+        if (
+          (!pending || pending.full) &&
+          e instanceof ApiError &&
+          e.status === 422
+        ) {
+          if (e.reason === "queue_full") {
+            sessionStorage.removeItem("pendingLaunch");
+            setPending({ ...attempt, full: true });
+            return;
+          }
           clearLaunch();
           throw e;
         }
-        setPending(attempt);
+        setPending({ ...attempt, full: false });
         if (pending) throw e;
         return;
+      } finally {
+        setStarting(false);
       }
       clearLaunch();
       if (generation !== navigation.current) return;
       setFollow(false);
       show(ids[0]);
+      accept(ids);
       choose("");
     });
   }
 
   function launch(selection: string, suite = false) {
-    if (!s || pending || (suite ? suiteChanged : setupChanged)) return;
+    if (
+      !s ||
+      pending ||
+      loading ||
+      (suite
+        ? suiteChanged || suiteCaller || suiteSip || batch.missing
+        : setupChanged ||
+          attemptLimit ||
+          sipLimit ||
+          missingCaller ||
+          setup.missing)
+    )
+      return;
     const form = (suite ? suiteVersionForm : versionForm).current;
     if (!form) return;
     if (!form.checkValidity()) {
@@ -1167,21 +1447,47 @@ function App() {
       const updated = await api<Run>("runs/" + id);
       if (generation !== navigation.current) return;
       if (path === "rejudge" || path === "manual-grade") {
+        // A later grade cannot change the suite’s original launch results.
+        if (acceptedIds.length === 1) accept([]);
         selectEdition(-1);
         inspect(undefined);
       }
       if (before === runUpdates.current) {
         runUpdates.current++;
-        view(updated);
+        display(updated);
       }
       if (path.startsWith("pin")) update(await api<Project>("project"));
     });
   }
-  const includes = (t: string) =>
-    t.toLowerCase().includes(filter.toLowerCase());
+  const term = filter.trim().toUpperCase();
+  const includes = (t?: string | null) => t?.toUpperCase().includes(term);
+  const matches = scenarios.filter((a) => includes(a.name) || includes(a.id));
+  const suites = Object.entries(p.definition.suites).filter(([key]) =>
+    includes(key),
+  );
+  const recent = history.filter((r) =>
+    [
+      r.name,
+      r.scenario,
+      r.change,
+      r.target,
+      r.target_label,
+      r.target_account,
+      r.verdict,
+      historyStatus(r),
+      !r.busy && !r.grading_error ? r.execution : null,
+      r.id,
+      r.owner,
+      r.disposition,
+    ].some(includes),
+  );
+  const count = matches.length + suites.length + recent.length;
   return (
     <>
-      <header className="flex gap-3 items-center border-b border-base-300 px-4 h-[60px]">
+      <button className="skip" onClick={skipNavigation}>
+        Skip to main
+      </button>
+      <header className="workspace-header flex items-center border-b border-base-300">
         <button
           className="btn btn-sm btn-ghost navigation-toggle"
           aria-label="Toggle navigation"
@@ -1193,9 +1499,7 @@ function App() {
           <PanelLeft />
         </button>
         <img src="/assets/switchback-teal.svg" width="32" height="32" alt="" />
-        <strong className="text-[17px] tracking-tight whitespace-nowrap">
-          Agent Studio
-        </strong>
+        <strong className="workspace-title tracking-tight">Agent Studio</strong>
         <div className="ml-auto flex items-center gap-1">
           <span className="muted hidden sm:flex items-center gap-2 mr-4">
             <span className="size-2 bg-success rounded-full" />
@@ -1226,77 +1530,111 @@ function App() {
           open={dialog === "navigation"}
           close={closeNavigation}
         >
-          <label className="input input-sm w-full">
-            <Search />
-            <input
-              value={filter}
-              onChange={(e) => search(e.target.value)}
-              placeholder="Find a test or change…"
-              aria-label="Search workspace"
-            />
-          </label>
-          <div>
-            <div className="flex items-center justify-between mb-2 px-2">
-              <h3 className="kicker">Scenarios</h3>
-              <button
-                className="btn btn-ghost btn-xs"
-                title="New scenario"
-                aria-label="New scenario"
-                onClick={() => modal("new")}
-              >
-                <Plus />
+          <div className="space-y-2">
+            <div className="input input-sm w-full workspace-search">
+              <Search />
+              <input
+                ref={searchInput}
+                value={filter}
+                maxLength={200}
+                onChange={(e) => search(e.target.value)}
+                placeholder="Find a test or run…"
+                aria-label="Search workspace"
+                aria-describedby="search-scope"
+              />
+              <button className="skip" onClick={skipNavigation}>
+                Skip results
               </button>
+              {filter && (
+                <button
+                  className="size-7 grid place-items-center shrink-0"
+                  aria-label="Clear search"
+                  onClick={() => {
+                    search("");
+                    searchInput.current?.focus();
+                  }}
+                >
+                  <X />
+                </button>
+              )}
             </div>
-            {!scenarios.length && id && (
-              <button className="row" onClick={() => scenario("")}>
-                <FlaskConical />
-                Set up scenarios
+            <p id="search-scope" className={term ? "muted" : "sr-only"}>
+              Scenarios, suites and the 100 most recent runs
+            </p>
+            {term && (
+              <p role="status" className="font-medium">
+                {count
+                  ? count + (count === 1 ? " match" : " matches")
+                  : "No matches"}
+              </p>
+            )}
+            {(term || history.length >= 100) && (
+              <button className="linkbtn" onClick={() => modal("history")}>
+                <History /> Search all runs
               </button>
             )}
-            {scenarios
-              .filter((s) => includes(s.name + " " + s.id))
-              .map((a) => (
+          </div>
+          {(!term || matches.length > 0 || !scenarios.length) && (
+            <div>
+              <div className="flex flex-wrap items-center justify-between mb-2 px-2">
+                <h3 className="kicker">Scenarios</h3>
+                <button
+                  className="btn btn-ghost btn-sm"
+                  title="New scenario"
+                  aria-label="New scenario"
+                  onClick={() => modal("new")}
+                >
+                  <Plus />
+                </button>
+              </div>
+              {!scenarios.length && id && (
+                <button className="row" onClick={() => selectScenario("")}>
+                  <FlaskConical />
+                  Set up scenarios
+                </button>
+              )}
+              {matches.map((a) => (
                 <button
                   key={a.id}
                   className={"row " + (!id && a.id === s?.id ? "selected" : "")}
-                  onClick={() => scenario(a.id)}
+                  aria-current={!id && a.id === s?.id ? "page" : undefined}
+                  onClick={() => selectScenario(a.id)}
                 >
                   <FlaskConical />
                   {a.name}
                 </button>
               ))}
-          </div>
-          {Object.entries(p.definition.suites).length > 0 && (
+            </div>
+          )}
+          {suites.length > 0 && (
             <div>
               <h3 className="kicker px-2 mb-1">Suites</h3>
-              {Object.entries(p.definition.suites)
-                .filter(([k]) => includes(k))
-                .map(([k, v]) => (
-                  <button
-                    className="row"
-                    key={k}
-                    onClick={() => {
-                      chooseSuiteTarget("");
-                      setSuiteSpeech({});
-                      setSuiteRevision({
-                        definition: p.revision,
-                        integrations: p.integration_revision,
-                      });
-                      modal("suite:" + k);
-                    }}
-                  >
-                    <Layers />
-                    {k}
-                    <small className="ml-auto">{v.length}</small>
-                  </button>
-                ))}
+              {suites.map(([k, v]) => (
+                <button
+                  className="row"
+                  key={k}
+                  onClick={() => {
+                    chooseSuiteTarget("");
+                    setSuiteSpeech({});
+                    setSuiteRevision({
+                      definition: p.revision,
+                      integrations: p.integration_revision,
+                    });
+                    modal("suite:" + k);
+                  }}
+                >
+                  <Layers />
+                  {k}
+                  <small className="ml-auto">{v.length}</small>
+                </button>
+              ))}
             </div>
           )}
           <button className="row" onClick={() => modal("changes")}>
             <GitBranch /> Changes
           </button>
           <div className="border-t border-base-300 pt-4">
-            <div className="flex items-center justify-between px-2 mb-2">
+            <div className="flex flex-wrap gap-y-1 items-center justify-between px-2 mb-2">
               <h3 className="kicker">Recent runs</h3>
               <label className="muted flex items-center gap-1">
                 <input
@@ -1308,84 +1646,114 @@ function App() {
                 Follow
               </label>
             </div>
-            {!history.length && (
+            {!term && !history.length && (
               <p className="muted p-2">Your first run will appear here.</p>
             )}
-            {history
-              .filter((r) =>
-                includes(
-                  [
-                    r.name,
-                    r.change,
-                    r.target,
-                    r.target_label,
-                    r.target_account,
-                    r.verdict,
-                    historyStatus(r),
-                    r.id,
-                    r.owner,
-                    r.disposition,
-                  ].join(" "),
-                ),
-              )
-              .map((r) => (
-                <button
-                  key={r.id}
-                  className={"row " + (id === r.id ? "selected" : "")}
-                  onClick={() => {
-                    setFollow(false);
-                    show(r.id);
-                  }}
-                >
-                  <div className="min-w-0 w-full">
-                    <div className="truncate font-medium">{r.name}</div>
-                    <div className="mt-1 flex gap-2 items-center">
-                      <span
-                        className={
-                          "meta shrink-0 font-medium capitalize " +
-                          (r.grading_error
-                            ? "inconclusive"
-                            : r.execution === "error"
-                              ? "error"
-                              : r.verdict)
-                        }
-                      >
-                        {historyStatus(r)}
-                      </span>
-                      <small className="truncate">
-                        {r.change || date(r.started)}
-                      </small>
-                    </div>
-                    <small className="block mt-1">{recordedTarget(r)}</small>
-                    {r.disposition && (
-                      <div className="truncate muted text-xs">
-                        {r.disposition} · {r.owner || "Unassigned"}
-                      </div>
-                    )}
+            {term && !recent.length && (
+              <p className="muted p-2">No recent runs match.</p>
+            )}
+            {recent.map((r) => (
+              <button
+                key={r.id}
+                className={"row run-row " + (id === r.id ? "selected" : "")}
+                aria-current={id === r.id ? "page" : undefined}
+                title={[
+                  r.name,
+                  r.id,
+                  new Date(r.started).toLocaleString(),
+                  recordedTarget(r),
+                  r.target,
+                  r.change,
+                  r.owner,
+                  r.disposition,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+                onClick={() => selectRun(r.id)}
+              >
+                <div className="min-w-0 w-full">
+                  <div className="truncate font-medium">{r.name}</div>
+                  <div className="mt-1 flex flex-wrap justify-between gap-x-2 items-center">
+                    <span
+                      className={
+                        "meta shrink-0 font-medium capitalize " +
+                        (r.grading_error
+                          ? "inconclusive"
+                          : r.execution === "error"
+                            ? "error"
+                            : r.verdict)
+                      }
+                    >
+                      {historyStatus(r)}
+                    </span>
+                    <code className="meta">{r.id.slice(0, 8)}</code>
                   </div>
-                </button>
-              ))}
+                  <small className="block truncate">{recordedTarget(r)}</small>
+                  <small className="block">
+                    <time dateTime={r.started}>{date(r.started)}</time>
+                  </small>
+                  {r.change && (
+                    <small className="block truncate">{r.change}</small>
+                  )}
+                  {r.disposition && (
+                    <div className="truncate muted text-xs">
+                      {r.disposition} · {r.owner || "Unassigned"}
+                    </div>
+                  )}
+                </div>
+              </button>
+            ))}
           </div>
         </WorkspaceNavigation>
         <main className="flex flex-col min-w-0 min-h-0">
+          <div
+            role="status"
+            aria-label="Run status"
+            aria-atomic="true"
+            className={
+              starting && id ? "p-3 font-medium bg-primary/10" : "sr-only"
+            }
+          >
+            {starting ? (
+              "Starting…"
+            ) : id && id === acceptedIds[0] ? (
+              acceptedIds.length > 1 ? (
+                <SuiteStatus key={id} id={id} />
+              ) : !run || run.busy ? (
+                "Run accepted."
+              ) : (
+                "Run finished. " + historyStatus(run)
+              )
+            ) : (
+              ""
+            )}
+          </div>
           {pending && (
             <section className="p-3 space-y-2 wrap-anywhere bg-warning/10">
               <p role="alert">
-                <strong>Launch unconfirmed.</strong> Your test may already be
-                running. Check its status before starting another.
+                {pending.full ? (
+                  "Run queue full. No test started. Wait for active runs to finish, then retry the same request."
+                ) : (
+                  <>
+                    <strong>Launch unconfirmed.</strong> Your test may already
+                    be running. Check its status before starting another.
+                  </>
+                )}
               </p>
               {pending.description && <p>{pending.description}</p>}
               <p className="muted">
                 Request ID · <code>{pending.key}</code>
               </p>
               <div className="flex flex-wrap gap-2">
-                <button
-                  className="btn btn-sm btn-primary"
-                  disabled={loading}
-                  onClick={() => resolveLaunch(pending, true)}
-                >
-                  Check status
-                </button>
+                {!pending.full && (
+                  <button
+                    className="btn btn-sm btn-primary"
+                    disabled={loading}
+                    onClick={() => resolveLaunch(pending, true)}
+                  >
+                    Check status
+                  </button>
+                )}
                 {pending.body && (
                   <button
                     className="btn btn-sm"
@@ -1400,6 +1768,7 @@ function App() {
                   disabled={loading}
                   onClick={() => {
                     if (
+                      pending.full ||
                       window.confirm(
                         "Stop tracking this request? A new launch can repeat real actions. This will not cancel a running test.",
                       )
@@ -1426,12 +1795,19 @@ function App() {
             </div>
           )}
           {id && !run ? (
-            <p className="p-6">Opening run…</p>
+            <p tabIndex={-1} id="opening-run" className="p-6">
+              Opening run…
+            </p>
           ) : !s ? (
             <section className="pane flex-1">
               <div className="scenario-start max-w-lg mx-auto my-[clamp(1rem,12vh,9rem)]">
                 <div>
-                  <h1>Create your first scenario</h1>
+                  <button className="skip" onClick={backToSearch}>
+                    Back to search
+                  </button>
+                  <h1 ref={heading} tabIndex={-1}>
+                    Create your first scenario
+                  </h1>
                   <p className="mt-3 text-base text-pretty">
                     Choose an agent, write a message and set checks for the
                     reply.
@@ -1464,7 +1840,7 @@ function App() {
             <>
               <div className="px-5 lg:px-8 py-5 border-b border-base-300 flex flex-wrap items-center justify-between gap-4">
                 <div className="min-w-0 wrap-anywhere">
-                  <div className="muted flex items-center gap-2 mb-2">
+                  <div className="muted flex flex-wrap items-center gap-2 mb-2">
                     {run ? <History /> : <FlaskConical />}
                     {run ? "Run history" : "Scenarios"}
                     <ChevronRight />
@@ -1472,7 +1848,12 @@ function App() {
                       {run ? id.slice(0, 8) : s.id}
                     </span>
                   </div>
-                  <h1>{s.name}</h1>
+                  <button className="skip" onClick={backToSearch}>
+                    Back to search
+                  </button>
+                  <h1 ref={heading} tabIndex={-1}>
+                    {s.name}
+                  </h1>
                   {run && !current && (
                     <p className="muted mt-2">
                       This scenario is no longer in the project. Restore it to
@@ -1485,11 +1866,12 @@ function App() {
                     <>
                       {run.busy ? (
                         <button
-                          className="btn text-error"
-                          onClick={() => request("cancel")}
+                          className="btn enabled:text-error"
+                          disabled={loading}
+                          onClick={() => confirm("cancel")}
                         >
                           <Square />
-                          Cancel
+                          Cancel run
                         </button>
                       ) : (
                         <>
@@ -1574,6 +1956,9 @@ function App() {
                           setupChanged ||
                           !adapter ||
                           missingMocks ||
+                          attemptLimit ||
+                          sipLimit ||
+                          missingCaller ||
                           setup.missing ||
                           !!(
                             s.interrupt &&
@@ -1584,7 +1969,11 @@ function App() {
                         onClick={() => launch(s.id)}
                       >
                         <Play />
-                        {mode === "Interactive" ? "Start session" : "Run test"}
+                        {starting
+                          ? "Starting…"
+                          : mode === "Interactive"
+                            ? "Start session"
+                            : "Run test"}
                       </button>
                     </>
                   )}
@@ -1602,6 +1991,29 @@ function App() {
                           choose={modeSet}
                         />
                       </div>
+                      {(attemptLimit || sipLimit) && (
+                        <p className="mt-3 text-warning" role="status">
+                          {attemptLimit
+                            ? "Interactive mode"
+                            : "An active SIP call"}{" "}
+                          requires one attempt. This scenario has {s.repeats}.{" "}
+                          <button
+                            className="link"
+                            onClick={() => {
+                              focusAttempts(true);
+                              modal("edit");
+                            }}
+                          >
+                            Edit attempts
+                          </button>
+                        </p>
+                      )}
+                      {missingCaller && (
+                        <p className="mt-3 text-warning" role="status">
+                          This persona needs a simulated caller. Configure
+                          Simulated caller in Settings or choose Interactive.
+                        </p>
+                      )}
                       {setupChanged && (
                         <div className="mt-4 p-3 bg-warning/10 rounded-box space-y-2">
                           <p role="alert">
@@ -1644,7 +2056,7 @@ function App() {
                         </div>
                       )}
                       <div className="flex gap-3 flex-wrap items-end mt-5">
-                        <label className="field min-w-52">
+                        <label className="field min-w-[min(100%,13rem)]">
                           Target
                           <select
                             className="select"
@@ -1718,7 +2130,7 @@ function App() {
                             )}
                           </p>
                         )}
-                      {adapter?.speech?.tts && (
+                      {setup.fields.some(Boolean) && (
                         <div className="grid gap-3 mt-3">{setup.fields}</div>
                       )}
                       <div className="muted flex items-center gap-2 mt-3">
@@ -1736,7 +2148,7 @@ function App() {
                                   ? "External target · Tools may perform real actions"
                                   : "Tools disabled"}
                       </div>
-                      <div className="mt-7 pt-5 border-t border-base-300 flex items-center justify-between">
+                      <div className="mt-7 pt-5 border-t border-base-300 flex flex-wrap items-center justify-between">
                         <h2>
                           {mode === "Interactive"
                             ? "Interactive session"
@@ -1756,7 +2168,10 @@ function App() {
                           {adapter?.speech?.tts
                             ? "Type a message or record up to 30 seconds per turn."
                             : "Send messages one at a time."}{" "}
-                          End the conversation to grade the turns.
+                          Choose End and evaluate to grade the turns. Cancel run
+                          stops the session and keeps saved transcript events.
+                          {setup.values.record &&
+                            " Cancelling discards the pending call recording."}
                           {s.interrupt &&
                             " Scripted interruptions are off in interactive mode."}
                         </p>
@@ -1822,16 +2237,16 @@ function App() {
                               <AlertTriangle aria-hidden="true" /> Execution
                               error
                             </span>
-                            <small>Agent verdict</small>
+                            <small>
+                              {evaluating ? "Evaluating…" : "Agent verdict"}
+                            </small>
                           </>
                         )}
                         <Status v={grade?.verdict ?? run.verdict} />
                         {run.execution !== "error" && (
                           <small className="capitalize">
                             {run.execution}
-                            {run.busy && run.execution === "completed"
-                              ? " · grading"
-                              : ""}
+                            {evaluating ? " · grading" : ""}
                           </small>
                         )}
                         <small className="ml-auto">{date(run.started)}</small>
@@ -2045,31 +2460,69 @@ function App() {
                           is no reply to evaluate.
                         </p>
                       )}
-                      <div className="thread">
-                        {events.map((e) => (
-                          <Entry
-                            key={e.id}
-                            item={e}
-                            active={!!focus?.evidence.includes(e.id)}
-                            fromCheck={
-                              focus?.evidence[0] === e.id
-                                ? selectedCheck
-                                : undefined
-                            }
-                          />
-                        ))}
-                        {run.partial_recognition?.attempt === attempt + 1 && (
-                          <Entry
-                            item={{
-                              kind: "recognition",
-                              ...run.partial_recognition,
-                            }}
-                            active={false}
-                          />
-                        )}
+                      <div
+                        ref={scrollback}
+                        className={
+                          interactive
+                            ? "max-h-[42dvh] overflow-y-auto"
+                            : undefined
+                        }
+                        role={interactive ? "region" : undefined}
+                        aria-label={interactive ? "Conversation" : undefined}
+                        tabIndex={interactive ? 0 : undefined}
+                        onScroll={(e) => {
+                          const el = e.currentTarget;
+                          readEarlier(
+                            el.scrollHeight - el.scrollTop - el.clientHeight >
+                              16,
+                          );
+                        }}
+                      >
+                        <div className="thread">
+                          {events.map((e) => (
+                            <Entry
+                              key={e.id}
+                              item={e}
+                              active={!!focus?.evidence.includes(e.id)}
+                              fromCheck={
+                                focus?.evidence[0] === e.id
+                                  ? selectedCheck
+                                  : undefined
+                              }
+                            />
+                          ))}
+                          {run.partial_recognition?.attempt === attempt + 1 && (
+                            <Entry
+                              item={{
+                                kind: "recognition",
+                                ...run.partial_recognition,
+                              }}
+                              active={false}
+                            />
+                          )}
+                        </div>
                       </div>
                       {run.busy && (
-                        <div aria-live="polite">
+                        <div
+                          ref={composer}
+                          className={
+                            interactive
+                              ? "sticky bottom-0 bg-base-100 py-2 z-10"
+                              : undefined
+                          }
+                        >
+                          {interactive && reading && (
+                            <button
+                              className="link mb-2"
+                              onClick={() => {
+                                focusReply.current = true;
+                                readEarlier(false);
+                              }}
+                            >
+                              Jump to latest reply
+                            </button>
+                          )}
+
                           {run.execution === "waiting" || run.live ? (
                             <form
                               className="flex gap-2 flex-wrap"
@@ -2079,6 +2532,8 @@ function App() {
                                   return;
                                 // An edited draft can also be empty.
                                 const blank = { text: "" };
+                                readEarlier(false);
+                                focusReply.current = true;
                                 write(blank);
                                 request("turn", message, undefined, () =>
                                   write((draft) =>
@@ -2088,7 +2543,8 @@ function App() {
                               }}
                             >
                               <VoiceTurn
-                                key={run.id}
+                                key={run.id + clipVersion}
+                                onCapture={capture}
                                 run={run}
                                 loading={loading}
                                 send={(pcm, accepted) =>
@@ -2105,6 +2561,7 @@ function App() {
                               >
                                 <input
                                   className="input flex-1 min-w-40"
+                                  ref={input}
                                   placeholder="Message the agent…"
                                   aria-label="Caller message"
                                   value={message.text}
@@ -2122,20 +2579,20 @@ function App() {
                                 <button
                                   className="btn"
                                   type="button"
+                                  disabled={loading}
                                   onClick={() =>
-                                    request("turn", { text: null })
+                                    message.text
+                                      ? confirm("end")
+                                      : request("turn", { text: null })
                                   }
                                 >
-                                  End
+                                  End and evaluate
                                 </button>
                               </VoiceTurn>
                             </form>
                           ) : (
                             <p className="muted">
-                              <span className="loading loading-spinner loading-xs" />{" "}
-                              {run.execution === "completed"
-                                ? "Evaluating…"
-                                : "Working…"}
+                              {evaluating ? "Evaluating…" : "Working…"}
                             </p>
                           )}
                         </div>
@@ -2144,7 +2601,7 @@ function App() {
                   )}
                 </section>
                 <aside className="inspector">
-                  <div className="flex gap-2 items-center mb-4">
+                  <div className="flex flex-wrap gap-2 items-center mb-4">
                     <ClipboardCheck />
                     <h2>Evaluation</h2>
                     <small className="ml-auto">
@@ -2218,7 +2675,7 @@ function App() {
                                 jumpTo("event-" + r.evidence[0]);
                             }}
                           >
-                            <div className="flex gap-2 items-center mb-2">
+                            <div className="flex flex-wrap gap-2 items-center mb-2">
                               {r ? (
                                 <Status v={r.outcome} />
                               ) : (
@@ -2455,14 +2912,14 @@ function App() {
           )}
         </main>
       </div>
-      {dialog === "changes" && (
-        <Modal title="Changes" close={() => modal("")}>
+      {(dialog === "changes" || dialog === "history") && (
+        <Modal
+          title={dialog === "history" ? "All runs" : "Changes"}
+          close={() => modal("")}
+        >
           <Changes
-            open={(id) => {
-              modal("");
-              setFollow(false);
-              show(id);
-            }}
+            open={selectRun}
+            historySearch={dialog === "history" ? filter.trim() : undefined}
           />
         </Modal>
       )}
@@ -2519,12 +2976,71 @@ function App() {
           }}
         />
       )}
+      {confirmStop && run?.busy && (
+        <Modal
+          title={
+            confirmStop === "cancel" ? "Cancel run?" : "Discard unsent text?"
+          }
+          close={() => confirm(undefined)}
+        >
+          <div className="p-5 space-y-4">
+            {confirmStop === "cancel" ? (
+              <p>
+                {evaluating
+                  ? "Stop the current evaluation without saving a new grade. Existing results stay in history."
+                  : "Stop this run. Saved transcript events stay in history. Incomplete attempts can still be graded and may be inconclusive."}
+              </p>
+            ) : (
+              <p>End this conversation and evaluate the turns you sent.</p>
+            )}
+            {confirmStop === "cancel" && !evaluating && run.record && (
+              <p>
+                Any pending recording will be discarded. Recordings from
+                completed attempts stay in history.
+              </p>
+            )}
+            {capturing && (
+              <p>
+                Any microphone capture stops. Unsent audio will be discarded.
+              </p>
+            )}
+            {message.text && <p>Your unsent message will be discarded.</p>}
+            <div className="flex justify-end flex-wrap gap-2">
+              <button
+                autoFocus
+                className="btn"
+                onClick={() => confirm(undefined)}
+              >
+                {confirmStop === "cancel" ? "Keep running" : "Keep editing"}
+              </button>
+              <button
+                className="btn btn-error"
+                disabled={loading}
+                onClick={() => {
+                  confirm(undefined);
+                  if (confirmStop === "cancel") {
+                    if (capturing) resetClip((v) => v + 1);
+                    request("cancel");
+                  } else request("turn", { text: null });
+                }}
+              >
+                {confirmStop === "cancel"
+                  ? "Confirm cancellation"
+                  : "Discard and evaluate"}
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
       {(dialog === "edit" || dialog === "new" || dialog === "draft") && (
         <Editor
           project={p}
+          focusAttempts={editAttempts}
+          dirtyDraft={dirtyDraft}
           scenario={dialog === "edit" ? s : undefined}
           template={dialog === "draft" ? template?.draft : undefined}
           close={() => {
+            focusAttempts(false);
             setTemplate(undefined);
             modal("");
           }}
@@ -2536,6 +3052,7 @@ function App() {
               return;
             setTemplate(undefined);
             saved(v, key);
+            focusAttempts(false);
             modal("");
           }}
         />
@@ -2639,6 +3156,17 @@ function App() {
                 {incompatible.map((m) => m.name).join(", ")}.
               </p>
             )}
+            {suiteCaller && (
+              <p role="alert">
+                Configure Simulated caller in Settings before running this suite
+                with a persona.
+              </p>
+            )}
+            {suiteSip && (
+              <p role="alert">
+                An active SIP call requires one scenario with one attempt.
+              </p>
+            )}
             {needsCallerVoice.length > 0 && (
               <p role="alert">
                 Select an audio target with caller synthesis for{" "}
@@ -2666,6 +3194,8 @@ function App() {
                 batch.missing ||
                 unavailableTargets.length > 0 ||
                 incompatible.length > 0 ||
+                suiteCaller ||
+                suiteSip ||
                 needsCallerVoice.length > 0
               }
               onClick={() => launch(dialog.slice(6), true)}
