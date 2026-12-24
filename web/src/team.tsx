@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { Fingerprint, AudioLines } from "lucide-react";
+import { Fingerprint } from "lucide-react";
 import "./style.css";
 
 type Session = {
@@ -505,7 +505,7 @@ function Team() {
         className={`w-full min-w-0 rounded-box border border-base-300 bg-base-100 p-6 sm:p-9 ${session?.jobs ? "max-w-3xl" : "max-w-md"}`}
       >
         <div className="mb-7 flex items-center gap-2 font-semibold">
-          <AudioLines className="text-primary" aria-hidden />
+          <img src="/assets/switchback-teal.svg" width="20" height="20" alt="" />
           Agent Studio
         </div>
         <h1 ref={heading} tabIndex={-1}>

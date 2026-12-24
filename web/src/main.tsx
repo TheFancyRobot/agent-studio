@@ -1498,7 +1498,7 @@ function App() {
         >
           <PanelLeft />
         </button>
-        <img src="/favicon.svg" width="32" alt="" />
+        <img src="/assets/switchback-teal.svg" width="32" height="32" alt="" />
         <strong className="workspace-title tracking-tight">Agent Studio</strong>
         <div className="ml-auto flex items-center gap-1">
           <span className="muted hidden sm:flex items-center gap-2 mr-4">
