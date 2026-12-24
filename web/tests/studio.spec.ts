@@ -19,7 +19,7 @@ test("review a failure, verify the fix and compare it", async ({ page }) => {
   await button("Dark").click();
   await page.keyboard.press("Escape");
   await page.screenshot({ path: "test-results/review.png" });
-  await button("Run again").click();
+  await button("Set up rerun").click();
   await page
     .getByRole("combobox", { name: "Target" })
     .selectOption("demo-fixed");
@@ -50,7 +50,7 @@ test("mobile interactive caller and editor", async ({ page }) => {
   await btn("Send").click();
   await expect(page.getByText(/Of course/)).toBeVisible();
   await btn("End and evaluate").click();
-  await expect(btn("Run again")).toBeVisible();
+  await expect(btn("Set up rerun")).toBeVisible();
   await btn("Toggle navigation").click();
   await expect(page.getByLabel("Search workspace")).toBeVisible();
 });
@@ -375,7 +375,7 @@ test("a delayed launch cannot undo Back between scenarios", async ({
   await expect(runTest).toBeEnabled();
 });
 
-test("voice options follow target capabilities and Run again restores the profiles", async ({
+test("voice options follow target capabilities and Set up rerun restores the profiles", async ({
   page,
   request,
 }) => {
@@ -501,7 +501,7 @@ test("voice options follow target capabilities and Run again restores the profil
   await expect(
     page.getByText("Recording exceeded the 128 MiB limit."),
   ).toBeVisible();
-  await page.getByRole("button", { name: "Run again" }).click();
+  await page.getByRole("button", { name: "Set up rerun" }).click();
   await expect(record).not.toBeChecked();
   await expect(voice).toHaveValue("local");
   await expect(recognition).toHaveValue("cloud");

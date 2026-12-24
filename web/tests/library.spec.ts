@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { openSections } from "./sections";
 
 for (const colorScheme of ["light", "dark"] as const)
   test(
@@ -26,6 +27,7 @@ for (const colorScheme of ["light", "dark"] as const)
         if (colorScheme === "dark") await btn("Toggle navigation").click();
         await btn("Confirm an existing booking").click();
         await btn("Edit").click();
+        await openSections(page);
         await fixture.selectOption("+");
         await page.getByLabel("New fixture ID").fill("status");
         await rubric.selectOption("+");
@@ -38,6 +40,7 @@ for (const colorScheme of ["light", "dark"] as const)
         await expect(dialog).toBeHidden();
         if (colorScheme === "dark") await btn("Toggle navigation").click();
         await btn("New scenario").click();
+        await openSections(page);
         await page.getByLabel("Name", { exact: true }).fill("Second booking");
         await page.getByLabel("Scenario ID").fill("second");
         await turn.fill("Local draft");
@@ -138,6 +141,7 @@ test("review linked turn numbers when removing a caller turn", async ({
   await page
     .getByRole("combobox", { name: "Evaluation rubric" })
     .selectOption("");
+  await openSections(page);
   await expect(
     page.getByRole("spinbutton", { name: "Turn", exact: true }),
   ).toHaveValue("1");
@@ -175,6 +179,7 @@ test("deleting the first line requires a decision for each lost check and interr
   await cut.selectOption("remove");
   await btn("Apply removal").click();
   await expect(page.getByLabel("Turn 1", { exact: true })).toBeFocused();
+  await openSections(page);
   await expect(page.getByLabel("Turn 1", { exact: true })).toHaveValue(
     "Friday morning, please.",
   );
@@ -213,6 +218,7 @@ test("resolve deleted middle and final turns without shifting later checks onto 
   await review.getByLabel("Confirm the requested day").selectOption("1");
   await review.getByLabel("Interruption").selectOption("2");
   await btn("Apply removal").click();
+  await openSections(page);
   const scopes = page.getByRole("spinbutton", { name: "Turn", exact: true });
   await expect(scopes.nth(2)).toHaveValue("1");
   await expect(scopes.nth(3)).toHaveValue("2");
@@ -323,6 +329,7 @@ test("reuse a versioned caller profile across scenarios", async ({
     await page
       .getByRole("button", { name: "Edit", exact: true })
       .press("Enter");
+    await openSections(page);
     let editor = page.getByRole("dialog");
     await editor
       .getByRole("combobox", { name: "Caller profile", exact: true })
@@ -364,6 +371,7 @@ test("reuse a versioned caller profile across scenarios", async ({
     await page
       .getByRole("button", { name: "Edit", exact: true })
       .press("Enter");
+    await openSections(page);
     editor = page.getByRole("dialog");
     await editor
       .getByRole("combobox", { name: "Caller profile", exact: true })
