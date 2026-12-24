@@ -100,6 +100,11 @@ class Hosted:
             self.session = response["id"]
             messages = response["output"]
         for message in messages:
+            if self.provider == "retellai" and message.get("role") == "tool_call_invocation":
+                yield Event(
+                    kind="tool", name=message["name"], data=json.loads(message["arguments"])
+                )
+                continue
             for call in message.get("tool_calls") or []:
                 fn = call["function"]
                 args = fn.get("arguments", {})

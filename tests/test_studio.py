@@ -246,6 +246,68 @@ async def test_hosted_tool_calls(args):
         await session.close()
 
 
+@pytest.mark.parametrize("arguments", ['{"day":"Friday"}', "not JSON"])
+def test_retell_chat_tool_evidence_and_cleanup(tmp_path, monkeypatch, arguments):
+    monkeypatch.setenv("STUDIO_RETELL_PROFILES", "qa")
+    monkeypatch.setenv("STUDIO_RETELL_QA_KEY", "retell-fixture")
+    monkeypatch.setenv("STUDIO_RETELL_QA_AGENT_ID", "desk")
+    steps = []
+
+    async def respond(self, request):
+        assert request.url.host == "api.retellai.com"
+        steps.append((request.method, request.url.path))
+        if request.url.path == "/get-chat-agent/desk":
+            return httpx.Response(200, json={"agent_id": "desk"})
+        if request.url.path == "/create-chat":
+            return httpx.Response(201, json={"chat_id": "chat_fixture"})
+        if request.url.path == "/end-chat/chat_fixture":
+            return httpx.Response(204)
+        assert request.url.path == "/create-chat-completion"
+        assert json.loads(request.content)["chat_id"] == "chat_fixture"
+        if len(steps) == 3:
+            messages = [{"role": "agent", "content": "Which day?"}]
+        else:
+            messages = [
+                {
+                    "role": "tool_call_invocation",
+                    "name": "reschedule",
+                    "arguments": arguments,
+                    "tool_call_id": "private-id",
+                    "thought_signature": "private-signature",
+                },
+                {
+                    "role": "tool_call_result",
+                    "tool_call_id": "private-id",
+                    "content": "private-result",
+                },
+                {"role": "agent", "content": "Friday confirmed."},
+            ]
+        return httpx.Response(200, json={"messages": messages})
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", respond)
+    init(tmp_path, examples=True)
+    with TestClient(create_app(tmp_path), base_url="http://127.0.0.1") as client:
+        body = {"target": "retell.qa", "selection": "reschedule"}
+        run = wait(client, client.post("/api/runs", json=body).json()["ids"][0])
+        assert steps == [
+            ("GET", "/get-chat-agent/desk"),
+            ("POST", "/create-chat"),
+            ("POST", "/create-chat-completion"),
+            ("POST", "/create-chat-completion"),
+            ("PATCH", "/end-chat/chat_fixture"),
+        ]
+        assert "private-" not in json.dumps(run)
+        if arguments == "not JSON":
+            assert run["execution"] == "error" and run["verdict"] == "inconclusive"
+            return
+        assert run["verdict"] == "pass"
+        tool = run["attempts"][0]["events"][3]
+        assert (tool["kind"], tool["turn"], tool["name"]) == ("tool", 2, "reschedule")
+        assert tool["data"] == {"day": "Friday"}
+        assert run["grades"][0]["attempts"][0]["checks"][1]["evidence"] == [4]
+        assert not run["tools_visible"]
+
+
 async def test_end_empty_session(tmp_path):
     init(tmp_path, examples=True)
     studio = Workspace(tmp_path)
