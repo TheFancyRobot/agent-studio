@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 import yaml
-from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -320,8 +320,9 @@ def create_app(root: Path, *, created_key=None):
         offset: int = 0,
         change: str | None = None,
         metric: Literal["pass", "fail", "inconclusive", "error", "cancelled"] | None = None,
+        search: Annotated[str, Query(max_length=200)] = "",
     ):
-        return w.history(offset, change, metric)
+        return w.history(offset, change, metric, search)
 
     def client_name(request):
         actor = request.headers.get("x-studio-client")

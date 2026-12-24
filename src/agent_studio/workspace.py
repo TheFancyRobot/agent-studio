@@ -472,6 +472,11 @@ class Workspace:
 
     def _schema(self):
         self.db.create_function("change_ref", 1, lambda value: (value or "").strip())
+        self.db.create_function(
+            "history_match",
+            -1,
+            lambda term, *fields: any(term in (v or "").upper() for v in fields),
+        )
         self.db.executescript("""
         CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY, body TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS pins(scenario TEXT PRIMARY KEY, id TEXT NOT NULL);
@@ -913,7 +918,7 @@ class Workspace:
             "items": items,
         }
 
-    def history(self, offset=0, change=None, metric=None):
+    def history(self, offset=0, change=None, metric=None, search=""):
         return _records(
             self.db.execute(
                 f"""SELECT id,json_extract(body,'$.scenario.id') AS scenario,
@@ -930,12 +935,17 @@ class Workspace:
                 json_extract(body,'$.triage[#-1].owner') AS owner,
                 json_extract(body,'$.triage[#-1].disposition') AS disposition
             FROM runs WHERE (:ref IS NULL OR change_ref(json_extract(body,'$.change')) = :ref)
+                AND (:search = '' OR history_match(:search, id, scenario, name, change, target,
+                    target_label, target_account, verdict, owner, disposition,
+                    CASE WHEN busy THEN 'Running' WHEN grading_error IS NOT NULL THEN 'Grading interrupted'
+                    WHEN execution = 'error' THEN 'Execution error' ELSE execution END))
                 AND (:metric IS NULL OR :metric = CASE
                     WHEN :metric IN ('error','cancelled') THEN json_extract(body,'$.execution')
                     ELSE {_CURRENT_GRADE} END)
             ORDER BY rowid DESC LIMIT 100 OFFSET :offset""",
                 {
                     "ref": change.strip() if change is not None else None,
+                    "search": search.strip().upper(),
                     "metric": metric,
                     "offset": offset,
                 },

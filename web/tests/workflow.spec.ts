@@ -650,6 +650,19 @@ test("interim speech follows the latest line and a stale poll still adds other r
     release.resolve();
     await expect(page.getByText("Another client launched")).toBeVisible();
     await expect(thread).toContainText("last word");
+    const current = page.locator('nav [aria-current="page"]');
+    await expect(current).toContainText("Running");
+    await request.post(path + "/cancel", { data: {} });
+    await expect
+      .poll(async () => (await (await request.get(path)).json()).busy)
+      .toBeFalsy();
+    await page.evaluate(
+      (run) => {
+        Reflect.get(window, "source").onmessage({ data: JSON.stringify(run) });
+      },
+      await (await request.get(path)).json(),
+    );
+    await expect(current).toContainText("Cancelled");
   } finally {
     release.resolve();
     await request.post(path + "/cancel", { data: {} });

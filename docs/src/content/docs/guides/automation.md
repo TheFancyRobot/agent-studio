@@ -9,6 +9,12 @@ sidebar:
 
 For an end-to-end exercise, [verify a local Pipecat agent across four clients](/agent-studio/guides/local-verification/).
 
+## Find an earlier run
+
+Use `GET /api/runs?search=investigating` to search recorded run metadata. The server matches literal text without regard to case in the run ID, scenario ID or name, change reference, target, status, verdict and latest triage owner or disposition. Notes and transcripts are excluded. Use up to 200 characters. Results start with the newest match. Append `&offset=100` for the next 100 matches. An empty array means there are no matches left on that page.
+
+The browser streams updates during a run and keeps polling for recovery. With a finished run open, Studio slows refreshes to every 12 seconds after three idle reads. Returning to the tab refreshes the view. Turn on **Follow** to keep watching for new runs from other clients.
+
 ## Run a suite from the terminal
 
 For a policy check at launch and on retries, send `required_policy` (`block` or `warn`), `revision`, `integration_revision` and a suite name. CLI uses `--required_policy`, `--revision` and `--integration_revision`. Studio checks them before returning saved IDs. Refresh `integration_revision` from `project` after a server restart. The project also reports the default and suite-specific `gate_policy`.

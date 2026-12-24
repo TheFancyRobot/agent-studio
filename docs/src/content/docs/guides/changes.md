@@ -42,7 +42,7 @@ These are statements supplied by the launcher. Studio never checks out code or q
 
 ## Triage a run
 
-Open a finished run and find **Run triage** beside the checks. Select the latest grading version, then **Add triage note**. Enter a team or owner label, choose a disposition and record the evidence behind your decision. For example, “Event 5 saved Thursday after the caller asked for Friday.” Choose **Save note**. Find the run again by searching for the owner or disposition in **Search workspace**. This search covers the 100 most recent runs.
+Open a finished run and find **Run triage** beside the checks. Select the latest grading version, then **Add triage note**. Enter a team or owner label, choose a disposition and record the evidence behind your decision. For example, “Event 5 saved Thursday after the caller asked for Friday.” Choose **Save note**. Find the run again by searching for the owner or disposition in **Search workspace**. This search covers the 100 most recent runs. Choose **Search all runs** to find older matches by the latest owner or disposition. The search excludes note text.
 
 | Disposition | Use it when |
 | --- | --- |

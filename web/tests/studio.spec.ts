@@ -81,6 +81,10 @@ for (const scheme of ["dark", "light"] as const)
     await expect(page.getByRole("button", { name: "Run test" })).toBeVisible();
     await page.keyboard.press("Tab");
     await expect(
+      page.getByRole("button", { name: "Skip to main" }),
+    ).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(
       page.getByRole("link", { name: "Docs", exact: true }),
     ).toBeFocused();
     await page.getByRole("button", { name: "Settings", exact: true }).click();

@@ -66,7 +66,7 @@
   --line: #738591;
 }
 body {
-  font-size: 14px;
+  font-size: 0.875rem;
   background: var(--color-base-100);
   color: var(--color-base-content);
 }
@@ -86,8 +86,12 @@ button:disabled {
   font-weight: 550;
   transition: none;
   box-shadow: none;
-  font-size: 14px;
-  white-space: nowrap;
+  font-size: 0.875rem;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+  min-height: max(24px, var(--size));
+  height: auto;
 }
 .btn:not(.btn-primary, .btn-ghost) {
   border-color: var(--color-base-300);
@@ -106,11 +110,11 @@ small {
 .muted,
 small,
 .meta {
-  font-size: 13px;
+  font-size: 0.8125rem;
 }
 .kicker {
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: 0.71875rem;
   font-weight: 600;
   letter-spacing: 0.075em;
   text-transform: uppercase;
@@ -123,19 +127,19 @@ strong {
   font-weight: 600;
 }
 h1 {
-  font-size: clamp(20px, 2vw, 26px);
+  font-size: clamp(1.25rem, 2vw, 1.625rem);
   letter-spacing: -0.035em;
   line-height: 1.22;
 }
 h2 {
-  font-size: 16px;
+  font-size: 1rem;
   letter-spacing: -0.015em;
 }
 .input,
 .textarea,
 .select {
   border-color: var(--line);
-  font-size: 14px;
+  font-size: 0.875rem;
   transition: none;
   box-shadow: none;
   background: var(--color-base-100);
@@ -147,6 +151,66 @@ h2 {
 .textarea::placeholder {
   color: var(--muted);
 }
+.workspace-header {
+  min-height: 60px;
+  padding-inline: clamp(8px, 2vw, 16px);
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.workspace-header .btn {
+  min-width: 44px;
+  min-height: 44px;
+  padding-inline: 8px;
+}
+.workspace-title {
+  font-size: 1.0625rem;
+  line-height: 1.15;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.skip {
+  position: fixed;
+  top: 8px;
+  left: 8px;
+  z-index: 20;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: var(--color-base-100);
+  color: var(--color-primary);
+}
+.skip:not(:focus) {
+  clip-path: inset(50%);
+  pointer-events: none;
+}
+.workspace-search {
+  min-width: 0;
+  padding-inline: 9px;
+  gap: 6px;
+  min-height: 40px;
+}
+.workspace-search input {
+  min-width: 0;
+  font-size: 0.875rem;
+}
+.workspace-search:has(input:focus) {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+.workspace-search input:focus-visible {
+  outline: none !important;
+}
+.workspace-search input::placeholder,
+.workspace-search input:disabled {
+  color: var(--muted);
+  opacity: 1;
+}
+.run-row:focus-visible .truncate {
+  white-space: normal;
+}
+.sidebar .linkbtn,
+.sidebar label.muted {
+  min-height: 32px;
+}
 .layout {
   display: grid;
   grid-template-columns: 258px minmax(0, 1fr);
@@ -154,6 +218,7 @@ h2 {
 }
 .sidebar {
   overflow: auto;
+  overflow-wrap: anywhere;
   background: var(--color-base-200);
   border-right: 1px solid var(--color-base-300);
   display: flex;
@@ -164,14 +229,24 @@ h2 {
 .btn.navigation-toggle {
   display: none;
 }
+.modal-heading {
+  padding: 12px min(5vw, 20px);
+}
+.modal-heading .btn {
+  padding-inline: 10px;
+  flex-shrink: 0;
+  min-width: 44px;
+  min-height: 44px;
+}
 dialog:has(> .sidebar) {
   margin: 0;
   height: 100dvh;
   max-height: none;
-  width: min(90vw, 320px);
+  max-width: none;
+  width: min(96vw, max(320px, 18rem));
   border-radius: 0;
   background: var(--color-base-200);
-  scroll-padding-top: 64px;
+  scroll-padding-top: 5rem;
 }
 .row {
   display: flex;
@@ -204,6 +279,7 @@ dialog:has(> .sidebar) {
   overflow-wrap: anywhere;
 }
 .inspector {
+  overflow-wrap: anywhere;
   padding: 24px 20px;
   overflow: auto;
   border-left: 1px solid var(--color-base-300);
@@ -219,10 +295,10 @@ dialog:has(> .sidebar) {
   gap: 6px;
   padding: 3px 8px;
   border-radius: 6px;
-  line-height: 18px;
+  line-height: 1.4;
   background: color-mix(in srgb, currentColor 9%, transparent);
   font-weight: 550;
-  font-size: 13px;
+  font-size: 0.8125rem;
   text-transform: capitalize;
 }
 .pass {
@@ -275,7 +351,7 @@ dialog:has(> .sidebar) {
 }
 .entry p {
   line-height: 1.6;
-  font-size: 15.5px;
+  font-size: 0.96875rem;
 }
 .cardline {
   border: 1px solid var(--color-base-300);
@@ -297,6 +373,8 @@ dialog:has(> .sidebar) {
 }
 .seg {
   display: flex;
+  flex-wrap: wrap;
+  max-width: 100%;
   gap: 3px;
   padding: 3px;
   border-radius: 8px;
@@ -304,10 +382,10 @@ dialog:has(> .sidebar) {
   border: 1px solid var(--color-base-300);
 }
 .seg button {
-  white-space: nowrap;
-  flex: 1;
+  overflow-wrap: anywhere;
+  flex: 1 1 auto;
   padding: 4px 10px;
-  font-size: 13px;
+  font-size: 0.8125rem;
   font-weight: 550;
   color: var(--muted);
   border-radius: 5px;
@@ -339,10 +417,21 @@ dialog.settings-page[open] {
   overflow: hidden;
 }
 dialog[open]:has(> .editor-body) {
+  max-width: none;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
   grid-template-columns: minmax(0, 1fr);
   overflow: hidden;
+}
+@media (max-height: 32rem) {
+  dialog[open]:has(> .editor-body) {
+    display: block;
+    overflow: auto;
+    scroll-padding-block: 8px;
+  }
+  dialog:has(> .editor-body) > .modal-heading {
+    position: static;
+  }
 }
 .editor-body {
   overflow: auto;
@@ -384,7 +473,7 @@ pre {
     border-width: 0 0 0 1px;
   }
 }
-@media (max-width: 1080px) {
+@media (max-width: 67.5rem) {
   .layout {
     grid-template-columns: 220px minmax(0, 1fr);
   }
@@ -401,7 +490,7 @@ pre {
     border-top: 1px solid var(--color-base-300);
   }
 }
-@media (max-width: 780px) {
+@media (max-width: 48.75rem) {
   .layout {
     display: block;
     height: auto;
@@ -421,7 +510,24 @@ pre {
   .input,
   .select,
   .textarea {
-    font-size: 16px;
+    font-size: 1rem;
+  }
+  .workspace-header {
+    gap: 4px;
+    padding-block: 4px;
+  }
+  .workspace-header .btn {
+    padding-inline: 6px;
+  }
+  .workspace-header img {
+    width: 26px;
+  }
+  .workspace-title {
+    flex: 1 1 0;
+  }
+  .sidebar .row,
+  .workspace-search {
+    min-height: 44px;
   }
   .entry {
     gap: 10px;
