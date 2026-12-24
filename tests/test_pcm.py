@@ -108,9 +108,13 @@ async def test_pcm_rate_and_recording(rate, tmp_path, monkeypatch):
     assert 120 <= timing["recognition_ms"] <= 370
     assert timing["reply_packet_span_ms"] == 0
     assert sent == [rate * 2 // 50] * 5
+    offset = events[0].data["recording_offset_ms"]
     with wave.open(path, "rb") as wav:
         assert wav.getframerate() == rate
         assert wav.getsampwidth() == 2 and wav.getnframes() > 0
+        pcm_bytes = wav.readframes(wav.getnframes())
+        frame = pcm_bytes.index(b"xy" * 16) // 2
+        assert abs(offset - frame * 1000 / rate) <= 40
 
 
 def test_missing_voice_extra(monkeypatch):

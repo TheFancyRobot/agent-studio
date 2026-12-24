@@ -69,6 +69,8 @@ A milestone is complete when its dependencies, deliverables, acceptance tests an
 
 - **M2, M5, M6, M9 · CA-04.** [Observed voice timing](docs/src/content/docs/guides/connect.md#inspect-observed-voice-timing) records separate caller, reply packet and recognition stages in PCM targets. Attempt evidence links to the slowest reply, and launch comparisons report percentile counts for compatible modes and setups. [Loopback tests](tests/test_pcm.py) inject independent reply and recognition delays, and [browser tests](web/tests/websocket.spec.ts) verify a timed reply and its evidence. Provider spans, Pipecat timing and deployed validation remain open.
 
+- **M2, M5 · CA-09.** [Recording chapters](docs/src/content/docs/guides/connect.md#seek-to-a-reply-in-saved-call-audio) link reply and check evidence to opt-in PCM recordings. The loopback compares chapter offsets to the rendered WAV within 40 ms. Browser checks cover keyboard focus, seeking without starting playback and continued transcript access after audio deletion. Additional recording layouts and device validation remain open.
+
 ## M7 · Optional passphrase storage
 
 [Workspace startup](docs/src/content/docs/guides/encryption.md#remember-a-passphrase) supports opt-in automatic unlock, manual fallback and prompt suppression through server configuration or Security. [Storage tests](tests/test_storage.py) cover consent, recovery and rotation. [Browser tests](web/tests/credentials.spec.ts) check the preference and server override. The [Linux lab](scripts/secret_service.py) checks separate Secret Service sessions. A local macOS check verified that accepting the Terminal offer enabled automatic unlock on restart. Native permission dialogs and other desktop policies still need manual validation.

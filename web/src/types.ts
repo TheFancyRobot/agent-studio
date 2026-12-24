@@ -175,6 +175,7 @@ export type Run = Omit<Summary, "scenario"> & {
     execution: string;
     events: Item[];
     voice_timing?: Record<number, VoiceTimingSample>;
+    audio_chapters?: Record<number, number>;
     recording_error?: string;
     call_id?: string;
     vapi?: {

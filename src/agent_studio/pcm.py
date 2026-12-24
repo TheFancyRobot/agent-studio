@@ -5,6 +5,7 @@ import base64
 import json
 import time
 import wave
+from importlib.metadata import version
 from uuid import uuid4
 
 from pipecat.audio.utils import create_file_resampler, is_silence, mix_channels, pcm_to_wav
@@ -69,6 +70,11 @@ class PcmSocket:
         self.url, self.live, self.record_path = url, live, record_path
         self.expect_greeting = expect_greeting
         self.recorder = EvalClientRecorder(self.rate) if record_path else None
+        self.recording_start = self.recorded_bot_end = self.reply_audio_offset = None
+        self.chapter_gap = (
+            self.recorder.GAP_S if self.recorder and version("pipecat-ai") == "1.19.0" else None
+        )
+        self.recorded_bot_frames = 0
         self.socket = self.reader = None
         self.window = self.clip = None
         self.segment = self.started = None
@@ -127,6 +133,26 @@ class PcmSocket:
             self.audio_done = True
         self.changed.set()
 
+    def record_bot(self, packet):
+        if self.chapter_gap is None:
+            self.recorder.add_bot(packet, self.rate)
+            return None
+        observed = time.monotonic()
+        self.recording_start = self.recording_start or observed
+        if self.recorded_bot_end is None:
+            self.recorded_bot_frames = int((observed - self.recording_start) * self.rate)
+        # shortcut: mirror the verified recorder layout until it exposes sample positions.
+        elif observed - self.recorded_bot_end > self.chapter_gap:
+            self.recorded_bot_frames += int((observed - self.recorded_bot_end) * self.rate)
+        frames = len(packet) // 2
+        offset = round(self.recorded_bot_frames * 1000 / self.rate)
+        self.recorded_bot_frames += frames
+        self.recorded_bot_end = (
+            max(observed, self.recorded_bot_end or observed) + frames / self.rate
+        )
+        self.recorder.add_bot(packet, self.rate)
+        return offset
+
     async def receive(self):
         total = 0
         try:
@@ -150,8 +176,7 @@ class PcmSocket:
                 total += len(packet)
                 if len(packet) % 2 or total > 2 * self.rate * 1800:
                     raise ValueError("Invalid or excessive audio")
-                if self.recorder:
-                    self.recorder.add_bot(packet, self.rate)
+                offset = self.record_bot(packet) if self.recorder else None
                 if self.audio_done and self.segment is not None:
                     continue
                 if not is_silence(packet):
@@ -169,7 +194,9 @@ class PcmSocket:
                             self.ambiguous = True
                     self.last_voice = now
                     if self.segment is not None:
-                        self.started = self.started or self.last_voice
+                        if self.started is None:
+                            self.started = self.last_voice
+                            self.reply_audio_offset = offset
                         self.changed.set()
                 if self.segment is not None and self.started:
                     if len(self.segment) + len(packet) > self.rate * 2 * 60:
@@ -229,6 +256,7 @@ class PcmSocket:
             chunk = pcm[offset : offset + self.frame]
             await self.send_audio(chunk)
             if self.recorder:
+                self.recording_start = self.recording_start or time.monotonic()
                 self.recorder.add_user(chunk, self.rate)
             if offset + self.frame < len(pcm):
                 await asyncio.sleep(0.02)
@@ -347,6 +375,7 @@ class PcmSocket:
                         del audio[-self.frame :]
                     first, last = self.started, self.last_voice
                     caller_end, caller_prepare_ms = self.caller_end, self.caller_prepare_ms
+                    audio_offset = self.reply_audio_offset
                     try:
                         wav = pcm_to_wav(audio, self.rate)
                         recognize_at = time.monotonic()
@@ -356,6 +385,8 @@ class PcmSocket:
                         if not text:
                             raise ValueError("Missing final transcript")
                         data = {"source": "audio"}
+                        if not greeting and audio_offset is not None:
+                            data["recording_offset_ms"] = audio_offset
                         if not greeting and caller_end is not None:
                             data["voice_timing"] = {
                                 "definition": VOICE_TIMING_DEFINITION,
