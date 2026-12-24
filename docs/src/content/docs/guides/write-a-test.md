@@ -66,6 +66,29 @@ Make the test target submit Thursday. Save the request, result and final reply a
 
 If you can only hear the call, [choose a mode](/agent-studio/guides/choose-a-mode/) that exposes tool events or expect an [inconclusive check](/agent-studio/reference/verdicts/).
 
+## Run a versioned set of cases
+
+Use a case dataset to compare one scenario template against the two built-in booking agents. The example below uses fictional data and mock tools.
+
+1. Edit **Reschedule an appointment**. Replace the second caller turn with `{{input.day}} morning, please.` and the **Book the requested day** check’s expected value with `{{expect.day}}`. Change the final reply check’s expected value to `{{expect.day}}` as well. Preview and save this template.
+2. Open **Datasets and test plans**. Name a dataset `booking-days` and paste or select a CSV file.
+
+   ```csv
+   id,input.day,expect.day,tags
+   friday,Friday,Friday,booking
+   thursday,Thursday,Thursday,booking
+   ```
+
+3. Choose **Preview import**. Inspect the case IDs and the added, changed and removed counts. Correct any reported rows, then choose **Save revision**. To replace or extend the dataset, import the full next snapshot under the same name. Removed cases stay available in older revisions. The latest revision must still match the version you previewed.
+4. In **Launch plan**, choose the dataset, a specific revision and the scenario template. Select `demo-fixed` and `demo`. Preview with one attempt per case per target. Expect four planned attempts. Expand **Inspect resolved cases** to check the literal substitutions, then choose **Start 4 attempts**.
+5. Open a run from the receipt. The Friday case should pass on `demo-fixed` and fail on `demo`. **Compare launches** links corresponding cases by stable ID. Changes to resolved inputs or checks may make a case’s earlier results incomparable.
+
+Use up to 100 rows and 500,000 characters per import. In JSONL, write one object per line with an `id`, optional string maps `inputs` and `expected`, and optional string array `tags`. CSV uses `input.` and `expect.` column prefixes and space-separated tags. IDs use letters, digits, periods, underscores and hyphens. Input placeholders expand in caller turns. Expected placeholders expand in text, tool-argument and tool-result checks. The definition selects the tools and target behavior. Missing placeholder values stop the preview.
+
+Datasets use the history database and follow that workspace’s storage mode. The resolved case and its revision are saved with the run. A dataset edit preserves prior runs, and rejudging a case run uses its saved scenario. Comparison exports include case IDs and revision references. They omit case input and expected values.
+
+Plans currently use the built-in mock text targets, a maximum of 100 total attempts, and deterministic checks. They exclude simulated callers, audio and external graders. **Cancel queued runs** leaves the active run and completed evidence available. If a start response is lost, use **Retry same request** or **Find receipt** with the same request key. The [automation reference](/agent-studio/guides/automation/#case-datasets-and-launch-plans) covers CLI, REST and MCP.
+
 ## Create a test from a failed attempt
 
 Run **Reschedule an appointment** on **demo**. Select the failed attempt and grading version you want to reproduce, then choose **Create test from failure** under **Evaluation**. The button appears when the attempt has at least one failed check, including an optional check.

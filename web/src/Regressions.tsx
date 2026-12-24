@@ -12,6 +12,7 @@ type Member = {
   provenance: Run["provenance"];
   planned: number;
   attempts: string[] | null;
+  case?: { id: string; revision: string };
 };
 type Report = {
   baseline: string;
@@ -24,6 +25,10 @@ type Report = {
     after: Member | null;
   }[];
 };
+
+function scenarioLabel(row: Report["rows"][number]) {
+  return row.after?.case?.id ?? row.before?.case?.id ?? row.scenario;
+}
 
 const statuses = [
   ["", "All scenarios"],
@@ -148,10 +153,10 @@ export function Regressions({
         (status === "unmatched"
           ? !row.before || !row.after
           : row.status === status)) &&
-      row.scenario.toLowerCase().includes(search.trim().toLowerCase()),
+      scenarioLabel(row).toLowerCase().includes(search.trim().toLowerCase()),
   );
   if (sort === "scenario")
-    rows.sort((a, b) => a.scenario.localeCompare(b.scenario));
+    rows.sort((a, b) => scenarioLabel(a).localeCompare(scenarioLabel(b)));
   else
     rows.sort(
       (a, b) =>
@@ -317,7 +322,7 @@ export function Regressions({
                         key={row.scenario}
                       >
                         <div className="flex flex-wrap justify-between items-baseline gap-1 sm:flex-col sm:justify-start">
-                          <strong>{row.scenario}</strong>
+                          <strong>{scenarioLabel(row)}</strong>
                           <strong
                             className={
                               "capitalize " +
@@ -351,8 +356,8 @@ export function Regressions({
                                     className="linkbtn text-left"
                                     aria-label={
                                       member.attempts?.length
-                                        ? `${label} for ${row.scenario}, ${member.target}, ${member.outcome}`
-                                        : `Open latest run for ${label.toLowerCase()} ${row.scenario}, ${member.target}`
+                                        ? `${label} for ${scenarioLabel(row)}, ${member.target}, ${member.outcome}`
+                                        : `Open latest run for ${label.toLowerCase()} ${scenarioLabel(row)}, ${member.target}`
                                     }
                                     data-result={member.id}
                                     onClick={(event) =>

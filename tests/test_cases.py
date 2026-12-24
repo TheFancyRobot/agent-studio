@@ -1,0 +1,201 @@
+import asyncio
+import json
+
+import pytest
+from fastapi.testclient import TestClient
+
+from agent_studio.api import create_app
+from agent_studio.cases import DatasetCommit, DatasetImport, PlanSelection, PlanStart, parse_cases
+from agent_studio.workspace import Workspace, init
+
+
+def records(count=50, day="Friday"):
+    return [
+        {
+            "id": f"booking-{number:02}",
+            "inputs": {"day": day},
+            "expected": {"day": day},
+            "tags": ["booking"],
+        }
+        for number in range(count)
+    ]
+
+
+def source(rows):
+    return "\n".join(map(json.dumps, rows))
+
+
+def install_template(w):
+    project = w.project()
+    project["definition"]["scenarios"][0].update(
+        turns=["I need to move my appointment.", "{{input.day}} morning, please."],
+        checks=[
+            {
+                "name": "Requested day",
+                "kind": "argument",
+                "tool": "reschedule",
+                "field": "day",
+                "expect": "{{expect.day}}",
+            },
+        ],
+    )
+    w.save(project["revision"], None, project["definition"])
+
+
+def commit(w, rows, previous=""):
+    body = DatasetImport(format="jsonl", source=source(rows), previous=previous)
+    draft = w.datasets.preview("bookings", body)
+    assert not draft["errors"]
+    result = w.datasets.commit(
+        "bookings", DatasetCommit(revision=draft["revision"], **body.model_dump())
+    )
+    return result["revision"]
+
+
+def test_preview_is_read_only_includes_line_errors_and_commits_only_reviewed_rows(tmp_path):
+    init(tmp_path, examples=True)
+    with TestClient(create_app(tmp_path), base_url="http://127.0.0.1") as client:
+        api = "/api/datasets/bookings"
+        body = {"format": "jsonl", "source": source(records())}
+        bad = client.post(
+            api + "/preview", json={**body, "source": body["source"] + "\nprivate-value"}
+        )
+        assert bad.json()["errors"][0]["line"] == 51
+        assert bad.json()["revision"] is None
+        assert "private-value" not in bad.text
+        draft = client.post(api + "/preview", json=body).json()
+        assert len(draft["cases"]) == len(draft["added"]) == 50
+        assert client.get("/api/datasets").json() == []
+        forged = client.put(
+            api,
+            json={**body, "source": source(records(50, "Monday")), "revision": draft["revision"]},
+        )
+        assert forged.status_code == 422
+        assert client.get("/api/datasets").json() == []
+        for _ in range(2):
+            saved = client.put(api, json={**body, "revision": draft["revision"]})
+            assert saved.status_code == 200
+            assert saved.json()["revisions"] == [draft["revision"]]
+        assert client.get(api).json()["cases"] == records()
+
+
+def test_case_formats_reject_unknown_fields_duplicate_ids_and_malformed_rows():
+    rows, errors = parse_cases(
+        'id,input.day,expect.day,tags\ncase-1,Friday,"Friday",voice booking\ncase-1,Monday,Monday,booking\ncase-2,Monday',
+        "csv",
+    )
+    assert rows == [
+        {
+            "id": "case-1",
+            "inputs": {"day": "Friday"},
+            "expected": {"day": "Friday"},
+            "tags": ["booking", "voice"],
+        }
+    ]
+    assert [row["line"] for row in errors] == [3, 4]
+    for data, fmt in [
+        ('{"id":"case-1","id":"case-2"}', "jsonl"),
+        ('{"id":"case-1","target":"vapi.live"}', "jsonl"),
+        ('id,input.day\na,"unterminated', "csv"),
+        ("id,input.day,input.day\na,x,x", "csv"),
+        ("id,api_key\na,hidden", "csv"),
+    ]:
+        assert parse_cases(data, fmt)[1]
+
+
+async def test_case_launch_snapshots_safe_substitution_and_original_comparison(tmp_path):
+    init(tmp_path, examples=True)
+    w = Workspace(tmp_path)
+    try:
+        install_template(w)
+        revision = commit(w, records(1))
+        selection = PlanSelection(
+            selection="reschedule",
+            dataset="bookings",
+            dataset_revision=revision,
+            targets=["demo-fixed", "demo"],
+        )
+        preview = w.plan_preview(selection)
+        assert preview["planned"] == 2
+        assert not w.jobs and not w.history()
+        request = PlanStart(selection=selection, preview=preview["preview"], key="first")
+        receipt = w.start_plan(request, "api")
+        assert receipt == w.start_plan(request, "api")
+        assert [g["target"] for g in receipt["launches"]] == ["demo-fixed", "demo"]
+        await asyncio.gather(*w.jobs.values())
+        before, after = (group["ids"][0] for group in receipt["launches"])
+        old = w.get(after)
+        assert old["case"]["revision"] == revision
+        assert old["scenario"]["turns"][-1] == "Friday morning, please."
+        report = w.regression_report(after, before)
+        assert report["rows"][0]["status"] == "regressed"
+        assert report["rows"][0]["after"]["case"]["id"] == "booking-00"
+        assert "inputs" not in json.dumps(report)
+        unchanged = commit(w, reversed(records(1)), revision)
+        assert unchanged == revision
+        alternate = commit(w, records(1, "Monday"), revision)
+        assert alternate != revision
+        assert w.datasets.get("bookings", revision)["cases"] == records(1)
+        assert w.get(after)["scenario"] == old["scenario"]
+        assert w.get(after)["case"] == old["case"]
+        w.rejudge(after)
+        await asyncio.gather(*w.jobs.values())
+        assert w.regression_report(after, before) == report
+        with pytest.raises(ValueError, match="dataset changed"):
+            commit(w, records(1, "Tuesday"), revision)
+    finally:
+        await w.stop()
+
+    w = Workspace(tmp_path)
+    try:
+        assert w.plan_status("first")["runs"] == receipt_status(before, after)
+        assert w.start_plan(request, "api")["launches"] == receipt["launches"]
+        assert not w.jobs
+    finally:
+        await w.stop()
+
+
+def receipt_status(before, after):
+    return [
+        {"id": before, "execution": "completed", "busy": False, "outcome": "passed"},
+        {"id": after, "execution": "completed", "busy": False, "outcome": "failed"},
+    ]
+
+
+async def test_matrix_preview_pins_setup_and_cancels_remaining_without_losing_results(tmp_path):
+    init(tmp_path, examples=True)
+    w = Workspace(tmp_path)
+    try:
+        install_template(w)
+        rev = commit(w, records(12))
+        body = PlanSelection(
+            selection="reschedule",
+            dataset="bookings",
+            dataset_revision=rev,
+            targets=["demo-fixed", "demo"],
+            attempts=2,
+        )
+        draft = w.plan_preview(body)
+        assert draft["planned"] == 48
+        assert len(draft["cases"]) == 12
+        project = w.path.read_text()
+        w.path.write_text(project + "\n# Edited after preview\n")
+        with pytest.raises(ValueError, match="preview changed"):
+            w.start_plan(PlanStart(selection=body, preview=draft["preview"], key="two"), "web")
+        assert not w.history()
+        draft = w.plan_preview(body)
+        request = PlanStart(selection=body, preview=draft["preview"], key="two")
+        started = w.start_plan(request, "web")
+        first = started["launches"][0]["ids"][0]
+        await w.jobs[first]
+        w.cancel_plan("two")
+        await asyncio.gather(*w.jobs.values(), return_exceptions=True)
+        statuses = w.plan_status("two")["runs"]
+        assert statuses[0]["id"] == first
+        assert statuses[0]["outcome"] == "passed"
+        assert sum(run["execution"] == "cancelled" for run in statuses) >= 22
+        assert w.start_plan(request, "web")["runs"] == statuses
+        with pytest.raises(ValueError, match="different parameters"):
+            w.start_plan(request.model_copy(update={"preview": "0" * 64}), "web")
+    finally:
+        await w.stop()

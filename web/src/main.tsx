@@ -61,6 +61,7 @@ import {
 import { Triage } from "./Triage";
 import { Baseline, Copy, readEvidence, evidenceHash } from "./Evidence";
 import { Changes, type Investigation } from "./Changes";
+import { CasePlans } from "./CasePlans";
 import {
   TargetChoices,
   describeProfile,
@@ -1849,6 +1850,9 @@ function App() {
           <button className="row" onClick={() => modal("changes")}>
             <GitBranch /> Changes
           </button>
+          <button className="row" onClick={() => modal("case-plans")}>
+            <Layers /> Datasets and test plans
+          </button>
           <div className="border-t border-base-300 pt-4">
             <div className="flex flex-wrap gap-y-1 items-center justify-between px-2 mb-2">
               <h3 className="kicker">Recent runs</h3>
@@ -3121,6 +3125,13 @@ function App() {
                       Definition{" "}
                       <code>{(run?.revision ?? p.revision).slice(0, 8)}</code>
                     </p>
+                    {run?.case && (
+                      <p className="muted">
+                        Dataset {run.case.dataset} · revision{" "}
+                        <code>{run.case.revision.slice(0, 8)}</code> · case{" "}
+                        {run.case.id}
+                      </p>
+                    )}
                   </div>
                   {run && (
                     <Triage
@@ -3136,7 +3147,7 @@ function App() {
                     <Verification
                       key={run.id}
                       id={run.id}
-                      selection={run.launch.selection}
+                      selection={run.launch.label ?? run.launch.selection}
                       multiple={run.launch.ids.length > 1}
                       comparing={dialog === "comparison"}
                       setComparing={(value) => {
@@ -3253,6 +3264,13 @@ function App() {
           )}
         </main>
       </div>
+      {dialog === "case-plans" && (
+        <CasePlans
+          project={p}
+          close={() => modal("")}
+          openRun={(member) => selectRun(member)}
+        />
+      )}
       {(dialog === "changes" || dialog === "history") && (
         <Modal
           title={dialog === "history" ? "All runs" : "Changes"}

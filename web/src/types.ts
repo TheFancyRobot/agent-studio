@@ -157,7 +157,8 @@ export type Run = Omit<Summary, "scenario"> & {
     edits: "clean" | "modified" | null;
   } | null;
   github_url?: string;
-  launch?: { selection: string; ids: string[] };
+  launch?: { selection: string; ids: string[]; label?: string };
+  case?: { dataset: string; revision: string; template: string; id: string };
   adapter: string;
   scenario: Scenario;
   revision: string;

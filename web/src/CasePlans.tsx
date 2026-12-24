@@ -1,0 +1,823 @@
+import { useEffect, useRef, useState } from "react";
+import { api, ApiError, type Project } from "./types";
+import { Modal, Seg } from "./editor";
+
+type Case = {
+  id: string;
+  inputs: Record<string, string>;
+  expected: Record<string, string>;
+  tags: string[];
+};
+type DatasetSummary = { name: string; revision: string; count: number };
+type Dataset = {
+  name: string;
+  revision: string;
+  revisions: string[];
+  cases: Case[];
+};
+type ImportPreview = {
+  cases: Case[];
+  errors: { line: number; message: string }[];
+  added: string[];
+  changed: string[];
+  removed: string[];
+  revision: string | null;
+};
+type Plan = {
+  selection: string;
+  dataset: string | null;
+  dataset_revision: string | null;
+  targets: string[];
+  attempts: number;
+  change: string;
+};
+type Preview = {
+  selection: string;
+  project_revision: string;
+  planned: number;
+  mode: string;
+  targets: { name: string; version: string }[];
+  attempts: number;
+  preview: string;
+  cases: {
+    id: string;
+    turns?: string[];
+    checks?: { name: string; expect: string }[];
+  }[];
+};
+type Receipt = {
+  key: string;
+  planned: number;
+  launches: { target: string; ids: string[] }[];
+  runs: {
+    id: string;
+    execution: string;
+    busy: boolean;
+    outcome: string | null;
+  }[];
+};
+const maxSource = 500_000;
+
+export function CasePlans({
+  project,
+  close,
+  openRun,
+}: {
+  project: Project;
+  close: () => void;
+  openRun: (id: string) => void;
+}) {
+  const [tab, setTab] = useState("Datasets");
+  const [datasets, setDatasets] = useState<DatasetSummary[]>([]);
+  const [error, fail] = useState("");
+  useEffect(() => {
+    const controller = new AbortController();
+    api<DatasetSummary[]>(
+      "datasets",
+      undefined,
+      "GET",
+      false,
+      controller.signal,
+    )
+      .then(setDatasets)
+      .catch((e) => {
+        if (!controller.signal.aborted) fail(e.message);
+      });
+    return () => controller.abort();
+  }, []);
+  return (
+    <Modal title="Datasets and test plans" close={close}>
+      <div className="p-5 space-y-4 wrap-anywhere">
+        <Seg
+          values={["Datasets", "Launch plan"]}
+          current={tab}
+          choose={setTab}
+        />
+        {error && <p role="alert">{error}</p>}
+        <div hidden={tab !== "Datasets"}>
+          <DatasetLibrary
+            summaries={datasets}
+            canSave={(dataset) =>
+              setDatasets((items) =>
+                [
+                  ...items.filter((item) => item.name !== dataset.name),
+                  {
+                    name: dataset.name,
+                    revision: dataset.revision,
+                    count: dataset.cases.length,
+                  },
+                ].sort((a, b) => a.name.localeCompare(b.name)),
+              )
+            }
+          />
+        </div>
+        <div hidden={tab !== "Launch plan"}>
+          <LaunchPlan project={project} datasets={datasets} openRun={openRun} />
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+function DatasetLibrary({
+  summaries,
+  canSave,
+}: {
+  summaries: DatasetSummary[];
+  canSave: (value: Dataset) => void;
+}) {
+  const [name, setName] = useState("");
+  const [format, setFormat] = useState("csv");
+  const [source, setSource] = useState("");
+  const [saved, setSaved] = useState<Dataset>();
+  const [preview, setPreview] = useState<ImportPreview>();
+  const [busy, setBusy] = useState(false);
+  const [error, fail] = useState("");
+  const [notice, setNotice] = useState("");
+  const body = {
+    format,
+    source,
+    previous: saved?.name === name ? saved.revisions[0] : "",
+  };
+  function changed() {
+    setPreview(undefined);
+    fail("");
+    setNotice("");
+  }
+  async function load(dataset: string, revision?: string) {
+    changed();
+    setBusy(true);
+    setName(dataset);
+    try {
+      setSaved(
+        dataset
+          ? await api<Dataset>(
+              "datasets/" +
+                encodeURIComponent(dataset) +
+                (revision ? "?revision=" + revision : ""),
+            )
+          : undefined,
+      );
+    } catch (e) {
+      setSaved(undefined);
+      fail((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function submit(save: boolean) {
+    setBusy(true);
+    fail("");
+    setNotice("");
+    try {
+      const path = "datasets/" + encodeURIComponent(name);
+      if (save && preview?.revision) {
+        const next = await api<Dataset>(
+          path,
+          { ...body, revision: preview.revision },
+          "PUT",
+        );
+        setSaved(next);
+        canSave(next);
+        setPreview(undefined);
+        setNotice("Saved dataset revision " + next.revision.slice(0, 8) + ".");
+      } else {
+        setPreview(await api<ImportPreview>(path + "/preview", body));
+      }
+    } catch (e) {
+      fail((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="space-y-4">
+      <p>
+        Import reusable test cases into this workspace. Preview changes before
+        saving.
+      </p>
+      <label className="field">
+        Saved dataset
+        <select
+          className="select"
+          value={saved?.name ?? ""}
+          onChange={(e) => void load(e.target.value)}
+          disabled={busy}
+        >
+          <option value="">New dataset</option>
+          {summaries.map((item) => (
+            <option key={item.name} value={item.name}>
+              {item.name} · {item.count} cases
+            </option>
+          ))}
+        </select>
+      </label>
+      {saved && (
+        <>
+          <label className="field">
+            Inspect revision
+            <select
+              className="select"
+              disabled={busy}
+              value={saved.revision}
+              onChange={(e) => void load(saved.name, e.target.value)}
+            >
+              {saved.revisions.map((revision, i) => (
+                <option value={revision} key={revision}>
+                  {revision.slice(0, 8)}
+                  {i === 0 ? " · Latest" : ""}
+                </option>
+              ))}
+            </select>
+          </label>
+          <CaseList cases={saved.cases} />
+        </>
+      )}
+      <form
+        className="space-y-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void submit(false);
+        }}
+      >
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="field min-w-0">
+            Dataset name
+            <input
+              className="input"
+              value={name}
+              disabled={busy || !!saved}
+              required
+              pattern="[a-zA-Z0-9][a-zA-Z0-9_.\-]{0,79}"
+              onChange={(e) => {
+                setName(e.target.value);
+                changed();
+              }}
+            />
+          </label>
+          <label className="field min-w-0">
+            Format
+            <select
+              className="select"
+              value={format}
+              disabled={busy}
+              onChange={(e) => {
+                setFormat(e.target.value);
+                changed();
+              }}
+            >
+              <option value="csv">CSV</option>
+              <option value="jsonl">JSONL</option>
+            </select>
+          </label>
+        </div>
+        <p className="muted">
+          {format === "csv"
+            ? "Use id, input.* and expect.* columns, with optional space-separated tags."
+            : "Use an id and optional inputs, expected and tags in each JSON object."}
+        </p>
+        <label className="field">
+          Import file (optional)
+          <input
+            className="file-input"
+            type="file"
+            accept=".csv,.jsonl"
+            disabled={busy}
+            onChange={async (event) => {
+              const file = event.target.files?.[0];
+              event.target.value = "";
+              if (!file) return;
+              changed();
+              if (file.size > maxSource) {
+                fail("Choose a file up to 500 KB.");
+                return;
+              }
+              setBusy(true);
+              try {
+                setSource(await file.text());
+                if (file.name.toLowerCase().endsWith(".jsonl"))
+                  setFormat("jsonl");
+                else if (file.name.toLowerCase().endsWith(".csv"))
+                  setFormat("csv");
+              } catch {
+                fail("Couldn’t read the file.");
+              } finally {
+                setBusy(false);
+              }
+            }}
+          />
+        </label>
+        <label className="field">
+          Case source
+          <textarea
+            className="textarea min-h-28 font-mono"
+            value={source}
+            disabled={busy}
+            maxLength={maxSource}
+            required
+            onChange={(e) => {
+              setSource(e.target.value);
+              changed();
+            }}
+          />
+        </label>
+        <button className="btn btn-sm" disabled={busy || !name || !source}>
+          Preview import
+        </button>
+      </form>
+      {error && <p role="alert">{error}</p>}
+      {notice && <p role="status">{notice}</p>}
+      {preview && (
+        <section aria-label="Import preview" className="space-y-2">
+          <h3>Import preview</h3>
+          {preview.errors.length ? (
+            <ul role="alert" className="list-disc pl-5">
+              {preview.errors.map(({ line, message }, index) => (
+                <li key={index}>
+                  Row {line} · {message}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <>
+              <p role="status">
+                {preview.cases.length} {preview.cases.length === 1 ? "case" : "cases"} · {preview.added.length} added ·{" "}
+                {preview.changed.length} changed · {preview.removed.length}{" "}
+                removed
+              </p>
+              {preview.removed.length > 0 && (
+                <p>Removed from this revision · {preview.removed.join(", ")}</p>
+              )}
+              <CaseList cases={preview.cases} />
+              <button
+                className="btn btn-primary btn-sm"
+                disabled={busy || !preview.revision}
+                onClick={() => void submit(true)}
+              >
+                Save revision
+              </button>
+            </>
+          )}
+        </section>
+      )}
+    </div>
+  );
+}
+
+function CaseList({ cases }: { cases: Case[] }) {
+  return (
+    <details className="cardline p-3">
+      <summary className="cursor-pointer">Inspect {cases.length} cases</summary>
+      <ul className="divide-y divide-base-300">
+        {cases.map((item) => (
+          <li key={item.id} className="py-2">
+            <strong>{item.id}</strong>
+            {item.tags.length > 0 && (
+              <span className="muted"> · {item.tags.join(", ")}</span>
+            )}
+            <dl className="mt-1 text-sm">
+              {Object.entries(item.inputs).map(([key, value]) => (
+                <div key={"input." + key}>
+                  <dt className="inline font-mono">input.{key} </dt>
+                  <dd className="inline whitespace-pre-wrap">{value}</dd>
+                </div>
+              ))}
+              {Object.entries(item.expected).map(([key, value]) => (
+                <div key={"expect." + key}>
+                  <dt className="inline font-mono">expect.{key} </dt>
+                  <dd className="inline whitespace-pre-wrap">{value}</dd>
+                </div>
+              ))}
+            </dl>
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
+function LaunchPlan({
+  project,
+  datasets,
+  openRun,
+}: {
+  project: Project;
+  datasets: DatasetSummary[];
+  openRun: (id: string) => void;
+}) {
+  const [dataset, setDataset] = useState<DatasetSummary>();
+  const [versions, setVersions] = useState<Dataset>();
+  const [selection, setSelection] = useState("");
+  const [targets, setTargets] = useState(["demo", "demo-fixed"]);
+  const [attempts, setAttempts] = useState(1);
+  const [change, setChange] = useState("");
+  const [preview, setPreview] = useState<Preview>();
+  const [receipt, setReceipt] = useState<Receipt>();
+  const [lookup, setLookup] = useState(
+    () => sessionStorage.getItem("lastLaunchPlan") ?? "",
+  );
+  const [busy, setBusy] = useState(false);
+  const [error, fail] = useState("");
+  const [uncertain, setUncertain] = useState(
+    () => sessionStorage.getItem("pendingCasePlan") ?? "",
+  );
+  function recover(key: string) {
+    setUncertain(key);
+    if (key) sessionStorage.setItem("pendingCasePlan", key);
+    else sessionStorage.removeItem("pendingCasePlan");
+  }
+  const pending = useRef<{ selection: Plan; preview: string; key: string }>(
+    undefined,
+  );
+  function clearPreview() {
+    setPreview(undefined);
+    fail("");
+  }
+  function plan(): Plan {
+    return {
+      selection,
+      dataset: dataset?.name ?? null,
+      dataset_revision: dataset?.revision ?? null,
+      targets,
+      attempts,
+      change,
+    };
+  }
+  async function submit(action: "preview" | "start" | "lookup" | "cancel") {
+    setBusy(true);
+    fail("");
+    try {
+      if (action === "preview") {
+        setPreview(await api<Preview>("launch-plans/preview", plan()));
+        setReceipt(undefined);
+      } else if (action === "start") {
+        if (!preview) return;
+        const request = pending.current ?? {
+          selection: plan(),
+          preview: preview.preview,
+          key: crypto.randomUUID(),
+        };
+        pending.current = request;
+        recover(request.key);
+        sessionStorage.setItem("lastLaunchPlan", request.key);
+        setLookup(request.key);
+        setReceipt(await api<Receipt>("launch-plans", request));
+        pending.current = undefined;
+        recover("");
+        setPreview(undefined);
+      } else {
+        const key = action === "cancel" ? receipt?.key : lookup.trim();
+        if (!key) return;
+        const path = "launch-plans/" + encodeURIComponent(key);
+        if (action === "cancel") await api(path + "/cancel", {});
+        setReceipt(await api<Receipt>(path));
+        if (uncertain === key) {
+          pending.current = undefined;
+          recover("");
+          setPreview(undefined);
+        }
+      }
+    } catch (e) {
+      if (action === "start" && e instanceof ApiError && e.status === 422) {
+        pending.current = undefined;
+        recover("");
+        setPreview(undefined);
+      }
+      fail((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  const active = receipt?.runs.some((run) => run.busy) ?? false;
+  const receiptKey = receipt?.key;
+  useEffect(() => {
+    if (!receiptKey || !active) return;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    async function refresh() {
+      try {
+        const next = await api<Receipt>(
+          "launch-plans/" + encodeURIComponent(receiptKey!),
+          undefined,
+          "GET",
+          false,
+          controller.signal,
+        );
+        if (!controller.signal.aborted) setReceipt(next);
+      } catch {
+        if (!controller.signal.aborted) timer = setTimeout(refresh, 2000);
+        return;
+      }
+      if (!controller.signal.aborted) timer = setTimeout(refresh, 1000);
+    }
+    timer = setTimeout(refresh, 1000);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [receiptKey, active]);
+  async function chooseDataset(name: string) {
+    clearPreview();
+    setSelection("");
+    setVersions(undefined);
+    setDataset(datasets.find((item) => item.name === name));
+    if (!name) return;
+    setBusy(true);
+    try {
+      const detail = await api<Dataset>("datasets/" + encodeURIComponent(name));
+      setDataset({
+        name,
+        revision: detail.revision,
+        count: detail.cases.length,
+      });
+      setVersions(detail);
+    } catch (e) {
+      setDataset(undefined);
+      fail((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  const disabled = busy || !!uncertain;
+  return (
+    <div className="space-y-4">
+      <p>
+        Compare scripted cases across the built-in mock targets. Preview the
+        cases, target versions and attempt count before starting.
+      </p>
+      <form
+        className="space-y-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void submit("preview");
+        }}
+      >
+        <label className="field">
+          Use saved cases (optional)
+          <select
+            className="select"
+            disabled={disabled}
+            value={dataset?.name ?? ""}
+            onChange={(e) => {
+              void chooseDataset(e.target.value);
+            }}
+          >
+            <option value="">Use a scenario or suite directly</option>
+            {datasets.map((item) => (
+              <option key={item.name} value={item.name}>
+                {item.name} · {item.revision.slice(0, 8)}
+              </option>
+            ))}
+          </select>
+        </label>
+        {dataset && versions && (
+          <label className="field">
+            Dataset revision
+            <select
+              className="select"
+              disabled={disabled}
+              value={dataset.revision}
+              onChange={(e) => {
+                setDataset({ ...dataset, revision: e.target.value });
+                clearPreview();
+              }}
+            >
+              {versions.revisions.map((revision) => (
+                <option key={revision} value={revision}>
+                  {revision.slice(0, 8)}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        <label className="field">
+          {dataset ? "Scenario template" : "Scenario or suite"}
+          <select
+            className="select"
+            required
+            value={selection}
+            disabled={disabled}
+            onChange={(e) => {
+              setSelection(e.target.value);
+              clearPreview();
+            }}
+          >
+            <option value="">Choose a selection</option>
+            {project.definition.scenarios.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.name}
+              </option>
+            ))}
+            {!dataset &&
+              Object.keys(project.definition.suites).map((id) => (
+                <option key={id} value={id}>
+                  Suite · {id}
+                </option>
+              ))}
+          </select>
+        </label>
+        <fieldset
+          disabled={disabled}
+          className="flex flex-wrap gap-x-5 gap-y-2"
+        >
+          <legend className="mb-1">Mock targets</legend>
+          {["demo", "demo-fixed"].map((target) => (
+            <label className="flex items-center gap-2" key={target}>
+              <input
+                type="checkbox"
+                className="checkbox checkbox-sm"
+                checked={targets.includes(target)}
+                onChange={(e) => {
+                  setTargets(
+                    e.target.checked
+                      ? [...targets, target]
+                      : targets.filter((item) => item !== target),
+                  );
+                  clearPreview();
+                }}
+              />
+              {target}
+            </label>
+          ))}
+        </fieldset>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="field min-w-0">
+            Attempts per case per target
+            <input
+              className="input"
+              type="number"
+              min={1}
+              max={20}
+              required
+              disabled={disabled}
+              value={attempts || ""}
+              onChange={(e) => {
+                setAttempts(Number(e.target.value));
+                clearPreview();
+              }}
+            />
+          </label>
+          <label className="field min-w-0">
+            Change reference (optional)
+            <input
+              className="input"
+              maxLength={200}
+              disabled={disabled}
+              value={change}
+              onChange={(e) => {
+                setChange(e.target.value);
+                clearPreview();
+              }}
+            />
+          </label>
+        </div>
+        <button
+          className="btn btn-sm"
+          disabled={disabled || !selection || !targets.length}
+        >
+          Preview launch plan
+        </button>
+      </form>
+      {preview && (
+        <section
+          className="cardline p-3 space-y-2"
+          aria-label="Launch plan preview"
+        >
+          <p>
+            <strong>{preview.planned} planned attempts</strong> · {preview.mode}
+          </p>
+          <p className="muted">
+            {preview.cases.length} cases · {preview.attempts} per case per
+            target · Project {preview.project_revision.slice(0, 8)}
+          </p>
+          <ul className="list-disc pl-5">
+            {preview.targets.map((target) => (
+              <li key={target.name}>
+                {target.name} · v{target.version}
+              </li>
+            ))}
+          </ul>
+          <details>
+            <summary className="cursor-pointer">Inspect resolved cases</summary>
+            <ol className="space-y-2 mt-2">
+              {preview.cases.map((item) => (
+                <li key={item.id}>
+                  <strong>{item.id}</strong>
+                  {item.turns && (
+                    <ul className="pl-3">
+                      {item.turns.map((turn, i) => (
+                        <li key={i}>{turn}</li>
+                      ))}
+                    </ul>
+                  )}
+                  {item.checks && (
+                    <ul className="pl-3 muted">
+                      {item.checks.map((check) => (
+                        <li key={check.name}>
+                          {check.name} · {check.expect}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </li>
+              ))}
+            </ol>
+          </details>
+          <button
+            className="btn btn-sm btn-primary"
+            disabled={busy}
+            onClick={() => void submit("start")}
+          >
+            {pending.current
+              ? "Retry same request"
+              : "Start " + preview.planned + " attempts"}
+          </button>
+          {pending.current && (
+            <p className="muted">
+              Start unconfirmed. Retry with the same key or look up the receipt.
+            </p>
+          )}
+        </section>
+      )}
+      <form
+        className="flex flex-wrap gap-2 items-end"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void submit("lookup");
+        }}
+      >
+        <label className="field min-w-0">
+          Request key
+          <input
+            className="input font-mono"
+            maxLength={80}
+            value={lookup}
+            onChange={(e) => setLookup(e.target.value)}
+          />
+        </label>
+        <button className="btn btn-sm" disabled={busy || !lookup.trim()}>
+          Find receipt
+        </button>
+      </form>
+      {uncertain && !pending.current && (
+        <div role="status" className="space-y-2">
+          <p>
+            There’s an unconfirmed launch request. Find the receipt using key{" "}
+            <code>{uncertain}</code>.
+          </p>
+          <button
+            className="btn btn-ghost btn-sm"
+            disabled={busy}
+            onClick={() => {
+              if (
+                window.confirm(
+                  "Discard this recovery key? A previous request may already have started.",
+                )
+              )
+                recover("");
+            }}
+          >
+            Discard recovery key
+          </button>
+        </div>
+      )}
+      {error && <p role="alert">{error}</p>}
+      {receipt && (
+        <section className="space-y-2" aria-label="Launch receipt">
+          <p role="status">
+            {receipt.runs.filter((run) => !run.busy).length} of{" "}
+            {receipt.runs.length} runs finished or cancelled · {receipt.planned}{" "}
+            planned attempts
+          </p>
+          {receipt.runs.some((run) => run.execution === "queued") && (
+            <button
+              className="btn btn-sm"
+              disabled={busy}
+              onClick={() => void submit("cancel")}
+            >
+              Cancel queued runs
+            </button>
+          )}
+          {receipt.launches.map((group) => (
+            <div key={group.target} className="cardline p-3">
+              <h3>{group.target}</h3>
+              <ul className="space-y-1">
+                {group.ids.map((id) => {
+                  const run = receipt.runs.find((item) => item.id === id);
+                  return (
+                    <li key={id}>
+                      <button className="linkbtn" onClick={() => openRun(id)}>
+                        Open run {id.slice(0, 8)}
+                      </button>{" "}
+                      · {run?.outcome ?? run?.execution ?? "Unavailable"}
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          ))}
+        </section>
+      )}
+    </div>
+  );
+}
