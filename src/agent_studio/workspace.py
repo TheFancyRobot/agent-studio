@@ -1326,11 +1326,13 @@ class Workspace:
             if saved[0] != fingerprint:
                 raise ValueError("Request key already used with different parameters.")
             return self.plan_status(body.key)
-        preview, groups, scenarios = self._plan(body.selection, actor)
+        stale = "The launch preview changed. Review it again before starting."
+        try:
+            preview, groups, scenarios = self._plan(body.selection, actor)
+        except ValueError:
+            raise LaunchRejected("plan_stale", stale) from None
         if preview["preview"] != body.preview:
-            raise LaunchRejected(
-                "plan_stale", "The launch preview changed. Review it again before starting."
-            )
+            raise LaunchRejected("plan_stale", stale)
         if sum(map(len, groups)) + len(self.jobs) > 100:
             raise LaunchRejected("queue_full", "Wait for active runs and retry with the same key.")
         receipt = {

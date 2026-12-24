@@ -423,8 +423,13 @@ function LaunchPlan({
   openRun: (id: string) => void;
   replay?: Replay;
 }) {
+  const [initialReplay] = useState(replay);
   const [dataset, setDataset] = useState<DatasetSummary | undefined>(
-    replay && { name: replay.dataset, revision: replay.revision, count: 0 },
+    initialReplay && {
+      name: initialReplay.dataset,
+      revision: initialReplay.revision,
+      count: 0,
+    },
   );
   const [versions, setVersions] = useState<Dataset>();
   const [selection, setSelection] = useState(
@@ -440,16 +445,16 @@ function LaunchPlan({
   const [lookup, setLookup] = useState(
     () => sessionStorage.getItem("lastLaunchPlan") ?? "",
   );
-  const [busy, setBusy] = useState(!!replay);
+  const [busy, setBusy] = useState(!!initialReplay);
   const [error, fail] = useState("");
   useEffect(() => {
-    if (!replay) return;
+    if (!initialReplay) return;
     const controller = new AbortController();
     api<Dataset>(
       "datasets/" +
-        encodeURIComponent(replay.dataset) +
+        encodeURIComponent(initialReplay.dataset) +
         "?revision=" +
-        replay.revision,
+        initialReplay.revision,
       undefined,
       "GET",
       false,
@@ -469,7 +474,7 @@ function LaunchPlan({
       },
     );
     return () => controller.abort();
-  }, [replay]);
+  }, [initialReplay]);
   const [uncertain, setUncertain] = useState(
     () => sessionStorage.getItem("pendingCasePlan") ?? "",
   );
@@ -815,12 +820,14 @@ function LaunchPlan({
           Find receipt
         </button>
       </form>
-      {uncertain && !pending.current && (
-        <div role="status" className="space-y-2">
-          <p>
-            There’s an unconfirmed launch request. Find the receipt using key{" "}
-            <code>{uncertain}</code>.
-          </p>
+      {uncertain && (
+        <div className="space-y-2">
+          {!pending.current && (
+            <p role="status">
+              There’s an unconfirmed launch request. Find the receipt using key{" "}
+              <code>{uncertain}</code>.
+            </p>
+          )}
           <button
             className="btn btn-ghost btn-sm"
             disabled={busy}
@@ -829,8 +836,11 @@ function LaunchPlan({
                 window.confirm(
                   "Discard this recovery key? A previous request may already have started.",
                 )
-              )
+              ) {
+                pending.current = undefined;
                 recover("");
+                clearPreview();
+              }
             }}
           >
             Discard recovery key
