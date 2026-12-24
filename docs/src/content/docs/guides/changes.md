@@ -124,3 +124,9 @@ Open a change reference in **Changes** and expand **Human review**. You can reco
 Expand **Share review summary** to preview the exact text before copying. It includes the decision and time. Choose separately whether to include the note and whether to include the change reference, reviewer label and evidence run IDs. Run data and private transcript evidence remain in the workspace. If two clients update the same review, Studio asks the second client to load the latest outcome before applying its draft.
 
 Teams may skip this step. Human review outcomes are recorded separately from test verdicts, coverage counts and CI gates. Use `GET /api/change-review?change=REF` to read the current revision, then `POST /api/change-review` with `change`, `revision` and `decision` to record a local outcome. The matching CLI and MCP commands are `change_review` and `save_change_review`.
+
+## Open the optional review inbox
+
+Open **Changes → Review inbox** to find runs explicitly marked **Investigating** or **Confirmed** through Run triage. Search by owner, change reference or scenario. Open the run for its original evidence and triage notes, then use **Back to Review inbox** to return to the result. Updating the disposition to **Resolved** or **Expected** removes it from the inbox and preserves the notes in the run.
+
+Use the inbox only if it fits your process. Studio leaves untriaged runs in ordinary history and does not create review items automatically. The inbox uses local workspace access. Team evidence access and retention checks are separate milestones.

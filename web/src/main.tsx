@@ -1123,8 +1123,20 @@ function App() {
     const state = window.history.state;
     const investigation = investigations.current.get(state?.investigation);
     setRestore(investigation);
-    if (investigation) modal(investigation.allRuns ? "history" : "changes");
-    else if (dialog === "history" || dialog === "changes") modal("");
+    if (investigation)
+      modal(
+        investigation.inbox
+          ? "review-inbox"
+          : investigation.allRuns
+            ? "history"
+            : "changes",
+      );
+    else if (
+      dialog === "history" ||
+      dialog === "changes" ||
+      dialog === "review-inbox"
+    )
+      modal("");
     if (location.hash) {
       setFollow(false);
       const destination = readEvidence();
@@ -2061,7 +2073,12 @@ function App() {
                         className="linkbtn"
                         onClick={() => window.history.back()}
                       >
-                        Back to {backTo.allRuns ? "All runs" : "Changes"}
+                        Back to{" "}
+                        {backTo.inbox
+                          ? "Review inbox"
+                          : backTo.allRuns
+                            ? "All runs"
+                            : "Changes"}
                       </button>
                     )}
                     {run ? <History /> : <FlaskConical />}
@@ -3177,9 +3194,17 @@ function App() {
           )}
         </main>
       </div>
-      {(dialog === "changes" || dialog === "history") && (
+      {(dialog === "changes" ||
+        dialog === "history" ||
+        dialog === "review-inbox") && (
         <Modal
-          title={dialog === "history" ? "All runs" : "Changes"}
+          title={
+            dialog === "review-inbox"
+              ? "Review inbox"
+              : dialog === "history"
+                ? "All runs"
+                : "Changes"
+          }
           close={() => {
             modal("");
             setRestore(undefined);
@@ -3190,8 +3215,12 @@ function App() {
           }}
         >
           <Changes
-            key={window.history.state?.investigation}
+            key={window.history.state?.investigation ?? dialog}
             restore={restore}
+            inbox={dialog === "review-inbox"}
+            openInbox={
+              dialog === "changes" ? () => modal("review-inbox") : undefined
+            }
             open={selectRun}
             historySearch={dialog === "history" ? filter.trim() : undefined}
           />

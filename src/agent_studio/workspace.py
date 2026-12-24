@@ -988,7 +988,7 @@ class Workspace:
             )
         return self.change_review(reference)
 
-    def history(self, offset=0, change=None, metric=None, search=""):
+    def history(self, offset=0, change=None, metric=None, search="", *, inbox=False):
         return _records(
             self.db.execute(
                 f"""SELECT id,json_extract(body,'$.scenario.id') AS scenario,
@@ -1005,6 +1005,8 @@ class Workspace:
                 json_extract(body,'$.triage[#-1].owner') AS owner,
                 json_extract(body,'$.triage[#-1].disposition') AS disposition
             FROM runs WHERE (:ref IS NULL OR change_ref(json_extract(body,'$.change')) = :ref)
+                AND (NOT :inbox OR json_extract(body,'$.triage[#-1].disposition')
+                    IN ('investigating','confirmed'))
                 AND (:search = '' OR history_match(:search, id, scenario, name, change, target,
                     target_label, target_account, verdict, owner, disposition,
                     CASE WHEN busy THEN 'Running' WHEN grading_error IS NOT NULL THEN 'Grading interrupted'
@@ -1014,6 +1016,7 @@ class Workspace:
                     ELSE {_CURRENT_GRADE} END)
             ORDER BY rowid DESC LIMIT 100 OFFSET :offset""",
                 {
+                    "inbox": inbox,
                     "ref": change.strip() if change is not None else None,
                     "search": search.strip().upper(),
                     "metric": metric,
