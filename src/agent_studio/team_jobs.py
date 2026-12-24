@@ -42,6 +42,14 @@ class Receipt(Schema):
     summary: Summary | None = None
 
 
+class Cancellation(Schema):
+    id: str = Field(pattern="^[0-9a-f]{32}$")
+    state: Literal["cancelled"]
+    version: int | None = Field(default=None, gt=0, exclude_if=lambda value: value is None)
+    # Older servers include a null summary on cancellation.
+    summary: None = Field(default=None, exclude=True)
+
+
 class Recent(Schema):
     id: str = Field(pattern="^[0-9a-f]{32}$")
     selection: Name
@@ -161,10 +169,22 @@ def request(keys, token, service, scope, job, action, body):
     if action not in ("status", "cancel") or body:
         return None
     with connect() as db:
+        if action == "cancel":
+            cancelled = db.execute(
+                "SELECT state FROM studio.job_status(%s,%s,%s,%s,%s,%s,true)", params
+            ).fetchone()
+            if not cancelled:
+                return None
+            # Only the status read enforces both project.read and evidence.read.
+            visible = db.execute(
+                "SELECT version FROM studio.job_status(%s,%s,%s,%s,%s,%s,false)", params
+            ).fetchone()
+            return Cancellation(
+                id=job.hex, state=cancelled[0], version=visible[0] if visible else None
+            )
         # Older queue installations still support status while awaiting migration 007.
         if (
             not service
-            and action == "status"
             and db.execute(
                 "SELECT to_regprocedure('studio.job_preview(bytea,text,text,text,uuid)') IS NOT NULL"
             ).fetchone()[0]
@@ -174,8 +194,7 @@ def request(keys, token, service, scope, job, action, body):
             ).fetchone()
         else:
             row = db.execute(
-                "SELECT * FROM studio.job_status(%s,%s,%s,%s,%s,%s,%s)",
-                (*params, action == "cancel"),
+                "SELECT * FROM studio.job_status(%s,%s,%s,%s,%s,%s,false)", params
             ).fetchone()
     if not row:
         return None

@@ -197,3 +197,16 @@ def test_team_client_limits_destination_and_response(monkeypatch, tmp_path):
         ),
     )
     assert team_client.check("https://studio.test", *args) is True
+
+    job = UUID(BOT)
+    reply = {"id": job.hex, "state": "cancelled"}
+    monkeypatch.setattr(httpx, "post", lambda *a, **kw: httpx.Response(200, json=reply))
+
+    def request(action):
+        return team_client.job_request("https://studio.test", *args[:-1], action, job)
+
+    assert request("cancel").model_dump() == reply
+    with pytest.raises(ValueError, match="unavailable"):
+        request("status")
+    reply.update(version=1, summary=None)  # Legacy team server
+    assert request("cancel").version == 1
