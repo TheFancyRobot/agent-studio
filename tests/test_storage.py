@@ -621,3 +621,119 @@ def test_unconfirmed_save_cleans_up(root, interactive, monkeypatch, key_store, c
     out, err = capsys.readouterr()
     assert ("may still contain a copy" in err) is not can_delete
     assert password not in out + err
+
+
+async def test_rotate_key_preserves_encrypted_history_and_retry_ids(root, monkeypatch):
+    from agent_studio import team_schedule
+
+    backup = root.parent / "original"
+    before, after = root.parent / "before.key", root.parent / "after.key"
+    storage.keygen(before)
+    monkeypatch.setenv("STUDIO_KEY_FILE", str(before))
+    init(root, examples=True)
+    w = Workspace(root)
+    with pytest.raises(ValueError, match="in use"):
+        storage.rotate_key(root, backup, after)
+    args = ("reschedule", "private-marker-rotation", None, False, "request")
+    (rid,) = w.launch(*args)
+    await w.jobs[rid]
+    w.pin(rid)
+    run = w.get(rid)
+    run["attempts"][0]["recording"] = "available"
+    w.store(run)
+    team_schedule.prepare(w)
+    with w.db:
+        w.db.execute("INSERT INTO team_schedule VALUES ('job', 1, 2, '{}')")
+        w.db.execute("INSERT INTO team_expiry VALUES ('team/job', 123)")
+        w.db.execute("UPDATE runs SET rowid=27")
+    await w.stop()
+    folder = root / ".agent-studio"
+    definition = (root / "studio.yaml").read_bytes()
+    with pytest.raises(ValueError, match="missing recordings"):
+        storage.rotate_key(root, backup, after)
+    assert not after.exists()
+    audio = b"RIFF" + os.urandom(170000)
+    with storage.storage(root) as (db, _), db:
+        db.execute("INSERT INTO recordings VALUES (?,?)", (f"{rid}-1.wav", audio))
+    original = (folder / storage.DATABASE).read_bytes()
+    with pytest.raises(ValueError, match="outside"):
+        storage.rotate_key(root, backup, root / "unsafe")
+    with pytest.raises(FileExistsError):
+        storage.rotate_key(root, backup, before)
+    storage.rotate_key(root, backup, after)
+    assert after.stat().st_mode & 0o077 == 0 and before.read_bytes() != after.read_bytes()
+    assert (backup / folder.name / storage.DATABASE).read_bytes() == original
+    current = (folder / storage.DATABASE).read_bytes()
+    assert (
+        original != current
+        and audio[4:80] not in current
+        and b"private-marker-rotation" not in current
+    )
+    assert (root / "studio.yaml").read_bytes() == definition
+    (backup / "studio.yaml").write_bytes(definition)
+    with pytest.raises(ValueError, match="Cannot open"):
+        Workspace(root)
+    for workspace, key in ((backup, before), (root, after)):
+        monkeypatch.setenv("STUDIO_KEY_FILE", str(key))
+        w = Workspace(workspace)
+        assert w.get(rid) == run and w.launch(*args) == [rid]
+        assert w.db.execute("SELECT rowid FROM runs").fetchall() == [(27,)]
+        assert w.db.execute("SELECT audio FROM recordings").fetchone() == (audio,)
+        assert w.db.execute("SELECT id FROM pins").fetchone() == (rid,)
+        assert w.db.execute("SELECT job FROM team_schedule").fetchone() == ("job",)
+        assert w.db.execute("SELECT expires FROM team_expiry").fetchone() == (123,)
+        await w.stop()
+    with pytest.raises(ValueError, match="Cannot open"):
+        Workspace(backup)
+
+
+def test_rotate_key_uses_new_passphrase_and_preserves_prompt_preference(
+    root, interactive, monkeypatch
+):
+    reply, _ = interactive
+    previous = "previous test passphrase"
+    replacement = "different test passphrase"
+    reply(previous, previous, "yes")
+    init(root)
+    folder = root / ".agent-studio"
+    assert (folder / storage.REMEMBERED).exists()
+    storage.set_keychain_prompt(folder, False)
+    recovery = root.parent / "recovery"
+    reply(previous)
+    storage.backup_key(root, recovery)
+    reply(previous, replacement, replacement)
+    storage.rotate_key(root, root.parent / "backup")
+    assert not (folder / storage.REMEMBERED).exists()
+    assert storage.keychain_prompt(folder) is False
+    reply(previous)
+    with pytest.raises(ValueError, match="Incorrect passphrase"):
+        Workspace(root)
+    reply(replacement)
+    with storage.storage(root) as (_, encrypted):
+        assert encrypted
+    monkeypatch.setenv("STUDIO_KEY_FILE", str(recovery))
+    with pytest.raises(ValueError, match="Cannot open"):
+        Workspace(root)
+
+
+def test_rotate_key_rollback_and_plaintext_refusal(root, monkeypatch):
+    backup = root.parent / "original"
+    init(root, plaintext=True)
+    with pytest.raises(ValueError, match="encrypt"):
+        storage.rotate_key(root, backup)
+    storage.encrypt(root, root.parent / "plaintext")
+    original = Path.rename
+    folder = root / ".agent-studio"
+    header = (folder / storage.HEADER).read_bytes()
+
+    def fail(self, dest):
+        if self.name == storage.STAGING:
+            raise OSError("interrupted")
+        return original(self, dest)
+
+    monkeypatch.setattr(Path, "rename", fail)
+    with pytest.raises(OSError, match="interrupted"):
+        storage.rotate_key(root, backup)
+    assert (folder / storage.HEADER).read_bytes() == header
+    with storage.storage(root) as (_, encrypted):
+        assert encrypted

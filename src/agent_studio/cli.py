@@ -684,7 +684,7 @@ def ags():
 def main(*, quick_start=False):
     parser = argparse.ArgumentParser()
     subs = parser.add_subparsers(required=True, dest="cmd")
-    for name in ["init", "serve", "encrypt", "backup-key", "set-passphrase"]:
+    for name in ["init", "serve", "encrypt", "rotate-key", "backup-key", "set-passphrase"]:
         sub = subs.add_parser(name)
         default = None if name == "serve" and quick_start else Path(".")
         sub.add_argument("directory", nargs="?", default=default, type=Path)
@@ -693,12 +693,18 @@ def main(*, quick_start=False):
             sub.add_argument(
                 "--examples", action="store_true", help="Include the two example booking scenarios"
             )
-        if name == "encrypt":
+        if name in {"encrypt", "rotate-key"}:
             sub.add_argument(
                 "--backup",
                 required=True,
                 type=Path,
-                help="New directory outside workspace for plaintext originals",
+                help="New directory outside workspace for the original evidence",
+            )
+        if name == "rotate-key":
+            sub.add_argument(
+                "--new-key-file",
+                type=Path,
+                help="Create a new private key file outside the workspace instead of using a passphrase or OS key store",
             )
         if name == "backup-key":
             sub.add_argument(
@@ -759,12 +765,21 @@ def main(*, quick_start=False):
 
             init(args["directory"], plaintext=args["plaintext"], examples=args["examples"])
             return
-        if cmd in {"encrypt", "keygen", "backup-key"}:
-            from .storage import backup_key, encrypt, keygen
+        if cmd in {"encrypt", "rotate-key", "keygen", "backup-key"}:
+            from .storage import backup_key, encrypt, keygen, rotate_key
 
             if cmd == "encrypt":
                 encrypt(args["directory"], args["backup"])
                 print("Encrypted and verified. Protect the plaintext originals in", args["backup"])
+            elif cmd == "rotate-key":
+                rotate_key(args["directory"], args["backup"], args["new_key_file"])
+                print(
+                    "Key rotated and verified. Store each recovery key separately from its backup."
+                )
+                if args["new_key_file"]:
+                    print("Set STUDIO_KEY_FILE to the new key file before restarting.")
+                else:
+                    print("Unset STUDIO_KEY_FILE and back up the new key before restarting.")
             elif cmd == "keygen":
                 keygen(args["path"])
             else:
