@@ -41,3 +41,19 @@ Anyone with access to Studio can use this target. Each attempt opens a new conne
 - Studio sends roughly 20 ms per packet and up to 1.2 seconds of trailing silence. Studio starts collecting the reply when it sends the first caller packet. Avoid idle prompts during caller speech because raw audio has no turn identifiers. Stream speech at playback speed. Studio uses about 800 ms of quiet to end a reply. Long pauses can split a turn. A response must complete within 60 seconds.
 - A higher or lower pitch than expected typically means a rate mismatch. For a timeout, check speaker order, path, speech detection and authentication. A server requiring JSON-wrapped audio, a custom handshake or continuous silence needs its own adapter.
 - Text messages must be JSON objects. Studio recognizes an `error` type as a failure and `end-call` or `hangup` as termination. Other types are ignored.
+
+
+## Test a caller audio condition on loopback
+
+Set up the local raw WebSocket bot and speech profiles above. Add this field to a scenario in **Edit → Project YAML**.
+
+```yaml
+acoustics:
+  fixture: noise
+  version: pcm-v1
+  seed: 19
+```
+
+Select the local **websocket** target in **Scripted** mode. The setup and saved run show the fixture version and seed. Studio adds deterministic, bounded sample noise after synthesis and resampling. Use `quiet` for unchanged caller audio or `narrowband` for a simple voice-band filter. Only noise uses the seed. The same input PCM, rate and seed reproduce the changed samples. A synthesizer may produce different input audio across runs.
+
+This pilot works with the raw WebSocket adapter on a loopback host. Studio rejects interactive mode and other targets before starting the run. Change the fixture or remove `acoustics` in the YAML to return to ordinary caller audio. Scripted interruptions use the same fixture. Agent audio and checks remain independent.

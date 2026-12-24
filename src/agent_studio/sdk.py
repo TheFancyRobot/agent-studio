@@ -36,6 +36,7 @@ class Adapter:
     mode: Literal["text", "audio", "telephony"] = "text"
     mock_tools: tuple[str, ...] = ()
     mock_factory: Callable[[dict[str, dict[str, JsonValue]]], Session] | None = None
+    acoustic_fixtures: bool = False
 
 
 @dataclass(frozen=True)

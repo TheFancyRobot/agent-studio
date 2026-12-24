@@ -3,8 +3,12 @@
 import asyncio
 import base64
 import json
+import math
+import random
+import sys
 import time
 import wave
+from array import array
 from importlib.metadata import version
 from uuid import uuid4
 
@@ -15,6 +19,7 @@ from websockets.asyncio.client import connect
 from . import deepgram, elevenlabs
 from .providers import synthesize, transcribe
 from .realtime import Realtime
+from .schema import AcousticCondition
 from .sdk import Event
 from .verification import VOICE_TIMING_CLOCK, VOICE_TIMING_DEFINITION
 
@@ -42,6 +47,31 @@ async def caller_audio(text, output_rate):
         return await create_file_resampler().resample(audio, rate, output_rate)
 
 
+def apply_acoustics(pcm, rate, condition):
+    if condition is None or condition.fixture == "quiet":
+        return pcm
+    samples = array("h", pcm)
+    if sys.byteorder == "big":
+        samples.byteswap()
+    if condition.fixture == "noise":
+        rng = random.Random(condition.seed)
+        for i, sample in enumerate(samples):
+            noise = int(rng.random() * 2401) - 1200
+            samples[i] = max(-32768, min(32767, sample + noise))
+    else:
+        high = math.exp(-2 * math.pi * 300 / rate)
+        low = 1 - math.exp(-2 * math.pi * 3400 / rate)
+        previous = filtered = output = 0
+        for i, sample in enumerate(samples):
+            filtered = high * (filtered + sample - previous)
+            output += low * (filtered - output)
+            samples[i] = max(-32768, min(32767, round(output)))
+            previous = sample
+    if sys.byteorder == "big":
+        samples.byteswap()
+    return samples.tobytes()
+
+
 class PcmSocket:
     def __init__(
         self,
@@ -54,8 +84,10 @@ class PcmSocket:
         settings=None,
         *,
         eleven=False,
+        acoustics=None,
     ):
         self.rate = rate
+        self.acoustics = AcousticCondition.model_validate(acoustics) if acoustics else None
         self.frame = rate * 2 // 50  # 20 ms of mono PCM16.
         self.key = key
         self.livekit = settings if settings and settings["type"] == "livekit" else None
@@ -276,13 +308,17 @@ class PcmSocket:
         if self.realtime:
             await self.realtime.commit()
 
+    async def prepare_caller(self, text):
+        pcm = await caller_audio(text, self.rate)
+        return apply_acoustics(pcm, self.rate, self.acoustics)
+
     async def turn(self, text):
         followup = None
         if isinstance(text, dict) and "interrupt" in text:
-            followup = (await caller_audio(text["interrupt"], self.rate), text["after_ms"] / 1000)
+            followup = (await self.prepare_caller(text["interrupt"]), text["after_ms"] / 1000)
             text = text["text"]
         prepared_at = time.monotonic()
-        pcm = await caller_audio(text, self.rate)
+        pcm = await self.prepare_caller(text)
         prepare_ms = round((time.monotonic() - prepared_at) * 1000)
         # Don't count a greeting or a delayed prompt as an answer.
         while (delay := self.last_voice + QUIET - time.monotonic()) > 0:

@@ -67,11 +67,54 @@ def test_endpoints_and_keys_are_isolated(monkeypatch):
     assert not vapi.socket_key and vapi.rate == VAPI_RATE == 24000
 
 
+def test_acoustic_fixture_samples_are_repeatable_and_bounded():
+    original = (b"\xff\x7f\x00\x80" * 160) + bytes(320)
+    quiet = pcm.AcousticCondition(fixture="quiet")
+    noise = pcm.AcousticCondition(fixture="noise", seed=17)
+    narrow = pcm.AcousticCondition(fixture="narrowband")
+    transform = pcm.apply_acoustics
+    assert transform(original, 8000, quiet) == original
+    noisy = transform(original, 8000, noise)
+    assert noisy == transform(original, 8000, noise)
+    assert noisy != transform(original, 8000, noise.model_copy(update={"seed": 18}))
+    assert noisy != original and len(noisy) == len(original)
+    filtered = transform(original, 8000, narrow)
+    assert filtered == transform(original, 8000, narrow)
+    assert filtered != noisy and len(filtered) == len(original)
+
+
+async def test_acoustic_launch_rejects_unsupported_targets_before_dispatch(tmp_path, monkeypatch):
+    from agent_studio.workspace import Workspace, init
+
+    monkeypatch.setenv("STUDIO_WEBSOCKET_URL", "wss://example.invalid/audio")
+    init(tmp_path, examples=True)
+    w = Workspace(tmp_path)
+    try:
+        p = w.project()
+        spec = p["definition"]["scenarios"][0]
+        spec["acoustics"] = {"fixture": "noise", "seed": 19}
+        w.save(p["revision"], None, p["definition"])
+        for target in ("demo", "websocket"):
+            with pytest.raises(ValueError, match="scripted local raw WebSocket"):
+                w.launch(spec["id"], "", target, False, None)
+        assert not w.jobs
+        assert w.db.execute("SELECT count(*) FROM runs").fetchone()[0] == 0
+    finally:
+        await w.stop()
+
+
 @pytest.mark.parametrize(
-    ("rate", "chapters"),
-    [(8000, True), (16000, True), (24000, True), (48000, True), (16000, False)],
+    ("rate", "chapters", "acoustics"),
+    [
+        (8000, True, None),
+        (16000, True, None),
+        (24000, True, None),
+        (48000, True, None),
+        (16000, False, None),
+        (16000, True, {"fixture": "noise", "seed": 19}),
+    ],
 )
-async def test_pcm_rate_and_recording(rate, chapters, tmp_path, monkeypatch):
+async def test_pcm_rate_and_recording(rate, chapters, acoustics, tmp_path, monkeypatch):
     if not chapters:
         monkeypatch.setattr(pcm, "version", lambda _: "1.20.0")
     data = base64.b64encode(b"ab" * 1600).decode()
@@ -80,7 +123,7 @@ async def test_pcm_rate_and_recording(rate, chapters, tmp_path, monkeypatch):
     async def bot(ws):
         async for packet in ws:
             if any(packet):
-                sent.append(len(packet))
+                sent.append(packet)
             elif sent:
                 await asyncio.sleep(0.25)
                 await ws.send(json.dumps({"type": "transcript", "text": "incorrect"}))
@@ -100,7 +143,7 @@ async def test_pcm_rate_and_recording(rate, chapters, tmp_path, monkeypatch):
     path = str(tmp_path / "recording.wav")
     async with serve(bot, "127.0.0.1", 0) as server:
         url = f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}"
-        session = pcm.PcmSocket(url, False, path, rate)
+        session = pcm.PcmSocket(url, False, path, rate, acoustics=acoustics)
         await session.start()
         try:
             events = [e async for e in session.turn({"pcm": data})]
@@ -112,7 +155,10 @@ async def test_pcm_rate_and_recording(rate, chapters, tmp_path, monkeypatch):
     assert 250 <= timing["caller_end_to_first_audio_ms"] <= 600
     assert 120 <= timing["recognition_ms"] <= 370
     assert timing["reply_packet_span_ms"] == 0
-    assert sent == [rate * 2 // 50] * 5
+    assert list(map(len, sent)) == [rate * 2 // 50] * 5
+    if acoustics:
+        fixture = pcm.AcousticCondition.model_validate(acoustics)
+        assert b"".join(sent) == pcm.apply_acoustics(b"ab" * 1600, rate, fixture)
     offset = events[0].data.get("recording_offset_ms")
     with wave.open(path, "rb") as wav:
         assert wav.getframerate() == rate

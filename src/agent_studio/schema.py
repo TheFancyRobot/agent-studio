@@ -75,6 +75,12 @@ Turns = Annotated[list[Text], Field(min_length=1, max_length=50)]
 Checks = Annotated[list[Check], Field(max_length=50), AfterValidator(unique_checks)]
 
 
+class AcousticCondition(Schema):
+    fixture: Literal["quiet", "noise", "narrowband"]
+    version: Literal["pcm-v1"] = "pcm-v1"
+    seed: int = Field(default=0, ge=0, le=4294967295)
+
+
 class ScenarioDefinition(Schema):
     id: Name
     name: Text
@@ -85,6 +91,9 @@ class ScenarioDefinition(Schema):
         default=None, min_length=1, max_length=50, exclude_if=lambda value: value is None
     )
     interrupt: Interruption | None = None
+    acoustics: AcousticCondition | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     persona: Text | None = None
     max_turns: int = Field(default=6, ge=1, le=50)
     repeats: int = Field(default=1, ge=1, le=20)

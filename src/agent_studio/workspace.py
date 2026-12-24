@@ -187,6 +187,7 @@ def change_summary(before: Project, after: Project) -> list[str]:
             ("repeats", "Attempts"),
             ("threshold", "Pass rate"),
             ("persona", "Caller persona"),
+            ("acoustics", "Acoustic condition"),
             ("max_turns", "Turn limit"),
         ):
             if getattr(previous, field) != getattr(spec, field):
@@ -769,6 +770,7 @@ class Workspace:
                     "version": a.version,
                     "tools": a.tool_policy,
                     "mock_tools": list(a.mock_tools) if a.mock_factory else [],
+                    **({"acoustic_fixtures": True} if a.acoustic_fixtures else {}),
                     "mode": a.mode,
                     **self.target_labels.get(name, {}),
                     **({"launch_issue": issue} if (issue := self.target_issue(name)) else {}),
@@ -1111,6 +1113,10 @@ class Workspace:
                         f"Provide exactly these mock responses for {name}: {', '.join(adapter.mock_tools)}"
                     )
             profiles = self.speech.get(name, {})
+            if s.acoustics and (manual or not adapter.acoustic_fixtures):
+                raise ValueError(
+                    "Acoustic conditions require a scripted local raw WebSocket target."
+                )
             if s.interrupt and not manual and "tts" not in profiles:
                 raise ValueError(
                     "Scripted interruptions require an audio target with caller synthesis"
@@ -1524,6 +1530,10 @@ class Workspace:
             if profile.key_role:
                 profile = self.key_models[profile.key_role]
             session.speech_env.update(profile.environment(role))
+        if s.acoustics:
+            if not adapter.acoustic_fixtures or not isinstance(session, PcmCall):
+                raise ValueError("The target no longer supports acoustic conditions.")
+            session.acoustics = s.acoustics.model_dump()
         attempt = {"execution": "running", "events": []}
         run["attempts"].append(attempt)
         events = attempt["events"]
