@@ -28,7 +28,7 @@ def test_invalid_mock_responses(mocks):
 
 
 def test_reject_entire_suite_and_stale_revision(tmp_path):
-    init(tmp_path)
+    init(tmp_path, examples=True)
     with TestClient(create_app(tmp_path), base_url="http://127.0.0.1") as client:
         project = client.get("/api/project").json()
         assert project["targets"]["demo"]["mock_tools"] == ["reschedule"]
@@ -48,7 +48,7 @@ def test_reject_entire_suite_and_stale_revision(tmp_path):
 
 
 async def test_only_mock_factory_used_and_each_attempt_is_isolated(tmp_path):
-    init(tmp_path)
+    init(tmp_path, examples=True)
     w = Workspace(tmp_path)
     live = Mock(side_effect=AssertionError("Live factory called"))
     received = []
@@ -119,7 +119,7 @@ async def test_only_mock_factory_used_and_each_attempt_is_isolated(tmp_path):
 
 
 async def test_queued_mock_cannot_fall_back_to_live(tmp_path):
-    init(tmp_path)
+    init(tmp_path, examples=True)
     w = Workspace(tmp_path)
     try:
         project = w.project()
@@ -137,7 +137,7 @@ async def test_queued_mock_cannot_fall_back_to_live(tmp_path):
 
 
 def test_mock_integer_limits_in_yaml_and_api(tmp_path):
-    init(tmp_path)
+    init(tmp_path, examples=True)
     with TestClient(create_app(tmp_path), base_url="http://127.0.0.1") as client:
         project = client.get("/api/project").json()
         source = (
@@ -176,3 +176,134 @@ async def test_demo_confirms_the_saved_slot(fields, message):
     assert request.data == {"day": "Friday", "time": "10:00"}
     assert result.data == saved
     assert message in reply.text
+
+
+async def test_decision_prefix_grades_only_the_candidate_tool_calls(tmp_path):
+    init(tmp_path, examples=True)
+    w = Workspace(tmp_path)
+    try:
+        p = w.project()
+        spec = {
+            "id": "one-decision",
+            "name": "Confirm Friday",
+            "target": "demo-fixed",
+            "decision_prefix": [
+                {"role": "caller", "text": "Friday please."},
+                {"role": "agent", "text": "Should I confirm Friday?"},
+            ],
+            "turns": ["Yes please."],
+            "mocks": {"reschedule": {"saved": True, "day": "Friday"}},
+            "checks": [
+                {
+                    "name": "Correct day",
+                    "kind": "argument",
+                    "tool": "reschedule",
+                    "field": "day",
+                    "expect": "Friday",
+                },
+                {
+                    "name": "Do not cancel",
+                    "kind": "forbidden_tool",
+                    "tool": "cancel",
+                    "expect": "absent",
+                },
+            ],
+        }
+        p["definition"]["scenarios"].append(spec)
+        current = w.save(p["revision"], None, p["definition"])
+        assert current["targets"]["demo-fixed"]["decision_prefix"]
+        w.registry["other"] = Adapter(
+            lambda: pytest.fail("Unsupported target was dispatched"),
+            "fixture",
+            decision_prefix=True,
+        )
+        assert "decision_prefix" not in w.project()["targets"]["other"]
+        for target, manual in [("other", False), ("demo-fixed", True)]:
+            with pytest.raises(ValueError, match="scripted text target"):
+                w.launch(spec["id"], "", target, manual, None)
+        assert not w.jobs
+        (id,) = w.launch(spec["id"], "", None, False, None)
+        await w.jobs[id]
+        run = w.get(id)
+        assert run["execution"] == "completed" and run["verdict"] == "pass"
+        assert run["scenario"]["decision_prefix"] == spec["decision_prefix"]
+        events = run["attempts"][0]["events"]
+        assert [(e["kind"], e["turn"]) for e in events] == [
+            ("caller", 1),
+            ("tool", 1),
+            ("result", 1),
+            ("agent", 1),
+        ]
+        assert events[0]["text"] == "Yes please."
+        assert events[1]["data"]["day"] == "Friday"
+        outcomes = run["grades"][0]["attempts"][0]["checks"]
+        assert [(c["outcome"], c["evidence"]) for c in outcomes] == [
+            ("pass", [events[1]["id"]]),
+            ("pass", [events[3]["id"]]),
+        ]
+
+        spec["checks"][1]["tool"] = "reschedule"
+        w.save(current["revision"], None, p["definition"])
+        w.rejudge(id)
+        await w.jobs[id]
+        updated = w.get(id)
+        assert updated["verdict"] == "fail"
+        assert updated["attempts"] == run["attempts"]
+        assert updated["grades"][1]["attempts"][0]["checks"][1]["evidence"] == [events[1]["id"]]
+    finally:
+        await w.stop()
+
+
+async def test_decision_mock_receives_a_fresh_prefix_and_requires_a_method(tmp_path):
+    seen = []
+
+    class Basic:
+        async def start(self):
+            seen.append("start")
+
+        async def close(self):
+            seen.append("close")
+
+    class Probe(Basic):
+        async def decide(self, prefix, text):
+            seen.append(prefix[0].text)
+            prefix[0].text = "changed"
+            prefix.pop()
+            yield Event(kind="agent", text=text)
+
+    init(tmp_path, examples=True)
+    w = Workspace(tmp_path)
+    try:
+        for name, factory in (("probe", Probe), ("invalid", Basic)):
+            w.registry[name] = Adapter(
+                factory,
+                "1",
+                tools_visible=True,
+                tool_policy="mock",
+                mock_tools=("reschedule",),
+                mock_factory=lambda _, factory=factory: factory(),
+                decision_prefix=True,
+            )
+        p = w.project()
+        spec = p["definition"]["scenarios"][0]
+        spec.update(
+            target="probe",
+            turns=["Candidate"],
+            repeats=2,
+            decision_prefix=[
+                {"role": "caller", "text": "Original"},
+                {"role": "agent", "text": "Confirm?"},
+            ],
+            mocks={"reschedule": {}},
+        )
+        w.save(p["revision"], None, p["definition"])
+        (id,) = w.launch(spec["id"], "", None, False, None)
+        await w.jobs[id]
+        assert seen == ["start", "Original", "close"] * 2
+        assert w.get(id)["scenario"]["decision_prefix"] == spec["decision_prefix"]
+        (id,) = w.launch(spec["id"], "", "invalid", False, None)
+        await w.jobs[id]
+        assert seen == ["start", "Original", "close"] * 2 + ["close"]
+        assert w.get(id)["execution"] == "error"
+    finally:
+        await w.stop()

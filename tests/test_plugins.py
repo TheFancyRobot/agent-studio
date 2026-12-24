@@ -65,10 +65,18 @@ def test_discover_without_activation(package, tmp_path, monkeypatch):
     assert (tmp_path / "studio_contract_test/loaded").exists()
 
 
+def test_unverified_distribution_is_withheld(package, tmp_path):
+    package(id="private")
+    info = tmp_path / "studio_contract_test-1.2.0.dist-info/METADATA"
+    info.write_text("Name: unrelated-package\nVersion: 1.2.0\n")
+    assert {"status": "invalid"} in plugins.discover()
+    assert not (tmp_path / "studio_contract_test/loaded").exists()
+
+
 def test_manifest_must_belong_to_package(package, tmp_path, monkeypatch):
     package()
     (tmp_path / "studio_contract_test-1.2.0.dist-info/RECORD").write_text("unrelated,,\n")
-    assert {"status": "invalid"} in plugins.discover()
+    assert {"status": "invalid", "distribution": "studio-contract-test"} in plugins.discover()
     monkeypatch.setenv("STUDIO_PLUGINS", "probe")
     with pytest.raises(ValueError, match="Invalid plugin manifest"):
         adapters()
@@ -118,20 +126,20 @@ def test_duplicate_or_wrong_capability(package, monkeypatch):
 @pytest.mark.parametrize("bad", ["duplicate", "nested", "record", "metadata", "oversized", "link"])
 def test_broken_declaration_is_isolated(package, tmp_path, monkeypatch, bad):
     valid = package()
-    good = tmp_path / "independent"
-    good.mkdir()
-    valid["id"] = "independent"
-    (good / "__init__.py").touch()
-    (good / "agent-studio.json").write_text(json.dumps(valid))
-    info = tmp_path / "independent-1.2.0.dist-info"
-    info.mkdir()
-    (info / "RECORD").write_text("independent/agent-studio.json,,\n")
-    (info / "METADATA").write_text("Metadata-Version: 2.1\nName: independent\nVersion: 1.2.0\n")
-    (info / "entry_points.txt").write_text(
-        "[agent_studio.manifests]\nindependent = independent\n"
-        "[agent_studio.targets]\nindependent = independent:target\n"
-        "[agent_studio.inference]\nindependent = independent:model\n"
-    )
+    for name in ("independent", "another"):
+        good = tmp_path / name
+        good.mkdir()
+        (good / "__init__.py").touch()
+        (good / "agent-studio.json").write_text(json.dumps(dict(valid, id=name)))
+        info = tmp_path / f"{name}-1.2.0.dist-info"
+        info.mkdir()
+        (info / "RECORD").write_text(f"{name}/agent-studio.json,,\n")
+        (info / "METADATA").write_text(f"Metadata-Version: 2.1\nName: {name}\nVersion: 1.2.0\n")
+        (info / "entry_points.txt").write_text(
+            f"[agent_studio.manifests]\n{name} = {name}\n"
+            f"[agent_studio.targets]\n{name} = {name}:target\n"
+            f"[agent_studio.inference]\n{name} = {name}:model\n"
+        )
     manifest = tmp_path / "studio_contract_test/agent-studio.json"
     dist = tmp_path / "studio_contract_test-1.2.0.dist-info"
     if bad == "duplicate":
@@ -153,8 +161,9 @@ def test_broken_declaration_is_isolated(package, tmp_path, monkeypatch, bad):
         manifest.symlink_to(other)
 
     rows = plugins.discover()
-    assert {"status": "compatible", "manifest": valid} in rows
-    assert {"status": "invalid"} in rows
+    for name in ("independent", "another"):
+        assert {"status": "compatible", "manifest": dict(valid, id=name)} in rows
+    assert {"status": "invalid", "distribution": "studio-contract-test"} in rows
     monkeypatch.setenv("STUDIO_PLUGINS", "probe")
     with pytest.raises(ValueError, match="Invalid plugin manifest"):
         adapters()
@@ -387,7 +396,7 @@ async def test_evaluator_scope_history_and_rejudge_preview(tmp_path):
         events.clear()
         return Judgment(outcome="pass", reason="Matches", evidence=[citation])
 
-    init(tmp_path)
+    init(tmp_path, examples=True)
     w = Workspace(tmp_path)
     try:
         p = w.project()

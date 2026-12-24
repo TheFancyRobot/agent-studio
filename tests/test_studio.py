@@ -26,7 +26,7 @@ def clean_environment(monkeypatch):
 
 @pytest.fixture
 def client(tmp_path):
-    init(tmp_path)
+    init(tmp_path, examples=True)
     with TestClient(create_app(tmp_path), base_url="http://127.0.0.1") as client:
         yield client
 
@@ -108,7 +108,11 @@ def test_launch_provenance(client, length):
 
 def test_suite_and_rejudge(client):
     payload = {"selection": "booking", "change": "PR-17", "key": "try1"}
+    assert client.get("/api/launches/try1").json() == {"ids": []}
+    assert client.get("/api/runs").json() == []
     ids = client.post("/api/runs", json=payload).json()["ids"]
+    assert client.get("/api/launches/try1").json() == {"ids": ids}
+    assert len(client.get("/api/runs").json()) == len(ids) == 2
     assert client.post("/api/runs", json=payload).json()["ids"] == ids
     assert client.post("/api/runs", json={**payload, "change": "other"}).status_code == 422
     original, control = [wait(client, i) for i in ids]
@@ -213,7 +217,7 @@ async def test_mcp_commands():
 
 
 async def test_cancel(tmp_path):
-    init(tmp_path)
+    init(tmp_path, examples=True)
     studio = Workspace(tmp_path)
     id = studio.launch("confirm", "", None, True, None)[0]
     await asyncio.sleep(0.05)
@@ -243,7 +247,7 @@ async def test_hosted_tool_calls(args):
 
 
 async def test_end_empty_session(tmp_path):
-    init(tmp_path)
+    init(tmp_path, examples=True)
     studio = Workspace(tmp_path)
     try:
         id = studio.launch("confirm", "", None, True, None)[0]
@@ -259,7 +263,7 @@ async def test_end_empty_session(tmp_path):
 async def test_cleanup_preserves_primary_failure(tmp_path):
     from agent_studio.sdk import Adapter
 
-    init(tmp_path)
+    init(tmp_path, examples=True)
     studio = Workspace(tmp_path)
     session = AsyncMock()
     session.start.side_effect = ConnectionError("startup")
@@ -307,7 +311,7 @@ def test_wait_exit_precedence(monkeypatch, capsys, outcomes, expected):
 
 @pytest.mark.parametrize("phase", ["initial", "rejudge", "before_start"])
 async def test_cancel_grading(tmp_path, phase):
-    init(tmp_path)
+    init(tmp_path, examples=True)
     studio = Workspace(tmp_path)
     started = asyncio.Event()
 
@@ -447,7 +451,7 @@ def test_hosted_profiles(monkeypatch, tmp_path):
         )
 
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", respond)
-    init(tmp_path)
+    init(tmp_path, examples=True)
     with TestClient(create_app(tmp_path), base_url="http://127.0.0.1") as client:
         project = client.get("/api/project").json()
         assert not requests
@@ -502,7 +506,7 @@ def test_hosted_lookup_blocks_chat(monkeypatch, tmp_path, target, status, body):
         return httpx.Response(status, json=body)
 
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", respond)
-    init(tmp_path)
+    init(tmp_path, examples=True)
     with TestClient(create_app(tmp_path), base_url="http://127.0.0.1") as client:
         payload = {"target": target, "selection": "confirm"}
         run = wait(client, client.post("/api/runs", json=payload).json()["ids"][0])
@@ -574,7 +578,7 @@ def test_calibrate_reference_and_reject_stale_updates(client):
 
 
 async def test_calibration_per_attempt_survives_rejudging_and_restart(tmp_path):
-    init(tmp_path)
+    init(tmp_path, examples=True)
     path = tmp_path / "studio.yaml"
     project = yaml.safe_load(path.read_text())
     scenario = project["scenarios"][1]
@@ -688,7 +692,7 @@ def test_rejudge_both_launches_with_one_preview(client):
 
 
 async def test_launch_rejudge_preflight_and_interruption(tmp_path):
-    init(tmp_path)
+    init(tmp_path, examples=True)
     w = Workspace(tmp_path)
     try:
         first, second = w.launch("booking", "", None, False, None)
@@ -728,7 +732,7 @@ async def test_launch_rejudge_preflight_and_interruption(tmp_path):
 
 
 async def test_launch_preview_binds_judge_and_only_sends_on_confirmation(tmp_path):
-    init(tmp_path)
+    init(tmp_path, examples=True)
     w = Workspace(tmp_path)
     try:
         ids = w.launch("booking", "", None, False, None)
@@ -757,7 +761,7 @@ async def test_launch_preview_binds_judge_and_only_sends_on_confirmation(tmp_pat
 
 
 async def test_launch_preview_expires_on_restart_with_same_judge_label(tmp_path, monkeypatch):
-    init(tmp_path)
+    init(tmp_path, examples=True)
     w = Workspace(tmp_path)
     try:
         ids = w.launch("booking", "", None, False, None)
@@ -789,7 +793,7 @@ async def test_launch_preview_expires_on_restart_with_same_judge_label(tmp_path,
 
 
 async def test_repeated_cancellation_consumes_launch_preview(tmp_path):
-    init(tmp_path)
+    init(tmp_path, examples=True)
     w = Workspace(tmp_path)
     try:
         ids = w.launch("booking", "", None, False, None)
@@ -876,7 +880,7 @@ def test_failure_draft_is_unsaved_and_omits_observed_data(client):
 
 
 async def test_failure_draft_uses_selected_grade_and_skips_voice_clips(tmp_path):
-    init(tmp_path)
+    init(tmp_path, examples=True)
     w = Workspace(tmp_path)
     try:
         (id,) = w.launch("reschedule", "", None, False, None)
@@ -1018,3 +1022,86 @@ def test_report_http_requires_server_preview_and_forbids_destination(client):
     ]:
         response = client.post(path + "publish-report", json=data)
         assert response.status_code == 422 and "private" not in response.text
+
+
+@pytest.mark.parametrize(
+    ("selection", "reason", "remedy"),
+    [
+        ("private-missing", "unknown_selection", "Choose a scenario or suite"),
+        ("confirm", "queue_full", "Wait for active runs"),
+    ],
+)
+async def test_launch_rejection_contract(client, monkeypatch, selection, reason, remedy):
+    from mcp import Client
+
+    from agent_studio import cli
+
+    launch = Workspace.launch
+
+    def at_capacity(self, **params):
+        self.jobs.update(dict.fromkeys(range(100)))
+        try:
+            return launch(self, **params)
+        finally:
+            self.jobs.clear()
+
+    monkeypatch.setattr(Workspace, "launch", at_capacity)
+    response = client.post("/api/runs", json={"selection": selection, "key": "retry-me"})
+    assert response.status_code == 422
+    assert response.json()["reason"] == reason
+    assert remedy in response.json()["detail"]
+    assert "private-missing" not in response.text
+    assert client.get("/api/launches/retry-me").json()["ids"] == []
+    monkeypatch.setattr(httpx, "request", lambda *args, **kwargs: response)
+    with pytest.raises(cli.StudioInputError, match=reason + ".*" + remedy):
+        cli.run(selection)
+    async with Client(mcp_server()) as session:
+        result = await session.call_tool("run", {"selection": selection})
+        assert result.is_error
+        assert reason in result.content[0].text and remedy in result.content[0].text
+
+
+def test_semantic_preview_names_changed_turns_rules_and_references(client):
+    p = client.get("/api/project").json()
+    d = p["definition"]
+    scenario = d["scenarios"][0]
+    scenario["turns"].pop()
+    removed = scenario["checks"].pop()
+    scenario["target"] = "demo-fixed"
+    d["fixtures"] = {"short": scenario["turns"]}
+    scenario["turns"] = "short"
+    body = {"revision": p["revision"], "definition": d}
+    preview = client.post("/api/project/preview", json=body).json()
+    summary = " ".join(preview["summary"])
+    for detail in ["reschedule", "Caller turns 2 → 1", removed["name"], "demo-fixed", "short"]:
+        assert detail in summary
+    assert client.get("/api/project").json()["source"] == p["source"]
+    body = {"revision": p["revision"], "source": preview["source"]}
+    assert client.put("/api/project", json=body).json()["source"] == preview["source"]
+
+
+def test_preview_distinguishes_boolean_and_numeric_mock_values(client):
+    p = client.get("/api/project").json()
+    d = p["definition"]
+    d["scenarios"][0]["mocks"] = {"book": {"result": True}}
+    saved = client.put("/api/project", json={"revision": p["revision"], "definition": d}).json()
+    d["scenarios"][0]["mocks"]["book"]["result"] = 1
+    body = {"revision": saved["revision"], "definition": d}
+    preview = client.post("/api/project/preview", json=body).json()
+    assert "Mock responses changed" in " ".join(preview["summary"])
+
+
+def test_preview_can_repair_invalid_on_disk_yaml(client, tmp_path):
+    from agent_studio.schema import digest
+
+    original = client.get("/api/project").json()["source"]
+    invalid = "scenarios: ["
+    (tmp_path / "studio.yaml").write_text(invalid)
+    body = {"revision": digest(invalid), "source": original}
+    preview = client.post("/api/project/preview", json=body)
+    assert preview.is_success
+    assert preview.json()["source"] == original and "-scenarios: [" in preview.json()["diff"]
+    assert "summary" not in preview.json()
+    assert (tmp_path / "studio.yaml").read_text() == invalid
+    assert client.post("/api/project/preview", json=body | {"source": invalid}).status_code == 422
+    assert client.put("/api/project", json=body).is_success

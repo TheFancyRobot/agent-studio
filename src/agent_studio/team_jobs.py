@@ -161,18 +161,35 @@ def request(keys, token, service, scope, job, action, body):
     if action not in ("status", "cancel") or body:
         return None
     with connect() as db:
-        row = db.execute(
-            "SELECT * FROM studio.job_status(%s,%s,%s,%s,%s,%s,%s)", (*params, action == "cancel")
-        ).fetchone()
+        # Older queue installations still support status while awaiting migration 007.
+        if (
+            not service
+            and action == "status"
+            and db.execute(
+                "SELECT to_regprocedure('studio.job_preview(bytea,text,text,text,uuid)') IS NOT NULL"
+            ).fetchone()[0]
+        ):
+            row = db.execute(
+                "SELECT * FROM studio.job_preview(%s,%s,%s,%s,%s)", (token, *scope, job)
+            ).fetchone()
+        else:
+            row = db.execute(
+                "SELECT * FROM studio.job_status(%s,%s,%s,%s,%s,%s,%s)",
+                (*params, action == "cancel"),
+            ).fetchone()
     if not row:
         return None
-    state, version, encrypted = row
+    state, version, encrypted, *preview = row
     summary = (
         unseal(cipher, scope, job, version, Summary, encrypted)
         if state == "finished" and encrypted is not None
         else None
     )
-    return Receipt(id=job.hex, version=version, state=state, summary=summary)
+    receipt = Receipt(id=job.hex, version=version, state=state, summary=summary)
+    if preview:
+        selection = unseal(cipher, scope, job, version, Submission, preview[0]).selection
+        return {**receipt.model_dump(), "selection": selection}
+    return receipt
 
 
 def work(workspace, **args):

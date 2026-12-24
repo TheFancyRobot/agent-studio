@@ -1,11 +1,18 @@
 ---
-title: Write a scheduling test
-description: Turn a conversation into observable checks with a fictional appointment.
+title: Write a test
+description: Define what the caller says, which agent to test and how to check the response.
 sidebar:
   order: 1
 ---
 
-Use this example when a caller asks to reschedule an appointment. It tests whether the agent saves the day the caller asked for. Use a fictional booking in a test environment.
+1. In an empty workspace, choose **Create scenario**. To add another, use **New scenario** beside **Scenarios**.
+2. Enter a **Name** and a unique **Scenario ID** such as `greeting`. Choose a **Default target**. If you need to [configure an integration](/agent-studio/guides/settings/), do that before opening the editor.
+3. Under **Caller turns**, enter the first message. For example, ask a test agent to say “hello”. Add an **Agent says** check for `hello` to verify the reply.
+4. Choose **Preview** and review the proposed changes. Save the scenario. Review the target and any external tools in **Test setup** before choosing **Run test**.
+
+If a field needs attention, select a correction above the form to focus that field. Corrections clear as you edit. For a server validation error, expand **Validation details** in the form. In **Project YAML**, open **YAML diagnostics** for the parser details.
+
+The [optional examples](/agent-studio/guides/quickstart/#try-the-examples) below use a fictional booking to show how to test an action separately from the spoken reply.
 
 ## Define the interaction
 
@@ -29,19 +36,29 @@ A **fixture** shares scripted caller turns. A **rubric** shares a set of checks.
 2. Choose **New scenario**. Give it a new name and ID. Select **demo-fixed**, then choose `status` and `date`. Review the linked text and checks. Preview the file to see the names in place of lists. Save and run the new scenario.
 3. To make a one-off exception, reopen the saved scenario and choose **Only this scenario**. Edit the local copy and preview before saving. While choosing between alternatives in an unsaved form, returning to this option restores the original local fields.
 
-To update every linked scenario, edit the shared lists in **Project YAML**. Check all uses of the ID before saving. Removing a turn leaves shared rubric turn numbers unchanged. Cancel the confirmation and detach the rubric first to adjust only this scenario. A check beyond the script can still apply to a simulated or interactive turn. The next run uses the updated lists. **Rejudge** applies the current rubric to the existing evidence. It never replays changed caller turns. Earlier grades and original launch gates stay intact.
+To update every linked scenario, edit the shared lists in **Project YAML**. Check all uses of the ID before saving. The next run uses the updated lists. **Rejudge** applies the current rubric to the existing evidence. It never replays changed caller turns. Earlier grades and original launch gates stay intact.
 
 Keep shared content fictional. It lives in the same unencrypted file as other tests. See the [project file example](/agent-studio/reference/definitions/#shared-fixtures-and-rubrics) for automation.
 
+## Remove a caller turn
+
+When a removal affects checks or an interruption, review the changes before choosing **Apply removal**. This changes the form draft only. Cancel or press Escape to keep the original line.
+
+- For each local check on the removed line, choose another turn, **Any turn** or **Delete check**. Later scripted turns take their local checks with them. Checks beyond the original script keep their numbers for simulated or interactive calls.
+- A shared rubric keeps its turn numbers. Review which line each affected check would now evaluate and explicitly accept that change. To adjust the checks for just this test, cancel and select **Only this scenario** under **Evaluation rubric** first.
+- If the interrupting line disappears or becomes the first turn, choose a new interrupting turn or remove the interruption. A reassigned interruption keeps its delay.
+
 ## Preview changes before saving
 
+**Form** edits one scenario. **Project YAML** edits the whole file. Each keeps its own draft while the editor is open. Cancel or press Escape, then choose **Keep editing** to return to both drafts. **Discard changes** closes the editor and clears both.
+
 1. In **Edit**, change the first caller turn to `Can I book Friday?` and choose **Preview**. Studio validates the draft against the revision you opened. This leaves the file untouched and makes no agent or model calls.
-2. Review the proposed changes to `studio.yaml`. A minus sign marks removed lines and a plus sign marks added lines. The form rewrites the whole project in normalized YAML, so unchanged scenarios can move and comments disappear. Select **Back to edit** or press Escape to keep working. To preserve comments, make your edits in **Project YAML** instead. Each editor keeps a separate draft.
-3. Choose **Save changes** to write the reviewed draft. If someone else saved first, go back, copy your edits, reopen the latest project and reapply them. Studio checks the revision again when saving. Avoid writing the same file from an external editor during a save. External programs do not share Studio’s revision check.
+2. Read **Change summary** for affected scenarios, turns, checks, targets and shared definitions. Expand **Proposed source** to see the exact text that will be saved. Review the changes to `studio.yaml`. A minus sign marks removed lines and a plus sign marks added lines. The form rewrites the whole project in normalized YAML, so unchanged scenarios can move and comments disappear. Select **Back to edit** or press Escape to keep working. To preserve comments, make your edits in **Project YAML** instead.
+3. Choose **Save changes** to write only the reviewed draft. If saving would discard edits in the other tab or the form may remove comments, Studio opens the preview first. Review the warning before confirming. If someone else saved first, go back, copy your edits, reopen the latest project and reapply them. Studio checks the revision again when saving. Avoid writing the same file from an external editor during a save. External programs do not share Studio’s revision check.
 
 A matching draft shows **No changes**. If the two files together contain more than 4,000 newline characters, Studio shows the entire proposed file in place of a line comparison. Previews may include private prompts or mock data. Keep them in your workspace.
 
-For automation, call `preview` from MCP or run `agent-studio preview REVISION "$(cat proposed.yaml)"` with a non-sensitive example. Shell substitution removes trailing newlines. For exact file contents, send the project revision and the proposed YAML in `source` to `POST /api/project/preview`. The response contains the validated `source` and a `diff` string, empty for identical drafts or null for the large-file view. To save after review, send that source and the original revision to `PUT /api/project`.
+For automation, call `preview` from MCP or run `agent-studio preview REVISION "$(cat proposed.yaml)"` with a non-sensitive example. Shell substitution removes trailing newlines. For exact file contents, send the project revision and the proposed YAML in `source` to `POST /api/project/preview`. When the project definition changes, the response includes a `summary` list. A valid replacement for a malformed file still gets a diff, but the summary is unavailable. Every preview contains the validated `source` and a `diff` string, empty for identical drafts or null for the large-file view. To save after review, send that source and the original revision to `PUT /api/project`.
 
 ## Reproduce a failure
 
@@ -49,13 +66,58 @@ Make the test target submit Thursday. Save the request, result and final reply a
 
 If you can only hear the call, [choose a mode](/agent-studio/guides/choose-a-mode/) that exposes tool events or expect an [inconclusive check](/agent-studio/reference/verdicts/).
 
+## Walk through a local booking check
+
+With the booking examples installed, open **Datasets and test plans → Launch plan** and expand **Booking walkthrough**. Choose **Prepare booking comparison** to select the rescheduling example with \`demo-fixed\` and \`demo\`. Preview the current caller turns, checks, mock targets and attempt count before starting. Studio makes two local mock attempts only after you select **Start**. An edited example can produce different results.
+
+When both runs finish, open **Open demo evidence**. The original demo books Thursday instead of Friday. Choose **Compare launches** to inspect the two original outcomes. The comparison can be exported or used alongside any release review process. If you leave before finishing, open **Resume booking walkthrough** in the same browser tab to find the saved receipt.
+
+## Run a versioned set of cases
+
+Use a case dataset to compare one scenario template against the two built-in booking agents. The example below uses fictional data and mock tools.
+
+1. Edit **Reschedule an appointment**. Replace the second caller turn with `{{input.day}} morning, please.` and the **Book the requested day** check’s expected value with `{{expect.day}}`. Change the final reply check’s expected value to `{{expect.day}}` as well. Preview and save this template.
+2. Open **Datasets and test plans**. Name a dataset `booking-days` and paste or select a CSV file.
+
+   ```csv
+   id,input.day,expect.day,tags
+   friday,Friday,Friday,booking
+   thursday,Thursday,Thursday,booking
+   ```
+
+3. Choose **Preview import**. Inspect the case IDs and the added, changed and removed counts. Correct any reported rows, then choose **Save revision**. To replace or extend the dataset, import the full next snapshot under the same name. Removed cases stay available in older revisions. The latest revision must still match the version you previewed.
+4. In **Launch plan**, choose the dataset, a specific revision and the scenario template. Select `demo-fixed` and `demo`. Preview with one attempt per case per target. Expect four planned attempts. Expand **Inspect resolved cases** to check the literal substitutions, then choose **Start 4 attempts**.
+5. Open a run from the receipt. The Friday case should pass on `demo-fixed` and fail on `demo`. **Compare launches** links corresponding cases by stable ID. Changes to resolved inputs or checks may make a case’s earlier results incomparable.
+
+Use up to 100 rows and 500,000 characters per import. In JSONL, write one object per line with an `id`, optional string maps `inputs` and `expected`, and optional string array `tags`. CSV uses `input.` and `expect.` column prefixes and space-separated tags. IDs use letters, digits, periods, underscores and hyphens. Input placeholders expand in caller turns. Expected placeholders expand in text, tool-argument and tool-result checks. The definition selects the tools and target behavior. Missing placeholder values stop the preview.
+
+Datasets use the history database and follow that workspace’s storage mode. The resolved case and its revision are saved with the run. A dataset edit preserves prior runs. **Rejudge** uses the saved case scenario. **Plan another test** starts a new preview with the recorded dataset revision and the current version of its template, if it still exists. Comparison exports include case IDs and revision references. They omit case input and expected values.
+
+Plans currently use the built-in mock text targets, a maximum of 100 total attempts, and deterministic checks. They exclude simulated callers, audio and external graders. **Cancel queued runs** leaves the active run and completed evidence available. If a start response is lost, use **Retry same request** or **Find receipt** with the same request key. The [automation reference](/agent-studio/guides/automation/#case-datasets-and-launch-plans) covers CLI, REST and MCP.
+
+## Curate a saved failure into a case
+
+After a run completes, open a graded attempt with a failed check. Choose **Create test from failure**, then **Stage dataset case**. You can stage up to 20 attempts from different runs in one browser tab. Return via **Datasets and test plans → Curate failures**. Staging and saving issue no target calls.
+
+Enter fictional values for the input and expected fields used by your scenario template. For example, a template with `{{input.day}}` and `{{expect.day}}` uses the field name `day` for both values. Select the saved failed checks that explain why the case matters. These checks remain evidence references. The template defines how the new case is graded.
+
+Enter a dataset name and choose **Preview curated cases**. Remove duplicate intent and expected values, fix any case IDs already in use, and review the exact additions before saving. Saving appends the reviewed cases to a new immutable revision. If another editor has changed the destination since preview, review the new contents before retrying.
+
+The dataset contains the fictional values you entered and an editable case ID generated independently of the source run. Source run IDs, grades, attempts, and check names are kept in local history. Open the saved revision’s **Private source evidence** to return to a cited attempt. The source lists the exact checks selected during curation. Saving a newer revision refreshes the revision list and keeps an explicitly selected historical revision open. Studio does not copy transcripts, audio, provider details, or tool payloads into the curated dataset.
+
+## Reuse a simulated caller profile
+
+Choose **Caller profile** in the scenario editor to reuse caller behavior across tests. Create a shared profile with a goal, a turn limit and one behavior: **Brevity**, **Correction**, or **Handoff**. The profile applies when the simulated caller continues after the scripted turns. The scenario still owns its expected replies and tool checks. A configured caller model is required for scripted execution with a profile.
+
+The launch shows the resolved caller instructions and profile revision. Edit a shared profile in **Project YAML** under `caller_profiles` and preview the project change. The next run uses the updated revision. Existing runs keep their original resolved instructions, turn limit and profile revision.
+
 ## Create a test from a failed attempt
 
 Run **Reschedule an appointment** on **demo**. Select the failed attempt and grading version you want to reproduce, then choose **Create test from failure** under **Evaluation**. The button appears when the attempt has at least one failed check, including an optional check.
 
 1. Leave **Include recorded caller text** off for private calls. Choose **Create draft**. Expect a new scenario on **demo** with one blank field per caller turn and the two failed Friday checks. The passing check stays out.
 2. Enter a unique ID such as `friday-regression`, give the test a name and supply fictional turns. Use `Can I move my appointment?` followed by `Friday morning, please.` Check the expected values, turn numbers and any judge criteria. They come from the selected grading version and may contain private details.
-3. Choose **Preview**. Check the entire proposed change to the plain text project file before selecting **Save changes**. Cancel to discard the draft. Saving leaves the original run intact and starts no calls.
+3. Choose **Preview**. Check the entire proposed change to the plain text project file before selecting **Save changes**. Choose **Cancel** and confirm to discard an edited draft. Browser Back asks before discarding your edits, even while Studio is saving. Leaving does not cancel the save. Stay on the page to keep your draft if the save fails, then choose **Back to edit** to recover your changes. Saving leaves the original run intact and starts no calls.
 4. Run the new scenario on **demo** to reproduce the failure. Switch to **demo-fixed** and run it again. Expect both Friday checks to pass.
 
 The draft starts with one scripted attempt. It omits the original target, caller persona, interruption timing, mock configuration, judge reasoning, agent replies, tool data and recordings. Reconfigure any settings needed to reproduce the issue. Opting into recorded text copies only single-line caller messages up to 8,000 characters, which can include simulated caller output. Voice clips leave blank fields. Treat all text as untrusted. Replace identifying details before saving or sending it to another agent.

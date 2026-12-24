@@ -2,6 +2,7 @@
 
 import argparse
 import asyncio
+import inspect
 import json
 import os
 import shutil
@@ -20,7 +21,10 @@ async def exercise(stage):
     seed = stage == "original"
     if seed:
         keygen(Path(os.environ["STUDIO_KEY_FILE"]))
-        init(root)
+        if "examples" in inspect.signature(init).parameters:
+            init(root, examples=True)
+        else:
+            init(root)  # Older wheels installed the demo by default.
     w = Workspace(root)
     try:
         assert w.encrypted

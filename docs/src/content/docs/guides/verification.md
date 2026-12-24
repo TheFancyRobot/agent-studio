@@ -11,7 +11,7 @@ For scenario-level differences between two requests, [compare launches](/agent-s
 
 ## Try a passing and a failing gate
 
-[Start the demo workspace](/agent-studio/guides/quickstart/). Use a second terminal from the repository root.
+[Start Studio with the example scenarios](/agent-studio/guides/quickstart/#try-the-examples). Use a second terminal from the repository root.
 
 ```sh
 .venv/bin/agent-studio run booking --target demo-fixed --change fix-17 --gate
@@ -46,6 +46,8 @@ Each member keeps its original outcome. Rejudging changes the latest evaluation 
 Open a finished run and choose **Preview report** in Evaluation. Wait for every member of the launch to finish, even if a failure has already blocked the gate. The built-in preview shows the original decision, policy and four counts as JSON. Rejudging or adding a triage note leaves this report unchanged.
 
 By default there is no delivery option. A server operator can [enable a reporter or integration](/agent-studio/reference/plugins/#render-and-deliver-launch-reports). Review the exact text, the integration name and version, and the destination configured by the operator. A custom reporter can change or omit counts. Compare the reporter text with the original decision and counts above it. In the API, compare `text` against `gate`. Only the report text and request ID go to the integration.
+
+Check **Official decision** separately from **Exact outgoing text**. The destination label comes from the server operator. If you see **Destination unknown** or the label is unfamiliar, choose **Cancel** and confirm the recipient with the operator. A changed destination label or integration requires a fresh preview. Check for an earlier delivery first because a different label changes the request ID.
 
 - Close the preview to leave without sending. Choose **Publish report** only when you intend to share this text. An acknowledgement means the integration accepted the request. Check the destination to verify delivery.
 - If the preview expired, reopen it and check the text again. If a request timed out or the connection was lost, check for the request ID at the destination **before** trying again. Studio never retries automatically.
@@ -83,13 +85,13 @@ Use `agent-studio github-check` in a trusted GitHub.com Actions job when the sam
 
 1. Review the repository, exact commit under test, suite, target configuration and tool effects. For a [pull request event](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request), GitHub normally sets `GITHUB_SHA` to the test merge commit. Use the full lowercase 40 or 64 character ID. A commit label cannot verify a running deployment.
 2. In a private terminal, inspect the reviewed workspace with `agent-studio project`. Copy the top-level `revision` for the test definition. Check `gate_policy` for the suite override or project default. Keep the full project output out of CI logs.
-3. Store an approval as a protected environment secret called `STUDIO_GITHUB_APPROVAL` in your trusted workflow environment. Replace the sample repository ID and commit. The revision below matches the unedited booking example. The default policy requires complete evidence and the default report prints nothing.
+3. Store an approval as a protected environment secret called `STUDIO_GITHUB_APPROVAL` in your trusted workflow environment. Replace the sample repository ID, commit and revision with the reviewed values. The revision below matches a new workspace initialized with `--examples`. The default policy requires complete evidence and the default report prints nothing.
 
 ```json
 {
   "repository_id": "123456",
   "commit": "0123456789abcdef0123456789abcdef01234567",
-  "revision": "c326bdc7d4d53e10d8c0a46071999f227ae6376ca9218171a5fefbf6f5a3b73b",
+  "revision": "0f1874f2bc8f89e6c8e94763291659f85051b1934cf94bc146252e148e1f283e",
   "suite": "booking",
   "target": "demo-fixed",
   "incomplete": "block",
@@ -111,3 +113,11 @@ Expect exit 0 on pass or an allowed warning, 1 on a verified failure and 2 for a
 The [GitHub run ID](https://docs.github.com/en/actions/reference/workflows-and-actions/variables) stays the same across attempts. Studio uses the repository ID, workflow run ID and suite name as the retry key. A repeated request reads the original decision in the same workspace. A changed target or commit conflicts with the saved request. A new workflow run, separate workspace or fresh hosted runner can start new calls. Use one target per suite per workflow run. Keep the target and credentials stable throughout the run. Studio checks the current integration revision on dispatch. An integration edit between the preflight read and dispatch rejects the request. After a server restart, a rerun reads the current revision and can recover the original receipt without launching again.
 
 The repository demo automatically supplies the current commit only for an isolated, credential-free target. It retries within one job, checks that an edited definition rejects the old approval, and verifies that exactly two runs exist. For real approvals, keep the approval and workflow outside the control of the code being tested. Environment values are assertions by the runner. Anyone controlling the runner or local API can bypass this CLI check.
+
+## Exchange a redacted trace file
+
+Open a finished run and select an attempt. Choose **Preview trace export**, inspect the included event types and select **Download redacted trace**. The JSON file contains a standalone trace ID, event kinds, turn numbers and parent links. It omits transcripts, audio, tool names and values, target details, change references and workspace run IDs.
+
+To inspect an existing version 1 JSON trace, choose **Import trace file** in the workspace navigation. Select the file, choose **Preview trace** and review the event types and lineage. Choose **Import trace** to save it in this workspace. An identical file returns the existing record. Preview and import issue no target requests. Files larger than 64 KiB and traces with more than 502 events are rejected, along with unsupported versions and unknown fields.
+
+The local REST interface exports through `GET /api/runs/{id}/trace-files/{attempt}`. Send the JSON file to `POST /api/trace-files/preview` and use the returned revision with `PUT /api/trace-files?revision=…` for explicit import. Retrieve a stored file at `GET /api/trace-files/{id}`. The pilot keeps imports outside run history and uses local workspace access. Shared trace permissions and retention require separate verification.

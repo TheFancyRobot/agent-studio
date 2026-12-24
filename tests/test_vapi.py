@@ -126,6 +126,167 @@ async def test_calls_reject_unexpected_identity_or_socket(account, invalid):
     assert requests == ["/squad/test-team", "/assistant/test-agent", "/call"]
 
 
+@pytest.mark.parametrize(
+    "url",
+    [
+        "ws://phone-call-websocket.vapi-prod-3-backend-1.vapi.ai/call-1/transport",
+        "wss://phone-call-websocket.vapi-prod-3-backend-1.vapi.ai.example.org/call-1/transport",
+        "wss://phone-call-websocket.vapi-prod-3-backend-1.vapi.ai@other.test/call-1/transport",
+        "wss://phone-call-websocket.vapi-prod-x-backend-1.vapi.ai/call-1/transport",
+        "wss://phone-call-websocket.vapi-prod-3-backend-1.vapi.ai:443/call-1/transport",
+        "wss://phone-call-websocket.vapi-prod-3-backend-1.vapi.ai/call-2/transport",
+        "wss://phone-call-websocket.vapi-prod-3-backend-1.vapi.ai/call-1/transport?token=secret",
+        "wss://phone-call-websocket.vapi-prod-3-backend-1.vapi.ai/call-1/transport#fragment",
+    ],
+)
+async def test_call_requires_exact_secure_websocket_address(account, url):
+    _, call = account
+    call["transport"]["websocketCallUrl"] = url
+    session = adapters()[0]["vapi-squad-voice.qa"].factory()
+    with pytest.raises(HostedTargetError, match="WebSocket") as error:
+        await session.create()
+    assert session.url is None and url not in str(error.value)
+
+
+@pytest.mark.parametrize(
+    ("invalid", "reason", "verified"),
+    [
+        ({"orgId": "other"}, "identity", False),
+        ({"transport": None}, "connection details", True),
+        ({"transport": {"provider": "private"}}, "provider", True),
+        ({"transport": {"provider": "vapi.websocket", "audioFormat": {}}}, "audio format", True),
+        ({"transport": {"provider": "vapi.websocket"}}, "missing", True),
+        (
+            {"transport": {"provider": "vapi.websocket", "websocketCallUrl": "wss://private"}},
+            "WebSocket path",
+            True,
+        ),
+        (
+            {
+                "transport": {
+                    "provider": "vapi.websocket",
+                    "websocketCallUrl": "wss://private/call-1/transport",
+                }
+            },
+            "WebSocket host",
+            True,
+        ),
+        ({}, "audio connection failed", True),
+    ],
+)
+async def test_call_setup_error_preserves_only_verified_receipt(
+    account, tmp_path, monkeypatch, invalid, reason, verified
+):
+    from unittest.mock import AsyncMock
+
+    requests, call = account
+    call.update(invalid)
+    start = AsyncMock(side_effect=ConnectionError("private"))
+    monkeypatch.setattr("agent_studio.voice_worker.PcmCall.start", start)
+    init(tmp_path, examples=True)
+    studio = Workspace(tmp_path)
+    try:
+        (run_id,) = studio.launch("confirm", "", "vapi-squad-voice.qa", False, None)
+        await studio.jobs[run_id]
+        row = studio.get(run_id)
+        assert requests == ["/squad/test-team", "/assistant/test-agent", "/call"]
+        assert start.await_count == (0 if invalid else 1)
+        assert row["execution"] == "error" and row["verdict"] == "inconclusive"
+        assert reason in row["error"]
+        assert all(
+            value not in json.dumps(row) for value in ("wss://", "private", "secret-test-key")
+        )
+        (attempt,) = row["attempts"]
+        assert attempt["execution"] == "error" and not attempt["events"]
+        if verified:
+            assert attempt["call_id"] == "call-1"
+            assert "Refresh call details" in row["error"]
+        else:
+            assert "call_id" not in attempt
+    finally:
+        await studio.stop()
+
+
+@pytest.mark.parametrize(
+    ("role", "label"), [("TTS", "Caller voice"), ("STT", "Reply transcription")]
+)
+async def test_offline_wyoming_does_not_create_a_vapi_call(account, role, label, monkeypatch):
+    from wyoming.event import Event, async_read_event, async_write_event
+
+    requests, _ = account
+    session = adapters()[0]["vapi-voice.qa"].factory()
+    asr = []
+    probes = []
+
+    async def bridge(reader, writer):
+        try:
+            probe = await async_read_event(reader)
+            if probe:
+                probes.append(probe.type)
+                await async_write_event(Event(type="info", data={"asr": asr}), writer)
+        finally:
+            writer.close()
+            await writer.wait_closed()
+
+    # Reserve a loopback port without listening on it.
+    async with await asyncio.start_server(bridge, "127.0.0.1", 0, start_serving=False) as server:
+        port = server.sockets[0].getsockname()[1]
+        session.speech_env[f"STUDIO_{role}_URL"] = f"wyoming://127.0.0.1:{port}"
+        with pytest.raises(HostedTargetError, match=label + ".*Wyoming.*No Vapi call"):
+            await session.create()
+        assert not requests
+        await server.start_serving()
+        monkeypatch.setenv("STUDIO_PORT", str(port))
+        for live in (False, True):
+            session.live = live
+            with pytest.raises(HostedTargetError, match=label + ".*Studio.*No Vapi call"):
+                await session.create()
+        assert not requests
+        monkeypatch.delenv("STUDIO_PORT")
+        if role == "STT":
+            for live in (False, True):
+                session.live = live
+                with pytest.raises(HostedTargetError, match="Wyoming speech recognizer.*No Vapi"):
+                    await session.create()
+            assert not requests
+            asr.append(
+                {
+                    "name": "whisper",
+                    "installed": True,
+                    "models": [{"name": "base", "installed": True}],
+                }
+            )
+        session.live = False
+        assert await session.create() == "call-1"
+        assert requests.count("/call") == 1
+        assert probes == (["describe"] * 3 if role == "STT" else [])
+
+
+@pytest.mark.parametrize("created", [True, False])
+async def test_vapi_startup_deadline_preserves_recovery_action(
+    account, tmp_path, monkeypatch, created
+):
+    async def stall(self):
+        await asyncio.Event().wait()
+
+    timeout = asyncio.timeout
+    monkeypatch.setattr(
+        asyncio, "timeout", lambda seconds: timeout(0 if seconds == 60 else seconds)
+    )
+    monkeypatch.setattr(VapiCall, "start" if created else "create", stall)
+    init(tmp_path, examples=True)
+    studio = Workspace(tmp_path)
+    try:
+        (run_id,) = studio.launch("confirm", "", "vapi-voice.qa", False, None)
+        await studio.jobs[run_id]
+        run = studio.get(run_id)
+        assert run["execution"] == "error" and run["verdict"] == "inconclusive"
+        assert ("call_id" in run["attempts"][0]) == created
+        assert ("Refresh call details" if created else "Vapi call logs") in run["error"]
+    finally:
+        await studio.stop()
+
+
 async def test_squad_greeting_and_invalid_call(account, monkeypatch):
     from unittest.mock import AsyncMock
 
@@ -141,6 +302,32 @@ async def test_squad_greeting_and_invalid_call(account, monkeypatch):
     with pytest.raises(HostedTargetError, match="Unexpected Vapi call response"):
         await session.create()
     assert not session.expect_greeting
+
+
+@pytest.mark.parametrize(
+    ("status", "body"),
+    [
+        (403, b"private"),
+        (429, b"private"),
+        (502, b"private"),
+        (201, b"private"),
+        (201, b"\x80private"),
+    ],
+)
+async def test_call_creation_error_hides_provider_body(account, monkeypatch, status, body):
+    original = httpx.AsyncHTTPTransport.handle_async_request
+
+    async def respond(self, request):
+        if request.method == "POST":
+            return httpx.Response(status, content=body)
+        return await original(self, request)
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", respond)
+    session = adapters()[0]["vapi-voice.qa"].factory()
+    reason = f"HTTP {status}" if status >= 400 else "could not confirm"
+    with pytest.raises(HostedTargetError, match=reason) as error:
+        await session.create()
+    assert "private" not in str(error.value) and "before retrying" in str(error.value)
 
 
 async def test_squad_member_requires_same_organization(account, monkeypatch):
@@ -310,7 +497,7 @@ async def test_call_through_worker(account, tmp_path, monkeypatch, mode):
             return call_id
 
         monkeypatch.setattr(VapiCall, "create", loopback)
-        init(tmp_path)
+        init(tmp_path, examples=True)
         studio = Workspace(tmp_path)
         try:
             manual = mode in {"hangup", "cancel", "final", "broken"}
@@ -459,12 +646,21 @@ async def test_interruption_requires_new_reply(monkeypatch, mode):
             await session.close()
 
 
-async def test_regional_socket_and_pcm(account):
+@pytest.mark.parametrize(
+    "region",
+    ["aws-us-west-2-backend-production1", "vapi-prod-3-backend-1", "vapi-prod-12-backend-34"],
+)
+async def test_regional_socket_and_pcm(account, region):
     from agent_studio.pcm import caller_audio
 
     _, call = account
-    url = "wss://phone-call-websocket.aws-us-west-2-backend-production1.vapi.ai/call-1/transport"
+    url = f"wss://phone-call-websocket.{region}.vapi.ai/call-1/transport"
     call["transport"]["websocketCallUrl"] = url
+    call["transport"]["audioFormat"] = {
+        "sampleRate": 24000,
+        "format": "pcm_s16le",
+        "container": "raw",
+    }
     session = adapters()[0]["vapi-voice.qa"].factory()
     assert await session.create() == "call-1" and session.url == url
     pcm = await caller_audio({"pcm": base64.b64encode(b"ab" * 16000).decode()}, 24000)

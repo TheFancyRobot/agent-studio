@@ -1,3 +1,4 @@
+import runpy
 import site
 import subprocess
 import sys
@@ -8,6 +9,13 @@ import pytest
 from agent_studio import workspace
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts/check_upgrade.py"
+
+
+async def test_seed_booking_history(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("STUDIO_KEY_FILE", str(tmp_path / "original.key"))
+    await runpy.run_path(str(SCRIPT))["exercise"]("original")
+    assert (tmp_path / "recovery.key").is_file()
 
 
 def test_reject_same_upgrade_environment(tmp_path):

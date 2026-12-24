@@ -59,7 +59,7 @@ def test_invalid_speech_configuration(monkeypatch, key, value):
 
 def test_speech_catalog_and_atomic_launch(tmp_path):
     pytest.importorskip("pipecat")
-    init(tmp_path)
+    init(tmp_path, examples=True)
     with TestClient(create_app(tmp_path), base_url="http://127.0.0.1") as client:
         project = client.get("/api/project")
         assert "secret-" not in project.text and "private-route" not in project.text
@@ -85,7 +85,7 @@ def test_speech_catalog_and_atomic_launch(tmp_path):
 
 async def test_independent_worker_environments_and_history(tmp_path, monkeypatch):
     pytest.importorskip("pipecat")
-    init(tmp_path)
+    init(tmp_path, examples=True)
     studio = Workspace(tmp_path)
     children = []
 
@@ -164,7 +164,7 @@ def test_recording_is_opt_in_per_attempt_and_deletable(tmp_path, monkeypatch, pl
     from types import SimpleNamespace
 
     pytest.importorskip("pipecat")
-    init(tmp_path, plaintext=plaintext)
+    init(tmp_path, plaintext=plaintext, examples=True)
     configs = []
 
     async def spawn(*args, **kwargs):
@@ -268,7 +268,7 @@ async def test_cancelled_attempt_discards_partial_recording(tmp_path, monkeypatc
     from agent_studio.voice_worker import VoiceProcess
 
     pytest.importorskip("pipecat")
-    init(tmp_path)
+    init(tmp_path, examples=True)
     studio = Workspace(tmp_path)
     started = asyncio.Event()
 
@@ -341,7 +341,7 @@ async def test_oversized_recording_drains_and_keeps_result(tmp_path, monkeypatch
     from agent_studio.voice_worker import VoiceProcess
 
     pytest.importorskip("pipecat")
-    init(tmp_path)
+    init(tmp_path, examples=True)
     monkeypatch.setattr(workspace, "MAX_AUDIO_BYTES", 64)
     finished = []
 
@@ -422,7 +422,7 @@ async def test_mcp_null_window_cannot_become_a_regular_turn(monkeypatch):
 @pytest.mark.parametrize("target", ["pipecat-audio", "pipecat-speech", "demo"])
 def test_manual_audio_turn(tmp_path, monkeypatch, target):
     pytest.importorskip("pipecat")
-    init(tmp_path)
+    init(tmp_path, examples=True)
     pcm = base64.b64encode(b"ab" * 16000).decode()
 
     async def respond(self, value):
@@ -470,7 +470,7 @@ def test_manual_audio_turn(tmp_path, monkeypatch, target):
 
 async def test_interruptions_keep_turn_numbers_across_attempts_and_rejudging(tmp_path, monkeypatch):
     pytest.importorskip("pipecat")
-    init(tmp_path)
+    init(tmp_path, examples=True)
     studio = Workspace(tmp_path)
     calls = []
 
@@ -542,7 +542,7 @@ async def test_interruptions_keep_turn_numbers_across_attempts_and_rejudging(tmp
 
 async def test_partial_recognition_is_only_in_active_snapshots(tmp_path, monkeypatch):
     pytest.importorskip("pipecat")
-    init(tmp_path)
+    init(tmp_path, examples=True)
     studio = Workspace(tmp_path)
     monkeypatch.setattr(VoiceProcess, "start", AsyncMock())
     monkeypatch.setattr(VoiceProcess, "write", AsyncMock())
@@ -687,7 +687,7 @@ async def test_encrypted_speech_keys_only_reach_selected_workers(tmp_path, monke
     monkeypatch.setenv("STUDIO_STT_CLOUD_URL", recognizer)
 
     pytest.importorskip("pipecat")
-    init(tmp_path)
+    init(tmp_path, examples=True)
     for prefix in ("STUDIO_TTS_LOCAL_", "STUDIO_STT_CLOUD_"):
         monkeypatch.delenv(prefix + "KEY")
         monkeypatch.setenv(prefix + "KEY_SOURCE", "workspace")
@@ -737,7 +737,7 @@ async def test_encrypted_speech_keys_only_reach_selected_workers(tmp_path, monke
 
 
 def test_workspace_speech_credential_binding(tmp_path, monkeypatch):
-    init(tmp_path)
+    init(tmp_path, examples=True)
     monkeypatch.setenv("STUDIO_TTS_URL", "deepgram")
     monkeypatch.setenv("STUDIO_TTS_MODEL", "example")
     monkeypatch.setenv("STUDIO_TTS_KEY_SOURCE", "workspace")
@@ -784,7 +784,7 @@ def test_client_uses_speech_profile_variables(monkeypatch):
 
 @pytest.mark.parametrize("plaintext", [False, True])
 def test_missing_speech_key_recovery(tmp_path, monkeypatch, plaintext):
-    init(tmp_path, plaintext=plaintext)
+    init(tmp_path, plaintext=plaintext, examples=True)
     monkeypatch.delenv("STUDIO_STT_CLOUD_KEY")
     monkeypatch.setenv("STUDIO_STT_CLOUD_KEY_SOURCE", "workspace")
     with TestClient(create_app(tmp_path), base_url="http://127.0.0.1") as client:

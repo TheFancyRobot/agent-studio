@@ -1,5 +1,6 @@
 """One-process WebAuthn ceremonies and PostgreSQL-backed team sessions."""
 
+import hashlib
 import re
 import secrets
 import time
@@ -48,6 +49,11 @@ def denied():
 
 def session(request):
     return digest(request.cookies.get(SESSION, ""))
+
+
+def session_context(request):
+    # Bind open tabs to the current sign-in without exposing the cookie or database digest.
+    return hashlib.sha256(session(request)).hexdigest()
 
 
 def registration(code):
@@ -152,6 +158,10 @@ def create_app(origin, project_keys=(), jobs=False):
             )
         ):
             return Response(status_code=403)
+        if "x-studio-context" in headers and headers["x-studio-context"] != session_context(
+            request
+        ):
+            return Response(status_code=401)
         response = await call_next(request)
         response.headers["Cache-Control"] = "no-store"
         response.headers["Content-Security-Policy"] = (
@@ -219,6 +229,7 @@ def create_app(origin, project_keys=(), jobs=False):
         return {
             "org": org,
             "label": label,
+            "context": session_context(request),
             "catalog": org in keys,
             "jobs": jobs and org in keys,
             "scopes": [(p, e) for _, _, p, e in rows if p],

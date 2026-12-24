@@ -3,6 +3,7 @@ import { api } from "./types";
 
 type Declaration = {
   status: string;
+  distribution?: string;
   manifest?: {
     id: string;
     version: string;
@@ -54,11 +55,28 @@ export function Plugins() {
           </p>
           {rows.length > 0 && (
             <p className="muted">
-              Requested access is self-reported. Enabled plugins run with the
-              server’s permissions.
+              Compatible checks metadata only. It does not confirm activation or
+              runtime behavior. Requested access is self-reported. Enabled
+              plugins run with the server’s permissions.
             </p>
           )}
-          {rows.map(({ manifest: m, status }, i) =>
+          {rows.some((row) => !row.manifest) && (
+            <p className="wrap-anywhere">
+              In the server environment, check each reviewed plugin ID offline
+              with <code>python -m agent_studio.plugins &lt;id&gt;</code>. Use
+              the ID from the{" "}
+              <a
+                className="link"
+                href="https://thefancyrobot.github.io/agent-studio/reference/plugins/#start-a-plugin-from-the-example"
+                rel="noreferrer"
+                target="_blank"
+              >
+                plugin registration
+              </a>
+              .
+            </p>
+          )}
+          {rows.map(({ manifest: m, status, distribution }, i) =>
             m ? (
               <details key={i} className="cardline wrap-anywhere p-3">
                 <summary className="cursor-pointer">
@@ -81,7 +99,9 @@ export function Plugins() {
                 </p>
               </details>
             ) : (
-              <p key={i}>Invalid manifest. Check the installed package.</p>
+              <p key={i} className="wrap-anywhere">
+                Invalid manifest · {distribution ?? "Package unverified"}
+              </p>
             ),
           )}
         </>

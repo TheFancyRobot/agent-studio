@@ -10,12 +10,15 @@ import tempfile
 import time
 from contextlib import contextmanager
 from pathlib import Path
+from unittest.mock import patch
 
 import secretstorage
 
-from agent_studio.workspace import Workspace
+from agent_studio.storage import storage
+from agent_studio.workspace import Workspace, init
 
 LAB = Path("lab")
+REMEMBERED = Path("remembered")
 
 
 @contextmanager
@@ -112,8 +115,19 @@ if __name__ == "__main__":
         with keyring_session():
             if sys.argv[1] == "demo":
                 asyncio.run(demo())
+                # A different D-Bus session must unlock without asking again.
+                with storage(REMEMBERED) as (_, encrypted):
+                    assert encrypted
             elif sys.argv[1] == "init":
-                subprocess.run(["agent-studio", "init", "lab"], check=True)
+                subprocess.run(["agent-studio", "init", "lab", "--examples"], check=True)
+                with (
+                    patch.dict(os.environ, STUDIO_KEY_STORE="passphrase"),
+                    patch("getpass.getpass", return_value="disposable test passphrase"),
+                    patch.object(sys.stdin, "isatty", return_value=True),
+                    patch("builtins.input", return_value="yes") as consent,
+                ):
+                    init(REMEMBERED)
+                    consent.assert_called_once()
             else:
                 subprocess.run(
                     ["agent-studio", "backup-key", "lab", "--output", "recovery.key"], check=True

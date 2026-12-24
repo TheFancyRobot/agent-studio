@@ -9,7 +9,7 @@ Use this report to answer “Which scenarios started failing?” Studio reads sa
 
 ## Reproduce a regression
 
-[Start the sample workspace](/agent-studio/guides/quickstart/). In a second terminal run the fixed implementation first, followed by the version with the booking bug.
+[Start Studio with the example scenarios](/agent-studio/guides/quickstart/#try-the-examples). In a second terminal run the fixed implementation first, followed by the version with the booking bug.
 
 ```sh
 .venv/bin/agent-studio run booking --target demo-fixed --change good --wait
@@ -21,7 +21,9 @@ The second command exits with a failure as intended. Open either run from **cand
 - **reschedule** passed on `demo-fixed` and failed on `demo`. Select the current result to inspect the incorrect day in the reschedule tool call. Open the baseline to see the correct argument.
 - **confirm** passed in both launches. Unchanged can also mean that both results failed.
 
-A launch includes every run created by one request. The report matches members by scenario ID, regardless of order. It shows original outcomes even after [rejudging](/agent-studio/guides/calibration/). Opening a result selects the first available grading version. Verify that grading completed during the original launch before treating that version as original evidence. If grading failed before saving a result, the first grade can come from a later rejudge. The report still shows the original incomplete outcome.
+To compare another pair, pick **Recent launches** by short ID, time, change and first target. Studio lists up to 100 other launches of the same selection. You can also paste a full baseline run ID. Choose **Compare**, then use **Copy baseline ID** or **Copy current ID** to reuse the 32-character ID. An empty baseline uses the preceding launch. **Unmatched scenarios** appear separately. A pinned comparison uses the pinned grade and the selected current grade.
+
+A launch includes every run created by one request. The report matches members by scenario ID, regardless of order. It shows original outcomes even after [rejudging](/agent-studio/guides/calibration/). Opening a graded result selects the original grading version. When an original graded attempt is unavailable, **Open latest run** opens the run’s current view, which may include later grades. The comparison still shows the original outcome.
 
 ## Export a comparison
 
@@ -78,6 +80,14 @@ MCP accepts `baseline` on both commands. For REST, add `?baseline=BASELINE_RUN_I
 Leave **Baseline run ID** blank for the preceding launch of the same scenario or suite in workspace insertion order. This includes unfinished launches and ignores change labels, pins and pass rates. To compare a specific release, paste the full ID of any member of that launch from the run URL after `#`. Select **Compare**. The header abbreviates the first member ID for each launch.
 
 The baseline must be a different launch with the same selection. If no earlier launch exists, run the selection again or supply another launch explicitly. Runs from before launch tracking remain available for individual inspection. Reusing a suite ID for an unrelated purpose can make the comparison misleading.
+
+## Review a launch
+
+Regressions appear first among scenarios that occur in both launches. Narrow the rows by scenario ID or result in **Show results**. **Unmatched** shows additions and removals separately from failures. Each result lists the original outcome and the number of passing attempts out of the planned attempts. The summary covers both full launches. The displayed row count reflects your filters.
+
+Open a baseline or current result to inspect its evidence. **Back to launch comparison** or browser Back restores your baseline, filters, sort and selected row in the current browser session. **Export JSON** downloads the complete comparison, including rows outside your filters.
+
+Share a comparison by sending the exported JSON to your intended recipients. To share a report based on the original gate counts for one launch, open that run and choose **Preview report** in Evaluation. [Publishing a launch report](/agent-studio/guides/verification/#preview-and-publish-a-launch-report) requires an integration configured by the server operator.
 
 ## Interpret the rows
 

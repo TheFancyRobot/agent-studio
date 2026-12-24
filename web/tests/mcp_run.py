@@ -17,7 +17,7 @@ async def main():
         assert tools["run"].input_schema["required"] == ["selection"]
         invalid = await client.call_tool("run", {"selection": "absent"})
         assert invalid.is_error, invalid.content
-        assert "Unknown scenario or queue full" in invalid.content[0].text
+        assert "unknown_selection" in invalid.content[0].text
         invalid_id = await client.call_tool("show", {"id": "short"})
         assert invalid_id.is_error and "Invalid run ID" in invalid_id.content[0].text
         result = await client.call_tool("run", {"selection": "reschedule", "change": "sdk-check"})

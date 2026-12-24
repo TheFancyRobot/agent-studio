@@ -30,6 +30,11 @@ class Demo:
     async def close(self):
         pass
 
+    def decide(self, prefix, text):
+        if text.casefold().strip(" .!") in {"yes", "please do", "go ahead", "yes please"}:
+            text = prefix[-2].text
+        return self.turn(text)
+
     async def turn(self, text):
         await asyncio.sleep(0.25)
         if "move" in text.lower():
@@ -750,6 +755,7 @@ def adapters(saved=None):
             tool_policy="mock",
             mock_tools=("reschedule",),
             mock_factory=lambda mocks: Demo(mocks=mocks),
+            decision_prefix=True,
         ),
         "demo-fixed": Adapter(
             lambda: Demo(True),
@@ -758,6 +764,7 @@ def adapters(saved=None):
             tool_policy="mock",
             mock_tools=("reschedule",),
             mock_factory=lambda mocks: Demo(True, mocks),
+            decision_prefix=True,
         ),
     }
     if model := configured_model("TARGET"):
@@ -947,7 +954,29 @@ def add_pcm(
         f"PCM16 · {rate} Hz · {'agent' if greeting else 'caller'} first"
         + (f" · {carrier.name} check" if carrier else ""),
         mode="telephony" if name == "livekit-sip" else "audio",
+        acoustic_fixtures=name == "websocket"
+        and urlsplit(url).hostname in {"localhost", "127.0.0.1", "::1"},
     )
+
+
+def voice_requirements(saved):
+    actions = []
+    try:
+        profiles = voice_profiles(saved)
+        missing = [
+            title
+            for role, title in (("tts", "Caller voice"), ("stt", "Reply transcription"))
+            if not profiles[role]
+        ]
+        if missing:
+            actions.append(f"Configure {' and '.join(missing)} under Integrations → Speech.")
+    except ValueError:
+        actions.append("Check the server speech settings.")
+    try:
+        version("pipecat-ai")
+    except PackageNotFoundError:
+        actions.append("Install the voice extra and restart Studio.")
+    return " ".join(actions)
 
 
 def add_voice(registry, speech, names, saved=None):
