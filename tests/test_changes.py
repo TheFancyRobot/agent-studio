@@ -1,4 +1,5 @@
 import json
+import time
 
 import pytest
 from fastapi.testclient import TestClient
@@ -160,3 +161,60 @@ async def test_search_older_run_summaries(tmp_path):
         assert search("STRASSE", 100)[0]["id"] == oldest
         for term in ("previous", "sensitive", "private conversation", "release%"):
             assert search(term) == []
+
+
+def test_optional_change_review_is_independent_of_automated_results(tmp_path):
+    init(tmp_path, examples=True)
+    with TestClient(create_app(tmp_path), base_url="http://127.0.0.1") as client:
+        ref = {"change": REF}
+        review = "/api/change-review"
+        assert client.get(review, params=ref).json()["entries"] == []
+        ids = [
+            client.post(
+                "/api/runs",
+                json={"selection": "reschedule", "target": "demo", "change": reference},
+            ).json()["ids"][0]
+            for reference in [REF, REF + "-other"]
+        ]
+        gate = f"/api/runs/{ids[0]}/verification"
+        deadline = time.monotonic() + 10
+        while (before := client.get(gate).json())["pending"]:
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+        assert before["failed"] == 1
+        request = {
+            **ref,
+            "revision": 0,
+            "decision": "accepted",
+            "note": "Private rationale.",
+            "run_id": ids[0],
+        }
+        assert client.post(review, json={**request, "run_id": ids[1]}).status_code == 422
+        accepted = client.post(review, json=request).json()
+        assert accepted["revision"] == 1 and accepted["entries"][0]["run_id"] == ids[0]
+        assert client.post(review, json=request).json() == accepted
+        assert (
+            client.post(review, json={**request, "decision": "changes_requested"}).status_code
+            == 422
+        )
+        item = client.get("/api/changes", params={"search": REF}).json()["items"][-1]
+        assert item["review"] == "accepted" and item["failed"] == 1
+        assert request["note"] not in str(item) and ids[0] not in str(item)
+        assert client.get(gate).json() == before
+        assert (
+            client.post(
+                review,
+                json={
+                    **request,
+                    "revision": 1,
+                    "decision": "cleared",
+                    "note": "",
+                    "run_id": "",
+                },
+            ).json()["revision"]
+            == 2
+        )
+        assert (
+            "review" not in client.get("/api/changes", params={"search": REF}).json()["items"][-1]
+        )
+        assert client.get(gate).json() == before

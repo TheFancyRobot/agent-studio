@@ -127,6 +127,24 @@ def runs(offset: int = 0, change: str | None = None, metric: str | None = None):
     return call("GET", "runs?" + str(query))
 
 
+def change_review(change: str):
+    """Read optional local review outcomes and notes for a change reference."""
+    return call("GET", "change-review?" + str(httpx.QueryParams(change=change)))
+
+
+def save_change_review(change: str, revision: int, decision: str, note: str = "", run_id: str = ""):
+    """Record accepted, changes_requested or cleared for a local change reference."""
+    return call(
+        "POST",
+        "change-review",
+        change=change,
+        revision=revision,
+        decision=decision,
+        note=note,
+        run_id=run_id,
+    )
+
+
 def run(
     selection: str,
     target: str | None = None,
@@ -354,6 +372,8 @@ commands = [
     preview,
     save,
     changes,
+    change_review,
+    save_change_review,
     runs,
     run,
     show,

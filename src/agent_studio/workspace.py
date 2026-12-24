@@ -481,6 +481,11 @@ class Workspace:
         CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY, body TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS pins(scenario TEXT PRIMARY KEY, id TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS requests(key TEXT PRIMARY KEY, fingerprint TEXT, ids TEXT);
+        CREATE TABLE IF NOT EXISTS change_reviews(
+            reference TEXT NOT NULL, revision INTEGER NOT NULL, decision TEXT NOT NULL,
+            note TEXT NOT NULL, run_id TEXT NOT NULL, client TEXT NOT NULL, at TEXT NOT NULL,
+            PRIMARY KEY(reference, revision)
+        );
         """)
         if "grade" not in {row[1] for row in self.db.execute("PRAGMA table_info(pins)")}:
             with self.db:
@@ -900,7 +905,9 @@ class Workspace:
                 count(*) FILTER (WHERE grade='inconclusive') AS inconclusive,
                 count(*) FILTER (WHERE execution='error') AS errors,
                 count(*) FILTER (WHERE execution='cancelled') AS cancelled,
-                json_group_array(DISTINCT actor) AS actors
+                json_group_array(DISTINCT actor) AS actors,
+                (SELECT decision FROM change_reviews WHERE reference=summary.ref
+                 ORDER BY revision DESC LIMIT 1) AS review
             FROM summary WHERE ref != '' AND instr(ref, ?)
             GROUP BY ref ORDER BY max(seq) DESC LIMIT 100 OFFSET ?
             """,
@@ -909,6 +916,8 @@ class Workspace:
         items = _records(rows)
         for item in items:
             item["actors"] = sorted(json.loads(item["actors"]))
+            if item["review"] in (None, "cleared"):
+                item.pop("review")
             item["judged"] = item["passed"] + item["failed"] + item["inconclusive"]
         return {
             "total": total,
@@ -917,6 +926,45 @@ class Workspace:
             "actors": json.loads(actors),
             "items": items,
         }
+
+    def change_review(self, change):
+        reference = change.strip()
+        if not reference:
+            raise ValueError("Enter a change reference.")
+        entries = _records(
+            self.db.execute(
+                """SELECT revision, decision, note, run_id, client, at FROM change_reviews
+            WHERE reference=? ORDER BY revision DESC LIMIT 30""",
+                (reference,),
+            )
+        )
+        return {
+            "change": reference,
+            "revision": entries[0]["revision"] if entries else 0,
+            "entries": entries,
+        }
+
+    def save_change_review(self, change, revision, decision, note, run_id, actor):
+        reference = change.strip()
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            state = self.change_review(reference)
+            if state["revision"] != revision:
+                saved = self.db.execute(
+                    """SELECT decision,note,run_id,client FROM change_reviews
+                    WHERE reference=? AND revision=?""",
+                    (reference, revision + 1),
+                ).fetchone()
+                if saved == (decision, note, run_id, actor):
+                    return state
+                raise ValueError("The review changed. Load the latest review before saving.")
+            if run_id and self.get(run_id).get("change", "").strip() != reference:
+                raise ValueError("Choose an evidence run for this change reference.")
+            self.db.execute(
+                "INSERT INTO change_reviews VALUES (?,?,?,?,?,?,?)",
+                (reference, revision + 1, decision, note, run_id, actor, now()),
+            )
+        return self.change_review(reference)
 
     def history(self, offset=0, change=None, metric=None, search=""):
         return _records(
