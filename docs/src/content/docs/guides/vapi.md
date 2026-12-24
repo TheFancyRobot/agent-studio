@@ -13,7 +13,7 @@ Use a dedicated test organization with isolated tools and no phone transfers. Ea
 
 **Verification status.** Studio tested a live GPT-Live 1.1 assistant using local macOS synthesis and recognition. A separate live squad test passed using macOS synthesis and Wyoming Faster Whisper 3.13.0 for transcription. Studio kept the greeting separate and cited the spoken reply. Vapi confirmed the call ended and reported its cost. Interruptions and recording have loopback coverage.
 
-The [Juniper Pizza demo](/agent-studio/guides/vapi-pizza/) verified handoffs and pricing in a browser call using the Vapi Web SDK. Live handoffs through Studio’s direct audio transport still need separate verification.
+The [Juniper Pizza demo](/agent-studio/guides/vapi-pizza/#cost-and-verification) verified handoffs through Studio’s direct audio transport. A [paired ticket lookup](/agent-studio/guides/vapi-pizza/#compare-a-ticket-lookup-with-pipecat) shows how to compare a local tool event with a deployed spoken answer.
 
 ## Enable a test account
 

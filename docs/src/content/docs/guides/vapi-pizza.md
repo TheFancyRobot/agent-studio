@@ -42,6 +42,27 @@ Expect four verified assistant names and **Juniper Pizza Demo** with its squad I
 
 The other tests change a garden pizza before cancelling, ask about pickup ticket 417 and ask about a severe allergy. Delivery is limited to the two fictional addresses 10 Test Lane and 22 Demo Way. The [handoff rule](https://docs.vapi.ai/squads/handoff/messages-and-rejection) checks the latest caller message for the confirmation phrase. Never rely on this demonstration for actual purchase authorization.
 
+## Compare a ticket lookup with Pipecat
+
+Use **Track a pickup** to ask the same question and grade the same answer locally and on the deployed squad. The local example uses Pipecat text and needs no provider credentials. The optional voice step can incur charges.
+
+1. Load the four scenarios into a disposable workspace as described above. Wait for any runs to finish, then stop Studio to release the workspace lock. From the checkout with the voice extra installed, start the example in its own terminal.
+
+   ```sh
+   .venv/bin/python examples/pipecat/booking.py
+   ```
+
+2. Restart Studio in a second terminal with your existing voice profile settings and the two Pipecat settings below. Replace `../pizza-lab` with that workspace. Enable tool results only for a trusted test agent. These results become part of saved evidence.
+
+   ```sh
+   STUDIO_PIPECAT_URL=ws://127.0.0.1:19834/tickets STUDIO_PIPECAT_RESULTS=1 .venv/bin/agent-studio serve ../pizza-lab
+   ```
+
+3. In **Track a pickup**, select **pipecat** and run once. Look for the `check_status` request for ticket 417, the result `{"status":"in the oven"}` and an answer citing the oven. Open the passing check to see that it cites the **agent reply**. This endpoint accepts the example ticket question for 417 or 618 in digits or spoken digits. It has no order history. If the tool result is missing, check the server settings before starting another local run.
+4. For an authorized live comparison, leave the scenario unchanged, select the **Juniper Pizza Demo** squad voice target and run once. Check that the transcribed answer mentions the oven. [Refresh the call details](/agent-studio/guides/vapi/#refresh-call-details) to check termination and cost. In the provider record, verify the handoff from Host to Kitchen, the requested ticket and the Kitchen reply. Check that no order was submitted. A passing reply check alone cannot prove the handoff. If the attempt fails, inspect the call before retrying.
+5. [Compare the two launches](/agent-studio/guides/regressions/). Expect **Setup changed** for two completed passing runs because only the deployed target used speech profiles. Compare the answers directly. The different setups preclude a timing comparison.
+6. Add a required **Tool called** check for `check_status` to **Track a pickup** and save. [Rejudge both launches together](/agent-studio/guides/regressions/#rejudge-both-launches-together). Pipecat should pass with a citation to the tool request. Direct audio carries no tool event, so the new voice grade should be **Inconclusive** with the original reply check still passing. Confirm the original grades and call ID are unchanged. Remove the extra check when finished and stop the local example.
+
 ## Check the quote
 
 In Vapi, open the finished call and find the `price_pizza` result. For the delivery above, expect $18 for the pizza, $5 for garlic knots and $4 for delivery. The tool returns amounts in cents and an estimate in minutes.
@@ -54,4 +75,11 @@ In Vapi, open the finished call and find the `price_pizza` result. For the deliv
 
 The demo uses Gemini 2.5 Flash-Lite, AssemblyAI Universal Streaming English and a shared Cartesia voice. These providers had the lowest starting estimates in the three categories on the [Vapi calculator](https://vapi.ai/pricing) when tested. Actual cost depends on usage and account terms. Each assistant limits responses to 160 tokens and sets a 120-second maximum. The demo disables Vapi audio and video recording, live listening and control links, summaries and success evaluations. If you deployed an earlier version, turn off live listening, live control and video recording on all four demo assistants before checking them again.
 
-A live test with [Vapi Web SDK](https://docs.vapi.ai/quickstart/web) 3.1.1 sent scripted text during a browser voice call. It reached all four assistants, returned 2700 cents and handed the confirmed cart to Kitchen. The transcript rendered some names and address words incorrectly. The structured ticket retained the intended values. This check did not exercise microphone recognition or Studio’s direct audio transport. A separate chat request required a payment method. Check your account before selecting Chat.
+On 24 December 2026, two Studio WebSocket calls used macOS caller synthesis and Wyoming Faster Whisper 3.13.0 reply transcription. Both calls ended and reported costs. The provider records confirmed the assistant sequence and tool results separately from Studio’s audio grades.
+
+- **Pickup status** passed the same ticket 417 question and oven check as the local Pipecat 1.19.0 text example. Host handed the request to Kitchen. No order was submitted. Adding the tool check and rejudging both saved runs produced **Pass** locally and **Inconclusive** on direct audio. The original grades, attempts and call ID were unchanged.
+- **Delivery** reached Host, Orders, Checkout and Kitchen in order. The pricing result matched all six fields above. The caller confirmed after the quote. The demo handoff preserved the cart, address, alias and total. Studio cited the spoken quote and confirmation request, then the reply giving demo ticket 618.
+
+These checks used scripted caller audio. They did not test a physical microphone, the revision and allergy scenarios or a second organization.
+
+An earlier test with [Vapi Web SDK](https://docs.vapi.ai/quickstart/web) 3.1.1 sent scripted text during a browser voice call. It reached all four assistants, returned 2700 cents and handed the confirmed cart to Kitchen. The transcript rendered some names and address words incorrectly. The structured ticket retained the intended values. A separate chat request required a payment method. Check your account before selecting Chat.

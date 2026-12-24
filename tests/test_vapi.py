@@ -2,11 +2,15 @@ import asyncio
 import base64
 import json
 import os
+import socket
 import wave
+from contextlib import asynccontextmanager
 from io import BytesIO
+from pathlib import Path
 
 import httpx
 import pytest
+import uvicorn
 from fastapi.testclient import TestClient
 from websockets.asyncio.server import serve
 
@@ -425,13 +429,9 @@ async def check_missing_tool_on_rejudge(studio, row):
     assert revised["attempts"] == row["attempts"]
 
 
-@pytest.mark.parametrize(
-    "mode",
-    ["script", "empty_greeting", "empty_reply", "hangup", "cancel", "final", "late", "broken"],
-)
-async def test_call_through_worker(account, tmp_path, monkeypatch, mode):
+@asynccontextmanager
+async def call_server(monkeypatch, mode):
     # Exercise the real worker against synthetic speech and loopback HTTP and WebSocket servers.
-    requests, _ = account
     utterances = []
     ended = asyncio.Event()
     hangup = asyncio.Event()
@@ -450,7 +450,8 @@ async def test_call_through_worker(account, tmp_path, monkeypatch, mode):
         else:
             assert headers.startswith(b"POST /audio/transcriptions ")
             assert bytes(1920) not in body
-            phrase = "Hello" if b"gg" * 50 in body else "Thursday at 10"
+            reply = "Ticket 417 is in the oven." if mode == "ticket" else "Thursday at 10"
+            phrase = "Hello" if b"gg" * 50 in body else reply
             if mode == ("empty_greeting" if phrase == "Hello" else "empty_reply"):
                 phrase = ""
             response = json.dumps({"text": phrase}).encode()
@@ -497,6 +498,16 @@ async def test_call_through_worker(account, tmp_path, monkeypatch, mode):
             return call_id
 
         monkeypatch.setattr(VapiCall, "create", loopback)
+        yield utterances, ended, hangup
+
+
+@pytest.mark.parametrize(
+    "mode",
+    ["script", "empty_greeting", "empty_reply", "hangup", "cancel", "final", "late", "broken"],
+)
+async def test_call_through_worker(account, tmp_path, monkeypatch, mode):
+    requests, _ = account
+    async with call_server(monkeypatch, mode) as (utterances, ended, hangup):
         init(tmp_path, examples=True)
         studio = Workspace(tmp_path)
         try:
@@ -576,6 +587,76 @@ async def test_call_through_worker(account, tmp_path, monkeypatch, mode):
         studio = Workspace(tmp_path)
         try:
             assert studio.get(run_id)["attempts"][0] == part
+        finally:
+            await studio.stop()
+
+
+@pytest.fixture
+async def ticket_server(account, monkeypatch):
+    from examples.pipecat.booking import app
+
+    server = uvicorn.Server(uvicorn.Config(app, log_config=None, lifespan="off"))
+    with socket.create_server(("127.0.0.1", 0)) as sock:
+        port = sock.getsockname()[1]
+        monkeypatch.setenv("STUDIO_PIPECAT_URL", f"ws://127.0.0.1:{port}/tickets")
+        monkeypatch.setenv("STUDIO_PIPECAT_RESULTS", "1")
+        task = asyncio.create_task(server.serve(sockets=[sock]))
+        try:
+            yield
+        finally:
+            server.should_exit = True
+            await task
+
+
+async def test_same_ticket_on_pipecat_and_vapi(ticket_server, account, tmp_path, monkeypatch):
+    requests, _ = account
+    async with call_server(monkeypatch, "ticket") as (utterances, ended, _):
+        init(tmp_path)
+        source = Path(__file__).parents[1] / "examples/vapi_pizza/studio.yaml"
+        (tmp_path / "studio.yaml").write_bytes(source.read_bytes())
+        studio = Workspace(tmp_path)
+        try:
+            (local,) = studio.launch("pizza-status", "", "pipecat", False, None)
+            (voice,) = studio.launch("pizza-status", "", "vapi-squad-voice.qa", False, None)
+            await asyncio.wait_for(asyncio.gather(studio.jobs[local], studio.jobs[voice]), 30)
+            runs = [studio.get(i) for i in (local, voice)]
+            for run in runs:
+                assert run["execution"] == "completed", run.get("error")
+                assert run["verdict"] == "pass"
+                reply = run["attempts"][0]["events"][-1]
+                assert reply["kind"] == "agent"
+                assert run["grades"][0]["attempts"][0]["checks"][0]["evidence"] == [reply["id"]]
+            caller, request, result, _ = runs[0]["attempts"][0]["events"]
+            assert utterances == [caller["text"]]
+            assert request["kind"] == "tool" and request["name"] == "check_status"
+            assert request["data"] == {"ticket": "417"}
+            assert result["kind"] == "result" and result["data"] == {"status": "in the oven"}
+            assert ended.is_set() and runs[1]["attempts"][0]["call_id"] == "call-1"
+            report = studio.regression_report(voice, local)
+            assert report["rows"][0]["status"] == "setup_changed"
+
+            project = studio.project()
+            case = next(s for s in project["definition"]["scenarios"] if s["id"] == "pizza-status")
+            case["checks"].append(
+                {"name": "Lookup", "kind": "tool", "tool": "check_status", "expect": "called"}
+            )
+            studio.save(project["revision"], None, project["definition"])
+            preview = studio.launch_grades(voice, baseline=local)
+            studio.launch_grades(voice, preview["revision"], baseline=local)
+            await asyncio.gather(studio.jobs[local], studio.jobs[voice])
+            for run in runs:
+                current = studio.get(run["id"])
+                assert current["attempts"] == run["attempts"]
+                assert current["grades"][0] == run["grades"][0]
+            local_grade, voice_grade = [studio.get(i)["grades"][1] for i in (local, voice)]
+            assert local_grade["verdict"] == "pass"
+            assert local_grade["attempts"][0]["checks"][1]["evidence"] == [request["id"]]
+            spoken, missing = voice_grade["attempts"][0]["checks"]
+            assert voice_grade["verdict"] == "inconclusive" and spoken["outcome"] == "pass"
+            assert missing["reason"] == "No observable tool for check_status."
+            assert missing["evidence"] == []
+            assert studio.regression_report(voice, local) == report
+            assert requests == ["/squad/test-team", "/assistant/test-agent", "/call"]
         finally:
             await studio.stop()
 
