@@ -1,3 +1,4 @@
+import { VoiceTiming } from "./VoiceTiming";
 import { CallOutputs } from "./CallOutputs";
 import { LaunchReport, GateSummary, type Gate } from "./LaunchReport";
 import { LaunchGrades } from "./LaunchGrades";
@@ -2777,6 +2778,12 @@ function App() {
                           {part.recording_error ??
                             "No recording saved for this attempt."}
                         </p>
+                      )}
+                      {part && run.mode !== "text" && (
+                        <VoiceTiming
+                          attempt={part}
+                          jump={(event) => jumpTo("event-" + event)}
+                        />
                       )}
                       <h2 className="mt-6">Transcript</h2>
                       {attempt === failedAttempt && !events.length && (

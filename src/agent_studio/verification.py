@@ -3,6 +3,7 @@
 import json
 import re
 from collections import Counter
+from math import ceil
 from typing import Literal
 
 from pydantic import Field
@@ -139,6 +140,83 @@ def regressions(before, after):
             status = "regressed" if new["outcome"] == "failed" else "recovered"
         rows.append({"scenario": scenario, "status": status, "before": old, "after": new})
     return rows
+
+
+VOICE_TIMING_DEFINITION = "pcm-observed-v1"
+VOICE_TIMING_CLOCK = "worker-monotonic"
+VOICE_TIMING_STAGES = (
+    "caller_prepare_ms",
+    "caller_end_to_first_audio_ms",
+    "reply_packet_span_ms",
+    "reply_end_to_recognition_ms",
+    "recognition_ms",
+)
+
+
+def voice_measurements(run):
+    mode = run.get("mode")
+    if mode not in {"audio", "telephony"}:
+        return None
+    replies = 0
+    stages = {key: [] for key in VOICE_TIMING_STAGES}
+    for attempt in run["attempts"]:
+        measured = attempt.get("voice_timing", {})
+        for event in attempt["events"]:
+            if event["kind"] != "agent":
+                continue
+            replies += 1
+            sample = measured.get(str(event["id"]), {})
+            if (
+                sample.get("definition") != VOICE_TIMING_DEFINITION
+                or sample.get("clock") != VOICE_TIMING_CLOCK
+            ):
+                continue
+            for key, values in stages.items():
+                value = sample.get(key)
+                if type(value) is int and value >= 0:
+                    values.append(value)
+    return (mode, run["target"], run["adapter"]), replies, stages
+
+
+def voice_timing_comparison(rows, measurements):
+    if not measurements:
+        return None
+    cohorts = {}
+    for row in rows:
+        if row["status"] not in {"regressed", "recovered", "unchanged"}:
+            continue
+        before, after = (measurements.get(row[side]["id"]) for side in ("before", "after"))
+        # Same mode alone does not guarantee the same reply boundary.
+        if not before or not after or before[0] != after[0]:
+            continue
+        baseline, current = cohorts.setdefault(before[0], ([], []))
+        baseline.append(before)
+        current.append(after)
+
+    def summarize(members):
+        stages = {}
+        for key in VOICE_TIMING_STAGES:
+            values = sorted(value for _, _, samples in members for value in samples[key])
+            n = len(values)
+            stages[key] = {
+                "count": n,
+                "p50": values[ceil(n * 0.5) - 1] if n else None,
+                "p95": values[ceil(n * 0.95) - 1] if n else None,
+            }
+        return {"replies": sum(replies for _, replies, _ in members), "stages": stages}
+
+    return [
+        {
+            "mode": mode,
+            "target": target,
+            "adapter": adapter,
+            "definition": VOICE_TIMING_DEFINITION,
+            "clock": VOICE_TIMING_CLOCK,
+            "baseline": summarize(baseline),
+            "current": summarize(current),
+        }
+        for (mode, target, adapter), (baseline, current) in sorted(cohorts.items())
+    ]
 
 
 def github_link(change):

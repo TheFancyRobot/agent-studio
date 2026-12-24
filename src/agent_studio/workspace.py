@@ -35,7 +35,16 @@ from .providers import Account, CatalogEntry, HostedTargetError, profile_names
 from .schema import Project, Scenario, digest, parse
 from .sdk import MAX_EVENT_SIZE, Event
 from .storage import keychain_prompt, locked, staged_history, storage, sync_directory, unlock_mode
-from .verification import GatePolicy, github_link, launch_results, outcome, regressions, report
+from .verification import (
+    GatePolicy,
+    github_link,
+    launch_results,
+    outcome,
+    regressions,
+    report,
+    voice_measurements,
+    voice_timing_comparison,
+)
 from .voice_worker import PcmCall, VapiCall, VapiTransportError
 
 MAX_AUDIO_BYTES = 128 * 1024 * 1024
@@ -1420,7 +1429,16 @@ class Workspace:
 
     def regression_report(self, id, baseline=""):
         previous, launch = self._comparison(id, baseline)
-        rows = regressions(launch_results(previous, self.get), launch_results(launch, self.get))
+        measurements = {}
+
+        def get(run_id):
+            run = self.get(run_id)
+            if captured := voice_measurements(run):
+                measurements[run_id] = captured
+            return run
+
+        rows = regressions(launch_results(previous, get), launch_results(launch, get))
+        voice_timing = voice_timing_comparison(rows, measurements)
         return {
             "selection": launch["selection"],
             "baseline": previous["ids"][0],
@@ -1432,6 +1450,7 @@ class Workspace:
                 "total": len(rows),
             },
             "rows": rows,
+            **({"voice_timing": voice_timing} if voice_timing is not None else {}),
         }
 
     def verification(self, id):
@@ -1832,6 +1851,12 @@ class Workspace:
                             raise ValueError("Event limit reached")
                         if event.kind == "agent":
                             received = True
+                            if isinstance(session, PcmCall) and (
+                                timing := data["data"].pop("voice_timing", None)
+                            ):
+                                attempt.setdefault("voice_timing", {})[str(len(events) + 1)] = (
+                                    timing
+                                )
                             data["latency_ms"] = round((time.monotonic() - start) * 1000)
                         events.append(dict(id=len(events) + 1, turn=event_turn, at=now(), **data))
                         self.store(run)
