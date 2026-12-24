@@ -425,10 +425,12 @@ test("declining to leave a generated draft preserves historical evidence and the
   await page.goBack();
   await expect(name).toHaveValue("Unsaved");
   await expect(page).toHaveURL(url);
-  page.once("dialog", (dialog) => dialog.accept());
   await page.keyboard.press("Escape");
-  await expect(button(page, "Back to All runs")).toBeVisible();
+  await button(page, "Discard changes").click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(page.getByLabel("Grading version")).toHaveValue("0");
+  await button(page, "Back to All runs").click();
+  await expect(page.getByRole("dialog").getByRole("searchbox")).toHaveValue(id);
 });
 
 test("Follow cannot interrupt report preparation", async ({
@@ -493,12 +495,51 @@ test("switching attempts keeps focus and hides previously revealed tool argument
 
 test("an unknown run explains how to recover without changing workspaces", async ({
   page,
+  request,
 }) => {
+  await launch(request);
+  await page.addInitScript(() => (localStorage.home = "Follow runs"));
   await page.goto("/#" + "0".repeat(32) + "?grade=1&attempt=1");
   await expect(page.getByRole("alert")).toContainText(
     "unavailable in this workspace",
   );
   await button(page, "Open project").click();
-  await expect(page.getByRole("navigation")).toBeVisible();
+  await expect(button(page, "Run test")).toBeVisible();
+  await expect(page.getByLabel("Follow", { exact: true })).not.toBeChecked();
   await expect(page).toHaveURL("/");
+});
+
+test("returning to another grade cancels a pending failure draft", async ({
+  page,
+  request,
+}) => {
+  const id = await launch(request, "reschedule");
+  const path = "/api/runs/" + id;
+  await request.post(path + "/rejudge", { data: {} });
+  const address = "/#" + id + "?grade=";
+  await page.goto(address + "2&attempt=1");
+  const grade = page.getByLabel("Grading version");
+  await expect(grade).toHaveValue("1");
+  await page.goto(address + "1&attempt=1");
+  await expect(grade).toHaveValue("0");
+  const pending = Promise.withResolvers<import("@playwright/test").Route>();
+  await page.route("**/failure-draft", (r) => pending.resolve(r));
+  await button(page, "Create test from failure").click();
+  await button(page, "Create draft").click();
+  const route = await pending.promise;
+  await page.goBack();
+  await expect(grade).toHaveValue("1");
+  const finished = page.waitForEvent("requestfinished", (r) =>
+    r.url().endsWith("/failure-draft"),
+  );
+  await route.continue();
+  await finished;
+  await page.evaluate(
+    () =>
+      new Promise<void>((done) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => done())),
+      ),
+  );
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(grade).toHaveValue("1");
 });

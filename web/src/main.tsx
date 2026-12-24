@@ -950,12 +950,14 @@ function App() {
       setFollow("paused");
     else show(next);
   });
-  const first = useRef(true);
+  const first = useRef(!link.id);
   const serial = useRef(0);
   const runUpdates = useRef(0);
   const projectRequests = useRef(0);
   const appliedProject = useRef(0);
   const navigation = useRef(0);
+  // A draft belongs to one evidence view, even between grades of the same run.
+  const draftView = useRef(0);
   function closeNavigation() {
     modal((current) => (current === "navigation" ? "" : current));
   }
@@ -1013,6 +1015,7 @@ function App() {
         "",
         value ? "#" + value : location.pathname,
       );
+    draftView.current++;
     if (value !== id || (!value && scenarioId !== selected)) {
       navigation.current++;
       open(value);
@@ -3215,12 +3218,12 @@ function App() {
           attempt={attempt + 1}
           close={() => modal("")}
           create={async (include, source) => {
-            const generation = navigation.current;
+            const generation = draftView.current;
             const draft = await api<Scenario>(
               "runs/" + run.id + "/failure-draft",
               { ...source, include_caller: include },
             );
-            if (generation !== navigation.current) return;
+            if (generation !== draftView.current) return;
             setTemplate({
               draft,
               generation,
@@ -3302,7 +3305,7 @@ function App() {
           saved={(v, key) => {
             if (
               dialog === "draft" &&
-              template?.generation !== navigation.current
+              template?.generation !== draftView.current
             )
               return;
             setTemplate(undefined);
