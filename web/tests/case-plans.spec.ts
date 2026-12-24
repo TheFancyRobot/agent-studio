@@ -294,6 +294,35 @@ test("optionally follow the booking walkthrough and resume without running again
   );
   expect(await count()).toBe(before + 2);
   await dialog
+    .getByRole("button", { name: "Prepare booking comparison" })
+    .press("Enter");
+  await dialog
+    .getByRole("button", { name: "Preview launch plan" })
+    .press("Enter");
+  await expect(preview).toContainText("2 planned attempts");
+  const project = await (await request.get("/api/project")).json();
+  await expect(
+    await request.put("/api/project", {
+      data: {
+        revision: project.revision,
+        source: project.source + "\n# Another client edited the project.\n",
+      },
+    }),
+  ).toBeOK();
+  await preview
+    .getByRole("button", { name: "Start 2 attempts" })
+    .press("Enter");
+  await expect(dialog.getByRole("alert")).toContainText(
+    "launch preview changed",
+  );
+  await dialog
+    .getByRole("button", { name: "Resume booking walkthrough" })
+    .press("Enter");
+  await expect(receipt.getByRole("status")).toContainText(
+    "2 of 2 runs finished",
+  );
+  expect(await count()).toBe(before + 2);
+  await dialog
     .getByRole("button", { name: "Open demo evidence" })
     .press("Enter");
   await page

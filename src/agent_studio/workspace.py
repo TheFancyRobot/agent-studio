@@ -1282,6 +1282,7 @@ class Workspace:
             "cases": [
                 {
                     "id": cases[index]["id"] if cases else scenario.id,
+                    **({} if cases else {"name": scenario.name}),
                     "turns": scenario.turns,
                     "checks": [check.model_dump() for check in scenario.checks],
                 }

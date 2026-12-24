@@ -530,6 +530,9 @@ function LaunchPlan({
   const [guideKey, setGuideKey] = useState(
     () => sessionStorage.getItem("bookingWalkthrough") ?? "",
   );
+  const [pendingGuide, setPendingGuide] = useState(
+    () => sessionStorage.getItem("pendingBookingWalkthrough") ?? "",
+  );
   const [busy, setBusy] = useState(!!initialReplay);
   const [error, fail] = useState("");
   useEffect(() => {
@@ -581,9 +584,15 @@ function LaunchPlan({
     fail("");
   }
   function forgetGuide(key: string) {
-    setGuideKey((current) => (current === key ? "" : current));
-    if (sessionStorage.getItem("bookingWalkthrough") === key)
-      sessionStorage.removeItem("bookingWalkthrough");
+    setPendingGuide((current) => (current === key ? "" : current));
+    if (sessionStorage.getItem("pendingBookingWalkthrough") === key)
+      sessionStorage.removeItem("pendingBookingWalkthrough");
+  }
+  function confirmGuide(key: string) {
+    if (sessionStorage.getItem("pendingBookingWalkthrough") !== key) return;
+    sessionStorage.setItem("bookingWalkthrough", key);
+    setGuideKey(key);
+    forgetGuide(key);
   }
   function plan(): Plan {
     return {
@@ -616,11 +625,12 @@ function LaunchPlan({
         recover(request.key);
         sessionStorage.setItem("lastLaunchPlan", request.key);
         if (guideArmed) {
-          sessionStorage.setItem("bookingWalkthrough", request.key);
-          setGuideKey(request.key);
+          sessionStorage.setItem("pendingBookingWalkthrough", request.key);
+          setPendingGuide(request.key);
         }
         setLookup(request.key);
         setReceipt(await api<Receipt>("launch-plans", request));
+        confirmGuide(request.key);
         pending.current = undefined;
         resolveRecovery(request.key);
         setPreview(undefined);
@@ -631,6 +641,7 @@ function LaunchPlan({
         const path = "launch-plans/" + encodeURIComponent(key);
         if (action === "cancel") await api(path + "/cancel", {});
         setReceipt(await api<Receipt>(path));
+        confirmGuide(key);
         if (uncertain === key) {
           pending.current = undefined;
           resolveRecovery(key);
@@ -730,7 +741,7 @@ function LaunchPlan({
         Compare scripted cases across the built-in mock targets. Preview the
         cases, target versions and attempt count before starting.
       </p>
-      {(example || guideKey) && (
+      {(example || guideKey || pendingGuide) && (
         <details className="cardline p-3 space-y-2">
           <summary className="cursor-pointer font-semibold">
             Booking walkthrough
@@ -759,6 +770,18 @@ function LaunchPlan({
                 onClick={prepareGuide}
               >
                 Prepare booking comparison
+              </button>
+            )}
+            {pendingGuide && (
+              <button
+                className="btn btn-sm"
+                disabled={busy}
+                onClick={() => {
+                  setLookup(pendingGuide);
+                  void submit("lookup", pendingGuide);
+                }}
+              >
+                Find pending booking receipt
               </button>
             )}
             {guideKey && !guideReceipt && (
