@@ -4,6 +4,7 @@ import inspect
 import json
 import os
 import re
+import shlex
 import sys
 import time
 import wave
@@ -74,7 +75,7 @@ def save_account(provider: str, name: str, revision: str = "", voice: bool = Fal
 
 
 def remove_account(provider: str, name: str, revision: str):
-    """Remove one saved account using its project revision. Does not revoke the provider key."""
+    """Remove Studio’s stored copy of an account. Use project.accounts[].revision for the matching provider and name. Revoke the provider key separately at the provider."""
     return call("POST", "accounts/remove", provider=provider, name=name, revision=revision)
 
 
@@ -511,7 +512,7 @@ def main(*, quick_start=False):
     subs.add_parser("mcp")
     subs.add_parser("github-check", help="Check an approved suite in a trusted GitHub Actions job")
     for fn in commands:
-        p = subs.add_parser(fn.__name__, help=fn.__doc__)
+        p = subs.add_parser(fn.__name__, help=fn.__doc__, description=fn.__doc__)
         for arg, param in inspect.signature(fn).parameters.items():
             if fn == audio_turn and arg == "pcm":
                 p.add_argument(arg, type=_wav, metavar="wav")
@@ -585,8 +586,7 @@ def main(*, quick_start=False):
             root = directory.resolve()
             if not (root / "studio.yaml").is_file():
                 parser.error("Run agent-studio init first")
-            if quick_start:
-                print(f"Opening workspace at {root}", flush=True)
+            print(f"Opening workspace at {shlex.quote(str(root))}", flush=True)
             app = create_app(root, created_key=created_key)
             del created_key
             uvicorn.run(

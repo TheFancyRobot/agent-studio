@@ -44,9 +44,23 @@ try {
   await field.fill("invalid");
   await field.press("Enter");
   await expect(page.getByRole("alert")).toContainText("invitation code");
+  const lost = process.argv[4] !== "empty";
+  if (lost)
+    await page.route(
+      "**/finish",
+      async (route) => {
+        expect((await route.fetch()).ok()).toBeTruthy();
+        await route.abort();
+      },
+      { times: 1 },
+    );
   await field.fill(readFileSync(file, "utf8"));
   await field.press("Enter");
-  await expect(page.getByRole("status")).toContainText("Passkey saved");
+  if (lost) {
+    await expect(page.getByRole("alert")).toContainText("Sign in first");
+    await expect(field).toHaveCount(0);
+    await expect(login).toBeEnabled();
+  } else await expect(page.getByRole("status")).toContainText("Passkey saved");
   const {
     credentials: [{ credentialId }],
   } = await cdp.send("WebAuthn.getCredentials", { authenticatorId });
@@ -136,6 +150,23 @@ try {
     await expect(queue.getByRole("alert")).toContainText(
       "Submission unconfirmed",
     );
+    await page.route(
+      "**/jobs/**/recent",
+      (route) =>
+        route.fulfill({
+          json: {
+            can_read: false,
+            can_start: true,
+            can_cancel: false,
+            jobs: [],
+          },
+        }),
+      { times: 1 },
+    );
+    await details.click();
+    await details.click();
+    await expect(button("Retry same request")).toBeEnabled();
+    await expect(select).toHaveValue("reschedule");
     // Keep an unconfirmed request pinned even if the catalog changes and recent jobs omit it.
     await page.route(
       "**/catalog/north/demo/dev",
@@ -193,10 +224,15 @@ try {
     await expect(button("Retry same request")).toHaveCount(0);
     await queue.getByText("Find a job by ID").click();
     await button("Refresh queue").click();
-    const cancel = button(/^Cancel queued reschedule /);
+    const cancel = button(/^Review cancellation for reschedule /);
     await expect(cancel).toHaveCount(1);
     await expect(select).toHaveValue("");
     await cancel.click();
+    await expect(queue.getByRole("status")).toContainText(
+      "reschedule · v1 · Job queued",
+    );
+    await expect(button("Confirm cancellation")).toBeEnabled();
+    await button("Confirm cancellation").press("Enter");
     await expect(queue.getByRole("status")).toContainText("Job cancelled");
     await expect(cancel).toHaveCount(0);
     const hidden = queue
@@ -215,18 +251,14 @@ try {
       .locator("..")
       .getByRole("button", { name: /Check status/ })
       .click();
-    await expect(queue.getByRole("status")).toContainText(
-      "confirm · completed · pass",
-    );
+    await expect(queue.getByText("confirm · completed · pass")).toBeVisible();
     const lookup = queue.getByLabel("Job ID");
     await queue.getByText("Find a job by ID").click();
     await lookup.fill("../wrong");
     await expect(button("Check by ID")).toBeDisabled();
     await lookup.fill(await finished.locator("..").locator("code").innerText());
     await button("Check by ID").click();
-    await expect(queue.getByRole("status")).toContainText(
-      "booking on demo-fixed",
-    );
+    await expect(queue.getByText("booking on demo-fixed")).toBeVisible();
     await select.selectOption("confirm");
     await button("Queue test").click();
     await expect(queue.getByRole("status")).toContainText("Job accepted");
@@ -260,7 +292,12 @@ try {
       },
       { times: 1 },
     );
-    await button("Cancel queued job by ID").click();
+    await button("Review cancellation").click();
+    const review = queue.getByRole("status");
+    await expect(review).toContainText("north / demo / dev");
+    await expect(review).toContainText(savedId);
+    await expect(review).not.toContainText(/confirm|v1/);
+    await button("Confirm cancellation").click();
     await expect(queue.getByRole("status")).toContainText("Job cancelled");
     await details.focus();
     refresh.resolve();

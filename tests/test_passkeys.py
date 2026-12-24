@@ -131,6 +131,11 @@ def test_team_passkey_lifecycle():
     code = invite("code")
     invite("code", expected=2)
     client = TestClient(passkeys.create_app(ORIGIN), base_url=ORIGIN, headers={"Origin": ORIGIN})
+    assert client.post("/begin", json={"code": expired}).status_code == 401
+    assert (
+        client.post("/session", json={}, headers={"X-Studio-Context": "different"}).status_code
+        == 401
+    )
     assert client.post("/begin", json={"code": old}).status_code == 401
     assert client.post("/begin", json={"code": code}).json()["user"]["name"] == "alice@north"
     subprocess.run(
@@ -212,6 +217,20 @@ def test_team_passkey_lifecycle():
                     (token, org, env),
                 ).fetchone()
 
+            def preview(env):
+                return db.execute(
+                    "SELECT spec FROM studio.job_preview(%s,'north','demo',%s,(SELECT id FROM studio.jobs WHERE org='north' LIMIT 1))",
+                    (token, env),
+                ).fetchone()
+
+            assert preview("dev") and not preview("prod")
+            db.execute("SAVEPOINT cancel_only")
+            db.execute(
+                "UPDATE studio.roles SET permissions='{project.read,run.cancel}' "
+                "WHERE org='north' AND role='tester'"
+            )
+            assert not preview("dev")
+            db.execute("ROLLBACK TO cancel_only")
             assert readable(db) == (1,)
             assert not readable(db, "south") and not readable(db, env="prod")
             updated = lab / "updated.yaml"
@@ -233,7 +252,7 @@ def test_team_passkey_lifecycle():
         assert current.revision == team_projects.digest(updated.read_text())
         with team.connect("agent-studio") as db:
             db.execute("DELETE FROM studio.grants WHERE org='north'")
-            assert not readable(db)
+            assert not readable(db) and not preview("dev")
             assert db.execute("SELECT * FROM studio.visible_scopes(%s)", (token,)).fetchall() == [
                 ("north", "alice", None, None)
             ]
@@ -250,8 +269,14 @@ def test_team_passkey_lifecycle():
         invite("disabled", expected=2)
         with team.connect("agent-studio") as db:
             db.execute("UPDATE studio.principals SET disabled=false WHERE org='north'")
+        invite("other-device")
+        subprocess.run(
+            ["node", "web/tests/passkeys.mjs", ORIGIN, lab / "other-device", "empty"],
+            check=True,
+            timeout=50,
+        )
         backup = invite("backup")
-        assert len(client.post("/begin", json={"code": backup}).json()["excludeCredentials"]) == 1
+        assert len(client.post("/begin", json={"code": backup}).json()["excludeCredentials"]) == 2
         subprocess.run([*studio, "reset", "north", USER, "--revoke-all"], check=True)
         with team.connect("agent-studio") as db:
             assert not db.execute("SELECT * FROM studio.passkeys").fetchall()
@@ -324,7 +349,10 @@ def test_team_passkey_lifecycle():
         assert "Would delete 1" in prune("north", "2001-01-01")
         assert "Deleted 0" in prune("south", "2001-01-01", "--apply")
         assert "Deleted 1" in prune("north", "2001-01-01", "--apply")
-        assert history("north", USER, "--requests") == user_history[:-1]
+        # At the 100-row limit an older decision can move onto the page after deletion.
+        remaining = history("north", USER, "--requests")
+        assert remaining[: len(user_history) - 1] == user_history[:-1]
+        assert all(entry["id"] != user_history[-1]["id"] for entry in remaining)
         events = history("north")
         assert all(set(e) == {"id", "time", "login", "event"} for e in events)
         assert [e["event"] for e in reversed(events)] == [
@@ -336,6 +364,11 @@ def test_team_passkey_lifecycle():
             "session_removed",
             "signed_in",
             "session_removed",
+            "invited",
+            "enrolled",
+            "signed_in",
+            "session_removed",
+            "signed_in",
             "invited",
             "reset",
             "invited",

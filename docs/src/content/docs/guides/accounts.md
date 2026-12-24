@@ -52,7 +52,7 @@ Start the server with an encrypted workspace. In the **client** process, inject 
 .venv/bin/agent-studio project
 ```
 
-Read the matching entry in `accounts` and use the key from `targets` to launch. To replace the account, use `save_account vapi qa --revision ACCOUNT_REVISION` with the new client environment. Include `--voice` on each save that should enable live calls. Use `refresh_account vapi qa ACCOUNT_REVISION` to update the target list or `remove_account vapi qa ACCOUNT_REVISION` to disconnect. Read the account revision again after saving or refreshing. The YAML revision is separate.
+Read the matching entry in `accounts` and use the key from `targets` to launch. To replace the account, use `save_account vapi qa --revision ACCOUNT_REVISION` with the new client environment. Include `--voice` on each save that should enable live calls. Use `refresh_account vapi qa ACCOUNT_REVISION` to update the target list or `remove_account vapi qa ACCOUNT_REVISION` to disconnect. Read the account revision again after saving or refreshing. Use `project.accounts[].revision` from the row matching both provider and name. A stale value leaves the account intact. Removal deletes Studio’s stored copy. Revoke the provider key separately at the provider. The YAML revision is separate.
 
 MCP exposes `project`, `save_account`, `refresh_account` and `remove_account`. Pass `provider`, `name` and the current `revision` for changes to an existing account. Set `voice` to true on save for live calls. Only grant a trusted MCP process the environment profiles it should be able to import. Restart the MCP client after changing its environment.
 

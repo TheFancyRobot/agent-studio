@@ -9,6 +9,8 @@ sidebar:
 
 ## Check your workspace
 
+In the local startup terminal, find **Opening workspace at**. Both `ags serve` and `agent-studio serve` print the resolved directory. Without a local `studio.yaml`, `ags serve` can open a separate data directory. Check this path before stopping Studio. In Bash or zsh, copy the entire path after **Opening workspace at** as one argument, keeping every quote exactly as printed. Studio quotes spaces, dollar signs and embedded apostrophes for the shell. For example, use `agent-studio set-passphrase '/work/$HOME lab'` for a literal `$HOME lab` directory. Adding double quotes or removing single quotes can change the path. Use the same directory for [key backup](#back-up-and-recover) and passphrase changes. Keep the terminal output private.
+
 Studio checks encrypted database pages before serving evidence. Large recording libraries can take longer to open. While Studio is running, use `.venv/bin/agent-studio project`. Look for `"encrypted": true` in the top-level result. The same field is available in the MCP `project` tool and `GET /api/project`. A value of `false` means anyone with the files can read the evidence. Only the local operator can change storage or export a key.
 
 | Protected in encrypted history | Outside this protection |

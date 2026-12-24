@@ -18,12 +18,15 @@ Start with the [published booking catalog](/agent-studio/reference/team-projects
 \set runtime studio_runtime
 \set worker studio_worker
 \i team/006_jobs.sql
+\i team/007_job_preview.sql
 INSERT INTO studio.summary_policy VALUES ('clinic', 7);
 INSERT INTO studio.workers VALUES ('studio_worker', 'clinic', 'booking', 'sandbox');
 INSERT INTO studio.grants VALUES
   ('clinic', '00000000-0000-0000-0000-000000000003', 'tester', 'booking', 'sandbox'),
   ('clinic', '00000000-0000-0000-0000-000000000001', 'tester', 'booking', 'sandbox');
 ```
+
+**Existing queue** — If you have already applied 006, stop the team server. As the schema owner, run `\set runtime studio_runtime` with your runtime role and then `\i team/007_job_preview.sql` on its own line. Confirm the transaction committed. This adds a read-only browser lookup under the existing project and evidence permissions. Without 007 you can check status, but readers cannot confirm cancellation from a preview. The earlier server ignores the new function if you roll back.
 
 This lab opts in to sharing summaries for seven days. Omit the summary policy row for status only. The two grants cover Alice and the service account in the permission exercise. Enable the service before testing it. Each worker database login handles one environment. The worker needs a private PostgreSQL service file with an `[agent-studio-worker]` entry for this login. Never put provisioning credentials in the worker or server files.
 
@@ -32,11 +35,13 @@ Restart the [team server](/agent-studio/reference/team-projects/#show-the-publis
 ## Submit a test in the browser
 
 1. Sign in, open **Details** beside **booking / sandbox** and verify the revision. Choose the **booking** suite under **Scenario or suite**.
-2. Choose **Queue test**. Note the job ID. Give the worker operator the ID, scope, version and selection through a trusted channel. Keep the organization key and credentials private.
-3. Choose **Refresh queue** to reload the published catalog and see up to 20 recent jobs. For an older request, open **Find a job by ID** and enter the full UUID. A queued job is waiting for an operator. **Cancel queued** prevents pickup if the worker has not claimed the job. It cannot stop an active call.
+2. Choose **Queue test** and then **Copy receipt**. Send the organization, project, environment, selection, version, state, job ID and next step to the worker operator through a trusted channel. Copy before leaving the panel, especially if you cannot read recent jobs. The receipt omits targets and results. If clipboard access fails, use the selected text under **Copy manually**. Keep the organization key and credentials private.
+3. Choose **Refresh queue** to reload the published catalog and see up to 20 recent jobs. For an older request, open **Find a job by ID**, enter the full UUID and choose **Check by ID**. A queued job can have a local scheduled approval. Check with the worker operator before approving it again. **Running** means a worker has claimed it.
 4. After the worker finishes, choose **Check status** on its row. Expect two results showing **completed** and **pass** with the demo target. A finished job can also contain failed or inconclusive evaluations. Check execution and verdict separately.
 
-You need `project.read` and `run.start` to submit, `run.cancel` to cancel, and `project.read` and `evidence.read` to see the environment’s results. A tester can cancel another tester’s queued job in that environment. If you can cancel but cannot read evidence, open **Find a job by ID** to cancel a queued job. Use **Refresh access** after permission changes.
+You need `project.read` and `run.start` to submit, `run.cancel` to cancel, and `project.read` and `evidence.read` to see the environment’s results. A tester can cancel another tester’s queued job in that environment. To withdraw a queued request, open **Review cancellation** in the list or check the ID. Compare the scope, ID, version, selection and state with the receipt before choosing **Confirm cancellation**. If you can cancel without reading evidence, use **Find a job by ID → Review cancellation** and verify the scope and ID with the requester. Studio keeps the selection, version and status private during this review. Only queued jobs can be withdrawn. If a worker claims one first, check with the operator. Cancellation cannot stop an active call.
+
+Use **Refresh access** after permission changes. A finished job without a shared summary has an unknown outcome here. Check retention and sharing with your operator.
 
 ## Approve a job on the worker
 
@@ -145,7 +150,7 @@ This leaves job IDs, selections and status in place for safe retries. It does no
 ## Recover without repeating a call
 
 - **Test was not queued** — The server rejected this submission. Review the refreshed catalog and select a test again. If the catalog did not reload, choose **Refresh queue**.
-- **Submission unconfirmed** — Refresh the queue or query the same ID. Retry with the original ID and values. A changed selection cannot replace a saved request. If the catalog changed, check the original job before creating another.
+- **Submission unconfirmed** — Use **Copy unconfirmed receipt** and ask the operator to check the ID before approval or retry. Use **Refresh queue** or query the same ID. **Retry same request** keeps the original ID, selection, version and revision even if you close Details or switch environments. This recovery is in memory for this tab. If **Refresh access** loses its connection, choose **Retry**. Only the same verified sign-in and scope can recover the request. Save the ID before reloading or signing out. Losing access clears the retry. **New request** discards this retry and assigns another ID on submission. Both jobs could run if approved. A changed selection cannot replace a saved request. If the catalog changed, check the original job before creating another.
 - **Queued** — Check worker permissions, the approved selection, the local revision and the target configuration. The worker checks the submitting principal’s current grants and any service key at pickup. A lost grant or revoked service key cancels the waiting job. Signing out of a browser does not cancel submitted work.
 - **Running after a crash** — Confirm the original worker stopped. Use the original worker login, encrypted workspace, ID, scope, selection and target. Remove `--at` and `--until` from the original `team work` command if present, then append `--recover`. This reads staged runs and publishes their original outcomes without invoking a target. A later local regrade does not change that summary. An interrupted execution can be marked error with an inconclusive verdict. A missing local launch needs investigation. Never infer that a provider call did not occur.
 - **Result unconfirmed** — Query status. If finished, use the saved result. If still running, use recovery. Do not delete the workspace or queue row to retry.

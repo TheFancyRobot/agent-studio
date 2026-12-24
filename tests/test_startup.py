@@ -1,5 +1,6 @@
 import json
 import os
+import shlex
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -13,7 +14,7 @@ from agent_studio.workspace import init
 
 
 def test_serve_initializes_and_reopens_default_workspace(tmp_path, monkeypatch, capsys):
-    data = tmp_path / "data"
+    data = tmp_path / "Dino's $HOME folder"
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("XDG_DATA_HOME", str(data))
     monkeypatch.setenv("STUDIO_KEY_STORE", "passphrase")
@@ -31,6 +32,7 @@ def test_serve_initializes_and_reopens_default_workspace(tmp_path, monkeypatch, 
         assert host == "127.0.0.1" and port > 0 and not proxy_headers
         with TestClient(app, base_url="http://127.0.0.1") as client:
             project = client.get("/api/project").json()
+            assert str(data) not in json.dumps(project)
             assert project["encrypted"] and project["unlock_mode"] == "passphrase"
             assert project["definition"]["scenarios"] == [] and not project["definition"]["suites"]
 
@@ -49,7 +51,29 @@ def test_serve_initializes_and_reopens_default_workspace(tmp_path, monkeypatch, 
     assert definition.read_bytes() == initial
     assert not (tmp_path / "studio.yaml").exists()
     stdout = capsys.readouterr().out
-    assert str(root) in stdout and "fictional startup passphrase" not in stdout
+    message = f"Opening workspace at {shlex.quote(str(root))}"
+    assert shlex.split(message)[-1] == str(root)
+    assert message in stdout and "fictional startup passphrase" not in stdout
+    monkeypatch.setattr("sys.argv", ["agent-studio", "serve", str(root)])
+    assert cli.main() is None
+    assert message in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "command,terms",
+    [
+        (["team", "reset"], ["passkeys", "invitations", "sessions", "grants", "team invite"]),
+        (["remove_account"], ["project.accounts[].revision", "provider key"]),
+    ],
+)
+def test_operator_help(command, terms, monkeypatch, capsys):
+    monkeypatch.setattr("sys.argv", ["ags", *command, "--help"])
+    with pytest.raises(SystemExit) as done:
+        cli.ags()
+    assert done.value.code == 0
+    help_text = " ".join(capsys.readouterr().out.split())
+    for term in terms:
+        assert term in help_text
 
 
 @pytest.mark.parametrize("examples", [False, True])
