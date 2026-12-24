@@ -1,3 +1,8 @@
+export type CallerProfile = {
+  behavior: "correction" | "brevity" | "handoff";
+  goal: string;
+  max_turns: number;
+};
 export type Check = {
   name: string;
   kind: string;
@@ -8,6 +13,11 @@ export type Check = {
   required?: boolean;
   critical?: boolean;
 };
+export type Acoustics = {
+  fixture: "quiet" | "noise" | "narrowband";
+  version: "pcm-v1";
+  seed: number;
+};
 export type Scenario = {
   id: string;
   name: string;
@@ -15,9 +25,13 @@ export type Scenario = {
   turns: string[];
   mocks?: Record<string, Record<string, unknown>>;
   interrupt?: { turn: number; after_ms: number };
+  acoustics?: Acoustics;
   decision_prefix?: { role: "caller" | "agent"; text: string }[];
   checks: Check[];
   persona?: string;
+  caller_profile?: string;
+  caller_profile_revision?: string;
+  max_turns?: number;
   repeats?: number;
   threshold?: number;
 };
@@ -77,10 +91,15 @@ export type Project = {
   revision: string;
   source: string;
   rejudge_revision: string;
+  resolved_callers?: Record<
+    string,
+    Pick<Scenario, "persona" | "max_turns" | "caller_profile_revision">
+  >;
   definition: {
     project: string;
     fixtures: Record<string, string[]>;
     rubrics: Record<string, Check[]>;
+    caller_profiles?: Record<string, CallerProfile>;
     scenarios: (Omit<Scenario, "turns" | "checks"> & {
       turns: string[] | string;
       checks: Check[] | string;
@@ -93,6 +112,7 @@ export type Project = {
       version: string;
       tools: string;
       mock_tools: string[];
+      acoustic_fixtures?: boolean;
       decision_prefix?: boolean;
       launch_issue?: string;
       mode: string;
@@ -152,6 +172,16 @@ export type Grade = {
   attempts: { checks: Result[]; verdict: string }[];
   verdict: string;
 };
+export type VoiceTimingSample = {
+  definition: string;
+  clock: string;
+  caller_prepare_ms: number | null;
+  caller_end_to_first_audio_ms: number | null;
+  reply_packet_span_ms: number;
+  reply_end_to_recognition_ms: number;
+  recognition_ms: number;
+};
+
 export type Run = Omit<Summary, "scenario"> & {
   provenance?: {
     commit: string | null;
@@ -159,13 +189,16 @@ export type Run = Omit<Summary, "scenario"> & {
     edits: "clean" | "modified" | null;
   } | null;
   github_url?: string;
-  launch?: { selection: string; ids: string[] };
+  launch?: { selection: string; ids: string[]; label?: string };
+  case?: { dataset: string; revision: string; template: string; id: string };
   adapter: string;
   scenario: Scenario;
   revision: string;
   attempts: {
     execution: string;
     events: Item[];
+    voice_timing?: Record<number, VoiceTimingSample>;
+    audio_chapters?: Record<number, number>;
     recording_error?: string;
     call_id?: string;
     vapi?: {

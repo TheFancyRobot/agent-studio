@@ -1,7 +1,7 @@
 """Public backend adapter contract. Factories create isolated sessions."""
 
 from collections.abc import AsyncIterator, Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Annotated, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
@@ -40,6 +40,7 @@ class Adapter:
     mode: Literal["text", "audio", "telephony"] = "text"
     mock_tools: tuple[str, ...] = ()
     mock_factory: Callable[[dict[str, dict[str, JsonValue]]], Session] | None = None
+    acoustic_fixtures: bool = field(default=False, repr=False)
     decision_prefix: bool = False
 
     @property

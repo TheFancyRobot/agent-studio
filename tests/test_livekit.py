@@ -121,7 +121,8 @@ async def test_room_round_trip(settings, monkeypatch, mute):
                     else:
                         events = [e async for e in session.turn(clip)]
                         assert [event.text for event in events] == ["Friday"]
-                        assert events[0].data == {"source": "audio"}
+                        assert events[0].data["source"] == "audio"
+                        assert events[0].data["voice_timing"]["definition"] == "pcm-observed-v1"
             finally:
                 await session.close()
     finally:

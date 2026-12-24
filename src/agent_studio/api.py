@@ -15,6 +15,15 @@ from pydantic import Field, SecretStr, ValidationError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import transcription
+from .cases import (
+    CaseRevision,
+    Curation,
+    CurationCommit,
+    DatasetCommit,
+    DatasetImport,
+    PlanSelection,
+    PlanStart,
+)
 from .integrations import Integration, IntegrationConnection, IntegrationRef
 from .model_catalog import list_models
 from .plugins import discover
@@ -88,6 +97,17 @@ class Triage(Schema):
     disposition: Literal["investigating", "confirmed", "expected", "resolved"]
     owner: str = Field(default="", max_length=80)
     note: Text
+
+
+class ChangeReview(Schema):
+    change: str = Field(min_length=1, max_length=200)
+    revision: int = Field(ge=0, le=2**53 - 2)
+    decision: Literal["pass", "needs_work", "inconclusive", "cleared"]
+    note: str = Field(default="", max_length=2000)
+    reviewer: str = Field(default="", max_length=80)
+    run_ids: list[Annotated[str, Field(pattern=r"^[a-f0-9]{32}$")]] = Field(
+        default_factory=list, max_length=10
+    )
 
 
 class Calibration(Schema):
@@ -217,6 +237,34 @@ def create_app(root: Path, *, created_key=None):
     async def save(body: Write):
         return w.save(**body.model_dump())
 
+    @app.get("/api/datasets")
+    async def datasets():
+        return w.datasets.list()
+
+    @app.get("/api/datasets/{name}")
+    async def dataset(name: Name, revision: CaseRevision | Literal[""] = ""):
+        return w.datasets.get(name, revision)
+
+    @app.post("/api/datasets/{name}/preview")
+    async def dataset_preview(name: Name, body: DatasetImport):
+        return w.datasets.preview(name, body)
+
+    @app.put("/api/datasets/{name}")
+    async def dataset_commit(name: Name, body: DatasetCommit):
+        return w.datasets.commit(name, body)
+
+    @app.post("/api/datasets/{name}/curation/preview")
+    async def curation_preview(name: Name, body: Curation):
+        return w.datasets.curate_preview(name, body, w.valid_case_source)[0]
+
+    @app.post("/api/datasets/{name}/curation")
+    async def curation_commit(name: Name, body: CurationCommit):
+        return w.datasets.curate_commit(name, body, w.valid_case_source)
+
+    @app.get("/api/datasets/{name}/sources")
+    async def case_sources(name: Name, revision: CaseRevision):
+        return w.datasets.sources(name, revision)
+
     async def account_body(request, model, *, stores_credentials=False):
         # FastAPI's default validation responses can echo a rejected key or request.
         if (
@@ -328,9 +376,33 @@ def create_app(root: Path, *, created_key=None):
         actor = request.headers.get("x-studio-client")
         return actor if actor in {"web", "cli", "mcp"} else "api"
 
+    @app.get("/api/change-review")
+    async def change_review(change: Annotated[str, Query(min_length=1, max_length=200)]):
+        return w.change_review(change)
+
+    @app.post("/api/change-review")
+    async def save_change_review(body: ChangeReview, request: Request):
+        return w.save_change_review(**body.model_dump(), actor=client_name(request))
+
     @app.post("/api/runs", status_code=202)
     async def launch(body: Launch, request: Request):
         return {"ids": w.launch(actor=client_name(request), **body.model_dump())}
+
+    @app.post("/api/launch-plans/preview")
+    async def launch_plan_preview(body: PlanSelection):
+        return w.plan_preview(body)
+
+    @app.post("/api/launch-plans", status_code=202)
+    async def launch_plan_start(body: PlanStart, request: Request):
+        return w.start_plan(body, client_name(request))
+
+    @app.get("/api/launch-plans/{key}")
+    async def launch_plan_status(key: Name):
+        return w.plan_status(key)
+
+    @app.post("/api/launch-plans/{key}/cancel")
+    async def launch_plan_cancel(key: Name):
+        return w.cancel_plan(key)
 
     @app.get("/api/launches/{key}")
     async def launch_status(key: Name):

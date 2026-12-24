@@ -954,6 +954,8 @@ def add_pcm(
         f"PCM16 · {rate} Hz · {'agent' if greeting else 'caller'} first"
         + (f" · {carrier.name} check" if carrier else ""),
         mode="telephony" if name == "livekit-sip" else "audio",
+        acoustic_fixtures=name == "websocket"
+        and urlsplit(url).hostname in {"localhost", "127.0.0.1", "::1"},
     )
 
 
