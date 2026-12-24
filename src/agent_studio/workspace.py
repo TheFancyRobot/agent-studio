@@ -2172,8 +2172,11 @@ class Workspace:
                 if attempt["execution"] == "completed":
                     raise
             finally:
-                if isinstance(session, HostedCall) and session.hangup_warning:
-                    attempt["hangup_warning"] = session.hangup_warning
+                if isinstance(session, HostedCall):
+                    if session.call_id:
+                        attempt["call_id"] = session.call_id
+                    if session.hangup_warning:
+                        attempt["hangup_warning"] = session.hangup_warning
                 if fd is not None:
                     os.close(fd)
                 if attempt.get("recording") == "pending":

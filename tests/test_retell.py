@@ -127,7 +127,9 @@ async def test_retell_never_join_or_stop_mismatched_call(api, field, value):
     assert not call.socket_key
     with pytest.raises(ValueError, match="original Retell"):
         await call.details("call_demo")
-    await call.close()
+    with pytest.raises(HostedTargetError, match="hangup"):
+        await call.close()
+    assert requests.count("/v2/get-call/call_demo") == 3
     assert "/v2/stop-call/call_demo" not in requests
 
 
@@ -259,11 +261,13 @@ async def test_gateway_sends_pcm_and_only_a_session_token(monkeypatch):
     assert calls == ["POST", "DELETE"]
 
 
-async def test_retell_rejects_gateway_credentials_used_as_identifiers(api):
+@pytest.mark.parametrize("invalid", ["ephemeral-ticket", "fixture-private", "../bad", None, []])
+async def test_retell_rejects_invalid_ticket_ids_before_cleanup(api, invalid):
     call, requests, responses = api
-    responses["/v3/create-web-call"]["call_id"] = "ephemeral-ticket"
+    responses["/v3/create-web-call"]["call_id"] = invalid
     with pytest.raises(HostedTargetError):
         await call.create()
+    await call.close()
     assert requests[-1] == "/v3/create-web-call"
     assert call.call_id is None and not call.socket_key
 
@@ -311,6 +315,9 @@ async def test_retell_hangup_requires_confirmed_status(api):
         ("closing", True),
         ("failed", True),
         ("cancelled", True),
+        ("verifying", False),
+        ("verifying", True),
+        ("timeout", False),
     ],
 )
 async def test_retell_workspace_receipt_and_cleanup(api, tmp_path, monkeypatch, outcome, refused):
@@ -333,6 +340,20 @@ async def test_retell_workspace_receipt_and_cleanup(api, tmp_path, monkeypatch, 
     closing, release = asyncio.Event(), asyncio.Event()
     if refused:
         responses["/v2/stop-call/call_demo"] = httpx.Response(403, text="private")
+    if outcome in ("verifying", "timeout"):
+        record = RetellCall.record
+        responses["/v2/get-call/call_demo"]["call_status"] = "ongoing"
+
+        async def pause_readback(self, account, call_id):
+            result = await record(self, account, call_id)
+            if not connected.is_set():
+                connected.set()
+                if outcome == "timeout":
+                    raise TimeoutError
+                await asyncio.Future()
+            return result
+
+        monkeypatch.setattr(RetellCall, "record", pause_readback)
     if outcome == "closing":
         original = RetellCall.stop_if_active
 
@@ -368,9 +389,10 @@ async def test_retell_workspace_receipt_and_cleanup(api, tmp_path, monkeypatch, 
         (target,) = studio.accounts["retell.qa"]["targets"]
         (rid,) = studio.launch("confirm", "", target, False, None)
         task = studio.jobs[rid]
-        if outcome == "cancelled":
+        if outcome in ("cancelled", "verifying"):
             await asyncio.wait_for(connected.wait(), 3)
-            assert studio.get(rid)["attempts"][0]["call_id"] == "call_demo"
+            if outcome == "cancelled":
+                assert studio.get(rid)["attempts"][0]["call_id"] == "call_demo"
             task.cancel()
         if outcome == "closing":
             await asyncio.wait_for(closing.wait(), 3)
@@ -380,7 +402,14 @@ async def test_retell_workspace_receipt_and_cleanup(api, tmp_path, monkeypatch, 
             release.set()
         await asyncio.gather(task, return_exceptions=True)
         run = studio.get(rid)
-        expected = {"closing": "cancelled", "failed": "error"}.get(outcome, outcome)
+        expected = {
+            "closing": "cancelled",
+            "verifying": "cancelled",
+            "failed": "error",
+            "timeout": "error",
+        }.get(outcome, outcome)
+        if outcome in ("verifying", "timeout"):
+            assert requests.count("/v2/get-call/call_demo") >= 2
         assert run["execution"] == expected
         assert run["attempts"][0]["execution"] == expected
         if refused:

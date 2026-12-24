@@ -41,7 +41,6 @@ class RetellCall(HostedCall):
         super().__init__(None, 48000)
         self.agent = agent
         self.key = key
-        self.call_id = None
 
     def account(self):
         return Hosted("retellai", "agent_id", self.agent, self.key.get_secret_value())
@@ -85,12 +84,15 @@ class RetellCall(HostedCall):
         self.expect_greeting = config["start_speaker"] == "agent"
         return version
 
+    def valid_id(self, call_id):
+        return (
+            isinstance(call_id, str)
+            and re.fullmatch(HOSTED_ID, call_id) is not None
+            and self.key.get_secret_value() not in call_id
+        )
+
     async def record(self, account, call_id):
-        if (
-            not isinstance(call_id, str)
-            or not re.fullmatch(HOSTED_ID, call_id)
-            or self.key.get_secret_value() in call_id
-        ):
+        if not self.valid_id(call_id):
             raise HostedTargetError("Invalid Retell call ID. Check the Retell dashboard.")
         return await account.verify(
             f"/v2/get-call/{call_id}",
@@ -112,6 +114,10 @@ class RetellCall(HostedCall):
                 ) as response:
                     response.raise_for_status()
                     call = await bounded_json(response, 65536)
+                    call_id = call.get("call_id") if isinstance(call, dict) else None
+                    token = call.get("access_token") if isinstance(call, dict) else None
+                    # Teardown needs the ticket ID even if verification is cancelled.
+                    self.call_id = call_id if self.valid_id(call_id) and call_id != token else None
             except httpx.HTTPStatusError as exc:
                 raise HostedTargetError(
                     f"Retell returned HTTP {exc.response.status_code} during web call creation. "
@@ -121,9 +127,7 @@ class RetellCall(HostedCall):
                 raise HostedTargetError(
                     "Studio could not confirm whether Retell created the web call. Check Retell call logs before retrying."
                 ) from None
-            call_id = call.get("call_id") if isinstance(call, dict) else None
-            token = call.get("access_token") if isinstance(call, dict) else None
-            if call_id == token:
+            if not self.call_id:
                 raise HostedTargetError("Invalid Retell call ID. Check the Retell dashboard.")
             # v3 returns a gateway ticket, without the selected agent or version.
             try:
@@ -132,7 +136,6 @@ class RetellCall(HostedCall):
                 raise HostedTargetError(
                     "Cannot verify the new Retell web call. Check Retell call logs before retrying."
                 ) from None
-            self.call_id = call_id
             if (
                 call.get("transport") != "gateway"
                 or not isinstance(token, str)
