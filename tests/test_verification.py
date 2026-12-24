@@ -461,11 +461,13 @@ async def test_regressions_distinguish_effective_setup(tmp_path):
 
 
 def test_voice_timing_percentiles_exclude_missing_incompatible_and_changed_results():
-    from agent_studio.verification import voice_timing_comparison
+    from agent_studio.verification import voice_measurements, voice_timing_comparison
 
-    def recorded(mode, observations):
+    def recorded(mode, observations, target="websocket"):
         return {
             "mode": mode,
+            "target": target,
+            "adapter": "PCM16",
             "attempts": [
                 {
                     "events": [{"id": i, "kind": "agent"} for i in range(len(observations))],
@@ -489,12 +491,17 @@ def test_voice_timing_percentiles_exclude_missing_incompatible_and_changed_resul
         "new": recorded("audio", [sample(25), {}, sample(80), sample(125)]),
         "changed": recorded("audio", [sample(1000)]),
         "phone": recorded("telephony", [sample(1000)]),
+        "deepgram": recorded("audio", [sample(1000)], "deepgram"),
     }
-    assert voice_timing_comparison([], {"text": {"mode": "text"}}) is None
-    assert voice_timing_comparison([row("old", "phone")], runs) == []
+    measurements = {id: voice_measurements(run) for id, run in runs.items()}
+    assert voice_measurements({"mode": "text"}) is None
+    assert voice_timing_comparison([], {}) is None
+    assert (
+        voice_timing_comparison([row("old", "phone"), row("old", "deepgram")], measurements) == []
+    )
     [audio] = voice_timing_comparison(
         [row("old", "new"), row("old", "changed", "setup_changed")],
-        runs,
+        measurements,
     )
     assert audio["mode"] == "audio"
     assert audio["baseline"]["replies"] == audio["current"]["replies"] == 4

@@ -164,7 +164,7 @@ Open **Voice timing** above the transcript in a saved voice attempt. Supported P
 - **First to last non-silent reply packet** measures arrival times. It may be zero for a single packet and can differ from the duration heard in playback.
 - **Last non-silent reply packet to recognition start** includes Studio’s reply-boundary wait and recognition input preparation. **Recognize reply** measures the recognition call itself.
 
-The attempt’s `voice_timing` map in REST is keyed by saved reply event ID. It identifies `pcm-observed-v1` and `worker-monotonic`. Greetings and ambiguous audio do not supply samples. Earlier runs, Pipecat modes and other adapters without these checkpoints report unavailable. In **Compare launches**, expand **Compare voice timing** to see the baseline and current percentiles. The comparison groups matching setups by mode and counts absent or incompatible measurements as missing. The exported comparison includes the stage aggregates without adding transcripts. The existing **Latency** check still uses its send-to-reply metric.
+The attempt’s `voice_timing` map in REST is keyed by saved reply event ID. It identifies `pcm-observed-v1` and `worker-monotonic`. Greetings and ambiguous audio do not supply samples. Earlier runs, Pipecat modes and other adapters without these checkpoints report unavailable. In **Compare launches**, expand **Compare voice timing** to see the baseline and current percentiles. The comparison groups matching setups by saved target, adapter and mode, and counts absent or incompatible measurements as missing. The exported comparison includes the stage aggregates without adding transcripts. The existing **Latency** check still uses its send-to-reply metric.
 
 ## Hosted voice calls
 

@@ -148,54 +148,69 @@ VOICE_TIMING_STAGES = (
 )
 
 
-def voice_timing_comparison(rows, runs):
-    modes = {}
-    any_voice = any(run.get("mode") in {"audio", "telephony"} for run in runs.values())
-    if not any_voice:
+def voice_measurements(run):
+    mode = run.get("mode")
+    if mode not in {"audio", "telephony"}:
         return None
+    replies = 0
+    stages = {key: [] for key in VOICE_TIMING_STAGES}
+    for attempt in run["attempts"]:
+        measured = attempt.get("voice_timing", {})
+        for event in attempt["events"]:
+            if event["kind"] != "agent":
+                continue
+            replies += 1
+            sample = measured.get(str(event["id"]), {})
+            if (
+                sample.get("definition") != VOICE_TIMING_DEFINITION
+                or sample.get("clock") != VOICE_TIMING_CLOCK
+            ):
+                continue
+            for key, values in stages.items():
+                value = sample.get(key)
+                if type(value) is int and value >= 0:
+                    values.append(value)
+    return (mode, run["target"], run["adapter"]), replies, stages
+
+
+def voice_timing_comparison(rows, measurements):
+    if not measurements:
+        return None
+    cohorts = {}
     for row in rows:
         if row["status"] not in {"regressed", "recovered", "unchanged"}:
             continue
-        before, after = (runs[row[side]["id"]] for side in ("before", "after"))
-        mode = before.get("mode")
-        if mode not in {"audio", "telephony"} or after.get("mode") != mode:
+        before, after = (measurements.get(row[side]["id"]) for side in ("before", "after"))
+        # Same mode alone does not guarantee the same reply boundary.
+        if not before or not after or before[0] != after[0]:
             continue
-        sides = modes.setdefault(mode, ([], []))
-        for run, side in zip((before, after), sides, strict=True):
-            for attempt in run["attempts"]:
-                measured = attempt.get("voice_timing", {})
-                for event in attempt["events"]:
-                    if event["kind"] == "agent":
-                        side.append(measured.get(str(event["id"]), {}))
+        baseline, current = cohorts.setdefault(before[0], ([], []))
+        baseline.append(before)
+        current.append(after)
 
-    def summarize(replies):
+    def summarize(members):
         stages = {}
         for key in VOICE_TIMING_STAGES:
-            values = sorted(
-                sample[key]
-                for sample in replies
-                if sample.get("definition") == VOICE_TIMING_DEFINITION
-                and sample.get("clock") == VOICE_TIMING_CLOCK
-                and type(sample.get(key)) is int
-                and sample[key] >= 0
-            )
+            values = sorted(value for _, _, samples in members for value in samples[key])
             n = len(values)
             stages[key] = {
                 "count": n,
                 "p50": values[ceil(n * 0.5) - 1] if n else None,
                 "p95": values[ceil(n * 0.95) - 1] if n else None,
             }
-        return {"replies": len(replies), "stages": stages}
+        return {"replies": sum(replies for _, replies, _ in members), "stages": stages}
 
     return [
         {
             "mode": mode,
+            "target": target,
+            "adapter": adapter,
             "definition": VOICE_TIMING_DEFINITION,
             "clock": VOICE_TIMING_CLOCK,
             "baseline": summarize(baseline),
             "current": summarize(current),
         }
-        for mode, (baseline, current) in sorted(modes.items())
+        for (mode, target, adapter), (baseline, current) in sorted(cohorts.items())
     ]
 
 

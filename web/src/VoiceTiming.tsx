@@ -105,6 +105,8 @@ type TimingSummary = {
 
 export type VoiceTimingCohort = {
   mode: string;
+  target: string;
+  adapter: string;
   definition: string;
   clock: string;
   baseline: TimingSummary;
@@ -124,12 +126,12 @@ export function ComparedVoiceTiming({
       {cohorts.length ? (
         cohorts.map((cohort) => (
           <section
-            key={cohort.mode}
+            key={JSON.stringify([cohort.mode, cohort.target, cohort.adapter])}
             aria-label={cohort.mode + " timing"}
             className="space-y-2"
           >
             <p className="muted">
-              {cohort.mode} · {cohort.definition} · Studio worker
+              {cohort.target} · {cohort.mode} · {cohort.definition}
             </p>
             <dl className="space-y-2">
               {stages.map(([stage, label]) => (

@@ -41,6 +41,7 @@ from .verification import (
     outcome,
     regressions,
     report,
+    voice_measurements,
     voice_timing_comparison,
 )
 from .voice_worker import PcmCall, VapiCall, VapiTransportError
@@ -1224,15 +1225,16 @@ class Workspace:
 
     def regression_report(self, id, baseline=""):
         previous, launch = self._comparison(id, baseline)
-        runs = {}
+        measurements = {}
 
         def get(run_id):
             run = self.get(run_id)
-            runs[run_id] = run
+            if captured := voice_measurements(run):
+                measurements[run_id] = captured
             return run
 
         rows = regressions(launch_results(previous, get), launch_results(launch, get))
-        voice_timing = voice_timing_comparison(rows, runs)
+        voice_timing = voice_timing_comparison(rows, measurements)
         return {
             "selection": launch["selection"],
             "baseline": previous["ids"][0],
