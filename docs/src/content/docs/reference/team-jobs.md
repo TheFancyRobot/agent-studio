@@ -7,7 +7,17 @@ This optional loopback preview lets a team member or a service queue a published
 
 ## Try the automated exercise
 
-Run the [passkey lab](/agent-studio/reference/passkeys/#try-it-without-a-personal-passkey) in a checkout with Docker. The five tests include a CLI submission, a retry through MCP, a worker running the two booking scenarios and a browser reading the outcomes. The lab also tests a lost response, cancellation and a revoked key. Run `.venv/bin/python -m pytest -q tests/test_team_jobs.py` to check recovery before dispatch and rejection of results for the wrong scope.
+Run the [passkey lab](/agent-studio/reference/passkeys/#try-it-without-a-personal-passkey) in a checkout with Docker. The six tests include a CLI submission, a retry through MCP, a worker running the two booking scenarios and a browser reading the outcomes. The lab also tests a lost response, cancellation and a revoked key. Run `.venv/bin/python -m pytest -q tests/test_team_jobs.py` to check recovery before dispatch and rejection of results for the wrong scope.
+
+A separate rehearsal created a virtual passkey and encrypted catalog with the #57 catalog-only build on a disposable PostgreSQL 19 cluster. Applying migration 006 and starting the #60 build preserved the catalog, the existing browser session, sign-in and service access restrictions. The same user then queued a fictional booking suite that the scoped worker completed. This verifies the tested migration path with fictional data.
+
+## Rehearse restoring a team backup
+
+Before adding migration 006, stop the team server, workers and dispatch timers. Save a database backup and keep the organization keys separately. Preserve the database role setup. A [single-database dump](https://www.postgresql.org/docs/current/app-pgdump.html) omits cluster roles.
+
+Restore into a new database with matching role names and start the old build in isolation with the matching organization key. Check an existing sign-in, a known catalog version and both an allowed and a denied request before reconnecting workers. In a disposable PostgreSQL 19 rehearsal, restoring a pre-006 backup into a fresh cluster preserved those checks. The snapshot did not contain jobs submitted after backup.
+
+Keep the original worker workspace if you reapply the migration and need to recover job evidence. In the rehearsal, explicitly resubmitting the same job ID, scope and catalog revision to that worker reused both saved run IDs without invoking the target again. A restored database or a new worker workspace cannot establish whether a post-backup provider call ran.
 
 ## Prepare the queue
 
