@@ -115,3 +115,9 @@ With the [local service running](/agent-studio/guides/automation/), try these co
 MCP exposes the same `changes` and `runs` arguments. REST uses `GET /api/changes?search=fix` and `GET /api/runs?change=fix-17`. Omit `change` for all runs. Send an empty value for untagged runs. URL-encode special characters such as `#` as `%23`.
 
 Both lists return up to 100 entries, newest first. Use **Next** or increment `offset` by 100 until you receive fewer than 100. If new runs start while paging, refresh from the first page. Use the returned run ID with `show` to read its evidence.
+
+## Compare release trends
+
+Start dataset plans with a change reference for each release. Open **Changes → Release trends** and expand a case group. Each row shows the original passed and failed attempts, the planned count, and any inconclusive attempts. **Unstable** means that the same setup recorded both a pass and a failure for that change. Use the run buttons to inspect the original result and its evidence. Rejudging preserves the trend.
+
+Groups have the same case revision, scenario template, target, saved environment and evaluation definition. A changed criterion or case revision appears in a separate group. Compare the counts when attempt totals differ. The view covers the latest 200 graded dataset runs with change references. It leaves the automated gate and any human release decision independent.

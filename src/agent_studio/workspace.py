@@ -35,7 +35,15 @@ from .providers import Account, CatalogEntry, HostedTargetError, profile_names
 from .schema import Project, Scenario, digest, parse
 from .sdk import MAX_EVENT_SIZE, Event
 from .storage import keychain_prompt, locked, staged_history, storage, sync_directory, unlock_mode
-from .verification import GatePolicy, github_link, launch_results, outcome, regressions, report
+from .verification import (
+    GatePolicy,
+    github_link,
+    launch_results,
+    outcome,
+    regressions,
+    release_trends,
+    report,
+)
 from .voice_worker import PcmCall, VapiCall, VapiTransportError
 
 MAX_AUDIO_BYTES = 128 * 1024 * 1024
@@ -922,6 +930,36 @@ class Workspace:
             "actors": json.loads(actors),
             "items": items,
         }
+
+    def release_trends(self):
+        limit = 200
+        rows = self.db.execute(
+            """
+            SELECT id, change_ref(json_extract(body,'$.change')) AS change,
+                json_extract(body,'$.started') AS started,
+                json_extract(body,'$.target') AS target,
+                json_extract(body,'$.provenance.deployment') AS environment,
+                json_extract(body,'$.mode') AS mode,
+                json_extract(body,'$.adapter') AS adapter,
+                json_extract(body,'$.speech') AS speech,
+                json_extract(body,'$.caller') AS caller,
+                json_extract(body,'$.tool_policy') AS tools,
+                json_extract(body,'$.scenario') AS scenario,
+                json_extract(body,'$.case') AS "case",
+                json_extract(body,'$.grades[0]') AS grade
+            FROM runs
+            WHERE json_extract(body,'$.case.id') IS NOT NULL
+                AND json_extract(body,'$.original_graded') = 1
+                AND change_ref(json_extract(body,'$.change')) != ''
+            ORDER BY rowid DESC LIMIT ?
+            """,
+            (limit + 1,),
+        )
+        runs = _records(rows)
+        for run in runs[:limit]:
+            for field in ("scenario", "case", "grade", "speech", "caller"):
+                run[field] = json.loads(run[field]) if run[field] else None
+        return {"cohorts": release_trends(runs[:limit]), "truncated": len(runs) > limit}
 
     def history(self, offset=0, change=None, metric=None, search=""):
         return _records(
