@@ -8,9 +8,14 @@ test("preview and exchange a redacted trace without replay", async ({
   await page.emulateMedia({ colorScheme: "dark" });
   await page.setViewportSize({ width: 320, height: 780 });
   const count = async () =>
-    (await (await request.get("/api/runs")).json()).length;
+    (
+      await (
+        await request.get("/api/runs?change=trace-roundtrip-fixture")
+      ).json()
+    ).length;
   const before = await count();
   await page.goto("/");
+  await page.getByLabel("Change reference").fill("trace-roundtrip-fixture");
   await page
     .getByRole("button", { name: "Run test", exact: true })
     .press("Enter");
