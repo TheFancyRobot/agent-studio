@@ -2,7 +2,7 @@ import { CallOutputs } from "./CallOutputs";
 import { LaunchReport, GateSummary, type Gate } from "./LaunchReport";
 import { LaunchGrades } from "./LaunchGrades";
 import { Settings } from "./Settings";
-import { Regressions } from "./Regressions";
+import { Regressions, type LaunchInvestigation } from "./Regressions";
 import { AgentVersion, VersionFields } from "./Provenance";
 import { VoiceTurn } from "./VoiceTurn";
 import type { Comparison } from "./types";
@@ -635,14 +635,27 @@ function Verification({
   id,
   selection,
   multiple,
+  comparing,
+  setComparing,
+  restore,
+  restoreKey,
+  openOriginal,
   open,
 }: {
   id: string;
   selection: string;
   multiple: boolean;
+  comparing: boolean;
+  setComparing: (open: boolean) => void;
+  restore?: LaunchInvestigation;
+  restoreKey?: string;
+  openOriginal: (
+    id: string,
+    graded: boolean,
+    review: LaunchInvestigation,
+  ) => void;
   open: (id: string, edition: number) => void;
 }) {
-  const [comparing, compare] = useState(false);
   const [grading, rejudge] = useState<string>();
   const [gate, setGate] = useState<Gate>();
   const [error, setError] = useState("");
@@ -682,7 +695,7 @@ function Verification({
           </button>
         )}
         <LaunchReport id={id} selection={selection} />
-        <button className="linkbtn" onClick={() => compare(true)}>
+        <button className="linkbtn" onClick={() => setComparing(true)}>
           Compare launches
         </button>
         {multiple && (
@@ -703,20 +716,17 @@ function Verification({
       {comparing && (
         <Modal
           title={"Compare launches · " + selection}
-          close={() => compare(false)}
+          close={() => setComparing(false)}
         >
           <Regressions
-            key={id}
+            key={restoreKey ?? id}
             id={id}
+            restore={restore}
             preview={(baseline) => {
-              compare(false);
+              setComparing(false);
               rejudge(baseline);
             }}
-            open={(member, original) => {
-              compare(false);
-              if (original) location.hash = evidenceHash(member, 1, 1);
-              else open(member, 0);
-            }}
+            open={openOriginal}
           />
         </Modal>
       )}
@@ -828,6 +838,8 @@ function setupChangedSince(previous: Project, next: Project) {
   );
 }
 
+type ReviewHistory = Investigation | LaunchInvestigation;
+
 function App() {
   const [theme, setTheme] = useState(localStorage.theme ?? "System");
   const [home, setHome] = useState(localStorage.home ?? "Scenarios");
@@ -847,8 +859,8 @@ function App() {
   const [link, setLink] = useState(readEvidence);
   const [id, open] = useState(link.id);
   const pendingEvent = useRef(link.event);
-  const investigations = useRef(new Map<string, Investigation>());
-  const [restore, setRestore] = useState<Investigation>();
+  const investigations = useRef(new Map<string, ReviewHistory>());
+  const [restore, setRestore] = useState<ReviewHistory>();
   const [run, view] = useState<Run>();
   // A stream event can finish the run before history refreshes.
   function display(snapshot?: Run, rows?: Summary[]) {
@@ -1005,15 +1017,19 @@ function App() {
     returnTo?: string,
   ) {
     if (
-      !destination &&
-      (returnTo ||
-        location.hash.slice(1) !== value ||
-        (!value && (window.history.state?.scenario ?? "") !== scenarioId))
+      returnTo ||
+      (!destination &&
+        (location.hash.slice(1) !== value ||
+          (!value && (window.history.state?.scenario ?? "") !== scenarioId)))
     )
       window.history.pushState(
         value ? (returnTo ? { returnTo } : null) : { scenario: scenarioId },
         "",
-        value ? "#" + value : location.pathname,
+        destination?.grade
+          ? evidenceHash(value, destination.grade, destination.attempt ?? 1)
+          : value
+            ? "#" + value
+            : location.pathname,
       );
     draftView.current++;
     if (value !== id || (!value && scenarioId !== selected)) {
@@ -1067,7 +1083,11 @@ function App() {
       modal("navigation");
     } else searchInput.current?.focus();
   }
-  function selectRun(key: string, investigation?: Investigation) {
+  function selectRun(
+    key: string,
+    investigation?: ReviewHistory,
+    destination?: ReturnType<typeof readEvidence>,
+  ) {
     let returnTo;
     if (investigation) {
       returnTo = crypto.randomUUID();
@@ -1081,7 +1101,7 @@ function App() {
     focusDestination.current = "task";
     modal("");
     setFollow(false);
-    show(key, "", undefined, returnTo);
+    show(key, "", destination, returnTo);
   }
   function selectScenario(key: string) {
     focusDestination.current = "task";
@@ -1123,8 +1143,21 @@ function App() {
     const state = window.history.state;
     const investigation = investigations.current.get(state?.investigation);
     setRestore(investigation);
-    if (investigation) modal(investigation.allRuns ? "history" : "changes");
-    else if (dialog === "history" || dialog === "changes") modal("");
+    if (investigation) {
+      modal(
+        "comparison" in investigation
+          ? "comparison"
+          : investigation.allRuns
+            ? "history"
+            : "changes",
+      );
+    } else if (
+      dialog === "history" ||
+      dialog === "changes" ||
+      dialog === "comparison"
+    ) {
+      modal("");
+    }
     if (location.hash) {
       setFollow(false);
       const destination = readEvidence();
@@ -2061,7 +2094,12 @@ function App() {
                         className="linkbtn"
                         onClick={() => window.history.back()}
                       >
-                        Back to {backTo.allRuns ? "All runs" : "Changes"}
+                        Back to{" "}
+                        {"comparison" in backTo
+                          ? "launch comparison"
+                          : backTo.allRuns
+                            ? "All runs"
+                            : "Changes"}
                       </button>
                     )}
                     {run ? <History /> : <FlaskConical />}
@@ -3100,6 +3138,44 @@ function App() {
                       id={run.id}
                       selection={run.launch.selection}
                       multiple={run.launch.ids.length > 1}
+                      comparing={dialog === "comparison"}
+                      setComparing={(value) => {
+                        setRestore(undefined);
+                        if (value) setFollow(false);
+                        else if (restore && "comparison" in restore) {
+                          window.history.replaceState(
+                            {
+                              ...window.history.state,
+                              investigation: undefined,
+                            },
+                            "",
+                          );
+                        }
+                        modal(value ? "comparison" : "");
+                      }}
+                      restore={
+                        restore && "comparison" in restore ? restore : undefined
+                      }
+                      restoreKey={
+                        restore && "comparison" in restore
+                          ? window.history.state?.investigation
+                          : undefined
+                      }
+                      openOriginal={(member, graded, review) =>
+                        selectRun(
+                          member,
+                          review,
+                          graded
+                            ? {
+                                id: member,
+                                grade: 1,
+                                attempt: 1,
+                                event: undefined,
+                                invalid: false,
+                              }
+                            : undefined,
+                        )
+                      }
                       open={(member, version) => {
                         setFollow(false);
                         show(member);
@@ -3191,7 +3267,9 @@ function App() {
         >
           <Changes
             key={window.history.state?.investigation}
-            restore={restore}
+            restore={
+              restore && !("comparison" in restore) ? restore : undefined
+            }
             open={selectRun}
             historySearch={dialog === "history" ? filter.trim() : undefined}
           />
