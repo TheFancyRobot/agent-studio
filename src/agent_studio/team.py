@@ -10,6 +10,8 @@ from uuid import UUID
 
 from .storage import sync_directory, write_private
 
+JOB_ACTIONS = ("submit", "status", "trace", "cancel", "recent")
+
 
 def arguments(parser):
     from . import team_jobs, team_projects
@@ -28,7 +30,7 @@ def arguments(parser):
     serve.add_argument(
         "--retention", action="store_true", help="Apply operator-configured retention every minute"
     )
-    for name in ("check", "catalog", "mcp", "submit", "status", "cancel", "recent"):
+    for name in ("check", "catalog", "mcp", *JOB_ACTIONS):
         cmd = commands.add_parser(name)
         cmd.add_argument("--origin", required=True)
         cmd.add_argument("--file", type=Path, required=True)
@@ -38,7 +40,7 @@ def arguments(parser):
                 cmd.add_argument(field)
         if name == "check":
             cmd.add_argument("permission")
-        if name in ("submit", "status", "cancel"):
+        if name in JOB_ACTIONS and name != "recent":
             cmd.add_argument("job", type=UUID)
         if name == "submit":
             cmd.add_argument("selection")
@@ -84,10 +86,10 @@ def require_private_location(output):
 
 
 def execute(operation, **args):
-    if operation in ("check", "catalog", "mcp", "submit", "status", "cancel", "recent"):
+    if operation in ("check", "catalog", "mcp", *JOB_ACTIONS):
         from . import team_client
 
-        if operation in ("submit", "status", "cancel", "recent"):
+        if operation in JOB_ACTIONS:
             print(team_client.job_request(action=operation, **args).model_dump_json())
             return
         if operation == "mcp":
@@ -113,10 +115,10 @@ def execute(operation, **args):
         from . import team_schedule
 
         return team_schedule.execute(operation, **args)
-    if operation == "work":
+    if operation in ("work", "share-trace"):
         from .team_jobs import work
 
-        return work(**args)
+        return work(operation=operation, **args)
     if operation == "serve":
         from urllib.parse import urlsplit
 

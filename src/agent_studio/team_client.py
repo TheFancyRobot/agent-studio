@@ -7,7 +7,8 @@ from uuid import UUID
 
 import httpx
 
-from .team_jobs import Cancellation, Queue, Receipt, Submission
+from .team import JOB_ACTIONS
+from .team_jobs import Cancellation, Queue, Receipt, SharedTrace, Submission
 from .team_keys import _token
 from .team_projects import Catalog
 
@@ -64,7 +65,7 @@ def _request(
             if action == "recent":
                 return Queue.model_validate_json(response.content)
             if job is not None:
-                model = Cancellation if action == "cancel" else Receipt
+                model = {"cancel": Cancellation, "trace": SharedTrace}.get(action, Receipt)
                 receipt = model.model_validate_json(response.content)
                 if receipt.id != job.hex:
                     raise ValueError("Wrong job")
@@ -94,7 +95,7 @@ def catalog(origin, file, ca, organization, project, environment):
 
 
 def job_request(origin, file, ca, organization, project, environment, action, job=None, **data):
-    if action not in ("submit", "status", "cancel", "recent"):
+    if action not in JOB_ACTIONS:
         raise ValueError("Unknown job operation.")
     if action == "submit":
         try:
@@ -180,6 +181,11 @@ def mcp_server(origin, file, ca):
     def job_status(organization: str, project: str, environment: str, job: str) -> Receipt:
         """Read current job status and any permitted outcome summary by job UUID."""
         return job_action("status", organization, project, environment, job)
+
+    @server.tool(annotations=read)
+    def job_trace(organization: str, project: str, environment: str, job: str) -> SharedTrace:
+        """Read the redacted event lineage explicitly shared for this job."""
+        return job_action("trace", organization, project, environment, job)
 
     @server.tool(annotations=removes)
     def cancel_job(organization: str, project: str, environment: str, job: str) -> Cancellation:

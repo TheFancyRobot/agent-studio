@@ -397,7 +397,7 @@ def test_team_passkey_lifecycle():
                 INSERT INTO studio.grants VALUES
                   ('north','00000000-0000-0000-0000-000000000001','tester','demo','dev'),
                   ('north','00000000-0000-0000-0000-000000000003','reviewer','demo','dev');
-                INSERT INTO studio.summary_limits VALUES ('north','demo','dev',7,true);
+                UPDATE studio.summary_limits SET reviews=true WHERE org='north' AND environment='dev';
             """)
         invite("tester")
         invite("reviewer", reviewer, label="bob")
@@ -418,6 +418,8 @@ def verify_review_policy(keys, reviewer):
     for service in ("agent-studio-team", "agent-studio-worker"):
         with pytest.raises(psycopg.errors.InsufficientPrivilege), team.connect(service) as db:
             db.execute("SELECT * FROM studio.job_reviews")
+        with pytest.raises(psycopg.errors.InsufficientPrivilege), team.connect(service) as db:
+            db.execute("SELECT * FROM studio.job_traces")
     with team.connect("agent-studio") as db:
         [(job, author, revision, sealed)] = db.execute(
             "SELECT job_id,reviewer,revision,outcome FROM studio.job_reviews"
@@ -438,7 +440,14 @@ def verify_review_policy(keys, reviewer):
             keys, sessions[who], False, env, job, "review" if change else "status", change or {}
         )
 
+    def trace(env=scope):
+        return team_jobs.request(keys, sessions["bob"], False, env, job, "trace", {})
+
     original = request()
+    assert original["has_trace"] and "trace" not in original
+    assert trace()["trace"]["id"] == job.hex
+    assert trace(("north", "demo", "prod")) is None
+    assert trace(("south", "demo", "dev")) is None
     assert original["review"]["decision"] == "cleared"
     assert request(who="alice")["review"]["can_review"] is False
     edit = {"decision": "pass", "revision": 3, "evidence": original["review"]["evidence"]}
@@ -472,11 +481,12 @@ def verify_review_policy(keys, reviewer):
     with team.connect("agent-studio") as db:
         db.execute("UPDATE studio.summary_limits SET reviews=true,days=0 WHERE org='north'")
     hidden = request()
+    assert trace() is None and "has_trace" not in hidden
     assert hidden["summary"] is None and "review" not in hidden and request(edit) is None
     with team.connect("agent-studio") as db:
         db.execute("UPDATE studio.summary_limits SET days=1 WHERE org='north'")
         db.execute("UPDATE studio.grants SET role='viewer' WHERE principal=%s", (reviewer,))
-    assert request() is None and request(edit) is None
+    assert request() is None and request(edit) is None and trace() is None
     with team.connect("agent-studio") as db:
         db.execute("UPDATE studio.grants SET role='reviewer' WHERE principal=%s", (reviewer,))
 
@@ -500,6 +510,7 @@ def verify_review_policy(keys, reviewer):
             "INSERT INTO studio.retention_policy(org,clear_expired_summaries) VALUES ('north',true)"
         )
     assert "review" not in request()
+    assert "has_trace" not in request() and trace() is None
     assert request({**edit, "revision": 4}) is None
     with team.connect() as db:
         db.execute("SELECT studio.prune_expired_summaries()")
@@ -508,6 +519,7 @@ def verify_review_policy(keys, reviewer):
             None,
         )
         assert not db.execute("SELECT FROM studio.job_reviews WHERE job_id=%s", (job,)).fetchall()
+        assert not db.execute("SELECT FROM studio.job_traces WHERE job_id=%s", (job,)).fetchall()
 
 
 async def verify_service_access(lab, studio, client):
@@ -588,6 +600,7 @@ async def verify_service_access(lab, studio, client):
         "project_catalog",
         "submit_job",
         "job_status",
+        "job_trace",
         "cancel_job",
         "recent_jobs",
     }
@@ -925,6 +938,46 @@ async def verify_jobs(agent, studio, flags, target, catalog, lab, client, auth):
         ]
         assert (await agent.call_tool("job_status", lost)).structured_content == failure
         assert len(requests) == 1 and requests[0]["messages"][-1]["role"] == "user"
+    share = [
+        "team",
+        "share-trace",
+        lost["job"],
+        *work[3:-3],
+        "--scenario",
+        "reschedule",
+        "--attempt",
+        "1",
+    ]
+    await run(*share, expected=2)
+    assert (await agent.call_tool("job_trace", lost)).is_error
+    with team.connect("agent-studio") as db:
+        db.execute("""INSERT INTO studio.summary_limits (org,project,environment,days,traces)
+            VALUES ('north','demo','dev',7,true)""")
+    preview = json.loads(await run(*share))
+    assert not preview["shared"] and preview["trace"]["id"] == lost["job"]
+    assert preview["trace"]["file"]["events"] == [
+        {"id": 1, "parent": None, "turn": 1, "kind": "caller"}
+    ]
+    assert (await agent.call_tool("job_trace", lost)).is_error
+    await run(*share, "--confirm", "0" * 64, expected=2)
+    confirm = [*share, "--confirm", preview["revision"]]
+    for _ in range(2):
+        assert json.loads(await run(*confirm)) == {**preview, "shared": True}
+    assert (await agent.call_tool("job_trace", lost)).structured_content == preview["trace"]
+    assert (await agent.call_tool("job_status", lost)).structured_content == failure
+    assert (await agent.call_tool("job_trace", {**lost, "environment": "prod"})).is_error
+    assert (
+        json.loads(await run("team", "trace", "north", "demo", "dev", lost["job"], *flags))
+        == preview["trace"]
+    )
+    with team.connect("agent-studio") as db:
+        [(sealed,)] = db.execute("SELECT payload FROM studio.job_traces").fetchall()
+        assert b"reschedule" not in sealed and b"caller" not in sealed
+        db.execute("UPDATE studio.summary_limits SET traces=false WHERE org='north'")
+    await run(*confirm, expected=2)
+    assert (await agent.call_tool("job_trace", lost)).is_error
+    with team.connect("agent-studio") as db:
+        db.execute("UPDATE studio.summary_limits SET traces=true WHERE org='north'")
     env.pop("STUDIO_TARGET_URL")
     env.pop("STUDIO_TARGET_MODEL")
     prune = ["team", "prune-worker", "--workspace", workspace]
@@ -959,6 +1012,7 @@ async def verify_jobs(agent, studio, flags, target, catalog, lab, client, auth):
     restricted = (await agent.call_tool("recent_jobs", target)).structured_content
     assert restricted == {"can_start": True, "can_cancel": True, "can_read": False, "jobs": []}
     assert (await agent.call_tool("job_status", args)).is_error
+    assert (await agent.call_tool("job_trace", lost)).is_error
     other = {**args, "job": uuid4().hex}
     assert not (await agent.call_tool("submit_job", {**other, **spec})).is_error
     # A successful cancellation and its retries must not reveal a version to a non-reader.
@@ -978,11 +1032,13 @@ async def verify_jobs(agent, studio, flags, target, catalog, lab, client, auth):
             "WHERE org='north' AND role='submitter'"
         )
     assert (await agent.call_tool("cancel_job", other)).structured_content == cancelled
+    assert (await agent.call_tool("job_trace", lost)).is_error
     with team.connect("agent-studio") as db:
         db.execute(
             "UPDATE studio.roles SET permissions='{project.read,run.start,run.cancel,evidence.read}' "
             "WHERE org='north' AND role='submitter'"
         )
+    assert (await agent.call_tool("job_trace", lost)).structured_content == preview["trace"]
     assert (await agent.call_tool("cancel_job", other)).structured_content == {
         **cancelled,
         "version": 1,

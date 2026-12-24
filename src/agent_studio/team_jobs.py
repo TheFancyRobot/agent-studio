@@ -16,6 +16,7 @@ from pydantic import Field, TypeAdapter
 from . import team_projects, team_schedule
 from .schema import Name, Schema, digest
 from .team import connect
+from .traces import TraceFile, redacted_report
 
 
 class Submission(Schema):
@@ -35,6 +36,13 @@ class Summary(Schema):
     revision: str = Field(pattern="^[0-9a-f]{64}$")
     target: Name
     results: list[Outcome] = Field(min_length=1, max_length=100)
+
+
+class SharedTrace(Schema):
+    id: str = Field(pattern="^[0-9a-f]{32}$")
+    scenario: Name
+    attempt: int = Field(ge=1, le=20)
+    file: TraceFile
 
 
 class Review(Schema):
@@ -77,11 +85,17 @@ def arguments(commands):
     worker = commands.add_parser(
         "work", allow_abbrev=False, help="Approve one queued job on a dedicated encrypted workspace"
     )
-    worker.add_argument("job", type=UUID)
-    worker.add_argument("--workspace", type=Path, required=True)
-    worker.add_argument("--organization", required=True)
-    worker.add_argument("--project", required=True)
-    worker.add_argument("--environment", required=True)
+    share = commands.add_parser(
+        "share-trace", allow_abbrev=False, help="Preview or attach one redacted worker trace"
+    )
+    for cmd in (worker, share):
+        cmd.add_argument("job", type=UUID)
+        cmd.add_argument("--workspace", type=Path, required=True)
+        for field in ("organization", "project", "environment"):
+            cmd.add_argument("--" + field, required=True)
+    share.add_argument("--scenario", required=True)
+    share.add_argument("--attempt", type=int, required=True)
+    share.add_argument("--confirm", metavar="REVISION")
     worker.add_argument("--selection", required=True)
     worker.add_argument("--target", required=True)
     worker.add_argument("--recover", action="store_true")
@@ -216,7 +230,7 @@ def request(keys, token, service, scope, job, action, body):
 
         change = Review.model_validate(body)
         conflict = suppress(SerializationFailure)
-    elif action not in ("status", "cancel") or body:
+    elif action not in ("status", "cancel", "trace") or body:
         return None
     # Roll back a competing save before returning the same rejection as a stale revision.
     with conflict, connect() as db:
@@ -235,8 +249,17 @@ def request(keys, token, service, scope, job, action, body):
             )
         # Read the result and all review permissions from a single grant snapshot.
         db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+        attachment = None
+        if (not service or action == "trace") and db.execute(
+            "SELECT to_regprocedure('studio.job_trace(bytea,boolean,text,text,text,uuid)') IS NOT NULL"
+        ).fetchone()[0]:
+            row = db.execute("SELECT * FROM studio.job_trace(%s,%s,%s,%s,%s,%s)", params).fetchone()
+            if row:
+                *row, attachment = row
+        elif action == "trace":
+            return None
         # Older queue installations still support status while awaiting migration 007.
-        if (
+        elif (
             not service
             and db.execute(
                 "SELECT to_regprocedure('studio.job_preview(bytea,text,text,text,uuid)') IS NOT NULL"
@@ -257,11 +280,25 @@ def request(keys, token, service, scope, job, action, body):
             if state == "finished" and encrypted is not None
             else None
         )
+        if action == "trace":
+            if not summary or attachment is None:
+                return None
+            shared = unseal(
+                cipher, (*scope, digest(encrypted.hex())), job, version, SharedTrace, attachment
+            )
+            if shared.id != job.hex or shared.scenario not in {r.scenario for r in summary.results}:
+                return None
+            if service:
+                return shared
         receipt = Receipt(id=job.hex, version=version, state=state, summary=summary)
         if not preview:
             return None if change else receipt
         selection = unseal(cipher, scope, job, version, Submission, preview[0]).selection
         result = {**receipt.model_dump(), "selection": selection}
+        if summary and attachment is not None:
+            result["has_trace"] = True
+            if action == "trace":
+                result["trace"] = shared.model_dump()
         review = summary and job_review(db, cipher, token, scope, job, version, encrypted, change)
         if review:
             result["review"] = review
@@ -270,11 +307,95 @@ def request(keys, token, service, scope, job, action, body):
         return result
 
 
-def work(workspace, **args):
+def launch_key(scope, job, version, revision):
+    return "team/" + digest([*scope, job.hex, version, revision])
+
+
+def worker_trace(w, scope, job, version, summary, scenario, attempt):
+    if not w.encrypted:
+        raise ValueError("Use a dedicated encrypted worker workspace.")
+    ids = w.launch_ids(launch_key(scope, job, version, summary.revision))
+    invalid = "Check the worker workspace, job and scenario against the published result."
+    if len(ids) != len(summary.results):
+        raise ValueError(invalid)
+    for run_id, outcome in zip(ids, summary.results, strict=True):
+        if outcome.scenario != scenario:
+            continue
+        run = w.get(run_id)
+        if (
+            run["actor"] != "team"
+            or run["launch"]["ids"] != ids
+            or run["launch"]["selection"] != summary.selection
+            or run["revision"] != summary.revision
+            or run["target"] != summary.target
+            or run["scenario"]["id"] != scenario
+            or run["execution"] != outcome.execution
+            or run["original_verdict"] != outcome.verdict
+        ):
+            raise ValueError(invalid)
+        return SharedTrace(
+            id=job.hex,
+            scenario=scenario,
+            attempt=attempt,
+            file=redacted_report(run, attempt),
+        )
+    raise ValueError(invalid)
+
+
+def share_trace(w, job, organization, project, environment, scenario, attempt, confirm):
+    import psycopg
+
+    scope = (organization, project, environment)
+    cipher = team_projects.project_cipher()
+    query = "SELECT * FROM studio.share_trace(%s,%s,%s,%s,%s,%s)"
+    try:
+        with connect("agent-studio-worker") as db:
+            row = db.execute(query, (*scope, job, None, None)).fetchone()
+        if not row:
+            raise ValueError("Check the worker, sharing policy and result expiry.")
+        version, encrypted, existing = row
+        summary = unseal(cipher, scope, job, version, Summary, encrypted)
+        trace = worker_trace(w, scope, job, version, summary, scenario, attempt)
+        bound = (*scope, digest(encrypted.hex()))
+        revision = digest([*bound, version, trace.model_dump()])
+        if confirm is not None:
+            if confirm != revision:
+                raise ValueError("Preview this job and trace again before sharing.")
+            payload = seal(cipher, bound, job, version, trace)
+            with connect("agent-studio-worker") as db:
+                row = db.execute(query, (*scope, job, encrypted, payload)).fetchone()
+                if not row or row[0] != version or row[2] is None:
+                    raise ValueError("Result or sharing policy changed. Check the job again.")
+                existing = row[2]
+        if (
+            existing is not None
+            and unseal(cipher, bound, job, version, SharedTrace, existing) != trace
+        ):
+            raise ValueError("This job already has a different trace.")
+    except psycopg.Error:
+        raise ValueError(
+            "Trace unconfirmed. Check migration 013 and preview the same job again."
+        ) from None
+    print(
+        json.dumps(
+            {
+                "scope": scope,
+                "version": version,
+                "trace": trace.model_dump(),
+                "revision": revision,
+                "shared": existing is not None,
+            }
+        )
+    )
+
+
+def work(workspace, *, operation="work", **args):
     from .workspace import Workspace
 
     w = Workspace(workspace)
     try:
+        if operation == "share-trace":
+            return share_trace(w, **args)
         process(w, **args)
     finally:
         w.resources.close()
@@ -326,7 +447,7 @@ def process(
             if approved and approved[:2] != (spec.version, spec.revision):
                 raise ValueError("Scheduled approval no longer matches this job.")
 
-            key = "team/" + digest([*scope, job.hex, version, spec.revision])
+            key = launch_key(scope, job, version, spec.revision)
             summary = asyncio.run(
                 execute(
                     w, key, spec, target, recover, db.commit, approved[2:] if approved else None
