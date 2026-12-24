@@ -45,10 +45,12 @@ def check_frontend_notice(package, root):
     assert response.status_code == 200, f"/third-party.txt returned {response.status_code}"
     assert response.headers["content-type"].split(";")[0] == "text/plain"
     assert response.content == (package / "static" / "third-party.txt").read_bytes()
-    for component in ("react", "@fontsource-variable/ibm-plex-sans"):
-        assert re.search(rf"(?m)^{re.escape(component)} \d+\.\d+\.\d+", response.text), component
-    assert "Permission is hereby granted" in response.text
-    assert "SIL OPEN FONT LICENSE Version 1.1" in response.text
+    sections = re.split(r"(?m)^(?=\S+ \d+\.\d+\.\d+\S*$)", response.text)[1:]
+    for component, marker in (
+        ("react", "Permission is hereby granted"),
+        ("@fontsource-variable/ibm-plex-sans", "SIL OPEN FONT LICENSE Version 1.1"),
+    ):
+        assert any(s.startswith(component + " ") and marker in s for s in sections), component
     print("Verified installed wheel license metadata, license files and /third-party.txt.")
 
 
