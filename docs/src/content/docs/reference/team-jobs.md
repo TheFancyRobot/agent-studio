@@ -195,9 +195,11 @@ Expect one updated environment. No updated row means you still need an environme
 ### Check the decision
 
 1. In each profile, open **Details** for the sandbox and choose **Check status** on the same finished booking job. Compare the full job ID, target, version, revision and results. Initially expect **Human review · No decision**.
-2. As Bob, choose **Needs work** under **Review outcome** and select **Save review**. Saving replaces the current decision. Choose **Clear decision** to remove it. The latest revision and time remain visible.
+2. As Bob, choose **Needs work** under **Review outcome** and select **Save review**. Saving replaces the current decision.
 3. As Alice, choose **Check status** again. Expect **Human review · Needs work** beside the original results. The default tester can read this decision. Saving also requires `evaluation.grade`. The [reviewer role](/agent-studio/reference/team-access/) has both read permissions and can save. Service clients cannot read or write human decisions.
-4. If the result or decision changed, access changed or the response was lost, refresh the queue and check that same job ID before trying again. No automatic retry occurs. A human decision never starts another test.
+4. Optionally, as Bob, choose **Clear decision** and select **Save review**. Check the status again as Alice. Expect **Human review · Cleared** with the latest revision and time.
+
+If the result or decision changed, access changed or the response was lost, refresh the queue and check that same job ID before trying again. No automatic retry occurs. A human decision never starts another test.
 
 Reviews are off by default. Setting `reviews=false` hides decisions on later requests. A decision is also hidden whenever the summary is unavailable. Restoring the settings can reveal an unexpired decision. [Removing the summary](#remove-expired-summaries-manually) also removes the decision. Protect any backups and copies.
 

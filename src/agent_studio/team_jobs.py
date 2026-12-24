@@ -221,6 +221,8 @@ def request(keys, token, service, scope, job, action, body):
             return Cancellation(
                 id=job.hex, state=cancelled[0], version=visible[0] if visible else None
             )
+        # Read the result and all review permissions from a single grant snapshot.
+        db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         # Older queue installations still support status while awaiting migration 007.
         if (
             not service

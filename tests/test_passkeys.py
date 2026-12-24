@@ -443,6 +443,22 @@ def verify_review_policy(keys, reviewer):
     assert request(who="alice")["review"]["can_review"] is False
     edit = {"decision": "cleared", "revision": 2, "evidence": original["review"]["evidence"]}
     assert request(edit, "alice") is None
+
+    # A grant change between reading the result and saving applies on the next request.
+    review = team_jobs.job_review
+
+    def promote(*args):
+        with team.connect("agent-studio") as db:
+            db.execute(
+                "UPDATE studio.grants SET role='reviewer' WHERE org='north' AND principal=%s",
+                (USER,),
+            )
+        return review(*args)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(team_jobs, "job_review", promote)
+        assert request(edit, "alice") is None
+    assert request(who="alice")["review"]["can_review"] is True
     assert request(edit, env=("north", "demo", "prod")) is None
     assert request(edit, env=("south", "demo", "dev")) is None
     assert request({**edit, "evidence": "0" * 64}) is None
