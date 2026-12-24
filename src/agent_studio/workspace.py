@@ -495,6 +495,20 @@ class Workspace:
                     "UPDATE pins SET grade=(SELECT json_array_length(body,'$.grades') FROM runs WHERE runs.id=pins.id)"
                 )
 
+        if "run_id" in {row[1] for row in self.db.execute("PRAGMA table_info(change_reviews)")}:
+            with self.db:
+                self.db.execute("BEGIN IMMEDIATE")
+                self.db.execute("ALTER TABLE change_reviews RENAME COLUMN run_id TO run_ids")
+                self.db.execute(
+                    "ALTER TABLE change_reviews ADD COLUMN reviewer TEXT NOT NULL DEFAULT ''"
+                )
+                self.db.execute("""
+                    UPDATE change_reviews SET
+                        run_ids=CASE WHEN run_ids='' THEN '[]' ELSE json_array(run_ids) END,
+                        decision=CASE decision WHEN 'accepted' THEN 'pass'
+                            WHEN 'changes_requested' THEN 'needs_work' ELSE decision END
+                """)
+
     def activate(self, account, checked, catalog=None, *, restoring=False):
         label = account.label
         shadowed = label in self.overrides
@@ -967,7 +981,9 @@ class Workspace:
             if any(self.get(id).get("change", "").strip() != reference for id in run_ids):
                 raise ValueError("Choose an evidence run for this change reference.")
             self.db.execute(
-                "INSERT INTO change_reviews VALUES (?,?,?,?,?,?,?,?)",
+                """INSERT INTO change_reviews
+                (reference,revision,decision,note,run_ids,reviewer,client,at)
+                VALUES (?,?,?,?,?,?,?,?)""",
                 (reference, revision + 1, *receipt, now()),
             )
         return self.change_review(reference)

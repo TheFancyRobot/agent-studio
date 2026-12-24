@@ -219,3 +219,42 @@ def test_optional_change_review_is_independent_of_automated_results(tmp_path):
             "review" not in client.get("/api/changes", params={"search": REF}).json()["items"][-1]
         )
         assert client.get(gate).json() == before
+
+
+async def test_open_preview_workspace_with_an_earlier_change_review_schema(tmp_path):
+    init(tmp_path)
+    original = Workspace(tmp_path)
+    try:
+        original.db.executescript("""
+            DROP TABLE change_reviews;
+            CREATE TABLE change_reviews (
+                reference TEXT NOT NULL, revision INTEGER NOT NULL, decision TEXT NOT NULL,
+                note TEXT NOT NULL, run_id TEXT NOT NULL, client TEXT NOT NULL, at TEXT NOT NULL,
+                PRIMARY KEY(reference, revision)
+            );
+        """)
+        with original.db:
+            original.db.executemany(
+                "INSERT INTO change_reviews VALUES (?,?,?,?,?,?,?)",
+                [
+                    (REF, 1, "accepted", "old", "1" * 32, "web", "2026-01-01"),
+                    (REF, 2, "changes_requested", "old again", "", "cli", "2026-01-02"),
+                ],
+            )
+    finally:
+        await original.stop()
+
+    upgraded = Workspace(tmp_path)
+    try:
+        state = upgraded.change_review(REF)
+        assert state["revision"] == 2
+        assert [(r["decision"], r["run_ids"], r["reviewer"]) for r in state["entries"]] == [
+            ("needs_work", [], ""),
+            ("pass", ["1" * 32], ""),
+        ]
+        assert (
+            upgraded.save_change_review(REF, 2, "inconclusive", "", [], "QA", "api")["revision"]
+            == 3
+        )
+    finally:
+        await upgraded.stop()

@@ -115,6 +115,10 @@ for (const theme of ["light", "dark"] as const) {
       await expect(dialog.getByLabel("Run filter")).toHaveValue("pass");
       await expect(dialog.getByText(/no longer on this page/)).toHaveCount(0);
       await dialog
+        .getByText("Share review summary", { exact: true })
+        .press("Enter");
+      await dialog.getByLabel(/Include change reference/).check();
+      await dialog
         .getByLabel("Review note (optional)")
         .fill("Draft after opening evidence");
       await expect(
@@ -128,6 +132,9 @@ for (const theme of ["light", "dark"] as const) {
       await expect(
         dialog.getByText("Human review · Inconclusive", { exact: true }),
       ).toBeVisible();
+      await expect(
+        dialog.getByLabel(/Include change reference/),
+      ).not.toBeChecked();
       await expect(dialog.getByLabel("Review note (optional)")).toHaveValue(
         "Draft after opening evidence",
       );

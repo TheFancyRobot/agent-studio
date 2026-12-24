@@ -67,6 +67,7 @@ export function ChangeReview({
           if (!controller.signal.aborted) {
             apply(data);
             includeNote(false);
+            includeIds(false);
             fail("");
           }
         },
