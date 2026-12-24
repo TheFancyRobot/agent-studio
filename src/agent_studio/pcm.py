@@ -15,6 +15,7 @@ from . import deepgram, elevenlabs
 from .providers import synthesize, transcribe
 from .realtime import Realtime
 from .sdk import Event
+from .verification import VOICE_TIMING_CLOCK, VOICE_TIMING_DEFINITION
 
 QUIET = 0.8
 
@@ -71,6 +72,7 @@ class PcmSocket:
         self.socket = self.reader = None
         self.window = self.clip = None
         self.segment = self.started = None
+        self.caller_end = self.caller_prepare_ms = None
         self.last_voice = 0
         self.settling = self.ambiguous = False
         self.audio_done = self.awaiting_old_end = False
@@ -204,7 +206,7 @@ class PcmSocket:
         await self.socket.send(chunk)
         self.last_sent = asyncio.get_running_loop().time()
 
-    async def send(self, pcm, *, interrupt=False):
+    async def send(self, pcm, *, interrupt=False, prepare_ms=None):
         if self.realtime:
             if interrupt:
                 await self.realtime.interrupt()
@@ -212,6 +214,8 @@ class PcmSocket:
             pcm = pcm.ljust(self.rate // 5, b"\0")
         # The peer can answer before the caller's send coroutine resumes.
         self.started, self.segment = None, bytearray()
+        self.caller_end = None
+        self.caller_prepare_ms = prepare_ms
         self.eleven_first = None
         self.eleven_pending = False
         self.awaiting_old_end = interrupt and bool(self.settings) and not self.realtime
@@ -228,6 +232,7 @@ class PcmSocket:
                 self.recorder.add_user(chunk, self.rate)
             if offset + self.frame < len(pcm):
                 await asyncio.sleep(0.02)
+        self.caller_end = time.monotonic()
         if self.realtime:
             await self.realtime.commit()
 
@@ -236,13 +241,15 @@ class PcmSocket:
         if isinstance(text, dict) and "interrupt" in text:
             followup = (await caller_audio(text["interrupt"], self.rate), text["after_ms"] / 1000)
             text = text["text"]
+        prepared_at = time.monotonic()
         pcm = await caller_audio(text, self.rate)
+        prepare_ms = round((time.monotonic() - prepared_at) * 1000)
         # Don't count a greeting or a delayed prompt as an answer.
         while (delay := self.last_voice + QUIET - time.monotonic()) > 0:
             if self.reader.done():
                 self.reader.result()
             await asyncio.sleep(delay)
-        await self.send(pcm)
+        await self.send(pcm, prepare_ms=prepare_ms)
         async for event in self.listen(followup=followup):
             yield event
 
@@ -338,13 +345,32 @@ class PcmSocket:
                     # Extended trailing silence can produce an empty macOS final transcript.
                     while len(audio) > self.frame and is_silence(audio[-self.frame :]):
                         del audio[-self.frame :]
+                    first, last = self.started, self.last_voice
+                    caller_end, caller_prepare_ms = self.caller_end, self.caller_prepare_ms
                     try:
-                        text = (await transcribe(pcm_to_wav(audio, self.rate))).strip()
+                        wav = pcm_to_wav(audio, self.rate)
+                        recognize_at = time.monotonic()
+                        text = (await transcribe(wav)).strip()
                         if self.segment is not None:
                             continue  # A provider interruption replaced this segment during recognition.
                         if not text:
                             raise ValueError("Missing final transcript")
-                        reply = Event(kind="agent", text=text, data={"source": "audio"})
+                        data = {"source": "audio"}
+                        if not greeting and caller_end is not None:
+                            data["voice_timing"] = {
+                                "definition": VOICE_TIMING_DEFINITION,
+                                "clock": VOICE_TIMING_CLOCK,
+                                "caller_prepare_ms": caller_prepare_ms,
+                                "caller_end_to_first_audio_ms": (
+                                    round((first - caller_end) * 1000)
+                                    if first >= caller_end
+                                    else None
+                                ),
+                                "reply_packet_span_ms": round((last - first) * 1000),
+                                "reply_end_to_recognition_ms": round((recognize_at - last) * 1000),
+                                "recognition_ms": round((time.monotonic() - recognize_at) * 1000),
+                            }
+                        reply = Event(kind="agent", text=text, data=data)
                     except Exception:
                         if self.segment is not None:
                             continue

@@ -155,6 +155,17 @@ In a plaintext workspace, if Studio says **Recording missing**, restore the orig
 
 By default, new workspaces keep saved calls in [encrypted history](/agent-studio/guides/encryption/). Playback decrypts audio on demand. New encrypted recordings are limited to 128 MiB per attempt. If a recording exceeds that limit, Studio reports the reason and keeps the transcript and evaluation. Plaintext workspaces, including those created with `init --plaintext`, retain separate WAV files until migration. Local clients with access to Studio can retrieve and delete recordings. Wait for playback or downloads to finish before deleting audio. After the run finishes, **Delete audio** removes only the selected attempt’s audio after confirmation. The transcript, tool data and grades remain. Remove downloaded copies and backups separately. See [automation commands](/agent-studio/guides/automation/#record-a-two-way-test) for CLI and MCP access.
 
+### Inspect observed voice timing
+
+Open **Voice timing** above the transcript in a saved voice attempt. Supported PCM targets record stages on the Studio audio worker’s monotonic clock. The view shows p50 and p95 using nearest rank, and the sample count for each stage. Choose **Slowest reply** to inspect its evidence event.
+
+- **Prepare caller audio** measures local preparation, including speech synthesis for scripted text or resampling for a supplied clip. Interrupted and deferred clips may lack this measurement.
+- **Caller end to first non-silent reply packet** starts after Studio sends the final caller clip frame and ends at the first non-silent reply packet it observes. This includes any network delay and provider processing. Studio leaves the value unavailable when audio overlaps.
+- **First to last non-silent reply packet** measures arrival times. It may be zero for a single packet and can differ from the duration heard in playback.
+- **Last non-silent reply packet to recognition start** includes Studio’s reply-boundary wait and recognition input preparation. **Recognize reply** measures the recognition call itself.
+
+The attempt’s `voice_timing` map in REST is keyed by saved reply event ID. It identifies `pcm-observed-v1` and `worker-monotonic`. Greetings and ambiguous audio do not supply samples. Earlier runs, Pipecat modes and other adapters without these checkpoints report unavailable. In **Compare launches**, expand **Compare voice timing** to see the baseline and current percentiles. The comparison groups matching setups by saved target, adapter and mode, and counts absent or incompatible measurements as missing. The exported comparison includes the stage aggregates without adding transcripts. The existing **Latency** check still uses its send-to-reply metric.
+
 ## Hosted voice calls
 
 For [direct Vapi audio](/agent-studio/guides/vapi/), enable voice for a named account and configure both speech roles. Select the voice target explicitly. Every attempt can incur charges.

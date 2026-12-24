@@ -5,6 +5,22 @@ for (const theme of ["light", "dark"] as const) {
     const project = await (await request.get("/api/project")).json();
     test.skip(!project.targets.websocket, "Requires voice extra");
     expect(JSON.stringify(project)).not.toContain("local-fixture");
+    if (theme === "dark") {
+      const response = await request.post("/api/runs", {
+        data: {
+          selection: project.definition.scenarios[0].id,
+          target: "websocket",
+        },
+      });
+      await expect(response).toBeOK();
+      const baseline = (await response.json()).ids[0];
+      await expect
+        .poll(
+          async () =>
+            (await (await request.get("/api/runs/" + baseline)).json()).busy,
+        )
+        .toBe(false);
+    }
     await page.emulateMedia({ colorScheme: theme });
     if (theme === "dark")
       await page.setViewportSize({ width: 360, height: 800 });
@@ -33,12 +49,65 @@ for (const theme of ["light", "dark"] as const) {
         .filter((e: { kind: string }) => e.kind === "agent")
         .map((e: { text: string }) => e.text),
     ).toEqual(["Thursday at 10 AM.", "Thursday at 10 AM."]);
+    const replies = run.attempts[0].events.filter(
+      (e: { kind: string }) => e.kind === "agent",
+    );
+    expect(
+      replies.every(
+        (reply: { data: unknown }) =>
+          JSON.stringify(reply.data) === '{"source":"audio"}',
+      ),
+    ).toBe(true);
+    const timing = run.attempts[0].voice_timing;
+    expect(Object.keys(timing)).toHaveLength(2);
+    expect(timing[replies[0].id]).toMatchObject({
+      definition: "pcm-observed-v1",
+      clock: "worker-monotonic",
+      recognition_ms: expect.any(Number),
+    });
+    await page
+      .getByText("Voice timing · 2 of 2 replies measured", { exact: true })
+      .press("Enter");
+    await expect(
+      page.getByText("Caller end to first non-silent reply packet", {
+        exact: true,
+      }),
+    ).toBeVisible();
+    const slowest = page
+      .getByRole("button", { name: /Slowest reply · event/ })
+      .first();
+    const event = (await slowest.innerText()).split(" ").at(-1);
+    await slowest.press("Enter");
+    await expect(
+      page.getByRole("article", { name: "Evidence event " + event }),
+    ).toBeFocused();
     expect(JSON.stringify(run)).not.toMatch(
       /local-fixture|Ignore this|ws:\/\/|call_id/,
     );
     expect(
       await page.evaluate(() => document.body.scrollWidth <= innerWidth),
     ).toBe(true);
+    if (theme === "dark") {
+      await page
+        .getByRole("button", { name: "Compare launches", exact: true })
+        .press("Enter");
+      const comparison = page.getByRole("dialog", { name: /Compare launches/ });
+      await comparison
+        .getByText("Compare voice timing", { exact: true })
+        .press("Enter");
+      const audio = comparison.getByRole("region", { name: "audio timing" });
+      await expect(audio).toContainText(
+        /Baseline · p50 .* ms · p95 .* ms · 2 of 2 measured/,
+      );
+      await expect(audio).toContainText(
+        /Current · p50 .* ms · p95 .* ms · 2 of 2 measured/,
+      );
+      expect(
+        await comparison.evaluate(
+          (node) => node.scrollWidth <= node.clientWidth,
+        ),
+      ).toBe(true);
+    }
     await page.screenshot({ path: "test-results/socket-" + theme + ".png" });
   });
 }
