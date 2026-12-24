@@ -531,6 +531,7 @@ export function Editor({
       null,
       2,
     );
+  const [suite, chooseSuite] = useState("");
   const [source, write] = useState(project.source);
   const [mode, modeSet] = useState("Form");
   const [error, fail] = useState("");
@@ -543,6 +544,7 @@ export function Editor({
   }, [preview, focusAttempts]);
   const form = JSON.stringify([
     s,
+    suite,
     fixture,
     rubric,
     profile,
@@ -768,6 +770,9 @@ export function Editor({
                   rubrics,
                   caller_profiles: callerProfiles,
                   scenarios,
+                  suites: suite
+                    ? { ...d.suites, [suite]: [...d.suites[suite], s.id] }
+                    : d.suites,
                 },
               }
             : { source }),
@@ -1072,6 +1077,31 @@ export function Editor({
                 <TargetChoices targets={project.targets} selected={s.target} />
               </select>
             </label>
+            {template && Object.keys(d.suites).length > 0 && (
+              <div>
+                <label className="field">
+                  Add to suite (optional)
+                  <select
+                    className="select"
+                    value={suite}
+                    onChange={(e) => chooseSuite(e.target.value)}
+                  >
+                    <option value="">No suite</option>
+                    {Object.keys(d.suites).map((id) => (
+                      <option key={id} value={id}>
+                        {id}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <p
+                  role="status"
+                  className="muted mt-1 text-sm wrap-anywhere empty:mt-0"
+                >
+                  {suite && `Future runs of ${suite} will include this test.`}
+                </p>
+              </div>
+            )}
             <h3>Caller turns</h3>
             <Shared link={fixture} />
             {linkedTurns ? (

@@ -14,7 +14,7 @@ for (const theme of ["light", "dark"] as const)
       const history = async () => (await request.get("/api/runs")).json();
       await page.emulateMedia({ colorScheme: theme });
       if (theme === "dark")
-        await page.setViewportSize({ width: 360, height: 740 });
+        await page.setViewportSize({ width: 320, height: 740 });
       const total = (await history()).length;
       await page.goto("/#" + ids[0]);
       try {
@@ -28,6 +28,17 @@ for (const theme of ["light", "dark"] as const)
         if (theme === "light") await include.press("Space");
         await btn("Create draft").press("Enter");
         await expect(page.getByLabel("Default target")).toHaveValue("demo");
+        const suite = dialog.getByRole("combobox", {
+          name: "Add to suite (optional)",
+        });
+        await expect(suite).toHaveValue("");
+        if (theme === "dark") {
+          await suite.press("b");
+          await expect(suite).toHaveValue("booking");
+          await expect(dialog).toContainText(
+            "Future runs of booking will include this test.",
+          );
+        }
         const first = page.getByLabel("Turn 1", { exact: true });
         await expect(first).toHaveValue(
           theme === "dark" ? "" : project.definition.scenarios[0].turns[0],
@@ -47,10 +58,25 @@ for (const theme of ["light", "dark"] as const)
         ).toBe(true);
         await btn("Preview").press("Enter");
         await expect(dialog).toContainText("Verify Tuesday instead");
+        if (theme === "dark") {
+          await expect(dialog).toContainText("Changed suites · booking");
+          await btn("Back to edit").press("Enter");
+          await expect(suite).toHaveValue("booking");
+          await btn("Preview").press("Enter");
+        } else await expect(dialog).not.toContainText("Changed suites");
         expect((await read()).source).toBe(project.source);
         await btn("Save changes").press("Enter");
         await expect(dialog).toBeHidden();
-        const saved = (await read()).definition.scenarios.at(-1);
+        const { definition } = await read();
+        const saved = definition.scenarios.at(-1);
+        expect(definition.suites).toEqual(
+          theme === "dark"
+            ? {
+                ...project.definition.suites,
+                booking: [...project.definition.suites.booking, "tuesday"],
+              }
+            : project.definition.suites,
+        );
         expect(saved.id).toBe("tuesday");
         expect(saved.turns).toEqual([
           "Can we move my appointment?",
@@ -98,6 +124,7 @@ async function saveGeneratedDraft(page: Page) {
   const name = page.getByLabel("Name", { exact: true });
   await name.fill("First draft");
   await page.getByLabel("Scenario ID").fill("first");
+  await page.getByLabel("Add to suite (optional)").selectOption("booking");
   await btn("Preview").click();
   const pending = Promise.withResolvers<import("@playwright/test").Route>();
   await page.route("**/api/project", (route) =>
@@ -127,6 +154,9 @@ test("Back keeps edits when a pending draft save later fails", async ({
     "First draft",
   );
   await expect(page.getByLabel("Scenario ID")).toHaveValue("first");
+  await expect(page.getByLabel("Add to suite (optional)")).toHaveValue(
+    "booking",
+  );
 });
 
 test("a late save cannot replace another draft after Back and Forward", async ({
@@ -143,6 +173,7 @@ test("a late save cannot replace another draft after Back and Forward", async ({
   await page.goForward();
   await btn("Create test from failure").click();
   await btn("Create draft").click();
+  await expect(page.getByLabel("Add to suite (optional)")).toHaveValue("");
   await name.fill("Second draft");
   const done = page.waitForEvent(
     "requestfinished",
@@ -168,8 +199,15 @@ test("Back asks before discarding edits to a generated draft", async ({
   await btn("Create test from failure").click();
   await btn("Create draft").click();
   const name = page.getByLabel("Name", { exact: true });
-  await name.fill("My unsaved draft");
+  const suite = page.getByLabel("Add to suite (optional)");
+  await suite.selectOption("booking");
   const url = page.url();
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await page.goBack();
+  await expect(page).toHaveURL(url);
+  await expect(suite).toHaveValue("booking");
+  await suite.selectOption("");
+  await name.fill("My unsaved draft");
   page.once("dialog", (dialog) => dialog.dismiss());
   await page.goBack();
   await expect(page).toHaveURL(url);
