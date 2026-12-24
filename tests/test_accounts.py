@@ -142,7 +142,9 @@ def test_first_catalog_discovery_preserves_launch_until_account_edit(tmp_path, m
         refreshed = client.post("/api/accounts/refresh", json=ref).json()
         assert refreshed["catalog_count"] == 2 and refreshed["revision"] != ref["revision"]
         assert client.post("/api/accounts/remove", json=ref).status_code == 422
-        assert client.get("/api/project").json()["integration_revision"] == revision
+        unchanged = client.get("/api/project").json()
+        assert unchanged["accounts"][0]["revision"] == refreshed["revision"]
+        assert unchanged["integration_revision"] == revision
         assert client.post("/api/runs", json=launch).is_success
 
         rotated = client.post(
@@ -252,6 +254,9 @@ async def test_client_import_keeps_keys_out_of_tools(tmp_path, monkeypatch):
 
         monkeypatch.setattr(httpx, "request", request)
         async with Client(cli.mcp_server()) as session:
+            tools = await session.list_tools()
+            remove = next(t for t in tools if t.name == "remove_account")
+            assert remove.description == cli.remove_account.__doc__
             result = await session.call_tool("save_account", {"provider": "vapi", "name": "qa"})
             assert not result.is_error and VAPI["key"] not in str(result)
             revision = json.loads(result.content[0].text)["revision"]

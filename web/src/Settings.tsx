@@ -570,8 +570,24 @@ function Security({
         {project.encrypted ? (
           <p className="muted">
             Credentials, history and recordings are encrypted together. To set
-            or change the startup passphrase, stop Studio and run{" "}
-            <code>agent-studio set-passphrase</code> in your workspace.
+            or change the startup passphrase, find “Opening workspace at” in the
+            startup terminal. Confirm the path before stopping Studio.{" "}
+            {project.unlock_mode === "file"
+              ? "Keep STUDIO_KEY_FILE set to the original key for this change. Unset it before restarting to test the passphrase."
+              : project.unlock_mode === "keyring"
+                ? "Use the same OS account with its key store unlocked."
+                : "Have your current passphrase ready, even if Studio unlocks automatically."}{" "}
+            Stop Studio.{" "}
+            <a
+              className="link"
+              href="https://thefancyrobot.github.io/agent-studio/guides/encryption/#back-up-and-recover"
+              rel="noreferrer"
+              target="_blank"
+            >
+              Back up the recovery key
+            </a>
+            , then run <code>agent-studio set-passphrase "WORKSPACE"</code>.
+            Replace WORKSPACE with the confirmed path.
           </p>
         ) : (
           <>

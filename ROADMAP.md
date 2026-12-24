@@ -39,6 +39,12 @@ A milestone is complete when its dependencies, deliverables, acceptance tests an
 - **M3, M7** · [Contrast checks](web/tests/studio.spec.ts) cover destructive confirmations in both themes. [Account tests](web/tests/credentials.spec.ts) check that Remove loses its active color while the list is stale and regains it after refresh.
 - **Remaining verification** · Browser fixtures cover keyboard interaction, both themes and narrow screens. A local check verified Vapi target discovery and model listing on a configured inference server. Live account deletion, screen reader checks and participant validation remain open.
 
+## Phase 6 UX verification
+
+- **M0, M1, M6** · [Plugin tests](tests/test_plugins.py) isolate a broken declaration between two valid packages without loading factories. [Operator help](tests/test_startup.py) and [account tests](tests/test_accounts.py) cover the workspace path, the revision for removing credentials, stale writes and MCP descriptions. [Security](web/tests/credentials.spec.ts) covers passphrase, key store and private file instructions.
+- **M7, M8** · The [passkey lab](tests/test_passkeys.py) covers lost enrollment replies, a second virtual device, reset, session expiry, scoped preview and separate worker approval. [Queue tests](web/tests/team.spec.ts) cover submit-only retries, permission changes, receipts and cancellation races. Existing team queues need [migration 007](docs/src/content/docs/reference/team-jobs.md#prepare-the-queue) for selection previews.
+- **M11** · Verify upgrades and rollback on deployed installations, hardware passkeys, screen reader output, separate worker hosts and operator handoffs with participants. The local labs leave those release checks open.
+
 ## Phase 5 UX verification
 
 - **M4, M5** · [Review tests](web/tests/evidence.spec.ts) cover Follow during triage and preview, per-attempt manual and calibration drafts, stale grading, and opening a specific grade and citation after rejudging. [Changes](docs/src/content/docs/guides/changes.md) restores page, filter and row focus, with recovery for a missing row.

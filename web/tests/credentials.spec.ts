@@ -473,6 +473,12 @@ for (const colorScheme of ["dark", "light"] as const) {
       });
       await settings(page);
       await button(page, "Security").press("Enter");
+      await expect(page.getByText(/Opening workspace at/)).toContainText(
+        "current passphrase",
+      );
+      await expect(
+        page.getByRole("link", { name: "Back up the recovery key" }),
+      ).toHaveAttribute("href", /#back-up-and-recover$/);
       await expect(toggle).toBeChecked();
       await expect(toggle).toHaveAccessibleDescription(/automatic unlock/);
       await toggle.press("Space");
@@ -502,6 +508,16 @@ for (const colorScheme of ["dark", "light"] as const) {
       await settings(page);
       await button(page, "Security").click();
       await expect(toggle).toHaveCount(0);
+      await expect(page.getByText(/Opening workspace at/)).toContainText(
+        "same OS account",
+      );
+      await button(page, "Back to workspace").click();
+      p.unlock_mode = "file";
+      await settings(page);
+      await button(page, "Security").click();
+      await expect(page.getByText(/Opening workspace at/)).toContainText(
+        "STUDIO_KEY_FILE",
+      );
     },
   );
 }

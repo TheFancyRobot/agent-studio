@@ -1,19 +1,30 @@
-import { useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { createRoot } from "react-dom/client";
 import { Fingerprint } from "lucide-react";
+import { Copy } from "./Evidence";
 import "./style.css";
 
 type Session = {
+  context: string;
   org: string;
   label: string;
   catalog: boolean;
   jobs: boolean;
   scopes: [string, string][];
 };
-async function post(path: string, body: unknown = {}) {
+async function post(path: string, body: unknown = {}, context?: string) {
   const response = await fetch(path, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      ...(context && { "X-Studio-Context": context }),
+    },
     body: JSON.stringify(body),
     redirect: "error",
   });
@@ -50,7 +61,9 @@ type Queue = {
 };
 type Receipt = {
   id: string;
-  state: string;
+  state: "queued" | "accepted" | "running" | "finished" | "cancelled";
+  selection?: string;
+  version?: number;
   summary?: {
     selection: string;
     target: string;
@@ -59,12 +72,70 @@ type Receipt = {
   };
 };
 
+type Pending = {
+  id: string;
+  spec: { selection: string; version: number; revision: string };
+};
+type Scope = {
+  path: string;
+  send: typeof post;
+  pending?: Pending;
+  setPending: (request?: Pending) => void;
+};
+
+function ReceiptDetails({
+  receipt,
+  scope,
+}: {
+  receipt: Receipt;
+  scope: string;
+}) {
+  const { id, state, selection, version, summary } = receipt;
+  const next = {
+    accepted:
+      "Ask the operator to check this ID before approval. Acceptance alone does not start a test.",
+    queued:
+      "Ask the operator to check for a scheduled approval before starting this job.",
+    running: "Worker approved and claimed this job. Check again for results.",
+    finished: summary
+      ? "Review the shared results in Studio."
+      : "No shared summary. Check sharing and retention with your operator.",
+    cancelled: "No further action needed.",
+  }[state];
+  const detail = [
+    scope,
+    selection,
+    version && "v" + version,
+    "Job " + state,
+    id,
+    next,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  return (
+    <>
+      <div className="space-y-1" role="status">
+        <p>{scope}</p>
+        <p>
+          {selection && selection + " · "}
+          {version && "v" + version + " · "}Job {state}
+        </p>
+        <code className="select-all">{id}</code>
+        <p>{next}</p>
+      </div>
+      <Copy key={detail} label="Copy receipt" value={detail} />
+    </>
+  );
+}
+
 function TeamQueue({
   path,
+  send,
+  pending,
+  setPending,
   catalog,
   refreshCatalog,
-}: {
-  path: string;
+}: Scope & {
   catalog: Catalog;
   refreshCatalog: () => Promise<Catalog>;
 }) {
@@ -76,18 +147,33 @@ function TeamQueue({
       lookup,
     );
   const confirmation = useRef<HTMLDivElement>(null);
-  const [pending, setPending] = useState<{
-    id: string;
-    spec: { selection: string; version: number; revision: string };
-  }>();
+  const [validate, setValidate] = useState(false);
+  const [review, setReview] = useState("");
+  const [newRequest, setNewRequest] = useState(false);
+  const scope = path.slice("/jobs/".length).split("/").join(" / ");
+  const active = useRef(true);
+  useLayoutEffect(
+    () => () => {
+      active.current = false;
+    },
+    [],
+  );
+  function clearPending() {
+    if (active.current) setPending();
+    setSelection("");
+  }
   const [receipt, setReceipt] = useState<Receipt>();
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
   useEffect(() => {
     // A slow refresh must not steal focus from the user's next control.
-    if (!busy && (receipt || error) && document.activeElement === document.body)
+    if (
+      !busy &&
+      (receipt || error || review) &&
+      document.activeElement === document.body
+    )
       confirmation.current?.focus();
-  }, [busy, receipt, error]);
+  }, [busy, receipt, error, review]);
   async function act(
     action: "submit" | "status" | "cancel" | "recent",
     id = "",
@@ -95,6 +181,7 @@ function TeamQueue({
   ) {
     setBusy(true);
     setError("");
+    setReview("");
     setReceipt(undefined);
     const request =
       action === "submit"
@@ -113,26 +200,39 @@ function TeamQueue({
       if (action !== "recent") {
         if (request) setPending(request);
         try {
-          const result: Receipt = await post(
+          const result: Receipt = await send(
             path + "/" + (request?.id ?? id) + "/" + action,
             request?.spec ?? {},
           );
-          setReceipt(result);
+          if (!active.current) return;
+          setReceipt(
+            request
+              ? { ...result, selection: request.spec.selection }
+              : action === "cancel"
+                ? { id: result.id, state: result.state }
+                : result,
+          );
           confirmed = true;
-          if (request || result.id === pending?.id) {
-            setPending(undefined);
-            setSelection("");
-          }
+          if (request || result.id === pending?.id) clearPending();
         } catch (e) {
-          if (!request || !(e instanceof Error) || e.message !== "unavailable")
+          if (
+            !active.current ||
+            !(e instanceof Error) ||
+            e.message !== "unavailable"
+          )
             throw e;
-          // A rejection on retry says nothing about the original attempt.
-          rejected = !pending;
-          if (rejected) {
-            setPending(undefined);
-            setSelection("");
+          if (!request) {
+            setError(
+              action === "cancel"
+                ? "Cancellation unconfirmed. The job may be unavailable or already running. Check its status with your operator."
+                : "Job unavailable. Check the ID, scope and access.",
+            );
+          } else {
+            // A rejection on retry says nothing about the original attempt.
+            rejected = !pending;
+            if (rejected) clearPending();
+            refresh = true;
           }
-          refresh = true;
         }
       }
       if (refresh) {
@@ -144,11 +244,17 @@ function TeamQueue({
         )
           setSelection("");
       }
-      const list: Queue = await post(path + "/recent");
+      if (!active.current) return;
+      const list: Queue = await send(path + "/recent");
+      if (!active.current) return;
+      if (
+        (!list.can_read && action === "status") ||
+        (!list.can_start && action === "submit")
+      )
+        setReceipt(undefined);
       setQueue(list);
-      if (list.jobs.some((j) => j.id === pending?.id)) {
-        setPending(undefined);
-        setSelection("");
+      if (!list.can_start || list.jobs.some((j) => j.id === pending?.id)) {
+        clearPending();
       } else if (request && !confirmed) {
         setError(
           rejected
@@ -156,7 +262,12 @@ function TeamQueue({
             : "Submission unconfirmed. Check the original job ID before creating another request.",
         );
       }
-    } catch {
+    } catch (e) {
+      if (e instanceof Error && ["denied", "unavailable"].includes(e.message)) {
+        clearPending();
+        setReceipt(undefined);
+      }
+      if (action === "status") setReceipt(undefined);
       setQueue(undefined);
       setError(
         rejected
@@ -187,9 +298,10 @@ function TeamQueue({
           Refresh queue
         </button>
       </div>
-      {pending && (
+      {pending && queue?.can_start && !busy && (
         <p>
-          Request ID <code className="select-all">{pending.id}</code> ·{" "}
+          Unconfirmed · Request ID{" "}
+          <code className="select-all">{pending.id}</code> ·{" "}
           {pending.spec.selection} · v{pending.spec.version}
         </p>
       )}
@@ -198,6 +310,7 @@ function TeamQueue({
           className="space-y-2"
           onSubmit={(e) => {
             e.preventDefault();
+            setNewRequest(false);
             void act(
               "submit",
               pending?.id ?? crypto.randomUUID().replaceAll("-", ""),
@@ -209,11 +322,12 @@ function TeamQueue({
             <select
               className="select mt-1 w-full"
               required
-              value={selection}
+              value={pending?.spec.selection ?? selection}
               disabled={busy || !!pending}
               onChange={(e) => setSelection(e.target.value)}
             >
               <option value="">Choose a test</option>
+              {pending && <option>{pending.spec.selection}</option>}
               <optgroup label="Suites">
                 {Object.keys(catalog.suites).map((id) => (
                   <option key={id}>{id}</option>
@@ -237,6 +351,26 @@ function TeamQueue({
           >
             {pending ? "Retry same request" : "Queue test"}
           </button>
+          {pending && (
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              disabled={busy}
+              onClick={() => {
+                clearPending();
+                setNewRequest(true);
+                setError("");
+              }}
+            >
+              New request
+            </button>
+          )}
+          {(pending || newRequest) && (
+            <p className="muted" role="note">
+              A new request uses a different ID. The original may still be
+              queued and the test could run twice.
+            </p>
+          )}
         </form>
       )}
       {queue && (queue.can_read || queue.can_cancel) && (
@@ -244,63 +378,68 @@ function TeamQueue({
           <summary className="cursor-pointer py-1 font-medium">
             Find a job by ID
           </summary>
-          <label className="block">
-            Job ID
-            <input
-              className="input w-full font-mono"
-              value={lookup}
-              autoComplete="off"
-              onChange={(e) => setLookup(e.target.value.trim())}
-            />
-          </label>
-          {lookup && !validId && (
-            <p className="text-error">Enter a full job UUID.</p>
-          )}
-          <div className="mt-2 flex flex-wrap gap-2">
-            {queue.can_read && (
-              <button
-                className="btn btn-sm"
-                disabled={busy || !validId}
-                onClick={() => act("status", lookup)}
-              >
-                Check by ID
-              </button>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              setValidate(true);
+              if (!validId || busy) return;
+              if (queue.can_read) void act("status", lookup);
+              else {
+                setReceipt(undefined);
+                setError("");
+                setReview(lookup);
+              }
+            }}
+          >
+            <label className="block">
+              Job ID
+              <input
+                className="input w-full font-mono"
+                value={lookup}
+                autoComplete="off"
+                disabled={busy}
+                aria-invalid={validate && !validId}
+                aria-describedby={validate && !validId ? "id-error" : undefined}
+                onBlur={() => setValidate(!!lookup)}
+                onChange={(e) => {
+                  setLookup(e.target.value.trim());
+                  setValidate(false);
+                  setReview("");
+                  setReceipt(undefined);
+                }}
+              />
+            </label>
+            {validate && !validId && (
+              <p role="alert" id="id-error" className="text-error">
+                Enter a full job UUID.
+              </p>
             )}
-            {queue.can_cancel && (
-              <button
-                className="btn btn-ghost btn-sm"
-                disabled={busy || !validId}
-                onClick={() => act("cancel", lookup)}
-              >
-                Cancel queued job by ID
-              </button>
-            )}
-          </div>
+            <button className="btn btn-sm mt-2" disabled={busy || !validId}>
+              {queue.can_read ? "Check by ID" : "Review cancellation"}
+            </button>
+          </form>
         </details>
       )}
-      {(error || receipt) && (
+      {(error || receipt || review) && (
         <div
           ref={confirmation}
           tabIndex={-1}
-          className="rounded-field bg-base-200 p-3"
+          className="space-y-2 rounded-field bg-base-200 p-3"
         >
           {error && (
             <p role="alert" className="text-error">
               {error}
             </p>
           )}
+          {review && (
+            <p role="status">
+              {scope} · Job <code className="select-all">{review}</code>. Verify
+              this ID with the requester. Job details are private.
+            </p>
+          )}
           {receipt && (
-            <div className="space-y-1" role="status">
-              <p>
-                Job {receipt.state} ·{" "}
-                <code className="select-all">{receipt.id}</code>
-              </p>
-              {receipt.state === "finished" && !receipt.summary && (
-                <p>
-                  No shared summary. Check your organization’s sharing and
-                  retention settings.
-                </p>
-              )}
+            <>
+              <ReceiptDetails scope={scope} receipt={receipt} />
               {receipt.summary && (
                 <>
                   <p>
@@ -319,8 +458,31 @@ function TeamQueue({
                   ))}
                 </>
               )}
-            </div>
+            </>
           )}
+          {!busy &&
+            queue?.can_cancel &&
+            (review || receipt?.state === "queued") && (
+              <div className="space-y-2">
+                <p>
+                  Only queued jobs can be cancelled. A running job will
+                  continue.
+                </p>
+                {review || receipt?.selection ? (
+                  <button
+                    className="btn btn-sm"
+                    onClick={() => act("cancel", review || receipt!.id)}
+                  >
+                    Confirm cancellation
+                  </button>
+                ) : (
+                  <p>
+                    Ask your operator to install queue migration 007 to preview
+                    the selection.
+                  </p>
+                )}
+              </div>
+            )}
         </div>
       )}
       {queue?.can_read ? (
@@ -354,10 +516,12 @@ function TeamQueue({
                     <button
                       className="btn btn-sm btn-ghost"
                       disabled={busy}
-                      aria-label={"Cancel queued " + j.selection + " " + j.id}
-                      onClick={() => act("cancel", j.id)}
+                      aria-label={
+                        "Review cancellation for " + j.selection + " " + j.id
+                      }
+                      onClick={() => act("status", j.id)}
                     >
-                      Cancel queued
+                      Review cancellation
                     </button>
                   )}
                 </div>
@@ -374,11 +538,35 @@ function TeamQueue({
   );
 }
 
-function ProjectDetails({ path, jobs }: { path: string; jobs: boolean }) {
+function ProjectScope({
+  open,
+  ...props
+}: Pick<Scope, "path" | "send"> & { open: boolean; jobs: boolean }) {
+  const [pending, setPending] = useState<Pending>();
+  return open ? (
+    <ProjectDetails {...props} pending={pending} setPending={setPending} />
+  ) : null;
+}
+
+function ProjectDetails({
+  path,
+  jobs,
+  send,
+  pending,
+  setPending,
+}: Scope & { jobs: boolean }) {
   const [data, setData] = useState<Catalog | null>();
   useEffect(() => {
-    post(path).then(setData, () => setData(null));
-  }, [path]);
+    let active = true;
+    send(path).then(setData, (e) => {
+      if (!active) return;
+      if (e.message === "unavailable" || e.message === "denied") setPending();
+      setData(null);
+    });
+    return () => {
+      active = false;
+    };
+  }, [path, send, setPending]);
   if (data === undefined) return <p role="status">Loading project…</p>;
   if (!data)
     return (
@@ -408,9 +596,12 @@ function ProjectDetails({ path, jobs }: { path: string; jobs: boolean }) {
       {jobs && (
         <TeamQueue
           path={path.replace("/catalog/", "/jobs/")}
+          send={send}
+          pending={pending}
+          setPending={setPending}
           catalog={data}
           refreshCatalog={async () => {
-            const latest: Catalog = await post(path);
+            const latest: Catalog = await send(path);
             setData(latest);
             return latest;
           }}
@@ -428,6 +619,32 @@ function Team() {
   const [invite, setInvite] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const context = session?.context;
+  const tabs = useRef<BroadcastChannel | null>(null);
+  useEffect(() => {
+    const channel = (tabs.current = new BroadcastChannel("studio-team"));
+    channel.onmessage = () => {
+      setSession(undefined);
+      setExpanded("");
+      setMessage("Sign-in changed in another tab. Check your session again.");
+    };
+    return () => channel.close();
+  }, []);
+  const send = useCallback(
+    async (path: string, body?: unknown) => {
+      try {
+        return await post(path, body, context);
+      } catch (e) {
+        if (e instanceof Error && e.message === "denied") {
+          setSession((current) =>
+            current?.context === context ? undefined : current,
+          );
+        }
+        throw e;
+      }
+    },
+    [context],
+  );
   const supported =
     typeof PublicKeyCredential !== "undefined" &&
     !!PublicKeyCredential.parseCreationOptionsFromJSON &&
@@ -442,9 +659,11 @@ function Team() {
     setBusy(true);
     setError("");
     setMessage("");
+    let created = false;
     try {
       if (action === "logout") {
-        await post("/sign-out");
+        await send("/sign-out");
+        tabs.current?.postMessage("changed");
         setSession(null);
         return;
       }
@@ -461,8 +680,10 @@ function Team() {
                   PublicKeyCredential.parseRequestOptionsFromJSON(options),
               });
         if (!key) throw new Error("cancelled");
+        created = action === "register";
         if (action === "login") setSession(undefined);
         await post("/finish", key);
+        if (action === "login") tabs.current?.postMessage("changed");
         if (action === "register") {
           setInvite(false);
           setMessage("Passkey saved. Sign in to confirm it works.");
@@ -477,17 +698,27 @@ function Team() {
       if (action === "refresh" || action === "logout") setSession(undefined);
       if (action === "login" && e instanceof Error && e.message === "denied")
         setSession(null);
+      if (created) {
+        setInvite(false);
+        setError(
+          "Your device created a passkey, but enrollment is unconfirmed. Sign in first. If that fails, ask your operator to verify your access before creating another passkey.",
+        );
+        return;
+      }
       setError(
-        e instanceof DOMException ||
+        (e instanceof DOMException &&
+          ["NotAllowedError", "AbortError"].includes(e.name)) ||
           (e instanceof Error && e.message === "cancelled")
           ? "Passkey request cancelled or unavailable. Try again with a compatible device."
-          : e instanceof Error && e.message === "denied"
-            ? invite
-              ? "Check your invitation code or ask your operator for a new one."
-              : "Couldn’t verify this passkey. Try another or contact your operator."
-            : action === "logout"
-              ? "Sign-out unconfirmed. Check your connection and try again."
-              : "Can’t reach the team server. Check your connection and try again.",
+          : e instanceof DOMException
+            ? "This device couldn’t use the passkey. Check your browser and device or use a backup passkey."
+            : e instanceof Error && e.message === "denied"
+              ? invite
+                ? "Check your invitation code. If it expired or was used, ask your operator for a new one."
+                : "Couldn’t verify this passkey. Try another or contact your operator."
+              : action === "logout"
+                ? "Sign-out unconfirmed. Check your connection and try again."
+                : "Can’t reach the team server. Check your connection and try again.",
       );
     } finally {
       setBusy(false);
@@ -500,12 +731,17 @@ function Team() {
     if (invite || session) heading.current?.focus();
   }, [invite, session]);
   return (
-    <main className="grid min-h-dvh place-items-center bg-base-200 p-4">
+    <main className="grid min-h-dvh grid-cols-1 place-items-center bg-base-200 p-4 wrap-anywhere">
       <section
         className={`w-full min-w-0 rounded-box border border-base-300 bg-base-100 p-6 sm:p-9 ${session?.jobs ? "max-w-3xl" : "max-w-md"}`}
       >
         <div className="mb-7 flex items-center gap-2 font-semibold">
-          <img src="/assets/switchback-teal.svg" width="20" height="20" alt="" />
+          <img
+            src="/assets/switchback-teal.svg"
+            width="20"
+            height="20"
+            alt=""
+          />
           Agent Studio
         </div>
         <h1 ref={heading} tabIndex={-1}>
@@ -545,7 +781,12 @@ function Team() {
                         const open = expanded === path;
                         const label = project + " / " + env;
                         return (
-                          <li className="py-2" key={path}>
+                          <li
+                            className="py-2"
+                            key={
+                              session.context + ":" + session.label + ":" + path
+                            }
+                          >
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <span className="font-mono wrap-anywhere">
                                 {label}
@@ -562,8 +803,13 @@ function Team() {
                                 </button>
                               )}
                             </div>
-                            {open && (
-                              <ProjectDetails path={path} jobs={session.jobs} />
+                            {session.catalog && (
+                              <ProjectScope
+                                open={open}
+                                send={send}
+                                path={path}
+                                jobs={session.jobs}
+                              />
                             )}
                           </li>
                         );
@@ -657,6 +903,19 @@ function Team() {
                 {invite ? "Back to sign-in" : "Use an invitation code"}
               </button>
             </>
+          )}
+          {session === null && (
+            <details>
+              <summary className="cursor-pointer py-2 font-medium">
+                Can’t use your passkey?
+              </summary>
+              <p>
+                Cancelled the prompt? Try again on a supported device. If you
+                lost your device, use a backup passkey. Otherwise contact your
+                operator to verify your identity, reset access and issue a new
+                invitation.
+              </p>
+            </details>
           )}
         </div>
       </section>
