@@ -41,6 +41,7 @@ from .verification import (
     launch_results,
     outcome,
     regressions,
+    release_trends,
     report,
     voice_measurements,
     voice_timing_comparison,
@@ -1024,6 +1025,51 @@ class Workspace:
                 (reference, revision + 1, *receipt, now()),
             )
         return self.change_review(reference)
+
+    def release_trends(self):
+        limit = 200
+        rows = self.db.execute(
+            """
+            SELECT id, change_ref(json_extract(body,'$.change')) AS change,
+                json_extract(body,'$.started') AS started,
+                json_extract(body,'$.target') AS target,
+                json_extract(body,'$.provenance.deployment') AS environment,
+                json_extract(body,'$.mode') AS mode,
+                json_extract(body,'$.adapter') AS adapter,
+                json_extract(body,'$.speech') AS speech,
+                json_extract(body,'$.caller') AS caller,
+                json_extract(body,'$.tool_policy') AS tools,
+                json_extract(body,'$.scenario') AS scenario,
+                json_extract(body,'$.case.id') AS case_id,
+                json_extract(body,'$.case.dataset') AS dataset,
+                json_extract(body,'$.case.revision') AS revision,
+                json_extract(body,'$.case.template') AS template,
+                json_extract(body,'$.grades[0].policy') AS policy,
+                (SELECT json_group_array(json_extract(value,'$.verdict'))
+                    FROM json_each(body,'$.grades[0].attempts')) AS verdicts
+            FROM runs
+            WHERE json_extract(body,'$.case.id') IS NOT NULL
+                AND json_extract(body,'$.original_graded') = 1
+                AND change_ref(json_extract(body,'$.change')) != ''
+            ORDER BY rowid DESC LIMIT ?
+            """,
+            (limit + 1,),
+        )
+        names = [column[0] for column in rows.description]
+        truncated = False
+
+        def summaries():
+            nonlocal truncated
+            for index, row in enumerate(rows):
+                if index == limit:
+                    truncated = True
+                    break
+                run = dict(zip(names, row, strict=True))
+                for field in ("scenario", "policy", "verdicts", "speech", "caller"):
+                    run[field] = json.loads(run[field]) if run[field] else None
+                yield run
+
+        return {"cohorts": release_trends(summaries()), "truncated": truncated}
 
     def history(self, offset=0, change=None, metric=None, search=""):
         return _records(

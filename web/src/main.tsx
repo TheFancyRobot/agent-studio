@@ -3594,7 +3594,21 @@ function App() {
             restore={
               restore && !("comparison" in restore) ? restore : undefined
             }
-            open={selectRun}
+            open={(id, investigation) =>
+              selectRun(
+                id,
+                investigation,
+                investigation.trendOriginal
+                  ? {
+                      id,
+                      grade: 1,
+                      attempt: 1,
+                      event: undefined,
+                      invalid: false,
+                    }
+                  : undefined,
+              )
+            }
             historySearch={dialog === "history" ? filter.trim() : undefined}
           />
         </Modal>

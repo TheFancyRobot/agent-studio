@@ -333,3 +333,70 @@ def test_curate_five_failures_saves_only_reviewed_fictional_cases(tmp_path):
         assert retry.json()["revision"] == revision
         assert client.get(path).json()["revisions"] == [new, revision]
         assert "private-token" not in (tmp_path / "studio.yaml").read_text()
+
+
+async def test_release_trends_keep_original_counts_and_separate_definition_changes(tmp_path):
+    init(tmp_path, examples=True)
+    w = Workspace(tmp_path)
+    try:
+        install_template(w)
+        revision = commit(w, records(1))
+        history = {}
+        for n in range(1, 6):
+            if n == 4:
+                current = w.project()
+                current["definition"]["scenarios"][0]["checks"][0]["name"] = "New criterion"
+                w.save(current["revision"], None, current["definition"])
+            if n == 5:
+                revision = commit(w, records(1, "Monday"), revision)
+            ref = f"release-{n}"
+            requested = PlanSelection(
+                selection="reschedule",
+                dataset="bookings",
+                dataset_revision=revision,
+                targets=["demo-fixed", "demo"],
+                change=ref,
+                attempts=3 if n == 2 else 2,
+            )
+            preview = w.plan_preview(requested)
+            receipt = w.start_plan(
+                PlanStart(selection=requested, preview=preview["preview"], key=ref), "api"
+            )
+            await asyncio.gather(*w.jobs.values())
+            id = receipt["launches"][0]["ids"][0]
+            run = w.get(id)
+            history[ref] = id
+            if n == 3:
+                run["grades"][0]["attempts"][0]["verdict"] = "fail"
+                w.store(run)
+        report = w.release_trends()
+        assert not report["truncated"]
+        assert len(report["cohorts"]) == 6
+        fixed = [group for group in report["cohorts"] if group["target"] == "demo-fixed"]
+        assert [len(group["releases"]) for group in fixed] == [1, 1, 3]
+        assert fixed[0]["revision"] != fixed[1]["revision"]
+        assert fixed[1]["criterion"] != fixed[2]["criterion"]
+        third, second, first = fixed[-1]["releases"]
+        assert third["unstable"] and (third["passed"], third["failed"]) == (1, 1)
+        assert second["planned"] == 3 and second["passed"] == 3
+        assert first["planned"] == 2 and first["passed"] == 2
+        assert all(
+            entry["runs"] == [{"id": history[entry["change"]], "has_attempts": True}]
+            for entry in fixed[-1]["releases"]
+        )
+        assert "inputs" not in json.dumps(report) and "Friday" not in json.dumps(report)
+        w.rejudge(history["release-3"])
+        await asyncio.gather(*w.jobs.values())
+        assert w.release_trends() == report
+        empty = w.get(history["release-1"])
+        empty["id"] = "a" * 32
+        empty["change"] = "cancelled-before-attempt"
+        empty["attempts"] = []
+        empty["grades"][0]["attempts"] = []
+        w.store(empty)
+        cancelled = w.release_trends()["cohorts"][0]["releases"][0]
+        assert cancelled["planned"] == 2 and cancelled["passed"] == cancelled["failed"] == 0
+        assert cancelled["runs"] == [{"id": empty["id"], "has_attempts": False}]
+
+    finally:
+        await w.stop()

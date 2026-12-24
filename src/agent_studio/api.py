@@ -359,6 +359,10 @@ def create_app(root: Path, *, created_key=None):
     async def remove_key(request: Request):
         return w.change_key(**(await account_body(request, KeyRef)).model_dump())
 
+    @app.get("/api/release-trends")
+    async def release_trends():
+        return w.release_trends()
+
     @app.get("/api/changes")
     async def changes(offset: int = 0, search: str = ""):
         return w.changes(offset, search)

@@ -230,6 +230,66 @@ def voice_timing_comparison(rows, measurements):
     ]
 
 
+def release_trends(runs):
+    cohorts = {}
+    for run in runs:
+        scenario = run["scenario"]
+        policy = run["policy"]
+        if not any(check["kind"] == "judge" for check in policy["checks"]):
+            policy = {key: value for key, value in policy.items() if key not in {"judge", "prompt"}}
+        criterion = digest(
+            [
+                policy,
+                {
+                    k: v
+                    for k, v in scenario.items()
+                    if k not in {"name", "repeats", "target", "mocks"}
+                },
+                json.dumps(scenario.get("mocks")),
+            ]
+        )
+        key = {
+            "dataset": run["dataset"],
+            "revision": run["revision"],
+            "case": run["case_id"],
+            "template": run["template"],
+            "target": run["target"],
+            "environment": run["environment"],
+            "mode": run["mode"],
+            "adapter": run["adapter"],
+            "criterion": criterion,
+            "metric": "original-attempt-verdict-v1",
+        }
+        cohort_id = digest([key, run["speech"], run["caller"], run["tools"]])
+        cohort = cohorts.setdefault(cohort_id, {**key, "id": cohort_id, "releases": {}})
+        release = cohort["releases"].setdefault(
+            run["change"],
+            {
+                "change": run["change"],
+                "latest": run["started"],
+                "runs": [],
+                "planned": 0,
+                "passed": 0,
+                "failed": 0,
+                "inconclusive": 0,
+            },
+        )
+        release["runs"].append({"id": run["id"], "has_attempts": bool(run["verdicts"])})
+        release["planned"] += scenario["repeats"]
+        for verdict in run["verdicts"]:
+            bucket = {"pass": "passed", "fail": "failed", "inconclusive": "inconclusive"}.get(
+                verdict
+            )
+            if bucket:
+                release[bucket] += 1
+    for cohort in cohorts.values():
+        series = list(cohort["releases"].values())
+        for item in series:
+            item["unstable"] = bool(item["passed"] and item["failed"])
+        cohort["releases"] = series
+    return list(cohorts.values())
+
+
 def github_link(change):
     """Recognize GitHub references without resolving them or contacting a provider."""
     repo = r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/(?!\.{1,2}(?:/|#))[A-Za-z0-9._-]{1,100}"

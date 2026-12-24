@@ -388,3 +388,110 @@ test("find a walkthrough confirmed after its launch dialog reopened", async ({
     release();
   }
 });
+
+test("inspect one trend and return to its original evidence link", async ({
+  page,
+  request,
+}) => {
+  const project = await (await request.get("/api/project")).json();
+  const first = project.definition.scenarios[0];
+  const body = {
+    format: "jsonl",
+    source: JSON.stringify({
+      id: "trend-fixture",
+      inputs: {},
+      expected: {},
+      tags: [],
+    }),
+  };
+  const dataset = "/api/datasets/trend-fixture";
+  const preview = await request.post(dataset + "/preview", { data: body });
+  await expect(preview).toBeOK();
+  const revision = (await preview.json()).revision;
+  await expect(
+    await request.put(dataset, { data: { ...body, revision } }),
+  ).toBeOK();
+  const selection = {
+    selection: first.id,
+    dataset: "trend-fixture",
+    dataset_revision: revision,
+    targets: ["demo-fixed", "demo"],
+    attempts: 1,
+    change: "trend-release",
+  };
+  const plan = await request.post("/api/launch-plans/preview", {
+    data: selection,
+  });
+  await expect(plan).toBeOK();
+  const receipt = await request.post("/api/launch-plans", {
+    data: {
+      selection,
+      preview: (await plan.json()).preview,
+      key: "trend-fixture",
+    },
+  });
+  await expect(receipt).toBeOK();
+  const id = (await receipt.json()).launches[0].ids[0];
+  await expect
+    .poll(
+      async () => (await (await request.get("/api/runs/" + id)).json()).busy,
+    )
+    .toBe(false);
+
+  await expect(
+    await request.post("/api/runs/" + id + "/rejudge", { data: {} }),
+  ).toBeOK();
+  await expect
+    .poll(
+      async () =>
+        (await (await request.get("/api/runs/" + id)).json()).grades.length,
+    )
+    .toBe(2);
+
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.setViewportSize({ width: 320, height: 780 });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Toggle navigation" }).press("Enter");
+  await page
+    .getByRole("button", { name: "Changes", exact: true })
+    .press("Enter");
+  const dialog = page.getByRole("dialog", { name: "Changes" });
+  await dialog.getByRole("button", { name: "Release trends" }).press("Enter");
+  const trends = dialog.getByRole("region", { name: "Release trends" });
+  const cohort = trends.getByText(/trend-fixture · trend-fixture · demo-fixed/);
+  await cohort.press("Enter");
+  await expect(
+    trends.getByText(/1 of 1 decisive attempts passed · 1 planned/),
+  ).toBeVisible();
+  const evidence = trends.getByRole("button", { name: new RegExp(id) });
+  await evidence.press("Enter");
+  await expect(page).toHaveURL(new RegExp(id + "[?]grade=1&attempt=1$"));
+  await page
+    .getByRole("button", { name: "Back to changes", exact: false })
+    .press("Enter");
+  await expect(evidence).toBeFocused();
+  await evidence.press("Enter");
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/api/release-trends", async (route) => {
+    const result = await route.fetch();
+    await held;
+    await route.fulfill({ response: result });
+  });
+  try {
+    await page
+      .getByRole("button", { name: "Back to changes", exact: false })
+      .press("Enter");
+    await dialog.getByRole("searchbox", { name: "Find a change" }).focus();
+    await page.keyboard.press("Tab");
+    const search = dialog.getByRole("button", { name: "Search", exact: true });
+    await expect(search).toBeFocused();
+    release();
+    await expect(evidence).toBeVisible();
+    await expect(search).toBeFocused();
+  } finally {
+    release();
+  }
+});
