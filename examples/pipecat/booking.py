@@ -60,19 +60,53 @@ class TestBooking(FrameProcessor):
             await self.push_frame(frame, direction)
 
 
+class TicketStatus(FrameProcessor):
+    """Local text counterpart to the Juniper Pizza ticket lookup."""
+
+    async def process_frame(self, frame, direction):
+        await super().process_frame(frame, direction)
+        if not isinstance(frame, LLMMessagesAppendFrame):
+            await self.push_frame(frame, direction)
+            return
+
+        question = frame.messages[-1]["content"].casefold().rstrip("?.")
+        ticket = question.removeprefix("what's the status of ticket ")
+        ticket = {"four one seven": "417", "six one eight": "618"}.get(ticket, ticket)
+        await self.push_frame(LLMFullResponseStartFrame())
+        statuses = {"417": "in the oven", "618": "out for delivery"}
+        if ticket in statuses:
+            call = {
+                "function_name": "check_status",
+                "tool_call_id": str(frame.id),
+                "arguments": {"ticket": ticket},
+            }
+            await self.push_frame(FunctionCallInProgressFrame(**call))
+            status = statuses[ticket]
+            await self.push_frame(FunctionCallResultFrame(**call, result={"status": status}))
+            reply = f"Ticket {ticket} is {status}."
+        else:
+            reply = "Unknown demo ticket."
+        await self.push_frame(LLMTextFrame(reply))
+        await self.push_frame(LLMFullResponseEndFrame())
+
+
 app = FastAPI()
 
 
 @app.websocket("/eval")
 @app.websocket("/fixed")
 @app.websocket("/slow")
+@app.websocket("/tickets")
 async def agent(ws: WebSocket):
     await ws.accept()
     flags = parse_eval_connect(await ws.receive_json())
     transport = EvalFastAPIWebsocketTransport(
         ws, EvalTransportParams(serializer=EvalSerializer()), flags
     )
-    booking = TestBooking(ws.url.path != "/eval", slow=ws.url.path == "/slow")
+    if ws.url.path == "/tickets":
+        booking = TicketStatus()
+    else:
+        booking = TestBooking(ws.url.path != "/eval", slow=ws.url.path == "/slow")
     worker = PipelineWorker(Pipeline([transport.input(), booking, transport.output()]))
 
     @transport.event_handler("on_client_disconnected")
