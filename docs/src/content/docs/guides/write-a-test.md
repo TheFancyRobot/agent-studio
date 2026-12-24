@@ -111,6 +111,15 @@ Open **Advanced** in the scenario editor and choose **Caller profile** to reuse 
 
 The launch shows the resolved caller instructions and profile revision. Edit a shared profile in **Project YAML** under `caller_profiles` and preview the project change. The next run uses the updated revision. Existing runs keep their original resolved instructions, turn limit and profile revision.
 
+### Check a caller profile over audio
+
+Use an isolated [PCM echo server](/agent-studio/guides/websocket/) that returns each phrase after the caller finishes. Configure a [caller model](/agent-studio/guides/inference/) and both [speech roles](/agent-studio/guides/speech-profiles/). Use fictional speech. A hosted target can incur charges or run tools.
+
+1. Give two scenarios the same profile. Choose **Brevity**, set a two-turn limit and ask the caller to say “Can you hear me clearly?” after the greeting comes back.
+2. Give each scenario one scripted greeting, “Hello, this is a test.” Check for `test` in reply one and `hear me` in reply two. Run the first scenario. Expect a scripted greeting, a recognized echo, a model-generated question and a second recognized echo.
+3. Change the profile to **Correction**. Preview both affected scenarios, save and run the second scenario. Check the new profile revision and inspect what the model actually said. Wording can vary.
+4. Restart Studio and rejudge both runs. The saved revisions, audio timing and original grades should stay intact. Check that the server received no additional turns. If recognition or generation differed, inspect the matching caller and reply events before changing the checks.
+
 ## Create a test from a failed attempt
 
 Run **Reschedule an appointment** on **demo**. Select the failed attempt and grading version you want to reproduce, then choose **Create test from failure** below the checks in **Evaluation**. The button appears when the attempt has at least one failed check, including an optional check.
