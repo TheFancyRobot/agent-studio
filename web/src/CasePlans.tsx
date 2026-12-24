@@ -480,8 +480,12 @@ function LaunchPlan({
   );
   function recover(key: string) {
     setUncertain(key);
-    if (key) sessionStorage.setItem("pendingCasePlan", key);
-    else sessionStorage.removeItem("pendingCasePlan");
+    sessionStorage.setItem("pendingCasePlan", key);
+  }
+  function resolveRecovery(key: string) {
+    setUncertain((current) => (current === key ? "" : current));
+    if (sessionStorage.getItem("pendingCasePlan") === key)
+      sessionStorage.removeItem("pendingCasePlan");
   }
   const pending = useRef<{ selection: Plan; preview: string; key: string }>(
     undefined,
@@ -520,7 +524,7 @@ function LaunchPlan({
         setLookup(request.key);
         setReceipt(await api<Receipt>("launch-plans", request));
         pending.current = undefined;
-        recover("");
+        resolveRecovery(request.key);
         setPreview(undefined);
       } else {
         const key = action === "cancel" ? receipt?.key : lookup.trim();
@@ -530,7 +534,7 @@ function LaunchPlan({
         setReceipt(await api<Receipt>(path));
         if (uncertain === key) {
           pending.current = undefined;
-          recover("");
+          resolveRecovery(key);
           setPreview(undefined);
         }
       }
@@ -538,10 +542,11 @@ function LaunchPlan({
       if (
         action === "start" &&
         e instanceof ApiError &&
-        e.reason === "plan_stale"
+        e.reason === "plan_stale" &&
+        pending.current
       ) {
+        resolveRecovery(pending.current.key);
         pending.current = undefined;
-        recover("");
         setPreview(undefined);
       }
       fail((e as Error).message);
@@ -838,7 +843,7 @@ function LaunchPlan({
                 )
               ) {
                 pending.current = undefined;
-                recover("");
+                resolveRecovery(uncertain);
                 clearPreview();
               }
             }}

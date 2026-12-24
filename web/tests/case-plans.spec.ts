@@ -175,3 +175,62 @@ for (const colorScheme of ["light", "dark"] as const) {
     },
   );
 }
+
+test("a response from a closed plan preserves the next plan recovery key", async ({
+  page,
+}) => {
+  let releaseFirst!: () => void;
+  const held = new Promise<void>((resolve) => {
+    releaseFirst = resolve;
+  });
+  const keys: string[] = [];
+  await page.route("**/api/launch-plans", async (route) => {
+    keys.push(route.request().postDataJSON().key);
+    if (keys.length !== 1) return route.abort();
+    const response = await route.fetch();
+    await held;
+    await route.fulfill({ response });
+  });
+  await page.goto("/");
+  const open = page.getByRole("button", { name: "Datasets and test plans" });
+  const dialog = page.getByRole("dialog", { name: "Datasets and test plans" });
+  async function setup() {
+    await dialog
+      .getByRole("button", { name: "Launch plan", exact: true })
+      .click();
+    await dialog
+      .getByRole("combobox", { name: /^Scenario or suite/ })
+      .selectOption("reschedule");
+    await dialog.getByRole("button", { name: "Preview launch plan" }).click();
+    await dialog.getByRole("button", { name: "Start 2 attempts" }).click();
+  }
+  try {
+    await open.click();
+    await setup();
+    await expect.poll(() => keys.length).toBe(1);
+    await dialog.getByRole("button", { name: "Close" }).click();
+    await open.click();
+    await dialog
+      .getByRole("button", { name: "Launch plan", exact: true })
+      .click();
+    page.once("dialog", (confirm) => confirm.accept());
+    await dialog.getByRole("button", { name: "Discard recovery key" }).click();
+    await setup();
+    await expect(dialog.getByRole("alert")).toContainText("Failed to fetch");
+    const oldResponse = page.waitForResponse(
+      (response) =>
+        response.request().postDataJSON()?.key === keys[0] &&
+        response.url().endsWith("/api/launch-plans"),
+    );
+    releaseFirst();
+    await (await oldResponse).finished();
+    await page.reload();
+    await open.click();
+    await dialog
+      .getByRole("button", { name: "Launch plan", exact: true })
+      .click();
+    await expect(dialog.getByRole("status")).toContainText(keys[1]);
+  } finally {
+    releaseFirst();
+  }
+});
