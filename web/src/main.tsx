@@ -3002,12 +3002,18 @@ function App() {
                               ) : (
                                 <>
                                   {c.turn ? "Turn " + c.turn + " · " : ""}
-                                  {c.tool
-                                    ? c.tool +
-                                      (c.field ? "." + c.field + " = " : "")
-                                    : ""}
-                                  {c.kind !== "tool" && c.expect}
-                                  {c.kind === "latency" ? " ms" : ""}
+                                  {c.kind === "forbidden_tool" ? (
+                                    <>Must not call {c.tool}</>
+                                  ) : (
+                                    <>
+                                      {c.tool
+                                        ? c.tool +
+                                          (c.field ? "." + c.field + " = " : "")
+                                        : ""}
+                                      {c.kind !== "tool" && c.expect}
+                                      {c.kind === "latency" ? " ms" : ""}
+                                    </>
+                                  )}
                                 </>
                               )}
                             </div>

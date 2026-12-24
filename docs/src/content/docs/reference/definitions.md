@@ -127,6 +127,7 @@ Quote numeric or boolean expectations. Every rule takes a string in `expect`.
 | --- | --- |
 | contains | At least one scoped agent reply contains the text, ignoring case |
 | tool | The named tool was called. Use the tool name for both tool and expect |
+| forbidden_tool | Use `expect: absent`. An observed call fails. Absence passes only if the attempt completes with full tool visibility |
 | argument | Check the exact top-level field of all observed calls to tool |
 | result | Check a top-level field in recorded results for tool |
 | interruption | Use `expect: reported`. A send and a subsequent target report on the same turn pass. Missing confirmation is inconclusive |

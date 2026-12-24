@@ -212,9 +212,12 @@ async def test_decision_prefix_grades_only_the_candidate_tool_calls(tmp_path):
         p["definition"]["scenarios"].append(spec)
         current = w.save(p["revision"], None, p["definition"])
         assert current["targets"]["demo-fixed"]["decision_prefix"]
-        w.registry["other"] = w.registry["demo-fixed"].__class__(
-            lambda: pytest.fail("Unsupported target was dispatched"), "fixture"
+        w.registry["other"] = Adapter(
+            lambda: pytest.fail("Unsupported target was dispatched"),
+            "fixture",
+            decision_prefix=True,
         )
+        assert "decision_prefix" not in w.project()["targets"]["other"]
         for target, manual in [("other", False), ("demo-fixed", True)]:
             with pytest.raises(ValueError, match="scripted text target"):
                 w.launch(spec["id"], "", target, manual, None)
@@ -247,5 +250,60 @@ async def test_decision_prefix_grades_only_the_candidate_tool_calls(tmp_path):
         assert updated["verdict"] == "fail"
         assert updated["attempts"] == run["attempts"]
         assert updated["grades"][1]["attempts"][0]["checks"][1]["evidence"] == [events[1]["id"]]
+    finally:
+        await w.stop()
+
+
+async def test_decision_mock_receives_a_fresh_prefix_and_requires_a_method(tmp_path):
+    seen = []
+
+    class Basic:
+        async def start(self):
+            seen.append("start")
+
+        async def close(self):
+            pass
+
+    class Probe(Basic):
+        async def decide(self, prefix, text):
+            seen.append(prefix[0].text)
+            prefix[0].text = "changed"
+            prefix.pop()
+            yield Event(kind="agent", text=text)
+
+    init(tmp_path, examples=True)
+    w = Workspace(tmp_path)
+    try:
+        for name, factory in (("probe", Probe), ("invalid", Basic)):
+            w.registry[name] = Adapter(
+                factory,
+                "1",
+                tools_visible=True,
+                tool_policy="mock",
+                mock_tools=("reschedule",),
+                mock_factory=lambda _, factory=factory: factory(),
+                decision_prefix=True,
+            )
+        p = w.project()
+        spec = p["definition"]["scenarios"][0]
+        spec.update(
+            target="probe",
+            turns=["Candidate"],
+            repeats=2,
+            decision_prefix=[
+                {"role": "caller", "text": "Original"},
+                {"role": "agent", "text": "Confirm?"},
+            ],
+            mocks={"reschedule": {}},
+        )
+        w.save(p["revision"], None, p["definition"])
+        (id,) = w.launch(spec["id"], "", None, False, None)
+        await w.jobs[id]
+        assert seen == ["start", "Original"] * 2
+        assert w.get(id)["scenario"]["decision_prefix"] == spec["decision_prefix"]
+        (id,) = w.launch(spec["id"], "", "invalid", False, None)
+        await w.jobs[id]
+        assert seen == ["start", "Original"] * 2
+        assert w.get(id)["execution"] == "error"
     finally:
         await w.stop()

@@ -761,7 +761,7 @@ class Workspace:
                     "version": a.version,
                     "tools": a.tool_policy,
                     "mock_tools": list(a.mock_tools) if a.mock_factory else [],
-                    **({"decision_prefix": True} if a.decision_prefix else {}),
+                    **({"decision_prefix": True} if a.supports_decisions else {}),
                     "mode": a.mode,
                     **self.target_labels.get(name, {}),
                     **({"launch_issue": issue} if (issue := self.target_issue(name)) else {}),
@@ -1096,14 +1096,7 @@ class Workspace:
                 raise ValueError(
                     "Use one scenario and one attempt at a time for an active SIP call."
                 )
-            if s.decision_prefix and (
-                manual
-                or record
-                or not adapter.decision_prefix
-                or adapter.mode != "text"
-                or adapter.tool_policy != "mock"
-                or not adapter.tools_visible
-            ):
+            if s.decision_prefix and (manual or record or not adapter.supports_decisions):
                 raise ValueError(
                     "Decision tests require a scripted text target with mock prefix support."
                 )
@@ -1507,12 +1500,7 @@ class Workspace:
 
     async def attempt(self, run, s):
         adapter = self.registry[run["target"]]
-        if s.decision_prefix and (
-            not adapter.decision_prefix
-            or adapter.mode != "text"
-            or adapter.tool_policy != "mock"
-            or not adapter.tools_visible
-        ):
+        if s.decision_prefix and not adapter.supports_decisions:
             raise ValueError("The target no longer supports mock decision prefixes.")
         if s.mocks is not None:
             if adapter.mock_factory is None or set(adapter.mock_tools) != s.mocks.keys():
@@ -1520,6 +1508,8 @@ class Workspace:
             session = adapter.mock_factory(deepcopy(s.mocks))
         else:
             session = adapter.factory()
+        if s.decision_prefix and not callable(getattr(session, "decide", None)):
+            raise ValueError("The mock session cannot evaluate a decision prefix.")
         for role, identity in run["speech"].items():
             profile = self.speech[run["target"]][role][identity["name"]]
             if profile.key_role:
@@ -1625,9 +1615,7 @@ class Workspace:
                 first_turn = turn
                 async with asyncio.timeout(220 if pair else 100) as timeout:
                     stream = (
-                        session.decide(
-                            [message.model_dump() for message in s.decision_prefix], text
-                        )
+                        session.decide(deepcopy(s.decision_prefix), text)
                         if s.decision_prefix
                         else session.turn(text)
                     )

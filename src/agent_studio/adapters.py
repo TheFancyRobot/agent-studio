@@ -32,7 +32,7 @@ class Demo:
 
     def decide(self, prefix, text):
         if text.casefold().strip(" .!") in {"yes", "please do", "go ahead", "yes please"}:
-            text = prefix[-2]["text"]
+            text = prefix[-2].text
         return self.turn(text)
 
     async def turn(self, text):
