@@ -197,7 +197,7 @@ INSERT INTO studio.retention_policy (org, clear_expired_summaries) VALUES ('clin
   ON CONFLICT (org) DO UPDATE SET clear_expired_summaries=true;
 ```
 
-Start the team server with both `--jobs` and `--retention`. The server clears up to 1,000 expired summaries per pass, in a separate transaction from request cleanup. The runtime can also invoke the function directly. Repeat the count to verify progress. For `Team summary cleanup failed`, check migration 009, role grants and database availability. The next pass retries. Set `clear_expired_summaries=false` to disable future clearing. Switching off sharing alone leaves unexpired ciphertext in place.
+Start the team server with both `--jobs` and `--retention`. The server clears up to 1,000 expired summaries per pass, earliest expiry first, in a separate transaction from request cleanup. The runtime can also invoke the function directly. Repeat the count to verify progress. For `Team summary cleanup failed`, check migration 009, role grants and database availability. The next pass retries. Set `clear_expired_summaries=false` to disable future clearing. Switching off sharing alone leaves unexpired ciphertext in place.
 
 ## Recover without repeating a call
 

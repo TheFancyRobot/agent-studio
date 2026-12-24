@@ -12,11 +12,11 @@ BEGIN ATOMIC
         WHERE clear_expired_summaries FOR SHARE SKIP LOCKED
     ), expired AS (
         SELECT batch.id FROM policies p CROSS JOIN LATERAL (
-            SELECT j.id FROM studio.jobs j
+            SELECT j.id,j.expires_at FROM studio.jobs j
             WHERE j.org=p.org AND j.result IS NOT NULL
               AND j.expires_at <= statement_timestamp()
             ORDER BY j.expires_at,j.id LIMIT 1000 FOR UPDATE SKIP LOCKED
-        ) batch LIMIT 1000
+        ) batch ORDER BY batch.expires_at,batch.id LIMIT 1000
     )
     UPDATE studio.jobs j SET result=NULL FROM expired WHERE j.id=expired.id;
 END;

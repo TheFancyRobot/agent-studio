@@ -839,11 +839,13 @@ async def test_retention_boundaries():
         db.execute("""
         SELECT studio.create_organization('archive');
         SELECT studio.create_organization('keep');
-        INSERT INTO studio.retention_policy(org,request_days) VALUES ('archive',7);
+        SELECT studio.create_organization('earlier');
+        INSERT INTO studio.retention_policy(org,request_days) VALUES ('archive',7),('earlier',7);
         INSERT INTO studio.access_history (occurred_at,relation,operation,replacement)
           SELECT now() - interval '8 days','requests','allowed','{"org":"archive"}'
           FROM generate_series(1,1001);
         INSERT INTO studio.access_history (occurred_at,relation,operation,replacement) VALUES
+          (now() - interval '30 days','requests','allowed','{"org":"earlier"}'),
           (now(),'requests','denied','{"org":"archive"}'),
           (now() - interval '9 days','sessions','signed_in','{"org":"archive"}'),
           (now() - interval '9 days','requests','denied','{"org":"keep"}');
@@ -884,7 +886,11 @@ async def test_retention_boundaries():
 
     with team.connect("agent-studio") as db:
         await passkeys.prune_expired(jobs=True)
-        assert old_requests() == 1
+        assert old_requests() == 2
+        assert db.execute("""
+          SELECT count(*) FROM studio.access_history
+          WHERE relation='requests' AND replacement->>'org'='earlier'
+        """).fetchone() == (0,)
         assert db.execute(
             "SELECT count(result) FROM studio.jobs WHERE org='archive'"
         ).fetchone() == (2,)
@@ -892,7 +898,7 @@ async def test_retention_boundaries():
             "UPDATE studio.retention_policy SET clear_expired_summaries=true WHERE org='archive'"
         )
         await passkeys.prune_expired(jobs=True)  # Skip a policy being edited.
-        assert old_requests() == 1
+        assert old_requests() == 2
         db.commit()
         await passkeys.prune_expired(jobs=False)
         assert old_requests() == 0

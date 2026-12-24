@@ -19,11 +19,12 @@ BEGIN ATOMIC
     ), expired AS (
         -- Match request_history_by_org and stop before sorting an entire backlog.
         SELECT batch.id FROM policies p CROSS JOIN LATERAL (
-            SELECT h.id FROM studio.access_history h
+            SELECT h.id,h.occurred_at + p.request_days * interval '24 hours' AS expires_at
+            FROM studio.access_history h
             WHERE h.relation='requests' AND h.replacement->>'org'=p.org COLLATE "default"
               AND h.occurred_at < statement_timestamp() - p.request_days * interval '24 hours'
             ORDER BY h.occurred_at LIMIT 1000 FOR UPDATE SKIP LOCKED
-        ) batch LIMIT 1000
+        ) batch ORDER BY batch.expires_at,batch.id LIMIT 1000
     )
     DELETE FROM studio.access_history h USING expired WHERE h.id=expired.id;
 END;
