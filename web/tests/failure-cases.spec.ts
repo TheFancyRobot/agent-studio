@@ -214,3 +214,59 @@ test("refresh a curated library and keep a historical revision selected", async 
     dialog.getByText(/Cited checks.*Book the requested day/),
   ).toHaveCount(0);
 });
+
+test("a delayed dataset summary keeps a newly curated revision", async ({
+  page,
+  request,
+}) => {
+  const run = await request.post("/api/runs", {
+    data: { selection: "reschedule", target: "demo" },
+  });
+  await expect(run).toBeOK();
+  let release!: () => void;
+  const paused = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(
+    "**/api/datasets",
+    async (route) => {
+      const response = await route.fetch();
+      await paused;
+      await route.fulfill({ response });
+    },
+    { times: 1 },
+  );
+  try {
+    await page.goto("/#" + (await run.json()).ids[0]);
+    await page
+      .getByRole("button", { name: "Create test from failure" })
+      .click();
+    await page.getByRole("button", { name: "Stage dataset case" }).click();
+    const dialog = page.getByRole("dialog", {
+      name: "Datasets and test plans",
+    });
+    const button = (name: string) =>
+      dialog.getByRole("button", { name, exact: true });
+    await dialog
+      .getByLabel("Fictional caller input")
+      .fill("Book fictional Monday");
+    await dialog.getByLabel("Fictional expected value").fill("Monday");
+    await dialog.getByLabel("Destination dataset").fill("merge-late-summaries");
+    await button("Preview curated cases").press("Enter");
+    await button("Save curated revision").press("Enter");
+    await expect(dialog.getByRole("status")).toContainText("Saved 1 cases");
+    await button("Datasets").press("Enter");
+    const summary = dialog.getByRole("option", {
+      name: "merge-late-summaries · 1 cases",
+    });
+    await expect(summary).toHaveCount(1);
+    const completed = page.waitForResponse((response) =>
+      response.url().endsWith("/api/datasets"),
+    );
+    release();
+    await completed;
+    await expect(summary).toHaveCount(1);
+  } finally {
+    release();
+  }
+});

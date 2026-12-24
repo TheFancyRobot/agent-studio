@@ -106,7 +106,17 @@ export function CasePlans({
       false,
       controller.signal,
     )
-      .then(setDatasets)
+      .then((summaries) => {
+        if (controller.signal.aborted) return;
+        setDatasets((current) =>
+          [
+            ...current,
+            ...summaries.filter(
+              (item) => !current.some((next) => next.name === item.name),
+            ),
+          ].sort((a, b) => a.name.localeCompare(b.name)),
+        );
+      })
       .catch((e) => {
         if (!controller.signal.aborted) fail(e.message);
       });
