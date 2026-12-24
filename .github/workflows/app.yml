@@ -54,11 +54,11 @@ jobs:
           # Auto-approve only the credential-free, fictional booking exercise.
           STUDIO_GITHUB_APPROVAL: >-
             {"repository_id":"${{ github.repository_id }}","commit":"${{ github.sha }}",
-             "revision":"c326bdc7d4d53e10d8c0a46071999f227ae6376ca9218171a5fefbf6f5a3b73b",
+             "revision":"0f1874f2bc8f89e6c8e94763291659f85051b1934cf94bc146252e148e1f283e",
              "suite":"booking","target":"demo-fixed","report":"counts"}
           STUDIO_WARNING_APPROVAL: >-
             {"repository_id":"${{ github.repository_id }}","commit":"${{ github.sha }}",
-             "revision":"00fdf559bc66f48852fd9e84ab134f14b2a9cebf055120ea4b92c0361a0aae6c",
+             "revision":"eab519f92d2d52472ef4c21955506d00a8d11e4ca76a7ed62548f52101758263",
              "suite":"booking-warning","target":"demo-fixed","incomplete":"warn","report":"counts"}
         run: |
           set -euo pipefail
@@ -66,7 +66,7 @@ jobs:
           export STUDIO_KEY_FILE="$lab/key"
           studio=.venv/bin/agent-studio
           "$studio" keygen "$STUDIO_KEY_FILE"
-          "$studio" init "$lab/workspace"
+          "$studio" init "$lab/workspace" --examples
           "$studio" serve "$lab/workspace" >"$lab/service.log" 2>&1 &
           pid=$!
           trap 'kill "$pid" 2>/dev/null || true; wait "$pid" || true; rm -rf "$lab"' EXIT

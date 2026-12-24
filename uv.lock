@@ -23,6 +23,7 @@ dependencies = [
     { name = "sqlcipher3" },
     { name = "uvicorn", extra = ["standard"] },
     { name = "websockets" },
+    { name = "wyoming" },
 ]
 
 [package.optional-dependencies]
@@ -35,7 +36,6 @@ team = [
 ]
 voice = [
     { name = "pipecat-ai" },
-    { name = "wyoming" },
 ]
 
 [package.dev-dependencies]
@@ -62,7 +62,7 @@ requires-dist = [
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.58.0,<1" },
     { name = "webauthn", marker = "extra == 'team'", specifier = ">=3.1.0,<4" },
     { name = "websockets", specifier = ">=17.4,<18" },
-    { name = "wyoming", marker = "extra == 'voice'", specifier = ">=1.12.0,<2" },
+    { name = "wyoming", specifier = ">=1.12.0,<2" },
 ]
 provides-extras = ["voice", "livekit", "team"]
 

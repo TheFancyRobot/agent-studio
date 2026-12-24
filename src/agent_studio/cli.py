@@ -4,6 +4,7 @@ import inspect
 import json
 import os
 import re
+import shlex
 import sys
 import time
 import wave
@@ -15,6 +16,8 @@ import sqlcipher3
 from cryptography.exceptions import UnsupportedAlgorithm
 
 from . import team, team_keys
+from .cases import MAX_CASE_SOURCE
+from .startup import studio_port
 
 CLIENT = "cli"
 
@@ -24,17 +27,20 @@ class StudioInputError(ValueError):
 
 
 def call(method, path, **body):
-    port = int(os.getenv("STUDIO_PORT", "8765"))
+    port = studio_port()
     r = httpx.request(
         method,
         f"http://127.0.0.1:{port}/api/{path}",
         json=body if method != "GET" else None,
         headers={"X-Studio-Client": CLIENT},
         trust_env=False,
-        timeout=15,
+        timeout=45 if path in ("accounts", "accounts/refresh") else 15,
     )
     if r.is_client_error:
-        raise StudioInputError(r.json()["detail"])
+        error = r.json()
+        if error.get("reason") in ("unknown_selection", "queue_full"):
+            raise StudioInputError(f"{error['reason']}: {error['detail']}")
+        raise StudioInputError(error["detail"])
     r.raise_for_status()
     return r.json()
 
@@ -50,7 +56,7 @@ def project():
 
 
 def save_account(provider: str, name: str, revision: str = "", voice: bool = False):
-    """Import a Vapi or Retell account from this client's named profile environment. Verify with read-only lookups. To replace, supply the current revision from project. Never pass a key as a tool argument."""
+    """Import a Vapi or Retell account from this client's named profile environment. Studio discovers available targets using provider read access. To replace, supply the current revision from project. Never pass a key as a tool argument."""
     from .providers import AccountRef
 
     try:
@@ -59,8 +65,10 @@ def save_account(provider: str, name: str, revision: str = "", voice: bool = Fal
         raise StudioInputError("Check the provider, account name and revision.") from None
     prefix = f"STUDIO_{provider.upper()}_{name.upper()}_"
     fields = ["org_id", "assistant_id", "squad_id"] if provider == "vapi" else ["agent_id"]
-    values = {field: os.getenv(prefix + field.upper(), "") for field in ["key", *fields]}
-    if not values["key"]:
+    values = {
+        field: value for field in ["key", *fields] if (value := os.getenv(prefix + field.upper()))
+    }
+    if not values.get("key") and not revision:
         raise StudioInputError(f"Set {prefix}KEY in the client environment.")
     return call(
         "POST", "accounts", provider=provider, name=name, revision=revision, voice=voice, **values
@@ -68,8 +76,13 @@ def save_account(provider: str, name: str, revision: str = "", voice: bool = Fal
 
 
 def remove_account(provider: str, name: str, revision: str):
-    """Remove one saved account using its project revision. Does not revoke the provider key."""
+    """Remove Studio’s stored copy of an account. Use project.accounts[].revision for the matching provider and name. Revoke the provider key separately at the provider."""
     return call("POST", "accounts/remove", provider=provider, name=name, revision=revision)
+
+
+def refresh_account(provider: str, name: str, revision: str):
+    """Read available targets using a saved account and its current revision. Then use project to choose a target."""
+    return call("POST", "accounts/refresh", provider=provider, name=name, revision=revision)
 
 
 def save_inference_key(role: str, revision: str = ""):
@@ -100,6 +113,44 @@ def save(revision: str, source: str):
     return call("PUT", "project", revision=revision, source=source)
 
 
+def datasets():
+    """List the latest revision of each local case dataset."""
+    return call("GET", "datasets")
+
+
+def dataset(name: str, revision: str = ""):
+    """Read a dataset by name and optional immutable revision. Results can contain private data."""
+    return call("GET", f"datasets/{name}?" + str(httpx.QueryParams(revision=revision)))
+
+
+def _read_case_source(path):
+    try:
+        with Path(path).open(encoding="utf-8", newline="") as file:
+            source = file.read(MAX_CASE_SOURCE + 1)
+    except (OSError, UnicodeError) as exc:
+        raise argparse.ArgumentTypeError("Cannot read the UTF-8 case file.") from exc
+    if len(source) > MAX_CASE_SOURCE:
+        raise argparse.ArgumentTypeError("Use a case file up to 500,000 characters.")
+    return source
+
+
+def dataset_preview(name: str, format: str, source: str, previous: str = ""):
+    """Preview literal CSV or JSONL cases without saving. Pass the current revision when updating."""
+    return call("POST", f"datasets/{name}/preview", format=format, source=source, previous=previous)
+
+
+def dataset_commit(name: str, format: str, source: str, revision: str, previous: str = ""):
+    """Save exactly the previewed case revision after checking the previous revision."""
+    return call(
+        "PUT",
+        f"datasets/{name}",
+        format=format,
+        source=source,
+        revision=revision,
+        previous=previous,
+    )
+
+
 def changes(offset: int = 0, search: str = ""):
     """Summarize all run coverage and up to 100 changes containing the search text."""
     return call("GET", "changes?" + str(httpx.QueryParams(offset=offset, search=search)))
@@ -113,6 +164,27 @@ def runs(offset: int = 0, change: str | None = None, metric: str | None = None):
     if metric is not None:
         query = query.set("metric", metric)
     return call("GET", "runs?" + str(query))
+
+
+def change_review(change: str):
+    """Read optional local review outcomes and notes for a change reference."""
+    return call("GET", "change-review?" + str(httpx.QueryParams(change=change)))
+
+
+def save_change_review(
+    change: str, revision: int, decision: str, note: str = "", reviewer: str = "", run_ids: str = ""
+):
+    """Record pass, needs_work, inconclusive or cleared. Supply comma-separated evidence run IDs."""
+    return call(
+        "POST",
+        "change-review",
+        change=change,
+        revision=revision,
+        decision=decision,
+        note=note,
+        reviewer=reviewer,
+        run_ids=[value.strip() for value in run_ids.split(",")] if run_ids else [],
+    )
 
 
 def run(
@@ -150,6 +222,64 @@ def run(
         required_policy=required_policy,
         integration_revision=integration_revision,
     )
+
+
+def launch_plan_preview(
+    selection: str,
+    targets: str,
+    attempts: int = 1,
+    dataset: str = "",
+    dataset_revision: str = "",
+    change: str = "",
+):
+    """Preview local mock runs. Use comma-separated targets and optionally a pinned dataset."""
+    return call(
+        "POST",
+        "launch-plans/preview",
+        selection=selection,
+        targets=targets.split(","),
+        attempts=attempts,
+        dataset=dataset or None,
+        dataset_revision=dataset_revision or None,
+        change=change,
+    )
+
+
+def launch_plan_start(
+    selection: str,
+    targets: str,
+    preview: str,
+    key: str,
+    attempts: int = 1,
+    dataset: str = "",
+    dataset_revision: str = "",
+    change: str = "",
+):
+    """Start a reviewed mock plan. Repeat the same parameters and key to recover its receipt."""
+    return call(
+        "POST",
+        "launch-plans",
+        preview=preview,
+        key=key,
+        selection={
+            "selection": selection,
+            "targets": targets.split(","),
+            "attempts": attempts,
+            "dataset": dataset or None,
+            "dataset_revision": dataset_revision or None,
+            "change": change,
+        },
+    )
+
+
+def launch_plan_status(key: str):
+    """Recover a launch plan and its local run statuses."""
+    return call("GET", f"launch-plans/{key}")
+
+
+def launch_plan_cancel(key: str):
+    """Cancel queued plan members. An active run finishes normally."""
+    return call("POST", f"launch-plans/{key}/cancel")
 
 
 def path(id):
@@ -199,7 +329,7 @@ def recording(id: str, attempt: int = 1):
     parts = show(id)["attempts"]
     if not 1 <= attempt <= len(parts) or parts[attempt - 1].get("recording") != "available":
         raise StudioInputError("Recording unavailable")
-    port = int(os.getenv("STUDIO_PORT", "8765"))
+    port = studio_port()
     return {"url": f"http://127.0.0.1:{port}/api/{path(id)}/recordings/{attempt}"}
 
 
@@ -336,13 +466,24 @@ commands = [
     plugins,
     save_account,
     remove_account,
+    refresh_account,
     save_inference_key,
     remove_inference_key,
     preview,
     save,
+    datasets,
+    dataset,
+    dataset_preview,
+    dataset_commit,
     changes,
+    change_review,
+    save_change_review,
     runs,
     run,
+    launch_plan_preview,
+    launch_plan_start,
+    launch_plan_status,
+    launch_plan_cancel,
     show,
     verification,
     preview_report,
@@ -479,6 +620,9 @@ def main(*, quick_start=False):
         sub.add_argument("directory", nargs="?", default=default, type=Path)
         if name == "init":
             sub.add_argument("--plaintext", action="store_true", help="Store evidence unencrypted")
+            sub.add_argument(
+                "--examples", action="store_true", help="Include the two example booking scenarios"
+            )
         if name == "encrypt":
             sub.add_argument(
                 "--backup",
@@ -496,10 +640,12 @@ def main(*, quick_start=False):
     subs.add_parser("mcp")
     subs.add_parser("github-check", help="Check an approved suite in a trusted GitHub Actions job")
     for fn in commands:
-        p = subs.add_parser(fn.__name__, help=fn.__doc__)
+        p = subs.add_parser(fn.__name__, help=fn.__doc__, description=fn.__doc__)
         for arg, param in inspect.signature(fn).parameters.items():
             if fn == audio_turn and arg == "pcm":
                 p.add_argument(arg, type=_wav, metavar="wav")
+            elif fn in (dataset_preview, dataset_commit) and arg == "source":
+                p.add_argument(arg, type=_read_case_source, metavar="case-file")
             elif param.default == param.empty:
                 p.add_argument(arg, type=param.annotation)
             elif param.annotation is bool:
@@ -541,7 +687,7 @@ def main(*, quick_start=False):
         if cmd == "init":
             from .workspace import init
 
-            init(args["directory"], plaintext=args["plaintext"])
+            init(args["directory"], plaintext=args["plaintext"], examples=args["examples"])
             return
         if cmd in {"encrypt", "keygen", "backup-key"}:
             from .storage import backup_key, encrypt, keygen
@@ -570,14 +716,13 @@ def main(*, quick_start=False):
             root = directory.resolve()
             if not (root / "studio.yaml").is_file():
                 parser.error("Run agent-studio init first")
-            if quick_start:
-                print(f"Opening workspace at {root}", flush=True)
+            print(f"Opening workspace at {shlex.quote(str(root))}", flush=True)
             app = create_app(root, created_key=created_key)
             del created_key
             uvicorn.run(
                 app,
                 host="127.0.0.1",
-                port=int(os.getenv("STUDIO_PORT", "8765")),
+                port=studio_port(),
                 proxy_headers=False,
             )
             return

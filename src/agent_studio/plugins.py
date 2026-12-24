@@ -155,7 +155,21 @@ def discover():
         try:
             manifest = _read(entry)
         except INVALID_METADATA:
-            results.append({"status": "invalid"})
+            row = {"status": "invalid"}
+            try:
+                # Match installed distribution metadata independently of the failed declaration.
+                dist = entry.dist
+                name = dist.name
+                if (
+                    re.fullmatch(r"[a-zA-Z0-9](?:[a-zA-Z0-9._-]{0,126}[a-zA-Z0-9])?", name)
+                    and re.sub(r"[-_.]+", "_", name.lower()) == dist._normalized_name
+                    and isinstance(dist.locate_file(""), Path)
+                    and distribution(name).locate_file("") == dist.locate_file("")
+                ):
+                    row["distribution"] = name
+            except INVALID_METADATA:
+                pass
+            results.append(row)
             continue
         status = "duplicate" if counts[entry.name] > 1 else _status(manifest)
         if status == "compatible":

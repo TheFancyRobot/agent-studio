@@ -7,7 +7,7 @@ Use a **target adapter** for an entire agent session or an **inference plugin** 
 
 ## Try the example
 
-From a [source installation](/agent-studio/guides/quickstart/) with the server stopped, run
+Set up the [example scenarios](/agent-studio/guides/quickstart/#try-the-examples) in `../booking-lab`. Stop the server, then run
 
 ```sh
 uv pip install --python .venv/bin/python ./examples/echo
@@ -53,7 +53,7 @@ Discovery reads installed metadata without importing a plugin. Compatibility che
 - **Missing dependency** means a named distribution is absent. Check the package's installation instructions and install reviewed dependencies yourself.
 - **Missing** or **duplicate** role factories mean the named capability has no matching entry point or more than one. Check the group name and plugin ID across installed distributions.
 - **Invalid** role registration means the factory does not match the declared distribution, package or object path, or a judge, evaluator or simulator lacks `evidence` access. Fix the package or its declaration and reinstall. The operator can still activate other valid roles independently.
-- **Invalid** means the declaration could not be verified. Check package contents, metadata and the schema below. Studio withholds invalid fields. Reinstall from a regular wheel if an editable installation omits the manifest from its file list.
+- **Invalid** means the declaration could not be verified. Check package contents, metadata and the schema below. Studio withholds invalid fields. It names the installed distribution only when its name matches independent installation metadata. **Package unverified** means Studio could not establish that match. Run `python -m agent_studio.plugins <id>` in the server environment for each reviewed registration. Replace `<id>` with the entry point name under `agent_studio.manifests`, which can differ from the wheel name. Reinstall from a regular wheel if an editable installation omits the manifest from its file list.
 
 If a plugin is missing, check the server environment for broken packages and duplicate installations. Studio skips unreadable entry point lists so other plugins remain usable. Install the wheel with a package manager. Loading a manifest directly from a ZIP archive is unsupported and reports **Invalid**.
 
@@ -121,10 +121,12 @@ The operator selects one evaluator per workspace process. Scenario files can spe
 After [installing the example](#try-the-example), restart the server with either or both roles enabled.
 
 ```sh
-STUDIO_REPORTER_PLUGIN=echo STUDIO_INTEGRATION_PLUGIN=echo .venv/bin/agent-studio serve ../booking-lab
+STUDIO_REPORT_DESTINATION_LABEL="Echo memory" STUDIO_REPORTER_PLUGIN=echo STUDIO_INTEGRATION_PLUGIN=echo .venv/bin/agent-studio serve ../booking-lab
 ```
 
 Run the booking suite against **demo** and [preview its report](/agent-studio/guides/verification/#preview-and-publish-a-launch-report). Expect `Decision block. Passed 1. Failed 1. Incomplete 0.` Publishing to **echo** records the request in process memory only. It sends nothing over the network. Restart without these variables to restore JSON previews with delivery disabled.
+
+Set `STUDIO_REPORT_DESTINATION_LABEL` to a public recipient name. With delivery enabled, the preview includes this label as `destination`. Use up to 64 letters, spaces and hyphens, with at most 24 consecutive non-space characters. Missing or invalid labels show as unknown. Never put a secret, URL or customer detail in this field. It only describes the destination. Studio cannot see routing changes inside a plugin. Update the label and restart Studio when changing recipients.
 
 Register the appropriate no-argument factories and declare matching capabilities in the [manifest](#declare-a-backend-plugin). Each factory returns an SDK 1 object with a matching release version. Declare any network, file or credential access. Configure destinations and secrets outside test definitions.
 
@@ -136,7 +138,7 @@ lab = "studio_lab:LabIntegration"
 ```
 
 - **reporter** implements `async render(results)`. Expect a list containing one [gate summary](/agent-studio/guides/verification/#try-a-passing-and-a-failing-gate). Studio passes no raw events, recordings, change references, notes or credentials in this argument. Return nonblank plain text of at most 16,000 characters. Use line feeds for newlines. Tabs and ordinary right-to-left text are supported. Studio rejects terminal controls and explicit bidirectional formatting controls. Rendering must have no delivery side effects.
-- **integration** implements `async publish(report, request_id)`. Accept the exact preview string and return Python `None` on acceptance. Persistently deduplicate on the request ID at the destination. Identical previews for members of the same launch share the ID when plugin identities match. Changed text or plugin versions produce a different ID. Keep output deterministic and check for prior delivery before retrying.
+- **integration** implements `async publish(report, request_id)`. Accept the exact preview string and return Python `None` on acceptance. Persistently deduplicate on the request ID at the destination. Identical previews for members of the same launch share the ID when plugin identities match. Changed text, destination labels or plugin versions produce a different ID. Keep output deterministic and check for prior delivery before retrying.
 
 Studio applies a cooperative ten-second timeout per operation and suppresses plugin exception details. A failed render produces no token. Publication consumes the token before contacting the integration. Overlapping sends with the same ID are rejected within the process. A timeout can follow a successful delivery. Studio has no durable outbound queue or delivery ledger.
 
@@ -191,6 +193,9 @@ The entry point returns an `agent_studio.sdk.Adapter` with a version and a sessi
 3. **close** releases resources after success, cancellation or a partial startup. Keep it safe to call after failed initialization.
 
 Use `tool_policy="external"` whenever real side effects are possible. Use `tools_visible=True` only if every call is observable. Otherwise absent evidence may be scored incorrectly. Verify timeouts, incomplete events, repeated turns and cancellation against a controlled endpoint before enabling the plugin for live tests.
+
+A fully mocked text adapter can declare `decision_prefix=True` with `tool_policy="mock"`, `tools_visible=True` and a `mock_factory` that returns a `DecisionSession`. Its `decide(prefix, text)` method receives reviewed `PrefixMessage` values and one candidate string. Use the prefix as context and yield only candidate events. Yield the existing mock tool and result events when appropriate. A decision session must never dispatch live tools or replay the prefix to another service. A mock session that omits the decision method is closed before startup.
+
 
 ## Add an inference provider
 

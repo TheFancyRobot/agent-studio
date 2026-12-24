@@ -138,7 +138,7 @@ async def check_spoken_reply(tmp_path, monkeypatch, provider, voice=None):
         monkeypatch.setenv(
             "STUDIO_PIPECAT_URL", f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}"
         )
-        init(tmp_path)
+        init(tmp_path, examples=True)
         studio = Workspace(tmp_path)
         try:
             (id,) = studio.launch("confirm", "", "pipecat-speech", False, None)
@@ -235,7 +235,7 @@ def test_helper_refuses_unsafe_cache(helper_cache, tmp_path, linked):
 )
 async def test_preflight_stops_before_call(tmp_path, monkeypatch, status, reason):
     pytest.importorskip("pipecat")
-    init(tmp_path)
+    init(tmp_path, examples=True)
     monkeypatch.setattr(apple, "build", lambda: "/private/helper")
     probe = AsyncMock(return_value=bytes([status]))
     start = AsyncMock()
@@ -467,7 +467,7 @@ async def test_interrupt_after_slow_tool(tmp_path, monkeypatch):
     interrupting = asyncio.Event()
     async with serve(bot, "127.0.0.1", 0) as ws:
         monkeypatch.setenv("STUDIO_PIPECAT_URL", f"ws://127.0.0.1:{ws.sockets[0].getsockname()[1]}")
-        init(tmp_path)
+        init(tmp_path, examples=True)
         w = Workspace(tmp_path)
         try:
             (rid,) = w.launch(

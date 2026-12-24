@@ -55,6 +55,11 @@ def arguments(parser):
         elif name == "history":
             cmd.add_argument("--requests", action="store_true")
         elif name == "reset":
+            cmd.description = (
+                "Verify the person, organization and principal first. Reset invalidates all "
+                "their passkeys, invitations and sessions in this organization. The principal "
+                "and grants remain. Use team invite to issue a fresh code and confirm sign-in."
+            )
             cmd.add_argument("--revoke-all", action="store_true", required=True)
 
 

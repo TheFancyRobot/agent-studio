@@ -202,9 +202,9 @@ for (const theme of ["light", "dark"] as const) {
       name: "Compare launches · " + selection,
     });
     await expect(dialog.getByText("regressed", { exact: true })).toBeVisible();
-    await expect(dialog.getByRole("status")).toContainText(
-      "1 regressed · 0 recovered · 2 of 2 comparable",
-    );
+    await expect(
+      dialog.getByRole("status", { name: "Launch comparison summary" }),
+    ).toContainText("1 regressed · 0 recovered · 2 of 2 comparable");
     const download = page.waitForEvent("download");
     const exportButton = dialog.getByRole("button", { name: "Export JSON" });
     await exportButton.press("Enter");
@@ -240,16 +240,30 @@ for (const theme of ["light", "dark"] as const) {
         planned: 3,
         attempts: ["pass", "fail"],
       });
+      const incomplete = report.rows[1];
+      incomplete.status = "incomplete";
+      Object.assign(incomplete.before, {
+        outcome: "incomplete",
+        attempts: null,
+      });
+      report.coverage.comparable = 1;
       await route.fulfill({ json: report });
     });
     await input.press("Enter");
     await expect(dialog).toContainText("Mixed · 1 of 3 passed · 1 missing");
+    await expect(
+      dialog.getByRole("button", {
+        name: "Open latest run for baseline confirm, demo-fixed",
+      }),
+    ).toHaveText("Open latest run");
+    await expect(dialog.getByText("Original grades unavailable")).toBeVisible();
     await dialog
       .getByRole("button", {
         name: "Baseline for reschedule, demo-fixed, passed",
       })
       .press("Enter");
-    await expect(page).toHaveURL(new RegExp("#" + before[0] + "$"));
+    await expect(page).toHaveURL("/#" + before[0] + "?grade=1&attempt=1");
+    await page.reload();
     await expect(dialog).toHaveCount(0);
     await expect(page.getByLabel("Grading version")).toHaveValue("0");
     await page.getByRole("button", { name: "Compare launches" }).click();
@@ -326,3 +340,141 @@ for (const theme of ["light", "dark"] as const) {
     ).toContainText("Blocked");
   });
 }
+
+test("find regressions in a large launch and return to the selected original result", async ({
+  page,
+  request,
+}) => {
+  await page.setViewportSize({ width: 375, height: 800 });
+  await page.emulateMedia({ colorScheme: "dark" });
+  async function launch(target: string) {
+    const { ids } = await (
+      await request.post("/api/runs", {
+        data: { selection: "booking", target },
+      })
+    ).json();
+    await expect
+      .poll(
+        async () =>
+          (
+            await (
+              await request.get("/api/runs/" + ids[0] + "/verification")
+            ).json()
+          ).pending,
+      )
+      .toBe(0);
+    return ids;
+  }
+  const before = await launch("demo-fixed");
+  const after = await launch("demo");
+  const report = await (
+    await request.get("/api/runs/" + after[1] + "/regressions")
+  ).json();
+  const regression = report.rows.find(
+    (row: { status: string }) => row.status === "regressed",
+  );
+  const unchanged = report.rows.find(
+    (row: { status: string }) => row.status === "unchanged",
+  );
+  const rows = [unchanged, regression];
+  for (let n = 1; n <= 98; n++) {
+    const status =
+      n <= 7
+        ? "regressed"
+        : n <= 10
+          ? "recovered"
+          : n <= 14
+            ? "removed"
+            : "unchanged";
+    rows.push({
+      ...unchanged,
+      scenario: "case-" + String(n).padStart(3, "0"),
+      status,
+      before: {
+        ...unchanged.before,
+        id: (1000 + n).toString(16).padStart(32, "0"),
+        outcome: status === "recovered" ? "failed" : "passed",
+      },
+      after:
+        status === "removed"
+          ? null
+          : {
+              ...unchanged.after,
+              id: (2000 + n).toString(16).padStart(32, "0"),
+              outcome: status === "regressed" ? "failed" : "passed",
+            },
+    });
+  }
+  await page.route("**/api/runs/*/regressions?*", (route) =>
+    route.fulfill({
+      json: { ...report, rows, coverage: { comparable: 96, total: 100 } },
+    }),
+  );
+  await page.goto("/#" + after[1]);
+  await page.getByRole("button", { name: "Compare launches" }).press("Enter");
+  const review = page.getByRole("dialog", { name: /Compare launches/ });
+  await expect(
+    review.getByRole("status", { name: "Launch comparison summary" }),
+  ).toContainText(
+    "8 regressed · 3 recovered · 96 of 100 comparable · 4 unmatched",
+  );
+  const matched = review
+    .getByRole("heading", { name: "Scenarios in both launches" })
+    .locator("..");
+  await expect(matched.getByRole("listitem").first()).toContainText(
+    "regressed",
+  );
+  await review.getByLabel("Show results").selectOption("unmatched");
+  await expect(review.getByText("Showing 4 of 100 scenarios")).toBeVisible();
+  await expect(review.getByText("Absent", { exact: true })).toHaveCount(4);
+  await review.getByLabel("Show results").selectOption("regressed");
+  await expect(review.getByText("Showing 8 of 100 scenarios")).toBeVisible();
+  await review.getByLabel("Sort results").selectOption("scenario");
+  await expect(matched.getByRole("listitem").first()).toContainText("case-001");
+  const result = review.getByRole("button", {
+    name: "Current for reschedule, demo, failed",
+  });
+  await result.press("Enter");
+  await expect(page).toHaveURL("/#" + after[0] + "?grade=1&attempt=1");
+  await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+  await expect(
+    page.getByRole("button", {
+      name: /Expected day = Friday. Received Thursday/,
+    }),
+  ).toBeVisible();
+  await page
+    .getByRole("button", { name: "Back to launch comparison" })
+    .press("Enter");
+  await expect(review.getByLabel("Baseline run ID (optional)")).toHaveValue(
+    before[0],
+  );
+  await expect(review.getByLabel("Show results")).toHaveValue("regressed");
+  await expect(review.getByLabel("Sort results")).toHaveValue("scenario");
+  await expect(result).toBeFocused();
+  await expect(result).toBeInViewport();
+  await expect(review.getByText("Showing 8 of 100 scenarios")).toBeVisible();
+  const search = review.getByRole("searchbox", { name: "Find a scenario" });
+  await search.fill("nothing-matches");
+  await expect(
+    review.getByText("No scenarios match these filters."),
+  ).toBeVisible();
+  await search.fill("reschedule");
+  await expect(review.getByText("Showing 1 of 100 scenarios")).toBeVisible();
+  await expect(review).toHaveJSProperty(
+    "scrollWidth",
+    await review.evaluate((el) => el.clientWidth),
+  );
+  // Repeated inspections of the same run still have separate Back entries.
+  await page.goto("/#" + after[0]);
+  for (const query of ["reschedule", "res"]) {
+    await page.getByRole("button", { name: "Compare launches" }).press("Enter");
+    await search.fill(query);
+    await result.press("Enter");
+    await expect(review).toHaveCount(0);
+  }
+  await page.goBack();
+  await expect(search).toHaveValue("res");
+  await page.goBack();
+  await expect(search).toHaveValue("reschedule");
+  await expect(result).toBeFocused();
+});

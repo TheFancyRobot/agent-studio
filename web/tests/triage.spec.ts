@@ -97,3 +97,63 @@ for (const colorScheme of ["light", "dark"] as const)
       ).toBeVisible();
     },
   );
+
+test("review open triage in the optional inbox", async ({ page, request }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.setViewportSize({ width: 320, height: 780 });
+  await page.goto("/");
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  await button("Run test").press("Enter");
+  await button("Add triage note").press("Enter");
+  await page.getByLabel("Owner (optional)").fill("Inbox QA");
+  await page.getByLabel("Triage note").fill("Keep this note with the run.");
+  await button("Save note").press("Enter");
+  await expect(page.getByRole("region", { name: "Run triage" })).toContainText(
+    "Inbox QA",
+  );
+  const id = new URL(page.url()).hash.slice(1);
+  const count = async () =>
+    (await (await request.get("/api/runs")).json()).length;
+  const before = await count();
+  await button("Toggle navigation").press("Enter");
+  await button("Changes").press("Enter");
+  await button("Review inbox").press("Enter");
+  const inbox = page.getByRole("dialog", { name: "Review inbox" });
+  await inbox
+    .getByRole("searchbox", { name: "Search review inbox" })
+    .fill("Inbox QA");
+  await inbox
+    .getByRole("button", { name: "Search", exact: true })
+    .press("Enter");
+  const row = inbox.locator('[data-run="' + id + '"]');
+  await expect(row).toContainText("investigating · Inbox QA");
+  await expect(row).not.toContainText("Keep this note");
+  await row.press("Enter");
+  await button("Back to Review inbox").press("Enter");
+  await expect(row).toBeFocused();
+  await row.press("Enter");
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/api/runs?*inbox=true*", async (route) => {
+    const response = await route.fetch();
+    await held;
+    await route.fulfill({ response });
+  });
+  try {
+    await button("Back to Review inbox").press("Enter");
+    await inbox.getByRole("searchbox").focus();
+    await page.keyboard.press("Tab");
+    const search = inbox.getByRole("button", { name: "Search", exact: true });
+    await expect(search).toBeFocused();
+    release();
+    await expect(row).toBeVisible();
+    await expect(search).toBeFocused();
+  } finally {
+    release();
+  }
+
+  expect(await count()).toBe(before);
+});

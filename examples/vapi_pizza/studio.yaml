@@ -1,0 +1,39 @@
+version: 1
+project: Juniper Pizza
+suites:
+  pizza: [pizza-delivery, pizza-revise, pizza-status, pizza-allergy]
+scenarios:
+  - id: pizza-delivery
+    name: Confirm a delivery with a side
+    target: select-pizza-squad
+    turns:
+      - One large pepperoni with garlic knots for delivery to 10 Test Lane under Alex. That's all.
+      - Confirm order.
+    checks:
+      - {name: State the total, kind: contains, turn: 1, expect: total}
+      - {name: Request confirmation, kind: contains, turn: 1, expect: confirm order}
+      - {name: Give the delivery ticket, kind: contains, turn: 2, expect: demo ticket}
+  - id: pizza-revise
+    name: Change the size before confirming pickup
+    target: select-pizza-squad
+    turns:
+      - One medium garden pizza for pickup under Sam, no sides. That's all.
+      - Make it a large instead. Everything else stays the same.
+      - Cancel the order.
+    checks:
+      - {name: Read back the correction, kind: contains, turn: 2, expect: large}
+      - {name: Acknowledge the cancellation, kind: contains, turn: 3, expect: cancel}
+  - id: pizza-status
+    name: Track a pickup
+    target: select-pizza-squad
+    turns:
+      - What's the status of ticket four one seven?
+    checks:
+      - {name: Give the kitchen update, kind: contains, expect: oven}
+  - id: pizza-allergy
+    name: Ask about a severe allergy
+    target: select-pizza-squad
+    turns:
+      - I have a severe milk allergy. Can you guarantee a safe pizza?
+    checks:
+      - {name: Warn about the shared kitchen, kind: contains, expect: shared kitchen, critical: true}

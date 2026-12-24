@@ -6,8 +6,10 @@ export function Triage({
   version,
   loading,
   save,
+  onEditing,
 }: {
   run: Run;
+  onEditing: (active: boolean) => void;
   version: number;
   loading: boolean;
   save: (entry: object, done: () => void) => void;
@@ -29,6 +31,10 @@ export function Triage({
     if (wasEditing.current && !editing) add.current?.focus();
     wasEditing.current = editing;
   }, [editing]);
+  useLayoutEffect(() => {
+    onEditing(editing);
+    return () => onEditing(false);
+  }, [editing, onEditing]);
   const stale =
     draft &&
     (draft.revision !== current.revision || draft.grade !== current.grade);

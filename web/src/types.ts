@@ -1,3 +1,8 @@
+export type CallerProfile = {
+  behavior: "correction" | "brevity" | "handoff";
+  goal: string;
+  max_turns: number;
+};
 export type Check = {
   name: string;
   kind: string;
@@ -8,6 +13,11 @@ export type Check = {
   required?: boolean;
   critical?: boolean;
 };
+export type Acoustics = {
+  fixture: "quiet" | "noise" | "narrowband";
+  version: "pcm-v1";
+  seed: number;
+};
 export type Scenario = {
   id: string;
   name: string;
@@ -15,8 +25,13 @@ export type Scenario = {
   turns: string[];
   mocks?: Record<string, Record<string, unknown>>;
   interrupt?: { turn: number; after_ms: number };
+  acoustics?: Acoustics;
+  decision_prefix?: { role: "caller" | "agent"; text: string }[];
   checks: Check[];
   persona?: string;
+  caller_profile?: string;
+  caller_profile_revision?: string;
+  max_turns?: number;
   repeats?: number;
   threshold?: number;
 };
@@ -25,15 +40,22 @@ export type SpeechProfile = {
   provider: string;
   model: string;
   voice: string;
+  launch_issue?: string;
 };
 export type SpeechRole = "tts" | "stt";
 export type Project = {
   encrypted: boolean;
   credentials_enabled: boolean;
+  keychain_prompt: boolean | null;
   unlock_mode: "file" | "passphrase" | "keyring" | "plaintext";
   managed_roles: string[];
   integration_revision: string;
-  speech_issue: string | null;
+  settings_issues: string[];
+  speech_issue?: string | null;
+  transcription_setup?: {
+    port: number;
+    action: "install" | "start" | "busy";
+  }[];
   integrations: Record<
     string,
     {
@@ -42,6 +64,7 @@ export type Project = {
       model: string;
       voice: string;
       revision: string;
+      has_key?: boolean;
     }
   >;
   inference_keys: Record<
@@ -62,14 +85,21 @@ export type Project = {
     targets: string[];
     checked: string;
     overridden: boolean;
+    catalog_loaded?: boolean;
+    catalog_count?: number;
   }[];
   revision: string;
   source: string;
   rejudge_revision: string;
+  resolved_callers?: Record<
+    string,
+    Pick<Scenario, "persona" | "max_turns" | "caller_profile_revision">
+  >;
   definition: {
     project: string;
     fixtures: Record<string, string[]>;
     rubrics: Record<string, Check[]>;
+    caller_profiles?: Record<string, CallerProfile>;
     scenarios: (Omit<Scenario, "turns" | "checks"> & {
       turns: string[] | string;
       checks: Check[] | string;
@@ -82,13 +112,20 @@ export type Project = {
       version: string;
       tools: string;
       mock_tools: string[];
+      acoustic_fixtures?: boolean;
+      decision_prefix?: boolean;
+      launch_issue?: string;
       mode: string;
       speech: Partial<Record<SpeechRole, SpeechProfile[]>>;
+      account?: string;
+      label?: string;
+      kind?: "assistant" | "squad" | "agent";
+      alias?: boolean;
     }
   >;
   evaluator?: { model: string; version: string } | null;
   judge?: { model: string; plugin?: string; version?: string; host?: string };
-  caller?: { model: string };
+  caller?: { model: string; plugin?: string; version?: string; host?: string };
   pins: Record<string, { id: string; grade: number }>;
 };
 export type Summary = {
@@ -101,6 +138,9 @@ export type Summary = {
   verdict: string;
   change: string;
   target: string;
+  target_label?: string | null;
+  target_account?: string | null;
+  mode?: string;
   busy: boolean;
   grading_error?: string | null;
   owner?: string | null;
@@ -132,6 +172,16 @@ export type Grade = {
   attempts: { checks: Result[]; verdict: string }[];
   verdict: string;
 };
+export type VoiceTimingSample = {
+  definition: string;
+  clock: string;
+  caller_prepare_ms: number | null;
+  caller_end_to_first_audio_ms: number | null;
+  reply_packet_span_ms: number;
+  reply_end_to_recognition_ms: number;
+  recognition_ms: number;
+};
+
 export type Run = Omit<Summary, "scenario"> & {
   provenance?: {
     commit: string | null;
@@ -139,12 +189,16 @@ export type Run = Omit<Summary, "scenario"> & {
     edits: "clean" | "modified" | null;
   } | null;
   github_url?: string;
-  launch?: { selection: string; ids: string[] };
+  launch?: { selection: string; ids: string[]; label?: string };
+  case?: { dataset: string; revision: string; template: string; id: string };
   adapter: string;
   scenario: Scenario;
   revision: string;
   attempts: {
+    execution: string;
     events: Item[];
+    voice_timing?: Record<number, VoiceTimingSample>;
+    audio_chapters?: Record<number, number>;
     recording_error?: string;
     call_id?: string;
     vapi?: {
@@ -189,15 +243,26 @@ export type Run = Omit<Summary, "scenario"> & {
   tool_policy: string;
   mode: string;
 };
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly reason?: string,
+  ) {
+    super(message);
+  }
+}
 export async function api<T>(
   url: string,
   body?: unknown,
   method = body ? "POST" : "GET",
   plaintext = false,
+  signal?: AbortSignal,
 ): Promise<T> {
   const response = await fetch("/api/" + url, {
     method,
-    body: body ? JSON.stringify(body) : undefined,
+    signal,
+    body: body instanceof Blob ? body : body ? JSON.stringify(body) : undefined,
     headers: {
       "Content-Type": "application/json",
       "X-Studio-Client": "web",
@@ -206,10 +271,12 @@ export async function api<T>(
   });
   const data = await response.json();
   if (!response.ok)
-    throw Error(
+    throw new ApiError(
       typeof data.detail === "string"
         ? data.detail
         : (data.detail?.[0]?.msg ?? "Check your configuration"),
+      response.status,
+      data.reason,
     );
   return data;
 }

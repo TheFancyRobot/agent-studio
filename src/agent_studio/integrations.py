@@ -27,17 +27,25 @@ class IntegrationRef(Schema):
     revision: str = Field(default="", pattern=r"^([0-9a-f]{32})?$")
 
 
-class Integration(IntegrationRef):
+class IntegrationConnection(IntegrationRef):
     provider: str = Field(min_length=1, max_length=2048)
-    model: str = Field(default="", max_length=256)
-    voice: str = Field(default="", max_length=128)
     key: SecretStr = SecretStr("")
+    use_saved_key: bool = Field(default=False, exclude=True)
 
-    def build(self):
-        role, url = self.role.upper(), self.provider
+    def credential(self):
         secret = self.key.get_secret_value()
         if secret and not re.fullmatch(r"[!-~]{1,4096}", secret):
             raise ValueError("Check the API key.")
+        return secret
+
+
+class Integration(IntegrationConnection):
+    model: str = Field(default="", max_length=256)
+    voice: str = Field(default="", max_length=128)
+
+    def build(self):
+        role, url = self.role.upper(), self.provider
+        secret = self.credential()
         if any(not text.isprintable() or text != text.strip() for text in (self.model, self.voice)):
             raise ValueError("Check the model and voice fields.")
         if role != "TTS" and self.voice:

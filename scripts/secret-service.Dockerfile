@@ -2,7 +2,7 @@ FROM python:3.14-slim-trixie@sha256:03d49e06b761277805c529646a538515c22d7b1e2240
 WORKDIR /studio
 RUN pip install --no-cache-dir uv==0.14.0
 COPY pyproject.toml uv.lock README.md LICENSE THIRD_PARTY.md ./
-COPY src/agent_studio/*.py src/agent_studio/*.yaml src/agent_studio/
+COPY src/agent_studio/*.py src/agent_studio/*.yaml src/agent_studio/wyoming-requirements.txt src/agent_studio/
 RUN uv sync --locked --no-dev --no-editable --no-cache
 ENV PATH="/studio/.venv/bin:$PATH" PYTHONDONTWRITEBYTECODE=1
 CMD ["timeout", "60", "python", "/studio/secret_service.py"]

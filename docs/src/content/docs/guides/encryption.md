@@ -9,6 +9,8 @@ sidebar:
 
 ## Check your workspace
 
+In the local startup terminal, find **Opening workspace at**. Both `ags serve` and `agent-studio serve` print the resolved directory. Without a local `studio.yaml`, `ags serve` can open a separate data directory. Check this path before stopping Studio. In Bash or zsh, copy the entire path after **Opening workspace at** as one argument, keeping every quote exactly as printed. Studio quotes spaces, dollar signs and embedded apostrophes for the shell. For example, use `agent-studio set-passphrase '/work/$HOME lab'` for a literal `$HOME lab` directory. Adding double quotes or removing single quotes can change the path. Use the same directory for [key backup](#back-up-and-recover) and passphrase changes. Keep the terminal output private.
+
 Studio checks encrypted database pages before serving evidence. Large recording libraries can take longer to open. While Studio is running, use `.venv/bin/agent-studio project`. Look for `"encrypted": true` in the top-level result. The same field is available in the MCP `project` tool and `GET /api/project`. A value of `false` means anyone with the files can read the evidence. Only the local operator can change storage or export a key.
 
 | Protected in encrypted history | Outside this protection |
@@ -17,11 +19,33 @@ Studio checks encrypted database pages before serving evidence. Large recording 
 
 Studio decrypts evidence while running. Local clients, processes with key access and trusted plugins can read it. Use a trusted workstation and full-disk encryption. Protect data sent to providers separately. HTTP and Wyoming caller synthesis use memory. macOS `say` needs a temporary caller WAV in a private system temporary directory. Studio removes it before playback on normal completion. A hard crash can leave temporary data behind.
 
+The [local Faster Whisper helper](/agent-studio/guides/speech-profiles/#start-faster-whisper-with-studio) can write temporary, unencrypted reply audio even when **Save call audio** is off. Studio gives its helper a private temporary directory and removes it after stopping the helper on normal shutdown. A hard crash can leave these files behind. Independently started speech services manage their own temporary files.
+
 ## Choose where to keep the key
 
-**Startup passphrase** is the default. At `init`, `encrypt` or first serve of a checkout with no history, enter a unique passphrase of at least 12 characters twice in the terminal. Use a password manager. Enter it once each time the server starts. Opening another tab, refreshing the page and running tests against the same server require no additional prompts. The server starts only after a successful unlock. A failed prompt never creates plaintext history.
+**Startup passphrase** is the default. At `init`, `encrypt` or first serve of a checkout with no history, enter a unique passphrase of at least 12 characters twice in the terminal. Use a password manager. Enter it at startup unless you save it in your system keychain. Opening another tab, refreshing the page and running tests against the same server require no additional prompts. The server starts only after a successful unlock. A failed prompt never creates plaintext history.
 
-Open **Settings → Security** to see the storage mode. For an unattended service, use a [private file](#use-a-private-key-file). For optional macOS Keychain or Linux Secret Service, set `STUDIO_KEY_STORE=keyring` when creating or encrypting a workspace. Existing OS-managed workspaces keep using that store automatically. An explicit `STUDIO_KEY_FILE` takes precedence.
+Open **Settings → Security** to see the storage mode. For an unattended service, use a [private file](#use-a-private-key-file). To store the workspace key directly in macOS Keychain or Linux Secret Service without creating a passphrase, set `STUDIO_KEY_STORE=keyring` when creating or encrypting a workspace. Existing OS-managed workspaces keep using that store automatically. An explicit `STUDIO_KEY_FILE` takes precedence.
+
+### Remember a passphrase
+
+After you create a passphrase or manually unlock Studio at startup, the terminal offers to save the passphrase in macOS Keychain or Linux Secret Service. Press Enter to decline. Enter **y** or **yes** only on a trusted computer. Anyone with access to your unlocked keychain could open the workspace. Keep a separate [recovery key](#back-up-and-recover).
+
+On the next start, Studio tries the saved passphrase for that workspace location. Your operating system may ask for permission. If the entry is missing, outdated or unavailable, enter your passphrase manually. Moving or copying the workspace requires a new unlock. If Studio cannot confirm a save, it still opens the workspace.
+
+To stop the offer, turn off **Settings → Security → Ask to save this workspace’s passphrase in the system keychain**. This preference applies to the current workspace. To suppress the offer from the first launch, run `STUDIO_KEYCHAIN_PROMPT=0 ags serve`, or export that variable in your shell configuration. The switch stays off while this override is set. Unset the variable to return to the workspace preference.
+
+Both controls affect only the offer. To stop automatic unlock, remove the **Agent Studio workspace passphrase** entry for this workspace in your system keychain. The account identifier is the SHA-256 digest of the resolved evidence directory path followed by the workspace header bytes. If you have several entries, use the following local command from the workspace directory to identify the correct one.
+
+```sh
+python3 - <<'PYTHON'
+import hashlib, os, pathlib
+os.chdir(".agent-studio")
+print(hashlib.sha256(os.getcwdb() + pathlib.Path("mlkem1024").read_bytes()).hexdigest())
+PYTHON
+```
+
+Changing a passphrase and exporting a recovery key still require manual unlock in passphrase mode. Changing the passphrase invalidates the previous entry for the new header. Studio tries to remove the previous saved passphrase before offering to save the new one.
 
 ### Change the passphrase or switch from a keychain
 
@@ -57,7 +81,7 @@ export STUDIO_KEY_FILE="$HOME/.studio-keys/booking.key"
 
 For a disposable lab with fictional data only, `agent-studio init ../scratch --plaintext` explicitly opts out. This leaves all saved calls and history readable on disk. Existing unencrypted workspaces also remain unencrypted. Saving credentials starts **off** in these workspaces.
 
-In **Settings → Security**, turn on **Allow plaintext credential storage** only if everyone with access to these files and backups may use your test keys. Return to **Integrations** to configure them. The choice persists for this workspace. Remove all saved keys, accounts and integrations before turning it off. Studio enables [SQLite secure deletion](https://www.sqlite.org/pragma.html#pragma_secure_delete) to clear removed rows in the current plaintext database. Filesystem copies, snapshots and backups can retain old keys. Revoke exposed keys with each provider. CLI and MCP credential imports require encryption. The local API additionally requires `X-Studio-Storage: plaintext` on each plaintext credential write.
+In **Settings → Security**, turn on **Allow plaintext credential storage** only if everyone with access to these files and backups may use your test keys. Return to **Integrations** to configure them. The choice persists for this workspace. Before turning it off, use the **Review** links in Security to remove each saved account, key and integration, including models without API keys. Return to Security to turn storage off once the list is empty. To keep your settings, migrate the workspace instead. Studio enables [SQLite secure deletion](https://www.sqlite.org/pragma.html#pragma_secure_delete) to clear removed rows in the current plaintext database. Filesystem copies, snapshots and backups can retain old keys. Revoke exposed keys with each provider. CLI and MCP credential imports require encryption. The local API additionally requires `X-Studio-Storage: plaintext` on each plaintext credential write.
 
 This switch cannot decrypt an encrypted workspace. Create a separate lab to try plaintext without weakening existing recordings. To protect a plaintext workspace, migrate it as described below.
 

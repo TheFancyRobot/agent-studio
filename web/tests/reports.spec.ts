@@ -56,6 +56,7 @@ for (const success of [true, false]) {
               pending: 0,
             },
             integration,
+            destination: success ? "Release review" : undefined,
             token,
             request_id: "e".repeat(64),
           },
@@ -82,6 +83,11 @@ for (const success of [true, false]) {
       ).toHaveText(text);
       await expect(dialog.locator("b")).toHaveCount(0);
       await expect(dialog).toContainText("sink 1.0");
+      await expect(dialog).toContainText(
+        success ? "Release review" : "Destination unknown",
+      );
+      await expect(dialog).toContainText("Official decision");
+      await expect(dialog).not.toContainText(token);
       expect(
         await dialog.evaluate((e) => e.scrollWidth <= e.clientWidth),
       ).toBeTruthy();

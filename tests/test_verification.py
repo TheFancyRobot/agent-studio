@@ -76,7 +76,7 @@ def test_gate_rejects_unsafe_options(monkeypatch, option):
 
 @pytest.mark.parametrize("length", [40, 64])
 def test_actions_approval(tmp_path, monkeypatch, capsys, length):
-    init(tmp_path)
+    init(tmp_path, examples=True)
     monkeypatch.setenv("STUDIO_GATE_POLICY", '{"incomplete":"warn","suites":{"booking":"block"}}')
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
     monkeypatch.setenv("GITHUB_SERVER_URL", "https://github.com")
@@ -168,7 +168,7 @@ def test_actions_approval(tmp_path, monkeypatch, capsys, length):
 
 
 def test_required_policy_checked_at_dispatch_and_on_retry(tmp_path, monkeypatch):
-    init(tmp_path)
+    init(tmp_path, examples=True)
     monkeypatch.setenv("STUDIO_GATE_POLICY", '{"incomplete":"block"}')
     with TestClient(create_app(tmp_path), base_url="http://127.0.0.1") as client:
         info = client.get("/api/project").json()
@@ -201,7 +201,7 @@ def test_counts_only_rejects_unknown_or_inconsistent_fields(monkeypatch, capsys)
 
 
 async def test_gate_isolates_launch_and_survives_restart(tmp_path, monkeypatch):
-    init(tmp_path)
+    init(tmp_path, examples=True)
     monkeypatch.setenv("STUDIO_GATE_POLICY", '{"incomplete":"warn","suites":{"booking":"block"}}')
     w = Workspace(tmp_path)
     try:
@@ -238,7 +238,7 @@ async def test_gate_isolates_launch_and_survives_restart(tmp_path, monkeypatch):
 
 
 async def test_grading_interruption_does_not_turn_green_after_rejudge(tmp_path, monkeypatch):
-    init(tmp_path)
+    init(tmp_path, examples=True)
     monkeypatch.setenv("STUDIO_GATE_POLICY", '{"incomplete":"warn","suites":{"confirm":"block"}}')
     w = Workspace(tmp_path)
     try:
@@ -288,7 +288,7 @@ def test_github_links_only_for_canonical_references():
 
 
 async def test_launch_regressions_match_scenario_and_ignore_rejudging(tmp_path):
-    init(tmp_path)
+    init(tmp_path, examples=True)
     w = Workspace(tmp_path)
     try:
         first = w.launch("booking", "private", "demo-fixed", False, None)
@@ -355,7 +355,7 @@ async def test_launch_regressions_match_scenario_and_ignore_rejudging(tmp_path):
 
 
 async def test_launch_regressions_expose_coverage_and_setup_differences(tmp_path):
-    init(tmp_path)
+    init(tmp_path, examples=True)
     w = Workspace(tmp_path)
     try:
         first = w.launch("booking", "", "demo", False, None)
@@ -391,7 +391,7 @@ async def test_regression_attempts_follow_original_grade_only(tmp_path):
     from agent_studio.adapters import Demo
     from agent_studio.sdk import Adapter
 
-    init(tmp_path)
+    init(tmp_path, examples=True)
     w = Workspace(tmp_path)
     try:
         spec = w.project()
@@ -429,7 +429,7 @@ async def test_regression_attempts_follow_original_grade_only(tmp_path):
 async def test_regressions_distinguish_effective_setup(tmp_path):
     from agent_studio.schema import digest
 
-    init(tmp_path)
+    init(tmp_path, examples=True)
     w = Workspace(tmp_path)
     try:
         (old,) = w.launch("reschedule", "", "demo-fixed", False, None)
@@ -458,3 +458,79 @@ async def test_regressions_distinguish_effective_setup(tmp_path):
         assert status() == "setup_changed"
     finally:
         await w.stop()
+
+
+def test_voice_timing_percentiles_exclude_missing_incompatible_and_changed_results():
+    from agent_studio.verification import voice_measurements, voice_timing_comparison
+
+    def recorded(mode, observations, target="websocket"):
+        return {
+            "mode": mode,
+            "target": target,
+            "adapter": "PCM16",
+            "attempts": [
+                {
+                    "events": [{"id": i, "kind": "agent"} for i in range(len(observations))],
+                    "voice_timing": {str(i): sample for i, sample in enumerate(observations)},
+                }
+            ],
+        }
+
+    def row(before, after, status="unchanged"):
+        return {"status": status, "before": {"id": before}, "after": {"id": after}}
+
+    def sample(ms, version="pcm-observed-v1"):
+        return {
+            "definition": version,
+            "clock": "worker-monotonic",
+            "recognition_ms": ms,
+        }
+
+    runs = {
+        "old": recorded("audio", [sample(40), {}, sample(999, "future"), sample(90)]),
+        "new": recorded("audio", [sample(25), {}, sample(80), sample(125)]),
+        "changed": recorded("audio", [sample(1000)]),
+        "phone": recorded("telephony", [sample(1000)]),
+        "deepgram": recorded("audio", [sample(1000)], "deepgram"),
+    }
+    for id, fixture, seed, ms in [
+        ("quiet", "quiet", 0, 55),
+        ("noise", "noise", 19, 800),
+        ("other-noise", "noise", 20, 900),
+    ]:
+        runs[id] = recorded("audio", [sample(ms)])
+        runs[id]["scenario"] = {
+            "acoustics": {"fixture": fixture, "version": "pcm-v1", "seed": seed}
+        }
+    measurements = {id: voice_measurements(run) for id, run in runs.items()}
+    assert voice_measurements({"mode": "text"}) is None
+    assert voice_timing_comparison([], {}) is None
+    assert (
+        voice_timing_comparison([row("old", "phone"), row("old", "deepgram")], measurements) == []
+    )
+    [audio] = voice_timing_comparison(
+        [row("old", "new"), row("old", "changed", "setup_changed")],
+        measurements,
+    )
+    assert audio["mode"] == "audio"
+    assert audio["baseline"]["replies"] == audio["current"]["replies"] == 4
+    assert audio["baseline"]["stages"]["recognition_ms"] == {"p50": 40, "p95": 90, "count": 2}
+    assert audio["current"]["stages"]["recognition_ms"] == {"p50": 80, "p95": 125, "count": 3}
+    assert audio["baseline"]["stages"]["caller_prepare_ms"] == {
+        "p50": None,
+        "p95": None,
+        "count": 0,
+    }
+
+    cohorts = voice_timing_comparison(
+        [
+            row("old", "new"),
+            row("quiet", "quiet"),
+            row("noise", "noise"),
+            row("noise", "other-noise"),
+        ],
+        measurements,
+    )
+    assert len(cohorts) == 3
+    assert [c.get("acoustics", {}).get("fixture") for c in cohorts] == [None, "noise", "quiet"]
+    assert [c["current"]["stages"]["recognition_ms"]["p95"] for c in cohorts] == [125, 800, 55]

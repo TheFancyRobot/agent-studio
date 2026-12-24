@@ -5,7 +5,7 @@ sidebar:
   order: 3
 ---
 
-For Vapi or Retell, [save an account in Settings → Integrations](/agent-studio/guides/accounts/) while Studio is running. For environment configuration, stop Studio. Set variables in the shell that starts the server, then restart it. No configuration is read from test YAML for URLs, plugins or credentials. Use a secret manager to inject keys. WebSocket transports require WSS off loopback. [Custom model and speech endpoints](/agent-studio/guides/settings/#connect-an-openai-compatible-endpoint) accept HTTP and HTTPS. On a shared machine, other local users may access the Studio service.
+For Vapi or Retell, [save an account in Settings → Integrations](/agent-studio/guides/accounts/) and choose the discovered target in **Test setup**. For environment configuration, stop Studio. Set variables in the shell that starts the server, then restart it. No configuration is read from test YAML for URLs, plugins or credentials. Use a secret manager to inject keys. WebSocket transports require WSS off loopback. [Custom model and speech endpoints](/agent-studio/guides/settings/#connect-an-openai-compatible-endpoint) accept HTTP and HTTPS. On a shared machine, other local users may access the Studio service.
 
 :::caution[External actions]
 Use a test agent with isolated tools and test accounts. Only the built-in demos guarantee simulated scheduling. Provider agents and Pipecat bots control their own handlers. A text request can still spend money, send a message or update a record. Cancel stops Studio's job and cannot undo existing requests.
@@ -15,7 +15,7 @@ For a phone leg already in a room, [check an active SIP call](/agent-studio/guid
 
 ## Local inference
 
-Use a model you already serve. See [inference providers](/agent-studio/guides/inference/) for local Ollama and hosted provider settings. The following example assumes a compatible server and an installed model with this exact ID.
+Use a model you already serve. In [Settings](/agent-studio/guides/settings/#try-a-local-model), choose from the models listed by your local endpoint. The following environment example assumes a compatible server and an installed model with this exact ID. See [inference providers](/agent-studio/guides/inference/) for the preset options.
 
 ```sh
 export STUDIO_JUDGE_URL=http://127.0.0.1:11434/v1
@@ -76,13 +76,13 @@ If you interrupt while a tool runs, its result appears in arrival order but coun
 Try the same phrase twice to check how the bot handles a different pronunciation. Use a test bot with isolated tools and fictional details. It can act on anything you send.
 
 1. Open Studio on localhost or 127.0.0.1 in a browser with Web Audio and microphone support. Select **pipecat-audio** or **pipecat-speech** with the voice settings above. Both targets require caller synthesis for typed turns. Spoken turns skip synthesis.
-2. Select a scenario with one attempt, choose **Interactive** and **Start session**. When the session is waiting, choose **Record** and allow microphone access. Speak when the timer appears.
+2. Select a scenario with one attempt, choose **Interactive** and **Start session**. Check whether **Save call audio** is on. Microphone capture makes a temporary local clip. Sending the clip shares it with the target. When the session is waiting, choose **Record** and allow microphone access. Speak when the timer appears.
 3. Use **Mute** to record silence while the timer continues. **Unmute** resumes input. Choose **Stop** or wait 30 seconds. **Preview** plays the clip locally. **Discard** clears it. Leaving the run clears an unsent clip. Hiding the tab during capture stops and discards the recording.
-4. Check the target and recording status. **Send audio** sends the clip to the configured bot. Wait for the response or [interrupt a speaking agent](#interrupt-a-speaking-agent). Choose **End** to grade the session.
+4. Check the target and recording status. **Send audio** sends the clip to the configured bot. Wait for the response or [interrupt a speaking agent](#interrupt-a-speaking-agent). Choose **End and evaluate** to grade the session.
 
 The transcript shows **Voice input** and its duration. If the bot reports what it heard, compare **Caller as recognized by target** with what you said. A missing recognition event leaves the words unverified. Studio saves sent audio only when you enable [Save call audio](#review-call-audio) for a two-way session. The bot and its providers have their own retention settings.
 
-If capture fails, check browser and system microphone permissions, select a working default input, then retry or type a message. If another client has already sent the turn, check the transcript before recording again. For repeatable input, [send a WAV file](/agent-studio/guides/automation/#send-a-wav-file). Each new clip starts with the microphone on.
+If capture fails, check browser and system microphone permissions, select a working default input, then retry. During speech, choose **Record reply** again or wait for the text field to return when the agent finishes. If another client has already sent the turn, check the transcript before recording again. For repeatable input, [send a WAV file](/agent-studio/guides/automation/#send-a-wav-file). Each new clip starts with the microphone on.
 
 ### Watch partial recognition
 
@@ -105,7 +105,7 @@ Use this when you want to choose the moment to correct the bot. For repeatable t
 1. Start an [interactive microphone session](#use-your-microphone) and ask a question that takes a few seconds to answer. Try “List the available times for every day this week.”
 2. Choose **Record reply** while the bot is thinking or speaking. Say “Just Friday, please.” The microphone records locally for up to 30 seconds. The browser shows speech status without playing the bot’s audio.
 3. When **Agent speaking** appears, choose **Interrupt now** to stop capture and send the clip immediately. To listen first, choose **Stop**, then **Preview**. You can still interrupt while the bot is speaking.
-4. Look for **Caller sent** and the delay in milliseconds. Only **Target reported an interruption** confirms the bot acknowledged it. Check the next reply separately to see whether the bot followed the correction. Choose **End** when the session is waiting to grade the evidence.
+4. Look for **Caller sent** and the delay in milliseconds. Only **Target reported an interruption** confirms the bot acknowledged it. Check the next reply separately to see whether the bot followed the correction. If the agent finishes before you interrupt, review the unsent clip and send it separately or discard it. When the session is waiting, choose **End and evaluate** to grade the evidence.
 
 If the bot finishes first, Studio disables **Interrupt now**. Stop recording and choose **Send as next turn** or **Discard**. A late request never becomes a regular turn automatically. If delivery is uncertain, check the transcript before retrying. An interruption cannot undo a tool action.
 
@@ -122,7 +122,7 @@ Can a caller correct a date while the bot is still talking? Choose a bot that sp
 3. Choose **Add check**, enter a name and select **Target reports interruption**. Set **Turn** to **2**. Add a separate **Agent says** check for “Friday” on turn 2 to verify the correction.
 4. Save changes and launch a **Scripted** run. Select the interruption check to highlight the send and the target report in the transcript.
 
-If you remove a caller line in the form, later lines and their checks move up together. Checks set to **Any** stay unscoped. Checks on the removed line keep their turn number, so review them before saving.
+When you [remove a caller turn](/agent-studio/guides/write-a-test/#remove-a-caller-turn), review the affected checks and interruption. Reassign or remove any interruption that loses its line or moves to turn 1.
 
 Studio prepares both lines with the selected caller voice before the first send. The measured delay runs from the target’s speech signal to local playback dispatch. Network and audio buffering can change when the bot hears the caller. The first turn’s latency includes preparation of both lines.
 
@@ -134,7 +134,7 @@ Use [the YAML example](/agent-studio/reference/definitions/#scripted-interruptio
 
 Enable **pipecat-speech** by configuring both synthesis and recognition. On a Mac, [transcribe replies on device](/agent-studio/guides/speech-profiles/#transcribe-replies-on-a-mac) with `STUDIO_STT_URL=apple`. Studio checks permission and Dictation before connecting.
 
-For Wyoming, set `STUDIO_STT_URL` to the recognition server, for example `wyoming://127.0.0.1:10300`. Optionally set `STUDIO_STT_MODEL`. For [Wyoming Apple Speech](/agent-studio/guides/speech-profiles/#use-wyoming-apple-speech-on-a-mac), choose the language on the bridge.
+For Wyoming, set `STUDIO_STT_URL` to the recognition server, for example `wyoming://127.0.0.1:10300`. To [set up Faster Whisper](/agent-studio/guides/speech-profiles/#start-faster-whisper-with-studio), leave `STUDIO_STT_MODEL` unset and review the download in **Settings → Integrations**. Other servers can accept a model name in `STUDIO_STT_MODEL`. For [Wyoming Apple Speech](/agent-studio/guides/speech-profiles/#use-wyoming-apple-speech-on-a-mac), choose the language on the bridge.
 
 For HTTP, set `STUDIO_STT_URL` to the base URL of your compatible transcription service and `STUDIO_STT_MODEL` to its model name. Optionally supply `STUDIO_STT_KEY`. Studio posts WAV segments to `/audio/transcriptions`. For [hosted recognition](/agent-studio/guides/speech-profiles/#transcribe-replies-with-a-hosted-service), choose Deepgram, ElevenLabs or OpenAI. Each receives audio and can incur charges.
 
@@ -155,13 +155,30 @@ In a plaintext workspace, if Studio says **Recording missing**, restore the orig
 
 By default, new workspaces keep saved calls in [encrypted history](/agent-studio/guides/encryption/). Playback decrypts audio on demand. New encrypted recordings are limited to 128 MiB per attempt. If a recording exceeds that limit, Studio reports the reason and keeps the transcript and evaluation. Plaintext workspaces, including those created with `init --plaintext`, retain separate WAV files until migration. Local clients with access to Studio can retrieve and delete recordings. Wait for playback or downloads to finish before deleting audio. After the run finishes, **Delete audio** removes only the selected attempt’s audio after confirmation. The transcript, tool data and grades remain. Remove downloaded copies and backups separately. See [automation commands](/agent-studio/guides/automation/#record-a-two-way-test) for CLI and MCP access.
 
+### Seek to a reply in saved call audio
+
+When a supported PCM run has an opt-in recording, expand **Recording chapters** or select **Seek to reply** beside a transcript event. For a check that cites a mapped reply, use **Seek to cited reply**. Studio moves the player to that reply and keeps keyboard focus on the selected action. Use the audio player to start or resume playback.
+
+Studio calculates positions from the recorded packets and the recorder’s pause handling. Chapter markers are available for new PCM recordings made with the verified Pipecat 1.19.0 recording layout. Older recordings and other layouts can still be played from the normal controls. When audio is unavailable or deleted, the original evidence and transcript remain readable.
+
+### Inspect observed voice timing
+
+Open **Voice timing** above the transcript in a saved voice attempt. Supported PCM targets record stages on the Studio audio worker’s monotonic clock. The view shows p50 and p95 using nearest rank, and the sample count for each stage. Choose **Slowest reply** to inspect its evidence event.
+
+- **Prepare caller audio** measures local preparation, including speech synthesis for scripted text or resampling for a supplied clip. Interrupted and deferred clips may lack this measurement.
+- **Caller end to first non-silent reply packet** starts after Studio sends the final caller clip frame and ends at the first non-silent reply packet it observes. This includes any network delay and provider processing. Studio leaves the value unavailable when audio overlaps.
+- **First to last non-silent reply packet** measures arrival times. It may be zero for a single packet and can differ from the duration heard in playback.
+- **Last non-silent reply packet to recognition start** includes Studio’s reply-boundary wait and recognition input preparation. **Recognize reply** measures the recognition call itself.
+
+The attempt’s `voice_timing` map in REST is keyed by saved reply event ID. It identifies `pcm-observed-v1` and `worker-monotonic`. Greetings and ambiguous audio do not supply samples. Earlier runs, Pipecat modes and other adapters without these checkpoints report unavailable. In **Compare launches**, expand **Compare voice timing** to see the baseline and current percentiles. The comparison groups matching setups by saved target, adapter and mode, and counts absent or incompatible measurements as missing. The exported comparison includes the stage aggregates without adding transcripts. The existing **Latency** check still uses its send-to-reply metric.
+
 ## Hosted voice calls
 
 For [direct Vapi audio](/agent-studio/guides/vapi/), enable voice for a named account and configure both speech roles. Select the voice target explicitly. Every attempt can incur charges.
 
 ## Hosted chat adapters
 
-These are experimental client integrations tested against HTTP fixtures. Studio runs the test loop. Traffic and tool execution still reach the provider. Start with one scenario and one attempt.
+These are experimental client integrations tested against HTTP fixtures. For saved accounts, [choose or refresh an agent in **Test setup**](/agent-studio/guides/accounts/#switch-or-refresh-targets). The table shows the original environment-only settings. Studio runs the test loop. Traffic and tool execution still reach the provider. Start with one scenario and one attempt.
 
 | Target | Environment variables | Behavior |
 | --- | --- | --- |
@@ -187,7 +204,7 @@ export STUDIO_RETELL_QA_AGENT_ID=example-chat-agent
 .venv/bin/agent-studio serve ../booking-lab
 ```
 
-1. Open **Confirm an existing booking**. Check that **Target** offers `vapi.qa`, `vapi-squad.qa` and `retell.qa` for the IDs you set. Listing targets makes no provider requests.
+1. Open **Confirm an existing booking**. Check that **Target** offers `vapi.qa`, `vapi-squad.qa` and `retell.qa` for the IDs you set. These environment aliases come from server configuration.
 2. Choose one target and run once. From the CLI use `.venv/bin/agent-studio run confirm --target vapi.qa --wait`. The same name works in YAML and in the `target` field of REST and MCP runs.
 3. Check the target name on the run. The example check passes when the agent replies with “Thursday at 10”. Check the transcript before retrying a failed assertion.
 

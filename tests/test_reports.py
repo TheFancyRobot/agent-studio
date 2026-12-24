@@ -10,7 +10,7 @@ from agent_studio.workspace import Workspace, init
 
 @pytest.fixture
 async def launch(tmp_path):
-    init(tmp_path)
+    init(tmp_path, examples=True)
     w = Workspace(tmp_path)
     try:
         first, second = w.launch("booking", "private-ref", None, False, None)
@@ -53,8 +53,8 @@ async def test_render_only_counts_and_bind_exact_preview(launch):
     publish.assert_awaited_once_with("نتيجة 1\nLine 2", preview["request_id"])
     with pytest.raises(ValueError, match="Preview"):
         await w.publish_report(first, preview["token"])
-    _, _, text, key = w.report_previews[retry["token"]]
-    w.report_previews[retry["token"]] = (second, 0, text, key)
+    saved = w.report_previews[retry["token"]]
+    w.report_previews[retry["token"]] = (second, 0, *saved[2:])
     with pytest.raises(ValueError, match="Preview"):
         await w.publish_report(second, retry["token"])
     assert publish.await_count == 1
@@ -111,3 +111,59 @@ async def test_invalid_or_failed_reporter_never_authorizes_publication(launch):
         assert "private" not in str(err.value)
     assert not w.report_previews
     w.integration.invoke.assert_not_awaited()
+
+
+async def test_destination_label_binds_report_without_disclosing_config(launch, monkeypatch):
+    w, first, _ = launch
+    publish = AsyncMock(return_value=None)
+    w.integration = RolePlugin("sink", "integration", "2", publish)
+    monkeypatch.setenv("STUDIO_REPORT_DESTINATION_LABEL", "Release review")
+    original = await w.preview_report(first)
+    assert original["destination"] == "Release review"
+    monkeypatch.setenv("STUDIO_REPORT_DESTINATION_LABEL", "Quality review")
+    with pytest.raises(ValueError, match="Preview"):
+        await w.publish_report(first, original["token"])
+    publish.assert_not_awaited()
+    changed = await w.preview_report(first)
+    assert changed["request_id"] != original["request_id"]
+    w.integration = RolePlugin("other", "integration", "2", publish)
+    with pytest.raises(ValueError, match="Preview"):
+        await w.publish_report(first, changed["token"])
+    publish.assert_not_awaited()
+    monkeypatch.setenv(
+        "STUDIO_REPORT_DESTINATION_LABEL", "https://private.example/secret?key=token"
+    )
+    unknown = await w.preview_report(first)
+    assert not unknown.get("destination") and "private.example" not in json.dumps(unknown)
+    monkeypatch.setenv("STUDIO_REPORT_DESTINATION_LABEL", "sk_test_0123456789")
+    assert "destination" not in await w.preview_report(first)
+
+
+async def test_baseline_choices_list_one_row_per_matching_launch(launch):
+    w, first, second = launch
+    w.launch("confirm", "", None, False, None)
+    current = w.launch("booking", "another", "demo-fixed", False, None)
+    await asyncio.gather(*w.jobs.values())
+    choices = w.baselines(current[1])
+    assert [row["id"] for row in choices] == [first]
+    assert choices[0]["change"] == "private-ref"
+    assert choices[0]["target"] == "demo"
+    assert w.baselines(second)[0]["id"] == current[0]
+    assert set(choices[0]) == {"id", "change", "target", "started"}
+
+
+async def test_offline_trace_export_contains_only_redacted_lineage(launch):
+    w, first, second = launch
+    run = w.get(first)
+    w.reporter = RolePlugin("fixture", "reporter", "1", AsyncMock())
+    w.integration = RolePlugin("sink", "integration", "1", AsyncMock())
+    trace = w.trace_report(first, 1)
+    assert trace == w.trace_report(first, 1)
+    assert trace["trace"] != w.trace_report(second, 1)["trace"]
+    assert set(trace) == {"version", "scope", "trace", "events"}
+    assert len(trace["events"]) == len(run["attempts"][0]["events"])
+    assert all(set(event) == {"id", "parent", "turn", "kind"} for event in trace["events"])
+    assert first not in json.dumps(trace) and "private-ref" not in json.dumps(trace)
+    assert any(event["parent"] for event in trace["events"])
+    w.reporter.invoke.assert_not_called()
+    w.integration.invoke.assert_not_called()

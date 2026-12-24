@@ -45,7 +45,7 @@ unset STUDIO_TTS_AURA_KEY STUDIO_TTS_AURA_VOICE
 ```
 
 1. Open **Settings → Integrations → Caller voice · aura**. Confirm the model and provider, then add the key. To configure reply transcription, use the `STUDIO_STT_` prefix with a recognition model such as `nova-3`.
-2. Select the profile on a test. A missing key blocks the entire launch before any call starts. Choose another profile or save a matching key. Saving never calls the provider. Running sends caller text or reply audio to the selected service and may incur charges.
+2. Select the profile on a test. A missing key blocks the entire launch before any call starts. Choose another profile or select **Add key in Settings** to open the matching key field. After saving, choose **Back to workspace** and review the selected target and speech profiles. If the preset changed providers, review the inactive key first. Saving never calls the provider. Running sends caller text or reply audio to the selected service and may incur charges.
 3. For automation, use `tts.aura` or `stt.aura` as the role. In a separate client environment, set `STUDIO_TTS_AURA_URL=deepgram` and inject `STUDIO_TTS_AURA_KEY`. Run `agent-studio save_inference_key tts.aura` or use the same MCP tool. Look up `inference_keys["tts.aura"]` for its revision.
 
 For the default profile, omit the profile segment in environment names, for example `STUDIO_STT_KEY_SOURCE=workspace`. Use `stt.default` or `tts.default` in commands. The selected worker receives only the keys for its speech profiles. Remove a retired profile’s key in Settings → Integrations and revoke it with the provider.

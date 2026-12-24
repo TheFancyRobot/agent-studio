@@ -27,7 +27,7 @@ for (const theme of ["dark", "light"] as const) {
                     access: ["credentials", "network"],
                   },
                 },
-                { status: "invalid" },
+                { status: "invalid", distribution: "broken-wheel" },
               ],
       });
     });
@@ -43,7 +43,13 @@ for (const theme of ["dark", "light"] as const) {
     );
     await button.press("Enter");
     await section.getByText("booking · 1.2.3 · compatible").press("Enter");
-    await expect(section.getByText(/Invalid manifest/)).toBeVisible();
+    await expect(section.getByText(/Invalid manifest/)).toContainText(
+      "broken-wheel",
+    );
+    await expect(
+      section.getByText("python -m agent_studio.plugins <id>"),
+    ).toBeVisible();
+    await expect(section.getByText(/Compatible checks metadata/)).toBeVisible();
     const fields = section.getByText(/token \(secret\)/);
     await fields.scrollIntoViewIfNeeded();
     await expect(fields).toBeVisible();
