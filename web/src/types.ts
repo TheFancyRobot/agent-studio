@@ -209,6 +209,7 @@ export type Run = Omit<Summary, "scenario"> & {
     audio_chapters?: Record<number, number>;
     recording_error?: string;
     call_id?: string;
+    hangup_warning?: string;
     vapi?: CallDetails;
     retell?: CallDetails;
     greeting?: string;

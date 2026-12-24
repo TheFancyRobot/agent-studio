@@ -186,6 +186,8 @@ class RetellAudio:
 
     async def __aiter__(self):
         while not self.failed:
+            if self.ended and self.frames.empty():
+                return
             if (packet := await self.frames.get()) is None:
                 if not self.failed:
                     return

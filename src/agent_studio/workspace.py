@@ -2164,11 +2164,16 @@ class Workspace:
                             attempt["recording"] = "available"
                     elif os.fstat(fd).st_size > 44:
                         attempt["recording"] = "available"
+            except asyncio.CancelledError:
+                attempt["execution"] = "cancelled"
+                raise
             except Exception as exc:
                 attempt["cleanup_error"] = type(exc).__name__
                 if attempt["execution"] == "completed":
                     raise
             finally:
+                if isinstance(session, HostedCall) and session.hangup_warning:
+                    attempt["hangup_warning"] = session.hangup_warning
                 if fd is not None:
                     os.close(fd)
                 if attempt.get("recording") == "pending":

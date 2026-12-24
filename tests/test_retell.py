@@ -301,8 +301,19 @@ async def test_retell_hangup_requires_confirmed_status(api):
     assert "/v2/stop-call/call_demo" not in requests
 
 
-@pytest.mark.parametrize("outcome", ["failed", "cancelled", "completed"])
-async def test_retell_workspace_receipt_and_cleanup(api, tmp_path, monkeypatch, outcome):
+@pytest.mark.parametrize(
+    "outcome,refused",
+    [
+        ("failed", False),
+        ("cancelled", False),
+        ("completed", False),
+        ("closing", False),
+        ("closing", True),
+        ("failed", True),
+        ("cancelled", True),
+    ],
+)
+async def test_retell_workspace_receipt_and_cleanup(api, tmp_path, monkeypatch, outcome, refused):
     import os
 
     from agent_studio.providers import Account, CatalogEntry
@@ -319,6 +330,18 @@ async def test_retell_workspace_receipt_and_cleanup(api, tmp_path, monkeypatch, 
     monkeypatch.setenv("STUDIO_STT_MODEL", "fixture")
     _, requests, responses = api
     connected = asyncio.Event()
+    closing, release = asyncio.Event(), asyncio.Event()
+    if refused:
+        responses["/v2/stop-call/call_demo"] = httpx.Response(403, text="private")
+    if outcome == "closing":
+        original = RetellCall.stop_if_active
+
+        async def pause(self):
+            closing.set()
+            await release.wait()
+            await original(self)
+
+        monkeypatch.setattr(RetellCall, "stop_if_active", pause)
 
     async def start(self):
         assert self.socket_key == "ephemeral-ticket"
@@ -349,9 +372,23 @@ async def test_retell_workspace_receipt_and_cleanup(api, tmp_path, monkeypatch, 
             await asyncio.wait_for(connected.wait(), 3)
             assert studio.get(rid)["attempts"][0]["call_id"] == "call_demo"
             task.cancel()
+        if outcome == "closing":
+            await asyncio.wait_for(closing.wait(), 3)
+            task.cancel()
+            await asyncio.sleep(0)
+            task.cancel()
+            release.set()
         await asyncio.gather(task, return_exceptions=True)
         run = studio.get(rid)
-        assert run["execution"] == ("error" if outcome == "failed" else outcome)
+        expected = {"closing": "cancelled", "failed": "error"}.get(outcome, outcome)
+        assert run["execution"] == expected
+        assert run["attempts"][0]["execution"] == expected
+        if refused:
+            assert "confirm Retell hangup" in run["attempts"][0]["hangup_warning"]
+            if outcome == "failed":
+                assert "audio connection failed" in run["error"]
+        else:
+            assert "hangup_warning" not in run["attempts"][0]
         assert not run["busy"] and run["attempts"][0]["call_id"] == "call_demo"
         assert requests.count("/v2/stop-call/call_demo") == 1
         assert requests.count("/v3/create-web-call") == 1
@@ -438,3 +475,18 @@ async def test_retell_no_automatic_retry_after_create_failure(api, reply):
     assert "private" not in str(err.value) and not call.call_id
     await call.close()
     assert requests.count("/v3/create-web-call") == 1 and requests[-1] == "/v3/create-web-call"
+
+
+async def test_retell_clean_remote_end_drains_a_full_queue():
+    pytest.importorskip("aiortc")
+    from agent_studio.retell_audio import RetellAudio
+
+    audio = RetellAudio(RELAY)
+    try:
+        while not audio.frames.full():
+            audio.frames.put_nowait(b"frame")
+        audio.finish(False)
+        async with asyncio.timeout(1):
+            assert len([packet async for packet in audio]) == audio.frames.maxsize
+    finally:
+        await audio.close()

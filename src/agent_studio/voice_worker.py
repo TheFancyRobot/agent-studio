@@ -222,6 +222,7 @@ class CallTransportError(HostedTargetError):
 
 class HostedCall(PcmCall):
     provider: str
+    hangup_warning = None
 
     async def check_speech(self):
         self.url = None

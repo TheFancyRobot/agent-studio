@@ -186,8 +186,24 @@ class RetellCall(HostedCall):
         return result
 
     async def close(self):
+        # Repeated cancellation must not abandon a billable call during teardown.
+        cleanup = asyncio.gather(self._disconnect(), return_exceptions=True)
+        cancelled = False
+        while not cleanup.done():
+            try:
+                await asyncio.shield(cleanup)
+            except asyncio.CancelledError:
+                cancelled = True
+        if cancelled:
+            raise asyncio.CancelledError
+        (error,) = cleanup.result()
+        if error:
+            raise error
+
+    async def _disconnect(self):
         try:
-            await super().close()
+            async with asyncio.timeout(9):
+                await super().close()
         finally:
             self.socket_key = ""
             self.socket_settings = None
@@ -223,8 +239,7 @@ class RetellCall(HostedCall):
                             return
                     raise HostedTargetError
         except (httpx.HTTPError, HostedTargetError, TimeoutError):
-            raise HostedTargetError(
-                "Could not confirm Retell hangup. Check the call before retrying."
-            ) from None
+            self.hangup_warning = "Could not confirm Retell hangup. Check the call before retrying."
+            raise HostedTargetError(self.hangup_warning) from None
         finally:
             await account.close()

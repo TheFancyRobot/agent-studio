@@ -2974,6 +2974,12 @@ function App() {
                         <div className="mt-3 text-sm wrap-anywhere">
                           <span className="muted">{callProvider} call ID </span>
                           <code className="select-all">{part.call_id}</code>
+                          {part.hangup_warning &&
+                            part.hangup_warning !== run.error && (
+                              <p role="alert" className="mt-2 text-error">
+                                {part.hangup_warning}
+                              </p>
+                            )}
                           {!run.busy && (
                             <div className="flex flex-wrap gap-2 items-center mt-2">
                               <button

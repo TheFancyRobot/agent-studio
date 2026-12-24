@@ -106,6 +106,10 @@ test("Retell call receipts only offer readback for the selected provider", async
   run.target = "retell-voice.qa.0123456789abcdef01234567";
   run.mode = "audio";
   run.attempts[0].call_id = "call_mock_retell";
+  run.attempts[0].execution = "cancelled";
+  run.execution = "cancelled";
+  run.attempts[0].hangup_warning =
+    "Could not confirm Retell hangup. Check the call before retrying.";
   await page.route("**" + url, (r) => r.fulfill({ json: run }));
   let refreshes = 0;
   await page.route("**" + url + "/attempts/1/refresh-call", (r) => {
@@ -121,6 +125,9 @@ test("Retell call receipts only offer readback for the selected provider", async
   });
   await page.goto("/#" + ids[0]);
   await expect(page.getByText("Retell call ID")).toBeVisible();
+  await expect(
+    page.getByRole("alert").filter({ hasText: "confirm Retell hangup" }),
+  ).toBeVisible();
   await expect(
     page.getByRole("button", { name: "View structured outputs" }),
   ).toHaveCount(0);
