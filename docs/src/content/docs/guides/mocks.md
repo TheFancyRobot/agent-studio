@@ -80,4 +80,4 @@ Add a scenario to **Project YAML** with a reviewed `decision_prefix`, one candid
 
 Open **Decision context** to review the prefix before pressing **Run test**, or run `agent-studio run confirm-one-decision --wait`. Studio sends the prefix and one candidate to the selected mock adapter. The saved transcript and evaluations use only the candidate's events. Open the saved context separately to inspect what the adapter received. The forbidden tool check needs complete evidence from a target that reports calls.
 
-The prefix accepts 2–20 alternating caller and agent messages and ends with an agent message. Use fictional context. Studio rejects interactive mode or targets without mock prefix support before creating a run. Select a compatible target, or remove the prefix and run the ordinary scripted scenario.
+The prefix accepts 2–20 alternating caller and agent messages and ends with an agent message. Use fictional context. Studio rejects interactive mode or targets without mock prefix support before creating a run. Run decision tests directly with a compatible target. Local launch plans, including dataset plans, require a scenario without a decision prefix.

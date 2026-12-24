@@ -1355,7 +1355,8 @@ class Workspace:
             for s in scenarios
         ):
             raise ValueError(
-                "Local plans require scripted text and checks that do not call a model or plugin."
+                "Local plans require plain scripted text and checks that do not call a model "
+                "or plugin. Run acoustic conditions or decision prefixes from a compatible scenario."
             )
         scenarios = [s.model_copy(update={"repeats": requested.attempts}) for s in scenarios]
         groups = []
