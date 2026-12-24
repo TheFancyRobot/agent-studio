@@ -239,6 +239,17 @@ INSERT INTO studio.retention_policy (org, clear_expired_summaries) VALUES ('clin
 
 Start the team server with both `--jobs` and `--retention`. The server clears up to 1,000 expired summaries per pass, earliest expiry first, in a separate transaction from request cleanup. The runtime can also invoke the function directly. Repeat the count to verify progress. For `Team summary cleanup failed`, check migration 009, role grants and database availability. The next pass retries. Set `clear_expired_summaries=false` to disable future clearing. Switching off sharing alone leaves unexpired ciphertext in place.
 
+## Retire a dedicated worker workspace
+
+The server’s summary policy does not delete transcripts, recordings or approvals in the worker workspace. For a short retention window, dedicate a workspace and a private workspace key to one job. Keep them available until the server confirms the result and your retention period ends.
+
+1. Stop new approvals and dispatch on this worker. Confirm no process is still running. Check `team scheduled --workspace "$worker/workspace"` for remaining approvals.
+2. Check each job ID on the server. Keep the original workspace, key and login for any unconfirmed or running job. [Recover it](#recover-without-repeating-a-call) before retirement. Reconcile provider actions separately.
+3. Once the jobs are finished or cancelled and no approvals remain, follow your organization’s disposal policy for the dedicated workspace, its own key and backup copies. Keep the shared organization key and the queue records. Other jobs and their retry checks still need them.
+4. Recheck the finished job by ID. A shared summary and its human review remain available until their own policy hides or clears them. Local evidence cannot be recovered from a summary.
+
+A local exercise used three isolated Linux workers on one machine with separate logins and encrypted workspaces. Two competed for one approval. Only one ran it. After retiring that worker’s temporary storage, resubmitting the same request ID preserved the result and review. The other worker could not run the job again. A separate environment with sharing off uploaded no summary.
+
 ## Recover without repeating a call
 
 - **Test was not queued** — The server rejected this submission. Review the refreshed catalog and select a test again. If the catalog did not reload, choose **Refresh queue**.
