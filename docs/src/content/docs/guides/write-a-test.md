@@ -113,12 +113,12 @@ The launch shows the resolved caller instructions and profile revision. Edit a s
 
 ### Check a caller profile over audio
 
-Use an isolated [PCM echo server](/agent-studio/guides/websocket/) that returns each phrase after the caller finishes. Configure a [caller model](/agent-studio/guides/inference/) and both [speech roles](/agent-studio/guides/speech-profiles/). Use fictional speech. A hosted target can incur charges or run tools.
+Start the [local PCM echo server](/agent-studio/guides/websocket/#start-a-local-echo-server) and follow its caller-first setup. Leave its terminal open to count **Turn received** lines. Configure a [caller model](/agent-studio/guides/inference/) and both [speech roles](/agent-studio/guides/speech-profiles/). Use fictional speech. A hosted target can incur charges or run tools.
 
 1. Give two scenarios the same profile. Choose **Brevity**, set a two-turn limit and ask the caller to say “Can you hear me clearly?” after the greeting comes back.
-2. Give each scenario one scripted greeting, “Hello, this is a test.” Check for `test` in reply one and `hear me` in reply two. Run the first scenario. Expect a scripted greeting, a recognized echo, a model-generated question and a second recognized echo.
+2. Give each scenario one scripted greeting, “Hello, this is a test.” Check for `test` in reply one and `hear me` in reply two. Run the first scenario on **websocket**. Expect a scripted greeting, a recognized echo, a model-generated question and a second recognized echo.
 3. Change the profile to **Correction**. Preview both affected scenarios, save and run the second scenario. Check the new profile revision and inspect what the model actually said. Wording can vary.
-4. Restart Studio and rejudge both runs. The saved revisions, audio timing and original grades should stay intact. Check that the server received no additional turns. If recognition or generation differed, inspect the matching caller and reply events before changing the checks.
+4. Count the **Turn received** lines before rejudging. Expect four for two complete two-turn runs. Keep the echo server running. Restart Studio and rejudge both runs. Check that the line count stays the same and that both saved revisions, audio timing and original grades remain intact. If recognition or generation differed, inspect the matching caller and reply events before changing the checks.
 
 ## Create a test from a failed attempt
 

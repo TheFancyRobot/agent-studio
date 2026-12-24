@@ -28,6 +28,44 @@ Use `wss://` off loopback. If your server uses bearer authentication, inject `ST
 Anyone with access to Studio can use this target. Each attempt opens a new connection. The agent controls its own tools, billing and recording. Choose a test agent with isolated integrations. Caller text goes to synthesis, caller audio goes to the agent and reply audio goes to recognition.
 :::
 
+## Start a local echo server
+
+For the [caller profile exercise](/agent-studio/guides/write-a-test/#check-a-caller-profile-over-audio), install the voice extra above. In a separate terminal at the repository root, run this example. Use short fictional phrases on a private machine. The server listens only on loopback, accepts connections without a key and prints one line per incoming phrase. Keep it running throughout the exercise.
+
+```sh
+.venv/bin/python - <<'PY'
+import asyncio
+from websockets.asyncio.server import serve
+
+async def echo(socket):
+    audio = bytearray()
+    async for packet in socket:
+        if not isinstance(packet, bytes) or not packet or len(packet) % 2:
+            return
+        if not audio:
+            if not any(packet):
+                continue
+            print("Turn received", flush=True)
+        audio.extend(packet)
+        if len(audio) > 320000:
+            return
+        if audio.endswith(bytes(16000)):
+            for offset in range(0, len(audio), 640):
+                await socket.send(bytes(audio[offset:offset + 640]))
+                await asyncio.sleep(0.02)
+            audio.clear()
+
+async def main():
+    async with serve(echo, "127.0.0.1", 9000, origins=[None], max_size=640):
+        print("Echo ready", flush=True)
+        await asyncio.Future()
+
+asyncio.run(main())
+PY
+```
+
+Wait for **Echo ready**. In the Studio terminal, unset `STUDIO_WEBSOCKET_KEY` and use the [caller-first settings](#connect-your-agent) above. Choose **websocket** at 16 kHz in scripted mode. The example treats half a second of zero samples as a turn boundary. A long pause can split a phrase. A buffer over ten seconds closes the connection. If the port is busy, stop and check what is listening before starting Studio. Press **Ctrl+C** in the echo terminal when done.
+
 ## Verify one turn
 
 1. Select **websocket** and confirm the displayed rate and speaker order. Set `STUDIO_WEBSOCKET_GREETING=1` and restart Studio if the agent speaks first. Studio waits up to ten seconds for the greeting to begin and excludes it from grades.
