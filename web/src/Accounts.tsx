@@ -20,15 +20,19 @@ function Removal({ project, account }: { project: Project; account: Account }) {
   return (
     <>
       {account.overridden ? (
-        <p>
+        <p id="removal-impact">
           Only the inactive saved copy will be removed. The server connection
           stays active. Ask the server operator to disconnect it.
         </p>
       ) : (
         <>
-          <p>
+          <p id="removal-impact">
             Removing this account makes its targets unavailable. Saved scenarios
             and run history stay here.
+            <span className="sr-only">
+              Affected scenario defaults: {affected.length}. Affected suites:{" "}
+              {suites.length}.
+            </span>
           </p>
           {affected.length ? (
             <div className="space-y-1 wrap-anywhere">
@@ -52,7 +56,7 @@ function Removal({ project, account }: { project: Project; account: Account }) {
           )}
         </>
       )}
-      <p className="muted">
+      <p className="muted" id="removal-key">
         The provider key remains valid until you revoke it with the provider.
       </p>
     </>
@@ -378,12 +382,18 @@ export function Accounts({
                 <button
                   type="button"
                   autoFocus={action === "remove"}
+                  aria-describedby={
+                    action === "remove" ? "removal-impact" : undefined
+                  }
                   className="btn btn-ghost"
                   onClick={editor.finish}
                 >
                   Cancel
                 </button>
                 <button
+                  aria-describedby={
+                    action === "remove" ? "removal-key" : undefined
+                  }
                   className={
                     action === "remove" ? "btn btn-error" : "btn btn-primary"
                   }
