@@ -54,12 +54,16 @@ CREATE FUNCTION studio.finish_github_check(claim uuid, code integer, n_passed in
                                            n_failed integer, n_incomplete integer)
 RETURNS boolean LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp
 BEGIN ATOMIC
+    WITH policy AS (
+        SELECT org,repository_id,publish_counts FROM studio.github_policies
+        WHERE login=session_user AND enabled FOR SHARE
+    )
     UPDATE studio.github_receipts r SET exit_code=code,
         passed=CASE WHEN p.publish_counts THEN n_passed END,
         failed=CASE WHEN p.publish_counts THEN n_failed END,
         incomplete=CASE WHEN p.publish_counts THEN n_incomplete END
-    FROM studio.github_policies p
-    WHERE (p.org,p.repository_id)=(r.org,r.repository_id) AND p.login=session_user AND p.enabled
+    FROM policy p
+    WHERE (p.org,p.repository_id)=(r.org,r.repository_id)
       AND r.ticket=claim AND r.exit_code IS NULL AND code IS NOT NULL
     RETURNING r.passed IS NOT NULL;
 END;

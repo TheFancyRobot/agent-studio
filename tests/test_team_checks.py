@@ -120,7 +120,7 @@ def test_shared_workflow_receipts(tmp_path, monkeypatch, capsys):
 
         with ThreadPoolExecutor(max_workers=2) as pool:
             tickets = [pool.submit(race) for _ in range(2)]
-        assert sum(bool(f.result()) for f in tickets) == 1
+        (ticket,) = [f.result() for f in tickets if f.result()]
         assert check(4, 2) is None
         with team.connect("agent-studio-actions") as db:
             assert db.execute(
@@ -131,6 +131,10 @@ def test_shared_workflow_receipts(tmp_path, monkeypatch, capsys):
               SELECT count(*),count(exit_code),count(passed) FROM studio.github_receipts
             """).fetchone() == (4, 3, 1)
             db.execute("UPDATE studio.github_policies SET enabled=false WHERE org='checks'")
+        with team.connect("agent-studio-actions") as db:
+            assert db.execute(
+                "SELECT studio.finish_github_check(%s,0,2,0,0)", (ticket,)
+            ).fetchone() == (None,)
         assert check(1, 2) is None
         assert check(5, 2) is None
         assert not cli.runs()
