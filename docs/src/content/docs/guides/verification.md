@@ -28,7 +28,7 @@ The first command passes both scenarios and exits 0. The second exits 1. It repo
 
 ## Read a decision
 
-Open any run in the suite and choose **Check merge gate** in Evaluation. Refresh while members are pending. Use `agent-studio verification RUN_ID`, MCP `verification` with `id`, or `GET /api/runs/{id}/verification` for the same snapshot. Look at `decision` and `pending` when polling. The read command exits successfully when the request succeeds, including for a blocked decision.
+Open any run in the suite and choose **Check merge gate** under **Triage, reports and baseline** in Evaluation. Refresh while members are pending. Use `agent-studio verification RUN_ID`, MCP `verification` with `id`, or `GET /api/runs/{id}/verification` for the same snapshot. Look at `decision` and `pending` when polling. The read command exits successfully when the request succeeds, including for a blocked decision.
 
 | Condition | Decision | Final exit from `--gate` |
 | --- | --- | --- |
@@ -43,7 +43,7 @@ Each member keeps its original outcome. Rejudging changes the latest evaluation 
 
 ## Preview and publish a launch report
 
-Open a finished run and choose **Preview report** in Evaluation. Wait for every member of the launch to finish, even if a failure has already blocked the gate. The built-in preview shows the original decision, policy and four counts as JSON. Rejudging or adding a triage note leaves this report unchanged.
+Open a finished run and choose **Preview report** under **Triage, reports and baseline** in Evaluation. Wait for every member of the launch to finish, even if a failure has already blocked the gate. The built-in preview shows the original decision, policy and four counts as JSON. Rejudging or adding a triage note leaves this report unchanged.
 
 By default there is no delivery option. A server operator can [enable a reporter or integration](/agent-studio/reference/plugins/#render-and-deliver-launch-reports). Review the exact text, the integration name and version, and the destination configured by the operator. A custom reporter can change or omit counts. Compare the reporter text with the original decision and counts above it. In the API, compare `text` against `gate`. Only the report text and request ID go to the integration.
 

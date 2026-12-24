@@ -4,6 +4,7 @@ import {
   type Page,
   type APIRequestContext,
 } from "@playwright/test";
+import { openSections } from "./sections";
 
 test.use({
   launchOptions: {
@@ -172,7 +173,7 @@ test("preview, discard and send a microphone turn through Pipecat", async ({
   ).toBeVisible();
   await expect(page.getByLabel("Caller message")).toBeEditable();
   await button("End and evaluate").click();
-  await expect(button("Run again")).toBeVisible({ timeout: 10000 });
+  await expect(button("Set up rerun")).toBeVisible({ timeout: 10000 });
   expect(sends).toBe(1);
 });
 
@@ -280,6 +281,7 @@ test("schedule an interruption and inspect the target report", async ({
     await removal.getByLabel("Confirm the requested day").selectOption("2");
     await button("Apply removal").click();
     await expect(interrupt).toHaveValue("2");
+    await openSections(page);
     await expect(scopes.last()).toHaveValue("2");
     await expect(scopes.nth(0)).toHaveValue("1");
     await expect(scopes.nth(1)).toHaveValue("");
@@ -287,7 +289,7 @@ test("schedule an interruption and inspect the target report", async ({
     await button("Save changes").click();
     await expect(page.getByText(/Interrupt 180 ms/)).toBeVisible();
     await button("Run test").click();
-    await expect(button("Run again")).toBeVisible({ timeout: 20000 });
+    await expect(button("Set up rerun")).toBeVisible({ timeout: 20000 });
     await expect(page.getByText("Heard the correction.")).toBeVisible();
     await expect(page.getByText("Stale reply")).toHaveCount(0);
     const rule = page.getByRole("button", { name: /Verify interruption/ });
@@ -384,7 +386,7 @@ test("partial recognition updates one row until the target sends evidence", asyn
     text: "Friday",
   });
   await button("End and evaluate").click();
-  await expect(button("Run again")).toBeVisible({ timeout: 10000 });
+  await expect(button("Set up rerun")).toBeVisible({ timeout: 10000 });
 });
 
 async function speakingAgent(
@@ -463,7 +465,7 @@ test("interrupt a speaking agent with an explicit microphone send", async ({
   expect(events[2].data.elapsed_ms).toBeGreaterThanOrEqual(1000);
   expect((await submit(payload)).status()).toBe(422);
   await button("End and evaluate").click();
-  await expect(button("Run again")).toBeVisible({ timeout: 10000 });
+  await expect(button("Set up rerun")).toBeVisible({ timeout: 10000 });
 });
 
 test("a missed live interruption requires a separate send", async ({
@@ -500,7 +502,7 @@ test("a missed live interruption requires a separate send", async ({
   });
   expect(uploads).toBe(1);
   await button("End and evaluate").click();
-  await expect(button("Run again")).toBeVisible({ timeout: 10000 });
+  await expect(button("Set up rerun")).toBeVisible({ timeout: 10000 });
 });
 
 test("another client interrupting keeps the browser's unsent reply", async ({
@@ -530,5 +532,5 @@ test("another client interrupting keeps the browser's unsent reply", async ({
   await button("Discard").click();
   await expect(button("Record")).toBeVisible();
   await button("End and evaluate").click();
-  await expect(button("Run again")).toBeVisible({ timeout: 10000 });
+  await expect(button("Set up rerun")).toBeVisible({ timeout: 10000 });
 });

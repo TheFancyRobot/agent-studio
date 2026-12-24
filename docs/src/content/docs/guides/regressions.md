@@ -16,7 +16,7 @@ Use this report to answer “Which scenarios started failing?” Studio reads sa
 .venv/bin/agent-studio run booking --target demo --change candidate --wait
 ```
 
-The second command exits with a failure as intended. Open either run from **candidate** in the web app. Under **Evaluation → Launch · booking**, select **Compare launches**. Expect one regression and one unchanged result.
+The second command exits with a failure as intended. Open either run from **candidate** in the web app. Under **Evaluation → Triage, reports and baseline → Launch · booking**, select **Compare launches**. Expect one regression and one unchanged result.
 
 - **reschedule** passed on `demo-fixed` and failed on `demo`. Select the current result to inspect the incorrect day in the reschedule tool call. Open the baseline to see the correct argument.
 - **confirm** passed in both launches. Unchanged can also mean that both results failed.
@@ -39,7 +39,7 @@ The file is plain JSON, even in an encrypted workspace. It contains scenario IDs
 
 ## Rejudge a saved suite
 
-Open a run from the **candidate** launch above. In **Evaluation → Launch · booking**, choose **Rejudge launch**. The preview lists the latest grade for each original member. Expect **reschedule** to show **v1 · fail** and **confirm** to show **v1 · pass** on a fresh demo.
+Open a run from the **candidate** launch above. In **Evaluation → Triage, reports and baseline → Launch · booking**, choose **Rejudge launch**. The preview lists the latest grade for each original member. Expect **reschedule** to show **v1 · fail** and **confirm** to show **v1 · pass** on a fresh demo.
 
 1. Review the scenario IDs. Studio uses today's checks and pass thresholds for those IDs, even if you changed the suite list. It uses the original attempts and repetition count. Restore any missing scenario IDs first. For a single run, use **Rejudge**. Review the current providers in the confirmation. These may differ from the historical grade. Automation can pass the current project’s `rejudge_revision` as `revision` in the single-run REST body, MCP command or CLI `--revision` option to reject a changed project, provider or server restart. Omitting the revision accepts current settings.
 2. Check the judge warning. A configured judge may receive saved messages and tool data and charge for requests. The estimate counts each judge check once per recorded attempt. Missing evidence can reduce the number of calls. Without a judge, those checks are inconclusive. Review the separate evaluator estimate if present. The selected plugin can receive saved events and tool data. REST, CLI and MCP previews include `evaluator` and `evaluator_checks`.
@@ -87,7 +87,7 @@ Regressions appear first among scenarios that occur in both launches. Narrow the
 
 Open a baseline or current result to inspect its evidence. **Back to launch comparison** or browser Back restores your baseline, filters, sort and selected row in the current browser session. **Export JSON** downloads the complete comparison, including rows outside your filters.
 
-Share a comparison by sending the exported JSON to your intended recipients. To share a report based on the original gate counts for one launch, open that run and choose **Preview report** in Evaluation. [Publishing a launch report](/agent-studio/guides/verification/#preview-and-publish-a-launch-report) requires an integration configured by the server operator.
+Share a comparison by sending the exported JSON to your intended recipients. To share a report based on the original gate counts for one launch, open that run and choose **Preview report** under **Triage, reports and baseline** in Evaluation. [Publishing a launch report](/agent-studio/guides/verification/#preview-and-publish-a-launch-report) requires an integration configured by the server operator.
 
 ## Interpret the rows
 

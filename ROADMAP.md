@@ -61,6 +61,12 @@ On 24 December 2026, the [`c17f2fe` candidate](https://github.com/TheFancyRobot/
 - **M3, M7** · [Contrast checks](web/tests/studio.spec.ts) cover destructive confirmations in both themes. [Account tests](web/tests/credentials.spec.ts) check that Remove loses its active color while the list is stale and regains it after refresh.
 - **Remaining verification** · Browser fixtures cover keyboard interaction, both themes and narrow screens. A local check verified Vapi target discovery and model listing on a configured inference server. Live account deletion, screen reader checks and participant validation remain open.
 
+## Phase 7 UX verification
+
+- **M4, M5** · [Disclosure tests](web/tests/clutter.spec.ts) cover collapsed checks and Advanced settings in the [scenario editor](docs/src/content/docs/guides/write-a-test.md), corrections that open the affected check, a remembered [run action section](docs/src/content/docs/guides/quickstart.md#navigate-recorded-evidence) and a sidebar capped at 10 recent runs plus the selection. **Set up rerun** creates no run. Failed checks appear first.
+- **M6** · [Settings](web/tests/clutter.spec.ts) explains a missing key once, beside its control in the matching role. Other configuration warnings remain on every Settings section.
+- **Remaining verification** · Fixtures cover both themes, contrast, narrow layouts and 44 px phone controls. Physical phones, spoken screen reader output and participant tasks remain open. These checks complete no milestone.
+
 ## Phase 6 UX verification
 
 - **M0, M1, M6** · [Plugin tests](tests/test_plugins.py) isolate a broken declaration between two valid packages without loading factories. [Operator help](tests/test_startup.py) and [account tests](tests/test_accounts.py) cover the workspace path, the revision for removing credentials, stale writes and MCP descriptions. [Security](web/tests/credentials.spec.ts) covers passphrase, key store and private file instructions.
