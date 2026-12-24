@@ -436,6 +436,8 @@ def _verify(source, dest, files):
             "runs",
             "pins",
             "requests",
+            "datasets",
+            "launch_plans",
             "plaintext_consent",
             "accounts",
             "account_catalogs",

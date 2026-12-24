@@ -16,6 +16,7 @@ import sqlcipher3
 from cryptography.exceptions import UnsupportedAlgorithm
 
 from . import team, team_keys
+from .cases import MAX_CASE_SOURCE
 from .startup import studio_port
 
 CLIENT = "cli"
@@ -112,6 +113,44 @@ def save(revision: str, source: str):
     return call("PUT", "project", revision=revision, source=source)
 
 
+def datasets():
+    """List the latest revision of each local case dataset."""
+    return call("GET", "datasets")
+
+
+def dataset(name: str, revision: str = ""):
+    """Read a dataset by name and optional immutable revision. Results can contain private data."""
+    return call("GET", f"datasets/{name}?" + str(httpx.QueryParams(revision=revision)))
+
+
+def _read_case_source(path):
+    try:
+        with Path(path).open(encoding="utf-8", newline="") as file:
+            source = file.read(MAX_CASE_SOURCE + 1)
+    except (OSError, UnicodeError) as exc:
+        raise argparse.ArgumentTypeError("Cannot read the UTF-8 case file.") from exc
+    if len(source) > MAX_CASE_SOURCE:
+        raise argparse.ArgumentTypeError("Use a case file up to 500,000 characters.")
+    return source
+
+
+def dataset_preview(name: str, format: str, source: str, previous: str = ""):
+    """Preview literal CSV or JSONL cases without saving. Pass the current revision when updating."""
+    return call("POST", f"datasets/{name}/preview", format=format, source=source, previous=previous)
+
+
+def dataset_commit(name: str, format: str, source: str, revision: str, previous: str = ""):
+    """Save exactly the previewed case revision after checking the previous revision."""
+    return call(
+        "PUT",
+        f"datasets/{name}",
+        format=format,
+        source=source,
+        revision=revision,
+        previous=previous,
+    )
+
+
 def changes(offset: int = 0, search: str = ""):
     """Summarize all run coverage and up to 100 changes containing the search text."""
     return call("GET", "changes?" + str(httpx.QueryParams(offset=offset, search=search)))
@@ -162,6 +201,64 @@ def run(
         required_policy=required_policy,
         integration_revision=integration_revision,
     )
+
+
+def launch_plan_preview(
+    selection: str,
+    targets: str,
+    attempts: int = 1,
+    dataset: str = "",
+    dataset_revision: str = "",
+    change: str = "",
+):
+    """Preview local mock runs. Use comma-separated targets and optionally a pinned dataset."""
+    return call(
+        "POST",
+        "launch-plans/preview",
+        selection=selection,
+        targets=targets.split(","),
+        attempts=attempts,
+        dataset=dataset or None,
+        dataset_revision=dataset_revision or None,
+        change=change,
+    )
+
+
+def launch_plan_start(
+    selection: str,
+    targets: str,
+    preview: str,
+    key: str,
+    attempts: int = 1,
+    dataset: str = "",
+    dataset_revision: str = "",
+    change: str = "",
+):
+    """Start a reviewed mock plan. Repeat the same parameters and key to recover its receipt."""
+    return call(
+        "POST",
+        "launch-plans",
+        preview=preview,
+        key=key,
+        selection={
+            "selection": selection,
+            "targets": targets.split(","),
+            "attempts": attempts,
+            "dataset": dataset or None,
+            "dataset_revision": dataset_revision or None,
+            "change": change,
+        },
+    )
+
+
+def launch_plan_status(key: str):
+    """Recover a launch plan and its local run statuses."""
+    return call("GET", f"launch-plans/{key}")
+
+
+def launch_plan_cancel(key: str):
+    """Cancel queued plan members. An active run finishes normally."""
+    return call("POST", f"launch-plans/{key}/cancel")
 
 
 def path(id):
@@ -353,9 +450,17 @@ commands = [
     remove_inference_key,
     preview,
     save,
+    datasets,
+    dataset,
+    dataset_preview,
+    dataset_commit,
     changes,
     runs,
     run,
+    launch_plan_preview,
+    launch_plan_start,
+    launch_plan_status,
+    launch_plan_cancel,
     show,
     verification,
     preview_report,
@@ -516,6 +621,8 @@ def main(*, quick_start=False):
         for arg, param in inspect.signature(fn).parameters.items():
             if fn == audio_turn and arg == "pcm":
                 p.add_argument(arg, type=_wav, metavar="wav")
+            elif fn in (dataset_preview, dataset_commit) and arg == "source":
+                p.add_argument(arg, type=_read_case_source, metavar="case-file")
             elif param.default == param.empty:
                 p.add_argument(arg, type=param.annotation)
             elif param.annotation is bool:

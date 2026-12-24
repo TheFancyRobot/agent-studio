@@ -15,6 +15,7 @@ from pydantic import Field, SecretStr, ValidationError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import transcription
+from .cases import CaseRevision, DatasetCommit, DatasetImport, PlanSelection, PlanStart
 from .integrations import Integration, IntegrationConnection, IntegrationRef
 from .model_catalog import list_models
 from .plugins import discover
@@ -217,6 +218,22 @@ def create_app(root: Path, *, created_key=None):
     async def save(body: Write):
         return w.save(**body.model_dump())
 
+    @app.get("/api/datasets")
+    async def datasets():
+        return w.datasets.list()
+
+    @app.get("/api/datasets/{name}")
+    async def dataset(name: Name, revision: CaseRevision | Literal[""] = ""):
+        return w.datasets.get(name, revision)
+
+    @app.post("/api/datasets/{name}/preview")
+    async def dataset_preview(name: Name, body: DatasetImport):
+        return w.datasets.preview(name, body)
+
+    @app.put("/api/datasets/{name}")
+    async def dataset_commit(name: Name, body: DatasetCommit):
+        return w.datasets.commit(name, body)
+
     async def account_body(request, model, *, stores_credentials=False):
         # FastAPI's default validation responses can echo a rejected key or request.
         if (
@@ -331,6 +348,22 @@ def create_app(root: Path, *, created_key=None):
     @app.post("/api/runs", status_code=202)
     async def launch(body: Launch, request: Request):
         return {"ids": w.launch(actor=client_name(request), **body.model_dump())}
+
+    @app.post("/api/launch-plans/preview")
+    async def launch_plan_preview(body: PlanSelection):
+        return w.plan_preview(body)
+
+    @app.post("/api/launch-plans", status_code=202)
+    async def launch_plan_start(body: PlanStart, request: Request):
+        return w.start_plan(body, client_name(request))
+
+    @app.get("/api/launch-plans/{key}")
+    async def launch_plan_status(key: Name):
+        return w.plan_status(key)
+
+    @app.post("/api/launch-plans/{key}/cancel")
+    async def launch_plan_cancel(key: Name):
+        return w.cancel_plan(key)
 
     @app.get("/api/launches/{key}")
     async def launch_status(key: Name):

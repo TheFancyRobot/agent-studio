@@ -61,6 +61,7 @@ import {
 import { Triage } from "./Triage";
 import { Baseline, Copy, readEvidence, evidenceHash } from "./Evidence";
 import { Changes, type Investigation } from "./Changes";
+import { CasePlans } from "./CasePlans";
 import {
   TargetChoices,
   describeProfile,
@@ -1849,6 +1850,9 @@ function App() {
           <button className="row" onClick={() => modal("changes")}>
             <GitBranch /> Changes
           </button>
+          <button className="row" onClick={() => modal("case-plans")}>
+            <Layers /> Datasets and test plans
+          </button>
           <div className="border-t border-base-300 pt-4">
             <div className="flex flex-wrap gap-y-1 items-center justify-between px-2 mb-2">
               <h3 className="kicker">Recent runs</h3>
@@ -2122,7 +2126,7 @@ function App() {
                   <h1 ref={heading} tabIndex={-1}>
                     {s.name}
                   </h1>
-                  {run && !current && (
+                  {run && !current && !run.case && (
                     <p className="muted mt-2">
                       This scenario is no longer in the project. Restore it to
                       rejudge or run again.
@@ -2145,7 +2149,7 @@ function App() {
                         <>
                           <button
                             className="btn"
-                            disabled={!current || loading}
+                            disabled={(!current && !run.case) || loading}
                             onClick={() => {
                               const recipients = [];
                               if (
@@ -2190,23 +2194,33 @@ function App() {
                             <RefreshCw />
                             Rejudge
                           </button>
-                          <button
-                            className="btn btn-primary"
-                            disabled={!current}
-                            onClick={() => {
-                              scenario(s.id);
-                              choose(run.target);
-                              setSpeech({
-                                tts: run.speech?.tts?.name,
-                                stt: run.speech?.stt?.name,
-                              });
-                              ref(run.change);
-                              modeSet(run.manual ? "Interactive" : "Scripted");
-                            }}
-                          >
-                            <Play />
-                            Run again
-                          </button>
+                          {run.case ? (
+                            <button
+                              className="btn btn-primary"
+                              onClick={() => modal("case-replay")}
+                            >
+                              <Play />
+                              Plan another test
+                            </button>
+                          ) : (
+                            <button
+                              className="btn btn-primary"
+                              disabled={!current}
+                              onClick={() => {
+                                scenario(s.id);
+                                choose(run.target);
+                                setSpeech({
+                                  tts: run.speech?.tts?.name,
+                                  stt: run.speech?.stt?.name,
+                                });
+                                ref(run.change);
+                                modeSet(run.manual ? "Interactive" : "Scripted");
+                              }}
+                            >
+                              <Play />
+                              Run again
+                            </button>
+                          )}
                         </>
                       )}
                     </>
@@ -3121,6 +3135,13 @@ function App() {
                       Definition{" "}
                       <code>{(run?.revision ?? p.revision).slice(0, 8)}</code>
                     </p>
+                    {run?.case && (
+                      <p className="muted">
+                        Dataset {run.case.dataset} · revision{" "}
+                        <code>{run.case.revision.slice(0, 8)}</code> · case{" "}
+                        {run.case.id}
+                      </p>
+                    )}
                   </div>
                   {run && (
                     <Triage
@@ -3136,7 +3157,7 @@ function App() {
                     <Verification
                       key={run.id}
                       id={run.id}
-                      selection={run.launch.selection}
+                      selection={run.launch.label ?? run.launch.selection}
                       multiple={run.launch.ids.length > 1}
                       comparing={dialog === "comparison"}
                       setComparing={(value) => {
@@ -3253,6 +3274,14 @@ function App() {
           )}
         </main>
       </div>
+      {(dialog === "case-plans" || dialog === "case-replay") && (
+        <CasePlans
+          project={p}
+          replay={dialog === "case-replay" ? run?.case : undefined}
+          close={() => modal("")}
+          openRun={(member) => selectRun(member)}
+        />
+      )}
       {(dialog === "changes" || dialog === "history") && (
         <Modal
           title={dialog === "history" ? "All runs" : "Changes"}

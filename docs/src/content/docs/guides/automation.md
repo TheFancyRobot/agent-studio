@@ -148,6 +148,20 @@ Try this sequence on the example project.
 
 The same commands are CLI subcommands. Use `--help` for argument order. Use `pin` to set a comparison run. To regrade after editing criteria, use `rejudge` with the original ID. The target is never called during rejudging. The current judge or evaluator may receive old evidence.
 
+## Case datasets and launch plans
+
+See [Run a versioned set of cases](/agent-studio/guides/write-a-test/#run-a-versioned-set-of-cases) for the booking template and sample CSV. Save the sample as `booking-days.csv`. The CLI reads a local file for the import. MCP and REST accept UTF-8 source text.
+
+```sh
+ags dataset_preview booking-days csv booking-days.csv
+ags dataset_commit booking-days csv booking-days.csv DATASET_REVISION_FROM_PREVIEW
+ags launch_plan_preview reschedule demo-fixed,demo --dataset booking-days --dataset_revision DATASET_REVISION_FROM_PREVIEW
+ags launch_plan_start reschedule demo-fixed,demo PREVIEW_TOKEN booking-review-1 --dataset booking-days --dataset_revision DATASET_REVISION_FROM_PREVIEW
+ags launch_plan_status booking-review-1
+```
+
+For later imports, supply the current revision with `--previous` in both steps. To recover an unconfirmed start, look up its key or repeat the identical start command. The preview token belongs to one Studio process. If Studio restarts and a plan has no saved receipt, preview again. Studio recovers recorded status after a restart without relaunching interrupted runs.
+
 ## REST reference
 
 Use JSON bodies and `Content-Type: application/json`, including `{}` for actions with no parameters. See the [local OpenAPI schema](http://127.0.0.1:8765/openapi.json) when the server is running.
@@ -163,6 +177,14 @@ Use JSON bodies and `Content-Type: application/json`, including `{}` for actions
 | PUT /api/project | save | Current revision plus source YAML, or definition object via REST |
 | GET /api/changes | changes | [Workspace coverage and grouped outcomes](/agent-studio/guides/changes/), optional search and offset |
 | GET /api/runs | runs | Optional exact change, [metric](/agent-studio/guides/changes/#open-the-runs-behind-a-count) and offset, up to 100 newest first |
+| GET /api/datasets | datasets | List the latest revision of each saved dataset |
+| GET /api/datasets/{name} | dataset | Read an exact optional revision, including its private case values |
+| POST /api/datasets/{name}/preview | dataset_preview | `format`, `source` and `previous`. Use an empty previous revision on first import |
+| PUT /api/datasets/{name} | dataset_commit | The same import fields plus the reviewed `revision` |
+| POST /api/launch-plans/preview | launch_plan_preview | `selection`, optional `dataset` and `dataset_revision`, `targets` array, `attempts` and optional `change` |
+| POST /api/launch-plans | launch_plan_start | `selection` object with the original preview fields, plus the exact `preview` token and a request `key` |
+| GET /api/launch-plans/{key} | launch_plan_status | Recover a plan receipt and member statuses without launching anything |
+| POST /api/launch-plans/{key}/cancel | launch_plan_cancel | Stop queued members. Allow the active run to finish |
 | GET /api/launches/{key} | REST | Look up the run IDs for a launch request key without starting work |
 | POST /api/runs | run | selection, optional change, target override, manual, key, tts, stt, record, [commit, edits, deployment](/agent-studio/guides/changes/#record-the-agent-version), required_policy, integration_revision and [project revision](/agent-studio/guides/mocks/#automate-safely) |
 | GET /api/runs/{id}/baselines | Browser | Up to 100 other launches of this selection, newest first. Each row identifies the first member by ID, start time, change and target. |
