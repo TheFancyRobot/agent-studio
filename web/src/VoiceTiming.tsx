@@ -1,3 +1,4 @@
+import type { Acoustics } from "./types";
 import type { Run } from "./types";
 
 const stages = [
@@ -107,6 +108,7 @@ export type VoiceTimingCohort = {
   mode: string;
   target: string;
   adapter: string;
+  acoustics?: Acoustics;
   definition: string;
   clock: string;
   baseline: TimingSummary;
@@ -126,12 +128,36 @@ export function ComparedVoiceTiming({
       {cohorts.length ? (
         cohorts.map((cohort) => (
           <section
-            key={JSON.stringify([cohort.mode, cohort.target, cohort.adapter])}
-            aria-label={cohort.mode + " timing"}
+            key={JSON.stringify([
+              cohort.mode,
+              cohort.target,
+              cohort.adapter,
+              cohort.acoustics,
+            ])}
+            aria-label={
+              cohort.mode +
+              " timing" +
+              (cohort.acoustics
+                ? " · " +
+                  cohort.acoustics.fixture +
+                  (cohort.acoustics.fixture === "noise"
+                    ? " · seed " + cohort.acoustics.seed
+                    : "")
+                : "")
+            }
             className="space-y-2"
           >
             <p className="muted">
-              {cohort.target} · {cohort.mode} · {cohort.definition}
+              {cohort.target} · {cohort.mode} · {cohort.definition} ·{" "}
+              {cohort.acoustics ? (
+                <>
+                  {cohort.acoustics.fixture} · {cohort.acoustics.version}
+                  {cohort.acoustics.fixture === "noise" &&
+                    " · seed " + cohort.acoustics.seed}
+                </>
+              ) : (
+                "Default caller audio"
+              )}
             </p>
             <dl className="space-y-2">
               {stages.map(([stage, label]) => (

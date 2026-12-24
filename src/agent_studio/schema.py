@@ -80,6 +80,12 @@ class AcousticCondition(Schema):
     version: Literal["pcm-v1"] = "pcm-v1"
     seed: int = Field(default=0, ge=0, le=4294967295)
 
+    @model_validator(mode="after")
+    def check_seed(self):
+        if self.seed and self.fixture != "noise":
+            raise ValueError("Only the noise fixture takes a seed")
+        return self
+
 
 class ScenarioDefinition(Schema):
     id: Name

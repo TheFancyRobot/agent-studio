@@ -72,6 +72,8 @@ def test_acoustic_fixture_samples_are_repeatable_and_bounded():
     quiet = pcm.AcousticCondition(fixture="quiet")
     noise = pcm.AcousticCondition(fixture="noise", seed=17)
     narrow = pcm.AcousticCondition(fixture="narrowband")
+    with pytest.raises(ValueError, match="Only the noise fixture takes a seed"):
+        pcm.AcousticCondition(fixture="quiet", seed=17)
     transform = pcm.apply_acoustics
     assert transform(original, 8000, quiet) == original
     noisy = transform(original, 8000, noise)

@@ -170,7 +170,11 @@ def voice_measurements(run):
                 value = sample.get(key)
                 if type(value) is int and value >= 0:
                     values.append(value)
-    return (mode, run["target"], run["adapter"]), replies, stages
+    condition = run.get("scenario", {}).get("acoustics") or {}
+    fixture = condition.get("fixture", "")
+    version = condition.get("version", "")
+    seed = condition.get("seed", 0) if fixture == "noise" else 0
+    return (mode, run["target"], run["adapter"], fixture, version, seed), replies, stages
 
 
 def voice_timing_comparison(rows, measurements):
@@ -207,10 +211,17 @@ def voice_timing_comparison(rows, measurements):
             "adapter": adapter,
             "definition": VOICE_TIMING_DEFINITION,
             "clock": VOICE_TIMING_CLOCK,
+            **(
+                {"acoustics": {"fixture": fixture, "version": version, "seed": seed}}
+                if fixture
+                else {}
+            ),
             "baseline": summarize(baseline),
             "current": summarize(current),
         }
-        for (mode, target, adapter), (baseline, current) in sorted(cohorts.items())
+        for (mode, target, adapter, fixture, version, seed), (baseline, current) in sorted(
+            cohorts.items()
+        )
     ]
 
 
