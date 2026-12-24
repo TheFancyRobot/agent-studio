@@ -538,14 +538,39 @@ def test_vapi_catalog_filters_full_timestamp_windows(tmp_path, monkeypatch):
         assert any("createdAtLe" in params for params in requests)
 
 
+def test_retell_voice_only_account_saves_without_chat_targets(tmp_path, monkeypatch):
+    async def handle(self, request):
+        assert request.url.path == "/v2/list-agents"
+        if "filter_criteria" in json.loads(request.content):
+            return httpx.Response(400, json={"error_message": "channel requires type"})
+        voice = {"agent_id": "voice-only", "channel": "voice", "agent_name": "Private voice"}
+        return httpx.Response(200, json={"items": [voice], "has_more": False})
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", handle)
+    init(tmp_path)
+    with serve(tmp_path) as client:
+        body = {"provider": "retell", "name": "test", "key": "fake-retell-key"}
+        response = client.post("/api/accounts", json=body)
+        assert response.is_success, response.text
+        saved = response.json()
+        assert saved["catalog_loaded"] and saved["catalog_count"] == 0 and not saved["targets"]
+    with serve(tmp_path) as client:
+        project = client.get("/api/project")
+        assert project.json()["accounts"] == [saved]
+        assert "retell.test has no active chat agents" in " ".join(
+            project.json()["settings_issues"]
+        )
+        assert all(
+            value not in project.text for value in ("Private voice", "voice-only", body["key"])
+        )
+
+
 def test_retell_catalog_pages_and_migrates(tmp_path, monkeypatch):
     calls = []
 
     async def handle(self, request):
         assert request.url.host == "api.retellai.com" and request.url.path == "/v2/list-agents"
-        assert request.method == "POST" and json.loads(request.content) == {
-            "filter_criteria": {"channel": {"op": "eq", "value": "chat"}}
-        }
+        assert request.method == "POST" and json.loads(request.content) == {}
         cursor = request.url.params.get("pagination_key")
         calls.append(cursor)
 

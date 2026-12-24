@@ -204,13 +204,8 @@ async def _retell_catalog(client):
     params = {"limit": CATALOG_PAGE_SIZE}
     seen = set()
     for _ in range(CATALOG_MAX_PAGES):
-        page = await _catalog_json(
-            client,
-            "POST",
-            "/v2/list-agents",
-            params=params,
-            json={"filter_criteria": {"channel": {"op": "eq", "value": "chat"}}},
-        )
+        # Retell can reject its documented channel filter. Select active chat agents locally.
+        page = await _catalog_json(client, "POST", "/v2/list-agents", params=params, json={})
         if not isinstance(page, dict) or type(page.get("has_more")) is not bool:
             raise ValueError
         items = page.get("items")
