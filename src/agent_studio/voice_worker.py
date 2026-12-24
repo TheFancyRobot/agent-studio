@@ -67,6 +67,7 @@ class VoiceProcess:
             {
                 "url": self.url,
                 "pcm_rate": getattr(self, "rate", None),
+                "acoustics": getattr(self, "acoustics", None),
                 "socket_key": getattr(self, "socket_key", ""),
                 "socket_settings": getattr(self, "socket_settings", None),
                 "elevenlabs": bool(getattr(self, "elevenlabs_agent", None)),
@@ -430,6 +431,7 @@ class VapiCall(PcmCall):
 async def main():
     config = json.loads(await asyncio.to_thread(sys.stdin.readline))
     rate = config.pop("pcm_rate", None)
+    acoustics = config.pop("acoustics", None)
     key = config.pop("socket_key", "")
     settings = config.pop("socket_settings", None)
     elevenlabs = config.pop("elevenlabs", False)
@@ -446,6 +448,7 @@ async def main():
             key,
             settings,
             eleven=elevenlabs,
+            acoustics=acoustics,
         )
     else:
         session = Pipecat(**config)

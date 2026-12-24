@@ -45,7 +45,175 @@ export type Investigation = {
   row: string;
   reviewRevision?: number;
   scroll: number;
+  trends?: string;
+  trendOriginal?: boolean;
 };
+
+type TrendRelease = {
+  change: string;
+  runs: { id: string; has_attempts: boolean }[];
+  planned: number;
+  passed: number;
+  failed: number;
+  inconclusive: number;
+  unstable: boolean;
+};
+
+type Trend = {
+  id: string;
+  dataset: string;
+  revision: string;
+  case: string;
+  template: string;
+  target: string;
+  environment: string | null;
+  adapter: string;
+  criterion: string;
+  releases: TrendRelease[];
+};
+
+function ReleaseTrends({
+  restore,
+  open,
+  refresh,
+}: {
+  restore?: Investigation;
+  open: (id: string, cohort: string, scroll: number, original: boolean) => void;
+  refresh: number;
+}) {
+  const [report, setReport] = useState<{
+    cohorts: Trend[];
+    truncated: boolean;
+  }>();
+  const [issue, setIssue] = useState("");
+  const focus = useRef(restore);
+  const section = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    setIssue("");
+    api<{ cohorts: Trend[]; truncated: boolean }>(
+      "release-trends",
+      undefined,
+      "GET",
+      false,
+      controller.signal,
+    ).then(
+      (result) => {
+        if (!controller.signal.aborted) setReport(result);
+      },
+      (error) => {
+        if (!controller.signal.aborted) setIssue(error.message);
+      },
+    );
+    return () => controller.abort();
+  }, [refresh]);
+  useEffect(() => {
+    if (!focus.current) return;
+    function cancelRestore() {
+      focus.current = undefined;
+    }
+    document.addEventListener("keydown", cancelRestore);
+    document.addEventListener("pointerdown", cancelRestore);
+    return () => {
+      document.removeEventListener("keydown", cancelRestore);
+      document.removeEventListener("pointerdown", cancelRestore);
+    };
+  }, []);
+  useEffect(() => {
+    if (!report || !focus.current) return;
+    const pending = focus.current;
+    focus.current = undefined;
+    const target = section.current?.querySelector<HTMLButtonElement>(
+      '[data-trend-run="' + CSS.escape(pending.row) + '"]',
+    );
+    if (!target) {
+      section.current?.focus();
+      return;
+    }
+    const dialog = target.closest("dialog");
+    if (dialog) dialog.scrollTop = pending.scroll;
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({ block: "nearest" });
+  }, [report]);
+  return (
+    <section
+      className="space-y-2"
+      aria-label="Release trends"
+      ref={section}
+      tabIndex={-1}
+    >
+      <p className="muted">
+        Original attempts from the latest 200 graded dataset runs with change
+        references. Each group uses the same case revision, target and grading
+        setup.
+      </p>
+      {issue && <p role="alert">{issue}</p>}
+      {!report && !issue && <p role="status">Loading release trends…</p>}
+      {report?.truncated && (
+        <p className="muted">Older runs are outside this view.</p>
+      )}
+      {report?.cohorts.length === 0 && (
+        <p role="status">
+          Run a dataset with a change reference to start a trend.
+        </p>
+      )}
+      {report?.cohorts.map((cohort) => (
+        <details
+          className="cardline p-3 space-y-2 wrap-anywhere"
+          key={cohort.id}
+          open={restore?.trends === cohort.id || undefined}
+        >
+          <summary className="cursor-pointer">
+            {cohort.case} · {cohort.dataset} · {cohort.target} ·{" "}
+            {cohort.releases.length} changes
+          </summary>
+          <p className="muted">
+            Dataset {cohort.revision.slice(0, 8)} · {cohort.template} · checks{" "}
+            {cohort.criterion.slice(0, 8)} · setup {cohort.id.slice(0, 8)}
+            {cohort.environment && " · " + cohort.environment}
+          </p>
+          <ul className="space-y-2">
+            {cohort.releases.map((release) => (
+              <li
+                key={release.change}
+                className="border-t border-base-300 pt-2"
+              >
+                <p className="font-semibold">{release.change}</p>
+                <p className="muted">
+                  {release.passed} of {release.passed + release.failed} decisive
+                  attempts passed · {release.planned} planned
+                  {release.inconclusive > 0 &&
+                    " · " + release.inconclusive + " inconclusive"}
+                  {release.unstable && " · Unstable"}
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {release.runs.map(({ id, has_attempts }) => (
+                    <button
+                      key={id}
+                      className="btn btn-sm btn-ghost"
+                      data-trend-run={id}
+                      aria-label={"Open run " + id + " for " + release.change}
+                      onClick={(event) =>
+                        open(
+                          id,
+                          cohort.id,
+                          event.currentTarget.closest("dialog")?.scrollTop ?? 0,
+                          has_attempts,
+                        )
+                      }
+                    >
+                      Run {id.slice(0, 8)}
+                    </button>
+                  ))}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </details>
+      ))}
+    </section>
+  );
+}
 
 export function Changes({
   restore,
@@ -61,6 +229,7 @@ export function Changes({
   openInbox?: () => void;
 }) {
   const allRuns = inbox || historySearch !== undefined;
+  const [showTrends, toggleTrends] = useState(!!restore?.trends);
   const [search, setSearch] = useState(restore?.search ?? historySearch ?? "");
   const [offset, page] = useState(restore?.offset ?? 0);
   const [selected, select] = useState(restore?.selected);
@@ -94,7 +263,7 @@ export function Changes({
     };
   }, []);
   useEffect(() => {
-    if (!result || !pending.current) return;
+    if (!result || !pending.current || pending.current.trends) return;
     const snapshot = pending.current;
     pending.current = undefined;
     if (snapshot.reviewRevision !== undefined) return;
@@ -221,6 +390,37 @@ export function Changes({
           <RefreshCw />
         </button>
       </div>
+      {listing && !allRuns && (
+        <>
+          <button
+            className="btn btn-sm"
+            aria-expanded={showTrends}
+            onClick={() => toggleTrends(!showTrends)}
+          >
+            Release trends
+          </button>
+          {showTrends && (
+            <ReleaseTrends
+              refresh={refresh}
+              restore={restore?.trends ? restore : undefined}
+              open={(id, trends, scroll, trendOriginal) =>
+                open(id, {
+                  allRuns,
+                  search,
+                  offset,
+                  runOffset,
+                  selected,
+                  metric,
+                  row: id,
+                  scroll,
+                  trends,
+                  trendOriginal,
+                })
+              }
+            />
+          )}
+        </>
+      )}
       {openInbox && listing && !allRuns && (
         <button className="btn btn-sm" onClick={openInbox}>
           Review inbox

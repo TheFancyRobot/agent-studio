@@ -1,17 +1,21 @@
+import { VoiceTiming } from "./VoiceTiming";
 import { CallOutputs } from "./CallOutputs";
 import { LaunchReport, GateSummary, type Gate } from "./LaunchReport";
+import { TraceExport, TraceFiles } from "./TraceFiles";
 import { LaunchGrades } from "./LaunchGrades";
 import { Settings } from "./Settings";
-import { Regressions } from "./Regressions";
+import { Regressions, type LaunchInvestigation } from "./Regressions";
 import { AgentVersion, VersionFields } from "./Provenance";
 import { VoiceTurn } from "./VoiceTurn";
 import type { Comparison } from "./types";
 import {
+  useCallback,
   useLayoutEffect,
   useState,
   useEffect,
   useEffectEvent,
   useRef,
+  type Ref,
 } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -61,6 +65,8 @@ import {
 import { Triage } from "./Triage";
 import { Baseline, Copy, readEvidence, evidenceHash } from "./Evidence";
 import { Changes, type Investigation } from "./Changes";
+import { CasePlans } from "./CasePlans";
+import { failureKey, type StagedFailure } from "./FailureCases";
 import {
   TargetChoices,
   describeProfile,
@@ -357,14 +363,25 @@ function jumpTo(id: string) {
   element?.scrollIntoView({ block: "center" });
 }
 
+function chapterTime(ms: number) {
+  const tenths = Math.round(ms / 100);
+  const minutes = Math.floor(tenths / 600);
+  const seconds = String(Math.floor(tenths / 10) % 60).padStart(2, "0");
+  return minutes + ":" + seconds + "." + (tenths % 10);
+}
+
 function Entry({
   item,
   active,
   fromCheck,
+  audioOffset,
+  seekAudio,
 }: {
   item: Omit<Item, "id"> & { id?: number };
   active: boolean;
   fromCheck?: number;
+  audioOffset?: number;
+  seekAudio?: (offset: number) => void;
 }) {
   const { kind, text, id, name, data, latency_ms } = item;
   const Icon =
@@ -431,6 +448,14 @@ function Entry({
           </details>
         )}
         {text && <p className="whitespace-pre-wrap">{text}</p>}
+        {audioOffset !== undefined && seekAudio && (
+          <button
+            className="linkbtn mt-2 mr-3"
+            onClick={() => seekAudio(audioOffset)}
+          >
+            Seek to reply {id} · {chapterTime(audioOffset)}
+          </button>
+        )}
         {fromCheck !== undefined && (
           <button
             className="linkbtn mt-2"
@@ -586,12 +611,21 @@ function Recording({
   url,
   disabled,
   remove,
+  player,
+  chapters,
+  seek,
+  failed,
+  onError,
 }: {
   url: string;
   disabled: boolean;
   remove: () => void;
+  player: Ref<HTMLAudioElement>;
+  chapters?: Record<number, number>;
+  seek: (offset: number) => void;
+  failed: boolean;
+  onError: () => void;
 }) {
-  const [failed, setFailed] = useState(false);
   return (
     <section aria-label="Call recording" className="mt-4">
       <div className="flex items-center flex-wrap gap-2 mb-2">
@@ -615,13 +649,28 @@ function Recording({
         </button>
       </div>
       <audio
+        ref={player}
         controls
         preload="metadata"
         className="w-full h-10"
         src={url}
         aria-label="Caller and agent audio"
-        onError={() => setFailed(true)}
+        onError={onError}
       />
+      {!failed && chapters && (
+        <details className="mt-2">
+          <summary className="cursor-pointer">Recording chapters</summary>
+          <ol className="flex flex-wrap gap-2 mt-2">
+            {Object.entries(chapters).map(([id, offset]) => (
+              <li key={id}>
+                <button className="btn btn-sm" onClick={() => seek(offset)}>
+                  Reply {id} · {chapterTime(offset)}
+                </button>
+              </li>
+            ))}
+          </ol>
+        </details>
+      )}
       {failed && (
         <p role="alert">
           Couldn’t load the recording. Check the local file and reload.
@@ -635,14 +684,27 @@ function Verification({
   id,
   selection,
   multiple,
+  comparing,
+  setComparing,
+  restore,
+  restoreKey,
+  openOriginal,
   open,
 }: {
   id: string;
   selection: string;
   multiple: boolean;
+  comparing: boolean;
+  setComparing: (open: boolean) => void;
+  restore?: LaunchInvestigation;
+  restoreKey?: string;
+  openOriginal: (
+    id: string,
+    graded: boolean,
+    review: LaunchInvestigation,
+  ) => void;
   open: (id: string, edition: number) => void;
 }) {
-  const [comparing, compare] = useState(false);
   const [grading, rejudge] = useState<string>();
   const [gate, setGate] = useState<Gate>();
   const [error, setError] = useState("");
@@ -682,7 +744,7 @@ function Verification({
           </button>
         )}
         <LaunchReport id={id} selection={selection} />
-        <button className="linkbtn" onClick={() => compare(true)}>
+        <button className="linkbtn" onClick={() => setComparing(true)}>
           Compare launches
         </button>
         {multiple && (
@@ -703,20 +765,17 @@ function Verification({
       {comparing && (
         <Modal
           title={"Compare launches · " + selection}
-          close={() => compare(false)}
+          close={() => setComparing(false)}
         >
           <Regressions
-            key={id}
+            key={restoreKey ?? id}
             id={id}
+            restore={restore}
             preview={(baseline) => {
-              compare(false);
+              setComparing(false);
               rejudge(baseline);
             }}
-            open={(member, original) => {
-              compare(false);
-              if (original) location.hash = evidenceHash(member, 1, 1);
-              else open(member, 0);
-            }}
+            open={openOriginal}
           />
         </Modal>
       )}
@@ -729,10 +788,12 @@ function FailureDraft({
   attempt,
   close,
   create,
+  stage,
 }: {
   grade: number;
   attempt: number;
   close: () => void;
+  stage?: (source: { grade: number; attempt: number }) => void;
   create: (
     include: boolean,
     source: { grade: number; attempt: number },
@@ -779,6 +840,15 @@ function FailureDraft({
           <button className="btn" disabled={busy} onClick={close}>
             Cancel
           </button>
+          {stage && (
+            <button
+              className="btn"
+              disabled={busy}
+              onClick={() => stage(source)}
+            >
+              Stage dataset case
+            </button>
+          )}
           <button className="btn btn-primary" disabled={busy} onClick={start}>
             Create draft
           </button>
@@ -828,6 +898,28 @@ function setupChangedSince(previous: Project, next: Project) {
   );
 }
 
+type ReviewHistory = Investigation | LaunchInvestigation;
+
+function DecisionPrefix({
+  prefix,
+}: {
+  prefix: NonNullable<Scenario["decision_prefix"]>;
+}) {
+  return (
+    <details className="cardline p-3 mt-3 wrap-anywhere">
+      <summary>Decision context · {prefix.length} recorded messages</summary>
+      <ol className="space-y-2 mt-2">
+        {prefix.map((message, i) => (
+          <li key={i}>
+            <strong className="capitalize">{message.role}</strong> ·{" "}
+            {message.text}
+          </li>
+        ))}
+      </ol>
+    </details>
+  );
+}
+
 function App() {
   const [theme, setTheme] = useState(localStorage.theme ?? "System");
   const [home, setHome] = useState(localStorage.home ?? "Scenarios");
@@ -847,8 +939,8 @@ function App() {
   const [link, setLink] = useState(readEvidence);
   const [id, open] = useState(link.id);
   const pendingEvent = useRef(link.event);
-  const investigations = useRef(new Map<string, Investigation>());
-  const [restore, setRestore] = useState<Investigation>();
+  const investigations = useRef(new Map<string, ReviewHistory>());
+  const [restore, setRestore] = useState<ReviewHistory>();
   const [run, view] = useState<Run>();
   // A stream event can finish the run before history refreshes.
   function display(snapshot?: Run, rows?: Summary[]) {
@@ -889,6 +981,7 @@ function App() {
   const searchInput = useRef<HTMLInputElement>(null);
   const focusDestination = useRef<"task" | "search" | "opening" | null>(null);
   const [dialog, modal] = useState("");
+  const [stagedFailures, setStagedFailures] = useState<StagedFailure[]>([]);
   const [template, setTemplate] = useState<{
     draft: Scenario;
     generation: number;
@@ -902,6 +995,14 @@ function App() {
   const [clipVersion, resetClip] = useState(0);
   const heading = useRef<HTMLHeadingElement>(null);
   const scrollback = useRef<HTMLDivElement>(null);
+  const audioPlayer = useRef<HTMLAudioElement>(null);
+  const [failedRecording, setFailedRecording] = useState("");
+  const [seekStatus, setSeekStatus] = useState({ url: "", text: "" });
+  const attachAudioPlayer = useCallback((player: HTMLAudioElement | null) => {
+    audioPlayer.current = player;
+    if (player) setSeekStatus({ url: "", text: "" });
+  }, []);
+
   const composer = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const focusReply = useRef(false);
@@ -1005,15 +1106,19 @@ function App() {
     returnTo?: string,
   ) {
     if (
-      !destination &&
-      (returnTo ||
-        location.hash.slice(1) !== value ||
-        (!value && (window.history.state?.scenario ?? "") !== scenarioId))
+      returnTo ||
+      (!destination &&
+        (location.hash.slice(1) !== value ||
+          (!value && (window.history.state?.scenario ?? "") !== scenarioId)))
     )
       window.history.pushState(
         value ? (returnTo ? { returnTo } : null) : { scenario: scenarioId },
         "",
-        value ? "#" + value : location.pathname,
+        destination?.grade
+          ? evidenceHash(value, destination.grade, destination.attempt ?? 1)
+          : value
+            ? "#" + value
+            : location.pathname,
       );
     draftView.current++;
     if (value !== id || (!value && scenarioId !== selected)) {
@@ -1067,7 +1172,11 @@ function App() {
       modal("navigation");
     } else searchInput.current?.focus();
   }
-  function selectRun(key: string, investigation?: Investigation) {
+  function selectRun(
+    key: string,
+    investigation?: ReviewHistory,
+    destination?: ReturnType<typeof readEvidence>,
+  ) {
     let returnTo;
     if (investigation) {
       returnTo = crypto.randomUUID();
@@ -1081,7 +1190,41 @@ function App() {
     focusDestination.current = "task";
     modal("");
     setFollow(false);
-    show(key, "", undefined, returnTo);
+    show(key, "", destination, returnTo);
+  }
+  function openCuratedSource(source: StagedFailure["source"]) {
+    const hash = evidenceHash(source.run, source.grade, source.attempt);
+    if (window.location.hash !== hash) window.history.pushState(null, "", hash);
+    selectRun(source.run, undefined, readEvidence());
+  }
+  function stageFailure(saved: { grade: number; attempt: number }) {
+    if (!run || run.execution !== "completed") return;
+    const checks = run.grades[saved.grade - 1]?.attempts[
+      saved.attempt - 1
+    ]?.checks
+      .filter((check) => check.outcome === "fail")
+      .map((check) => check.name);
+    if (!checks?.length) return;
+    const source = { run: run.id, ...saved, checks };
+    const id = "failure-" + crypto.randomUUID();
+    setStagedFailures((current) =>
+      current.some((row) => failureKey(row.source) === failureKey(source)) ||
+      current.length >= 20
+        ? current
+        : [
+            ...current,
+            {
+              source,
+              selected: checks,
+              id,
+              inputKey: "request",
+              input: "",
+              expectedKey: "reply",
+              expected: "",
+            },
+          ],
+    );
+    modal("case-curation");
   }
   function selectScenario(key: string) {
     focusDestination.current = "task";
@@ -1123,20 +1266,24 @@ function App() {
     const state = window.history.state;
     const investigation = investigations.current.get(state?.investigation);
     setRestore(investigation);
-    if (investigation)
+    if (investigation) {
       modal(
-        investigation.inbox
-          ? "review-inbox"
-          : investigation.allRuns
-            ? "history"
-            : "changes",
+        "comparison" in investigation
+          ? "comparison"
+          : investigation.inbox
+            ? "review-inbox"
+            : investigation.allRuns
+              ? "history"
+              : "changes",
       );
-    else if (
+    } else if (
       dialog === "history" ||
       dialog === "changes" ||
+      dialog === "comparison" ||
       dialog === "review-inbox"
-    )
+    ) {
       modal("");
+    }
     if (location.hash) {
       setFollow(false);
       const destination = readEvidence();
@@ -1392,6 +1539,7 @@ function App() {
     : [];
   const scenarios = p.definition.scenarios.map((v) => ({
     ...v,
+    ...p.resolved_callers?.[v.id],
     turns:
       typeof v.turns === "string" ? p.definition.fixtures[v.turns] : v.turns,
     checks:
@@ -1418,10 +1566,38 @@ function App() {
   const events = run?.attempts[attempt]?.events ?? [];
   const part = run?.attempts[attempt];
   const recordingPath = "recordings/" + (attempt + 1);
+  const recordingUrl = run ? "/api/runs/" + run.id + "/" + recordingPath : "";
+  const recordingFailed = !!recordingUrl && failedRecording === recordingUrl;
+  const chapters =
+    part?.recording === "available" && !recordingFailed
+      ? part.audio_chapters
+      : undefined;
   const focus =
     selectedCheck !== undefined
       ? gradePart?.checks[selectedCheck]
       : gradePart?.checks.find((c) => c.outcome === "fail");
+  const citedAudio = focus?.evidence.find(
+    (event) => chapters?.[event] !== undefined,
+  );
+  function seekAudio(offset: number) {
+    const player = audioPlayer.current;
+    if (!player) return;
+    if (player.error) {
+      setFailedRecording(recordingUrl);
+      return;
+    }
+    const seek = () => {
+      if (player !== audioPlayer.current || !Number.isFinite(player.duration))
+        return;
+      player.currentTime = Math.min(offset / 1000, player.duration);
+      setSeekStatus({
+        url: recordingUrl,
+        text: "Audio positioned at " + chapterTime(player.currentTime * 1000),
+      });
+    };
+    if (player.readyState >= 1) seek();
+    else player.addEventListener("loadedmetadata", seek, { once: true });
+  }
   const pin = s && p.pins[s.id];
   const version = edition === -1 ? (run?.grades.length ?? 0) : edition + 1;
   const unavailable =
@@ -1472,6 +1648,21 @@ function App() {
     (m) =>
       m.interrupt && !p.targets[suiteTarget || m.target]?.speech?.tts?.length,
   );
+  const unsupportedAcoustics = members.filter(
+    (m) =>
+      m.acoustics && !p.targets[suiteTarget || m.target]?.acoustic_fixtures,
+  );
+  const acousticIssue =
+    s?.acoustics && (mode === "Interactive" || !adapter?.acoustic_fixtures);
+  const needsDecisionTarget = members.filter(
+    (m) =>
+      m.decision_prefix && !p.targets[suiteTarget || m.target]?.decision_prefix,
+  );
+  const decisionIssue =
+    s?.decision_prefix &&
+    (mode === "Interactive" ||
+      !adapter?.decision_prefix ||
+      setup.values.record);
   const batch = speechSetup(
     p,
     members.map((s) => p.targets[suiteTarget || s.target]),
@@ -1577,11 +1768,18 @@ function App() {
       pending ||
       loading ||
       (suite
-        ? suiteChanged || suiteCaller || suiteSip || batch.missing
+        ? suiteChanged ||
+          suiteCaller ||
+          suiteSip ||
+          batch.missing ||
+          unsupportedAcoustics.length > 0 ||
+          needsDecisionTarget.length > 0
         : setupChanged ||
           attemptLimit ||
           sipLimit ||
           missingCaller ||
+          acousticIssue ||
+          decisionIssue ||
           setup.missing)
     )
       return;
@@ -1827,6 +2025,12 @@ function App() {
           )}
           <button className="row" onClick={() => modal("changes")}>
             <GitBranch /> Changes
+          </button>
+          <button className="row" onClick={() => modal("case-plans")}>
+            <Layers /> Datasets and test plans
+          </button>
+          <button className="row" onClick={() => modal("trace-files")}>
+            Import trace file
           </button>
           <div className="border-t border-base-300 pt-4">
             <div className="flex flex-wrap gap-y-1 items-center justify-between px-2 mb-2">
@@ -2074,11 +2278,13 @@ function App() {
                         onClick={() => window.history.back()}
                       >
                         Back to{" "}
-                        {backTo.inbox
-                          ? "Review inbox"
-                          : backTo.allRuns
-                            ? "All runs"
-                            : "Changes"}
+                        {"comparison" in backTo
+                          ? "launch comparison"
+                          : backTo.inbox
+                            ? "Review inbox"
+                            : backTo.allRuns
+                              ? "All runs"
+                              : "Changes"}
                       </button>
                     )}
                     {run ? <History /> : <FlaskConical />}
@@ -2101,7 +2307,7 @@ function App() {
                   <h1 ref={heading} tabIndex={-1}>
                     {s.name}
                   </h1>
-                  {run && !current && (
+                  {run && !current && !run.case && (
                     <p className="muted mt-2">
                       This scenario is no longer in the project. Restore it to
                       rejudge or run again.
@@ -2124,7 +2330,7 @@ function App() {
                         <>
                           <button
                             className="btn"
-                            disabled={!current || loading}
+                            disabled={(!current && !run.case) || loading}
                             onClick={() => {
                               const recipients = [];
                               if (
@@ -2169,23 +2375,35 @@ function App() {
                             <RefreshCw />
                             Rejudge
                           </button>
-                          <button
-                            className="btn btn-primary"
-                            disabled={!current}
-                            onClick={() => {
-                              scenario(s.id);
-                              choose(run.target);
-                              setSpeech({
-                                tts: run.speech?.tts?.name,
-                                stt: run.speech?.stt?.name,
-                              });
-                              ref(run.change);
-                              modeSet(run.manual ? "Interactive" : "Scripted");
-                            }}
-                          >
-                            <Play />
-                            Run again
-                          </button>
+                          {run.case ? (
+                            <button
+                              className="btn btn-primary"
+                              onClick={() => modal("case-replay")}
+                            >
+                              <Play />
+                              Plan another test
+                            </button>
+                          ) : (
+                            <button
+                              className="btn btn-primary"
+                              disabled={!current}
+                              onClick={() => {
+                                scenario(s.id);
+                                choose(run.target);
+                                setSpeech({
+                                  tts: run.speech?.tts?.name,
+                                  stt: run.speech?.stt?.name,
+                                });
+                                ref(run.change);
+                                modeSet(
+                                  run.manual ? "Interactive" : "Scripted",
+                                );
+                              }}
+                            >
+                              <Play />
+                              Run again
+                            </button>
+                          )}
                         </>
                       )}
                     </>
@@ -2206,6 +2424,8 @@ function App() {
                           attemptLimit ||
                           sipLimit ||
                           missingCaller ||
+                          !!acousticIssue ||
+                          !!decisionIssue ||
                           setup.missing ||
                           !!(
                             s.interrupt &&
@@ -2410,6 +2630,29 @@ function App() {
                               : "Text"}
                         </span>
                       </div>
+                      {s.acoustics &&
+                        (acousticIssue ? (
+                          <p role="alert" className="mt-3 text-error">
+                            Acoustic conditions require a scripted local raw
+                            WebSocket target.
+                          </p>
+                        ) : (
+                          <p className="muted mt-3">
+                            Caller audio · {s.acoustics.fixture} ·{" "}
+                            {s.acoustics.version}
+                            {s.acoustics.fixture === "noise" &&
+                              " · seed " + s.acoustics.seed}
+                          </p>
+                        ))}
+                      {decisionIssue && (
+                        <p role="alert" className="mt-3 text-error">
+                          Decision tests require a scripted text target with
+                          mock prefix support.
+                        </p>
+                      )}
+                      {s.decision_prefix && (
+                        <DecisionPrefix prefix={s.decision_prefix} />
+                      )}
                       {mode === "Interactive" ? (
                         <p className="muted mt-4">
                           {adapter?.speech?.tts
@@ -2431,32 +2674,58 @@ function App() {
                             </p>
                           )}
                           <div className="thread">
-                            {s.turns.map((v, i) => (
-                              <div className="entry" key={i}>
-                                <span className="iconbox caller font-mono">
-                                  {i + 1}
-                                </span>
-                                <div className="min-w-0">
-                                  <div className="h-8 flex items-center font-semibold">
-                                    Caller
+                            {s.turns
+                              .slice(
+                                0,
+                                s.caller_profile ? s.max_turns : undefined,
+                              )
+                              .map((v, i) => (
+                                <div className="entry" key={i}>
+                                  <span className="iconbox caller font-mono">
+                                    {i + 1}
+                                  </span>
+                                  <div className="min-w-0">
+                                    <div className="h-8 flex items-center font-semibold">
+                                      Caller
+                                    </div>
+                                    <p>{v}</p>
+                                    {s.interrupt?.turn === i + 1 && (
+                                      <p className="mt-1 text-sm text-primary font-medium">
+                                        Interrupt {s.interrupt.after_ms} ms
+                                        after the agent starts speaking
+                                      </p>
+                                    )}
                                   </div>
-                                  <p>{v}</p>
-                                  {s.interrupt?.turn === i + 1 && (
-                                    <p className="mt-1 text-sm text-primary font-medium">
-                                      Interrupt {s.interrupt.after_ms} ms after
-                                      the agent starts speaking
-                                    </p>
-                                  )}
                                 </div>
-                              </div>
-                            ))}
+                              ))}
                           </div>
-                          {s.persona && (
-                            <p className="cardline p-3">
-                              Continue as {s.persona} ·{" "}
-                              {p.caller?.model || "Configure a caller model"}
+                          {s.caller_profile && (
+                            <p className="muted">
+                              Caller profile {s.caller_profile} · revision{" "}
+                              {s.caller_profile_revision?.slice(0, 8)} ·{" "}
+                              {s.max_turns} total caller turns
+                              {s.max_turns !== undefined &&
+                                s.turns.length > s.max_turns &&
+                                " · " +
+                                  (s.turns.length - s.max_turns) +
+                                  " scripted turns exceed this limit"}
                             </p>
                           )}
+                          {s.persona &&
+                            (!s.caller_profile ||
+                              s.turns.length < (s.max_turns ?? 0)) && (
+                              <p className="cardline p-3">
+                                {s.caller_profile && (
+                                  <>
+                                    Caller profile {s.caller_profile} · revision{" "}
+                                    {s.caller_profile_revision?.slice(0, 8)}{" "}
+                                    ·{" "}
+                                  </>
+                                )}
+                                Continue as {s.persona} ·{" "}
+                                {p.caller?.model || "Configure a caller model"}
+                              </p>
+                            )}
                           {name === "demo" && s.id === "reschedule" && (
                             <div className="cardline p-4 flex gap-3 items-start mt-2">
                               <span className="iconbox">
@@ -2498,6 +2767,30 @@ function App() {
                         )}
                         <small className="ml-auto">{date(run.started)}</small>
                       </div>
+                      {!run.manual && run.scenario.caller_profile && (
+                        <details className="cardline p-3 mt-3 wrap-anywhere">
+                          <summary>
+                            Caller profile {run.scenario.caller_profile} ·
+                            revision{" "}
+                            {run.scenario.caller_profile_revision?.slice(0, 8)}{" "}
+                            · {run.scenario.max_turns} total caller turns
+                          </summary>
+                          <p className="mt-2 whitespace-pre-line">
+                            {run.scenario.persona}
+                          </p>
+                        </details>
+                      )}
+                      {run.scenario.acoustics && (
+                        <p className="muted mt-3">
+                          Caller audio · {run.scenario.acoustics.fixture} ·{" "}
+                          {run.scenario.acoustics.version}
+                          {run.scenario.acoustics.fixture === "noise" &&
+                            " · seed " + run.scenario.acoustics.seed}
+                        </p>
+                      )}
+                      {run.scenario.decision_prefix && (
+                        <DecisionPrefix prefix={run.scenario.decision_prefix} />
+                      )}
                       {run.error && (
                         <div
                           role="alert"
@@ -2578,6 +2871,15 @@ function App() {
                             </option>
                           ))}
                         </select>
+                      )}
+                      {!run.busy && !!part?.events.length && (
+                        <div className="mt-3">
+                          <TraceExport
+                            key={run.id + ":" + attempt}
+                            id={run.id}
+                            attempt={attempt + 1}
+                          />
+                        </div>
                       )}
                       {part?.call_id && (
                         <div className="mt-3 text-sm wrap-anywhere">
@@ -2664,16 +2966,37 @@ function App() {
                           <p className="mt-1 text-base-content">
                             {focus.reason}
                           </p>
+                          {citedAudio !== undefined && chapters && (
+                            <button
+                              className="linkbtn mt-2"
+                              onClick={() => seekAudio(chapters[citedAudio])}
+                            >
+                              Seek to cited reply {citedAudio} ·{" "}
+                              {chapterTime(chapters[citedAudio])}
+                            </button>
+                          )}
                         </div>
                       )}
                       {part?.recording === "available" && (
                         <Recording
                           key={run.id + recordingPath}
-                          url={"/api/runs/" + run.id + "/" + recordingPath}
+                          url={recordingUrl}
+                          player={attachAudioPlayer}
+                          chapters={chapters}
+                          seek={seekAudio}
+                          failed={recordingFailed}
+                          onError={() => setFailedRecording(recordingUrl)}
                           disabled={loading || run.busy}
                           remove={() => request(recordingPath + "/delete")}
                         />
                       )}
+                      {!recordingFailed &&
+                        seekStatus.url === recordingUrl &&
+                        part?.recording === "available" && (
+                          <p role="status" className="muted">
+                            {seekStatus.text}
+                          </p>
+                        )}
                       {part?.recording === "deleted" && (
                         <p className="muted mt-4">Call audio deleted.</p>
                       )}
@@ -2693,6 +3016,12 @@ function App() {
                           {part.recording_error ??
                             "No recording saved for this attempt."}
                         </p>
+                      )}
+                      {part && run.mode !== "text" && (
+                        <VoiceTiming
+                          attempt={part}
+                          jump={(event) => jumpTo("event-" + event)}
+                        />
                       )}
                       <h2 className="mt-6">Transcript</h2>
                       {attempt === failedAttempt && !events.length && (
@@ -2725,6 +3054,8 @@ function App() {
                               key={e.id}
                               item={e}
                               active={!!focus?.evidence.includes(e.id)}
+                              audioOffset={chapters?.[e.id]}
+                              seekAudio={seekAudio}
                               fromCheck={
                                 focus?.evidence[0] === e.id
                                   ? selectedCheck
@@ -2972,12 +3303,18 @@ function App() {
                               ) : (
                                 <>
                                   {c.turn ? "Turn " + c.turn + " · " : ""}
-                                  {c.tool
-                                    ? c.tool +
-                                      (c.field ? "." + c.field + " = " : "")
-                                    : ""}
-                                  {c.kind !== "tool" && c.expect}
-                                  {c.kind === "latency" ? " ms" : ""}
+                                  {c.kind === "forbidden_tool" ? (
+                                    <>Must not call {c.tool}</>
+                                  ) : (
+                                    <>
+                                      {c.tool
+                                        ? c.tool +
+                                          (c.field ? "." + c.field + " = " : "")
+                                        : ""}
+                                      {c.kind !== "tool" && c.expect}
+                                      {c.kind === "latency" ? " ms" : ""}
+                                    </>
+                                  )}
                                 </>
                               )}
                             </div>
@@ -3100,6 +3437,13 @@ function App() {
                       Definition{" "}
                       <code>{(run?.revision ?? p.revision).slice(0, 8)}</code>
                     </p>
+                    {run?.case && (
+                      <p className="muted">
+                        Dataset {run.case.dataset} · revision{" "}
+                        <code>{run.case.revision.slice(0, 8)}</code> · case{" "}
+                        {run.case.id}
+                      </p>
+                    )}
                   </div>
                   {run && (
                     <Triage
@@ -3115,8 +3459,46 @@ function App() {
                     <Verification
                       key={run.id}
                       id={run.id}
-                      selection={run.launch.selection}
+                      selection={run.launch.label ?? run.launch.selection}
                       multiple={run.launch.ids.length > 1}
+                      comparing={dialog === "comparison"}
+                      setComparing={(value) => {
+                        setRestore(undefined);
+                        if (value) setFollow(false);
+                        else if (restore && "comparison" in restore) {
+                          window.history.replaceState(
+                            {
+                              ...window.history.state,
+                              investigation: undefined,
+                            },
+                            "",
+                          );
+                        }
+                        modal(value ? "comparison" : "");
+                      }}
+                      restore={
+                        restore && "comparison" in restore ? restore : undefined
+                      }
+                      restoreKey={
+                        restore && "comparison" in restore
+                          ? window.history.state?.investigation
+                          : undefined
+                      }
+                      openOriginal={(member, graded, review) =>
+                        selectRun(
+                          member,
+                          review,
+                          graded
+                            ? {
+                                id: member,
+                                grade: 1,
+                                attempt: 1,
+                                event: undefined,
+                                invalid: false,
+                              }
+                            : undefined,
+                        )
+                      }
                       open={(member, version) => {
                         setFollow(false);
                         show(member);
@@ -3194,6 +3576,25 @@ function App() {
           )}
         </main>
       </div>
+      {(dialog === "case-plans" ||
+        dialog === "case-replay" ||
+        dialog === "case-curation") && (
+        <CasePlans
+          project={p}
+          replay={
+            dialog === "case-curation"
+              ? "curate"
+              : dialog === "case-replay"
+                ? run?.case
+                : undefined
+          }
+          staged={stagedFailures}
+          stage={setStagedFailures}
+          close={() => modal("")}
+          openRun={(member) => selectRun(member)}
+          openSource={openCuratedSource}
+        />
+      )}
       {(dialog === "changes" ||
         dialog === "history" ||
         dialog === "review-inbox") && (
@@ -3216,7 +3617,9 @@ function App() {
         >
           <Changes
             key={dialog + ":" + (window.history.state?.investigation ?? "")}
-            restore={restore}
+            restore={
+              restore && !("comparison" in restore) ? restore : undefined
+            }
             inbox={dialog === "review-inbox"}
             openInbox={
               dialog === "changes"
@@ -3230,7 +3633,21 @@ function App() {
                   }
                 : undefined
             }
-            open={selectRun}
+            open={(id, investigation) =>
+              selectRun(
+                id,
+                investigation,
+                investigation.trendOriginal
+                  ? {
+                      id,
+                      grade: 1,
+                      attempt: 1,
+                      event: undefined,
+                      invalid: false,
+                    }
+                  : undefined,
+              )
+            }
             historySearch={dialog === "history" ? filter.trim() : undefined}
           />
         </Modal>
@@ -3276,6 +3693,11 @@ function App() {
           grade={version}
           attempt={attempt + 1}
           close={() => modal("")}
+          stage={
+            run.execution === "completed" && stagedFailures.length < 20
+              ? stageFailure
+              : undefined
+          }
           create={async (include, source) => {
             const generation = draftView.current;
             const draft = await api<Scenario>(
@@ -3293,6 +3715,7 @@ function App() {
           }}
         />
       )}
+      {dialog === "trace-files" && <TraceFiles close={() => modal("")} />}
       {confirmStop && run?.busy && (
         <Modal
           title={
@@ -3494,6 +3917,24 @@ function App() {
                 {needsCallerVoice.map((m) => m.name).join(", ")}.
               </p>
             )}
+            {unsupportedAcoustics.length > 0 && (
+              <p role="alert">
+                Select a local raw WebSocket target for{" "}
+                {unsupportedAcoustics
+                  .map((scenario) => scenario.name)
+                  .join(", ")}
+                .
+              </p>
+            )}
+            {needsDecisionTarget.length > 0 && (
+              <p role="alert">
+                Select a mock prefix target for{" "}
+                {needsDecisionTarget
+                  .map((scenario) => scenario.name)
+                  .join(", ")}
+                .
+              </p>
+            )}
             {batch.fields}
             <p className="muted">External targets may perform real actions.</p>
             <label className="field">
@@ -3517,6 +3958,8 @@ function App() {
                 incompatible.length > 0 ||
                 suiteCaller ||
                 suiteSip ||
+                unsupportedAcoustics.length > 0 ||
+                needsDecisionTarget.length > 0 ||
                 needsCallerVoice.length > 0
               }
               onClick={() => launch(dialog.slice(6), true)}

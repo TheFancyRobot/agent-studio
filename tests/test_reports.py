@@ -150,3 +150,20 @@ async def test_baseline_choices_list_one_row_per_matching_launch(launch):
     assert choices[0]["target"] == "demo"
     assert w.baselines(second)[0]["id"] == current[0]
     assert set(choices[0]) == {"id", "change", "target", "started"}
+
+
+async def test_offline_trace_export_contains_only_redacted_lineage(launch):
+    w, first, second = launch
+    run = w.get(first)
+    w.reporter = RolePlugin("fixture", "reporter", "1", AsyncMock())
+    w.integration = RolePlugin("sink", "integration", "1", AsyncMock())
+    trace = w.trace_report(first, 1)
+    assert trace == w.trace_report(first, 1)
+    assert trace["trace"] != w.trace_report(second, 1)["trace"]
+    assert set(trace) == {"version", "scope", "trace", "events"}
+    assert len(trace["events"]) == len(run["attempts"][0]["events"])
+    assert all(set(event) == {"id", "parent", "turn", "kind"} for event in trace["events"])
+    assert first not in json.dumps(trace) and "private-ref" not in json.dumps(trace)
+    assert any(event["parent"] for event in trace["events"])
+    w.reporter.invoke.assert_not_called()
+    w.integration.invoke.assert_not_called()

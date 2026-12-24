@@ -15,12 +15,22 @@ from pydantic import Field, SecretStr, ValidationError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import transcription
+from .cases import (
+    CaseRevision,
+    Curation,
+    CurationCommit,
+    DatasetCommit,
+    DatasetImport,
+    PlanSelection,
+    PlanStart,
+)
 from .integrations import Integration, IntegrationConnection, IntegrationRef
 from .model_catalog import list_models
 from .plugins import discover
 from .providers import KEY_ROLE, Account, AccountRef
 from .schema import Name, Schema, Text
 from .storage import set_keychain_prompt
+from .traces import TRACE_LIMIT, TraceId, read_trace
 from .verification import Incomplete
 from .workspace import LaunchRejected, Workspace
 
@@ -228,6 +238,34 @@ def create_app(root: Path, *, created_key=None):
     async def save(body: Write):
         return w.save(**body.model_dump())
 
+    @app.get("/api/datasets")
+    async def datasets():
+        return w.datasets.list()
+
+    @app.get("/api/datasets/{name}")
+    async def dataset(name: Name, revision: CaseRevision | Literal[""] = ""):
+        return w.datasets.get(name, revision)
+
+    @app.post("/api/datasets/{name}/preview")
+    async def dataset_preview(name: Name, body: DatasetImport):
+        return w.datasets.preview(name, body)
+
+    @app.put("/api/datasets/{name}")
+    async def dataset_commit(name: Name, body: DatasetCommit):
+        return w.datasets.commit(name, body)
+
+    @app.post("/api/datasets/{name}/curation/preview")
+    async def curation_preview(name: Name, body: Curation):
+        return w.datasets.curate_preview(name, body, w.valid_case_source)[0]
+
+    @app.post("/api/datasets/{name}/curation")
+    async def curation_commit(name: Name, body: CurationCommit):
+        return w.datasets.curate_commit(name, body, w.valid_case_source)
+
+    @app.get("/api/datasets/{name}/sources")
+    async def case_sources(name: Name, revision: CaseRevision):
+        return w.datasets.sources(name, revision)
+
     async def account_body(request, model, *, stores_credentials=False):
         # FastAPI's default validation responses can echo a rejected key or request.
         if (
@@ -322,6 +360,42 @@ def create_app(root: Path, *, created_key=None):
     async def remove_key(request: Request):
         return w.change_key(**(await account_body(request, KeyRef)).model_dump())
 
+    @app.get("/api/release-trends")
+    async def release_trends():
+        return w.release_trends()
+
+    async def trace_file(request):
+        data = bytearray()
+        async for chunk in request.stream():
+            if len(data) + len(chunk) > TRACE_LIMIT:
+                raise HTTPException(413, "Trace files must be 64 KiB or smaller.")
+            data.extend(chunk)
+        try:
+            return read_trace(data)
+        except (ValueError, RecursionError):
+            raise ValueError(
+                "Expected a version 1 workspace trace with redacted event fields."
+            ) from None
+
+    @app.post("/api/trace-files/preview")
+    async def preview_trace_file(request: Request):
+        return w.trace_import(await trace_file(request))
+
+    @app.put("/api/trace-files")
+    async def import_trace_file(
+        request: Request,
+        revision: Annotated[str, Query(pattern=r"^[a-f0-9]{64}$")],
+    ):
+        return w.trace_import(await trace_file(request), revision)
+
+    @app.get("/api/trace-files/{id}")
+    async def saved_trace_file(id: TraceId):
+        return w.saved_trace(id)
+
+    @app.get("/api/runs/{id}/trace-files/{attempt}")
+    async def run_trace_file(id: str, attempt: int):
+        return w.trace_report(id, attempt)
+
     @app.get("/api/changes")
     async def changes(offset: int = 0, search: str = ""):
         return w.changes(offset, search)
@@ -351,6 +425,22 @@ def create_app(root: Path, *, created_key=None):
     @app.post("/api/runs", status_code=202)
     async def launch(body: Launch, request: Request):
         return {"ids": w.launch(actor=client_name(request), **body.model_dump())}
+
+    @app.post("/api/launch-plans/preview")
+    async def launch_plan_preview(body: PlanSelection):
+        return w.plan_preview(body)
+
+    @app.post("/api/launch-plans", status_code=202)
+    async def launch_plan_start(body: PlanStart, request: Request):
+        return w.start_plan(body, client_name(request))
+
+    @app.get("/api/launch-plans/{key}")
+    async def launch_plan_status(key: Name):
+        return w.plan_status(key)
+
+    @app.post("/api/launch-plans/{key}/cancel")
+    async def launch_plan_cancel(key: Name):
+        return w.cancel_plan(key)
 
     @app.get("/api/launches/{key}")
     async def launch_status(key: Name):
