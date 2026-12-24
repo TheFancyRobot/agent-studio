@@ -1251,7 +1251,8 @@ function App() {
       document.getElementById("opening-run")?.focus();
       return;
     } else heading.current.focus();
-    focusDestination.current = null;
+    // An unavailable run can still open on a later retry.
+    focusDestination.current = id && !run ? "opening" : null;
   });
   const dirtyDraft = useRef<boolean | "saving">(false);
   const restoreHistory = useEffectEvent(() => {

@@ -550,6 +550,7 @@ EXTERNAL = {
     refresh_account,
     run,
     launch_plan_start,
+    preview_report,
     publish_report,
     refresh_call,
     call_outputs,

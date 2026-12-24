@@ -70,7 +70,7 @@ On 24 December 2026, the [`c17f2fe` candidate](https://github.com/TheFancyRobot/
 
 ## Review follow-up
 
-- **M1, M4** · [Project saving](tests/test_studio.py) follows a linked `studio.yaml`, keeps its mode and leaves the original intact when a write fails. Checks accept tool values [as the transcript shows them](docs/src/content/docs/reference/definitions.md#evidence-rules).
+- **M1, M4** · [Project saving](tests/test_studio.py) follows a linked `studio.yaml`, keeps its mode and leaves the original intact when a write fails. Checks accept booleans and null [as the transcript shows them](docs/src/content/docs/reference/definitions.md#evidence-rules).
 - **M1, M6** · [Apple recognition setup](tests/test_integrations.py) no longer blocks other requests. MCP tools [carry hints](docs/src/content/docs/guides/automation.md#connect-an-mcp-client) that separate reading from destructive actions.
 - **M5** · [Navigation checks](web/tests/navigation.spec.ts) cover a lost connection, an unreadable server error, page titles, the unavailable run heading and a page load without blocked content.
 

@@ -322,3 +322,41 @@ test("a link followed during the first paint opens its run", async ({
   await page.goto("/");
   await expect(page.getByText("Run history", { exact: true })).toBeVisible();
 });
+
+test("a run that opens after a failed request receives focus", async ({
+  page,
+  request,
+}) => {
+  const ids: string[] = [];
+  for (let i = 0; i < 2; i++) {
+    const launched = await request.post("/api/runs", {
+      data: { selection: "reschedule", target: "demo", manual: false },
+    });
+    ids.push((await launched.json()).ids[0]);
+    await expect
+      .poll(
+        async () =>
+          (await (await request.get("/api/runs/" + ids[i])).json()).busy,
+      )
+      .toBe(false);
+  }
+  await page.goto("/#" + ids[1]);
+  let offline = true;
+  await page.route("**/api/runs/" + ids[0], (route) =>
+    offline ? route.abort() : route.continue(),
+  );
+  await page.getByRole("button", { name: "Run history", exact: true }).click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button")
+    .filter({ hasText: ids[0].slice(0, 8) })
+    .first()
+    .press("Enter");
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Run unavailable" }),
+  ).toBeFocused();
+  offline = false;
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Reschedule an appointment" }),
+  ).toBeFocused({ timeout: 8000 });
+});

@@ -391,8 +391,37 @@ def test_apple_setup_leaves_other_requests_responsive(tmp_path, monkeypatch):
         try:
             assert building.wait(5)
             assert client.get("/api/runs").is_success and not saved
+            # Polling must not wait for the build. Changing a key must not discard it.
+            assert "Preparing" in client.get("/api/project").json()["speech_issue"]
+            judge = {"role": "judge", "provider": "http://127.0.0.1:9/v1", "model": "test"}
+            assert client.post(SAVE, json=judge).is_success
         finally:
             release.set()
             save.join(10)
         assert saved[0].is_success
         assert not client.get("/api/project").json()["speech_issue"]
+
+
+def test_failed_apple_setup_builds_once_and_keeps_its_reason(tmp_path, monkeypatch):
+    builds = []
+
+    def build():
+        builds.append(1)
+        return None, "Missing helper"
+
+    monkeypatch.setattr("agent_studio.workspace._apple_helper", build)
+    init(tmp_path, examples=True)
+    with server(tmp_path) as client:
+        saved = client.post(SAVE, json={"role": "stt", "provider": "apple"})
+        assert saved.is_success
+    builds.clear()
+    w = Workspace(tmp_path)
+    try:
+        assert len(builds) == 1 and w.speech_issue == "Missing helper"
+        w._check_speech()
+        assert w.speech_issue == "Missing helper"
+    finally:
+        w.resources.close()
+    builds.clear()
+    with server(tmp_path):
+        assert len(builds) == 1

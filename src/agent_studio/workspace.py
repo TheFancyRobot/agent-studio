@@ -247,6 +247,7 @@ class Workspace:
         self.report_previews = {}
         self.publishing = set()
         self.apple_helper = self.speech_issue = None
+        self.preparing_speech = False
         evaluator = os.getenv("STUDIO_EVALUATOR_PLUGIN")
         self.evaluator = load_role(evaluator, "evaluator") if evaluator else None
         with ExitStack() as stack:
@@ -364,15 +365,21 @@ class Workspace:
         self.transcription_setup = [
             {"port": port, "action": action} for port, action in sorted(offers.items())
         ]
-        await self.prepare_speech(recheck=services is None)
+        # Startup already built the helper.
+        if services is None:
+            await self.prepare_speech(recheck=True)
 
     async def prepare_speech(self, *, recheck=False):
         """Build the Apple helper off the event loop. Compilation can take a minute."""
-        if not self._uses_apple() or (self.apple_helper and not recheck):
+        if self.preparing_speech or not self._uses_apple() or (self.apple_helper and not recheck):
             return
-        revision = self._settings_revision()
-        result = await asyncio.to_thread(_apple_helper)
-        if revision == self._settings_revision():
+        self.preparing_speech = True
+        try:
+            result = await asyncio.to_thread(_apple_helper)
+        finally:
+            self.preparing_speech = False
+        # The helper does not depend on settings. Apply it if they still use Apple.
+        if self._uses_apple():
             self.apple_helper, self.speech_issue = result
 
     def _uses_apple(self):
@@ -389,7 +396,7 @@ class Workspace:
         # Requests follow with prepare_speech. Until then, block native recognition.
         if not self._uses_apple():
             self.apple_helper = self.speech_issue = None
-        elif not self.apple_helper:
+        elif not self.apple_helper and not self.speech_issue:
             self.speech_issue = "Preparing Apple recognition. Try again shortly."
 
     def settings_issues(self):
