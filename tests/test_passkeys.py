@@ -422,7 +422,7 @@ def verify_review_policy(keys, reviewer):
         [(job, author, revision, sealed)] = db.execute(
             "SELECT job_id,reviewer,revision,outcome FROM studio.job_reviews"
         ).fetchall()
-        assert str(author) == reviewer and revision == 2 and b"pass" not in sealed
+        assert str(author) == reviewer and revision == 3 and b"cleared" not in sealed
         sessions = dict(
             db.execute("""
             SELECT a.label,s.digest FROM studio.sessions s
@@ -439,9 +439,9 @@ def verify_review_policy(keys, reviewer):
         )
 
     original = request()
-    assert original["review"]["decision"] == "pass"
+    assert original["review"]["decision"] == "cleared"
     assert request(who="alice")["review"]["can_review"] is False
-    edit = {"decision": "cleared", "revision": 2, "evidence": original["review"]["evidence"]}
+    edit = {"decision": "pass", "revision": 3, "evidence": original["review"]["evidence"]}
     assert request(edit, "alice") is None
 
     # A grant change between reading the result and saving applies on the next request.
@@ -479,9 +479,9 @@ def verify_review_policy(keys, reviewer):
     assert request() is None and request(edit) is None
     with team.connect("agent-studio") as db:
         db.execute("UPDATE studio.grants SET role='reviewer' WHERE principal=%s", (reviewer,))
-    cleared = request(edit)
-    assert cleared["review"]["revision"] == 3 and cleared["review"]["decision"] == "cleared"
-    assert cleared["summary"] == original["summary"]
+    saved = request(edit)
+    assert saved["review"]["revision"] == 4 and saved["review"]["decision"] == "pass"
+    assert saved["summary"] == original["summary"]
     with team.connect("agent-studio") as db:
         db.execute(
             "UPDATE studio.jobs SET expires_at=now()-interval '1 second' WHERE id=%s", (job,)
@@ -490,7 +490,7 @@ def verify_review_policy(keys, reviewer):
             "INSERT INTO studio.retention_policy(org,clear_expired_summaries) VALUES ('north',true)"
         )
     assert "review" not in request()
-    assert request({**edit, "revision": 3}) is None
+    assert request({**edit, "revision": 4}) is None
     with team.connect() as db:
         db.execute("SELECT studio.prune_expired_summaries()")
     with team.connect("agent-studio") as db:

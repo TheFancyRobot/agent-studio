@@ -103,6 +103,20 @@ try {
       await page.evaluate(() => document.documentElement.scrollWidth),
     ).toBe(360);
   }
+  await alice.evaluate(() => {
+    navigator.clipboard.writeText = async (value) => {
+      window.receipt = value;
+    };
+  });
+  await alice.getByRole("button", { name: "Copy receipt" }).press("Enter");
+  expect(await alice.evaluate(() => window.receipt)).toMatch(
+    /^north \/ demo \/ dev · reschedule · v1 · Job finished · [a-f0-9]{32} · Review the shared results in Studio\.$/,
+  );
+  await select.selectOption("cleared");
+  await save.press("Enter");
+  await expect(bob.getByText("Human review · Cleared")).toBeVisible();
+  await refresh.press("Enter");
+  await expect(alice.getByText("Human review · Cleared")).toBeVisible();
 } finally {
   await browser.close();
 }
