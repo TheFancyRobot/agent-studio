@@ -150,6 +150,15 @@ for (const theme of ["light", "dark"] as const) {
         ),
       ).toBe(true);
     }
+    await page.evaluate(() => {
+      location.hash = "";
+    });
+    await expect(media).toHaveCount(0);
+    await page.evaluate((runId) => {
+      location.hash = runId;
+    }, id);
+    await expect(media).toBeVisible();
+    await expect(page.getByText(/^Audio positioned at /)).toHaveCount(0);
     const recording = "**/recordings/1";
     await page.route(recording, (route) => route.fulfill({ status: 410 }));
     await page.reload();

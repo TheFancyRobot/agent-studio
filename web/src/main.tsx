@@ -8,12 +8,13 @@ import { AgentVersion, VersionFields } from "./Provenance";
 import { VoiceTurn } from "./VoiceTurn";
 import type { Comparison } from "./types";
 import {
+  useCallback,
   useLayoutEffect,
   useState,
   useEffect,
   useEffectEvent,
   useRef,
-  type RefObject,
+  type Ref,
 } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -616,7 +617,7 @@ function Recording({
   url: string;
   disabled: boolean;
   remove: () => void;
-  player: RefObject<HTMLAudioElement | null>;
+  player: Ref<HTMLAudioElement>;
   chapters?: Record<number, number>;
   seek: (offset: number) => void;
   failed: boolean;
@@ -950,6 +951,11 @@ function App() {
   const audioPlayer = useRef<HTMLAudioElement>(null);
   const [failedRecording, setFailedRecording] = useState("");
   const [seekStatus, setSeekStatus] = useState({ url: "", text: "" });
+  const attachAudioPlayer = useCallback((player: HTMLAudioElement | null) => {
+    audioPlayer.current = player;
+    if (player) setSeekStatus({ url: "", text: "" });
+  }, []);
+
   const composer = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const focusReply = useRef(false);
@@ -2738,7 +2744,7 @@ function App() {
                         <Recording
                           key={run.id + recordingPath}
                           url={recordingUrl}
-                          player={audioPlayer}
+                          player={attachAudioPlayer}
                           chapters={chapters}
                           seek={seekAudio}
                           failed={recordingFailed}
@@ -2747,7 +2753,8 @@ function App() {
                           remove={() => request(recordingPath + "/delete")}
                         />
                       )}
-                      {seekStatus.url === recordingUrl &&
+                      {!recordingFailed &&
+                        seekStatus.url === recordingUrl &&
                         part?.recording === "available" && (
                           <p role="status" className="muted">
                             {seekStatus.text}
