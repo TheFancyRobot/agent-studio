@@ -85,14 +85,15 @@ export function Settings({
   const editing = active?.kind === "role" ? active.role : undefined;
   const review = receipt?.transcription;
   // Each role shows its own missing or inactive key next to the fix.
-  const shownInRole = project.credentials_enabled
-    ? Object.entries(project.inference_keys)
-        .filter(([, slot]) => !slot.active)
-        .map(([id]) => {
-          const [kind, name] = id.split(".");
-          return roles[kind as Role] + (name ? " · " + name : "");
-        })
-    : [];
+  const shownInRole =
+    project.credentials_enabled && section === "Integrations"
+      ? Object.entries(project.inference_keys)
+          .filter(([, slot]) => !slot.active)
+          .map(([id]) => {
+            const [kind, name] = id.split(".");
+            return roles[kind as Role] + (name ? " · " + name : "");
+          })
+      : [];
   const warnings = project.settings_issues.filter(
     (issue) =>
       !shownInRole.some(

@@ -3478,12 +3478,19 @@ function App() {
                       className="border-t border-base-300 mt-5 pt-4"
                       open={showActions}
                       onToggle={(e) => {
-                        localStorage.runActions = e.currentTarget.open;
+                        // A restored comparison opens this without a choice.
+                        if (dialog !== "comparison")
+                          localStorage.runActions = e.currentTarget.open;
                         setShowActions(e.currentTarget.open);
                       }}
                     >
                       <summary className="cursor-pointer font-semibold min-h-6">
                         Triage, reports and baseline
+                        {triaging && (
+                          <span className="text-warning block font-normal">
+                            Unsaved triage note
+                          </span>
+                        )}
                         {triage && (
                           <span className="muted block font-normal capitalize">
                             {triage.disposition} ·{" "}

@@ -27,6 +27,57 @@ test("run actions stay closed until needed and remember the choice", async ({
   await expect(pin).toBeVisible();
 });
 
+test("a collapsed section reports an unsaved triage note", async ({
+  page,
+  request,
+}) => {
+  const { ids } = await (
+    await request.post("/api/runs", { data: { selection: "confirm" } })
+  ).json();
+  await page.goto("/#" + ids[0]);
+  const actions = page.locator("summary", { hasText: "Triage, reports" });
+  await actions.press("Enter");
+  await page.getByRole("button", { name: "Add triage note" }).click();
+  await page.getByLabel("Triage note", { exact: true }).fill("Check the day.");
+  await actions.press("Enter");
+  await expect(actions).toContainText("Unsaved triage note");
+  await actions.press("Enter");
+  await expect(page.getByLabel("Triage note", { exact: true })).toHaveValue(
+    "Check the day.",
+  );
+});
+
+test("restoring a comparison keeps the section's saved choice", async ({
+  page,
+  request,
+}) => {
+  await request.post("/api/runs", { data: { selection: "reschedule" } });
+  const { ids } = await (
+    await request.post("/api/runs", { data: { selection: "reschedule" } })
+  ).json();
+  await page.goto("/#" + ids[0]);
+  await expect(
+    page.getByRole("button", { name: "Set up rerun" }),
+  ).toBeVisible();
+  const stored = () => page.evaluate(() => localStorage.runActions);
+  const actions = page.locator("summary", { hasText: "Triage, reports" });
+  await actions.press("Enter");
+  await page.getByRole("button", { name: "Compare launches" }).click();
+  const dialog = page.getByRole("dialog", { name: /Compare launches/ });
+  await dialog
+    .getByRole("button", { name: /^Current for/ })
+    .first()
+    .click();
+  await expect(dialog).toHaveCount(0);
+  await actions.press("Enter");
+  await expect.poll(stored).toBe("false");
+  await page.goBack();
+  await expect(dialog).toBeVisible();
+  // Toggle events arrive after the section opens.
+  await page.waitForTimeout(200);
+  expect(await stored()).toBe("false");
+});
+
 test("the sidebar lists ten runs and opens the rest on request", async ({
   page,
   request,
@@ -128,4 +179,6 @@ test("a missing key is explained once, in its role", async ({ page }) => {
   const warnings = page.getByRole("status", { name: "Configuration warnings" });
   await expect(warnings).toContainText("unrelated problem");
   await expect(warnings).not.toContainText("needs an API key");
+  await page.getByRole("button", { name: "Security", exact: true }).click();
+  await expect(warnings).toContainText("needs an API key");
 });
