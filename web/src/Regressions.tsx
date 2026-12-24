@@ -54,7 +54,7 @@ export function Regressions({
   preview,
 }: {
   id: string;
-  open: (id: string) => void;
+  open: (id: string, original: boolean) => void;
   preview: (baseline: string) => void;
 }) {
   const [choices, setChoices] = useState<Choice[]>();
@@ -232,7 +232,9 @@ export function Regressions({
                                   <button
                                     className="linkbtn text-left"
                                     aria-label={`${label} for ${row.scenario}, ${member.target}, ${member.outcome}`}
-                                    onClick={() => open(member.id)}
+                                    onClick={() =>
+                                      open(member.id, !!member.attempts?.length)
+                                    }
                                   >
                                     {member.target} · {member.outcome}
                                   </button>

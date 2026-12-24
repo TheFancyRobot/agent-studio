@@ -672,7 +672,12 @@ function Verification({
       )}
       <div className="flex flex-wrap gap-x-4 gap-y-2">
         {(!gate || gate.pending > 0) && (
-          <button disabled={loading} className="linkbtn" onClick={check}>
+          <button
+            disabled={loading}
+            aria-busy={loading}
+            className="linkbtn"
+            onClick={check}
+          >
             {gate ? "Refresh verification" : "Check merge gate"}
           </button>
         )}
@@ -707,9 +712,10 @@ function Verification({
               compare(false);
               rejudge(baseline);
             }}
-            open={(member) => {
+            open={(member, original) => {
               compare(false);
-              open(member, 0);
+              if (original) location.hash = evidenceHash(member, 1, 1);
+              else open(member, 0);
             }}
           />
         </Modal>
@@ -886,6 +892,8 @@ function App() {
   const [template, setTemplate] = useState<{
     draft: Scenario;
     generation: number;
+    hash: string;
+    state: unknown;
   }>();
   const [error, fail] = useState("");
   const [refreshError, refreshFailed] = useState("");
@@ -935,7 +943,9 @@ function App() {
       editing ||
       (edition >= 0 && edition + 1 !== latest) ||
       reading ||
-      document.querySelector("dialog[open]:not(:has(> .sidebar))")
+      document.querySelector(
+        "dialog[open]:not(:has(> .sidebar)), main [aria-busy=true]",
+      )
     )
       setFollow("paused");
     else show(next);
@@ -1100,7 +1110,7 @@ function App() {
           : "Discard your unsaved draft and leave this run?",
       )
     ) {
-      window.history.pushState(null, "", "#" + id);
+      window.history.pushState(template?.state, "", template?.hash ?? "#" + id);
       return;
     }
     if (dialog === "failure" || dialog === "draft") {
@@ -1339,20 +1349,27 @@ function App() {
     if (check !== undefined && check >= 0) inspect(check);
     jumpTo("event-" + event);
   }, [run, link, edition, chosenAttempt]);
+  const unavailableRun = id && !run && refreshError && (
+    <div className="p-6 space-y-3">
+      <p role="alert">
+        {refreshError === "Unknown run"
+          ? "This run is unavailable in this workspace. Check the link and the workspace that created it."
+          : "Could not open this run. Retrying… " + refreshError}
+      </p>
+      <button className="btn" onClick={() => show("")}>
+        Open project
+      </button>
+    </div>
+  );
   if (!project)
     return (
-      <div className="p-8">
-        <span role="status">
+      unavailableRun || (
+        <div className="p-8" role="status">
           {refreshError
             ? "Could not open workspace. Retrying… " + refreshError
             : "Opening workspace…"}
-        </span>
-        {refreshError && id && (
-          <button className="btn ml-3" onClick={() => show("")}>
-            Open project
-          </button>
-        )}
-      </div>
+        </div>
+      )
     );
   const p = project;
   const providerAccounts = p.credentials_enabled
@@ -1410,6 +1427,11 @@ function App() {
     const hash = evidenceHash(id, grade, index + 1, event);
     window.history.replaceState(window.history.state, "", hash);
     setLink(readEvidence());
+  }
+  function changeAttempt(index: number) {
+    selectAttempt(index);
+    if (grade) selectEvidence(version, index);
+    inspect(undefined);
   }
   const backTo = investigations.current.get(window.history.state?.returnTo);
   const calibration = run?.calibration?.[version - 1];
@@ -1961,15 +1983,10 @@ function App() {
               </div>
             </section>
           )}
-          {refreshError && (
+          {refreshError && !unavailableRun && (
             <div role="status" className="p-3 bg-warning/10 wrap-anywhere">
               Refresh failed. Results may be out of date. Retrying…{" "}
               {refreshError}
-              {id && !run && (
-                <button className="linkbtn" onClick={() => show("")}>
-                  Open project
-                </button>
-              )}
             </div>
           )}
           {error && (
@@ -1978,9 +1995,11 @@ function App() {
             </div>
           )}
           {id && !run ? (
-            <p tabIndex={-1} id="opening-run" className="p-6">
-              Opening run…
-            </p>
+            unavailableRun || (
+              <p tabIndex={-1} id="opening-run" className="p-6">
+                Opening run…
+              </p>
+            )
           ) : unavailable ? (
             <section className="p-6 space-y-3">
               <p role="alert">
@@ -2467,10 +2486,7 @@ function App() {
                           {failedAttempt >= 0 && attempt !== failedAttempt ? (
                             <button
                               className="link"
-                              onClick={() => {
-                                selectAttempt(failedAttempt);
-                                inspect(undefined);
-                              }}
+                              onClick={() => changeAttempt(failedAttempt)}
                             >
                               View error on attempt {failedAttempt + 1}
                             </button>
@@ -2534,11 +2550,7 @@ function App() {
                           className="select select-sm mt-3"
                           aria-label="Attempt"
                           value={attempt}
-                          onChange={(e) => {
-                            selectAttempt(+e.target.value);
-                            if (grade) selectEvidence(version, +e.target.value);
-                            inspect(undefined);
-                          }}
+                          onChange={(e) => changeAttempt(+e.target.value)}
                         >
                           {run.attempts.map((a, i) => (
                             <option key={i} value={i}>
@@ -3109,9 +3121,17 @@ function App() {
                               key={[
                                 baseline.previous.id,
                                 baseline.diff.baseline_version,
-                                attempt,
                               ].join(":")}
                               {...baseline}
+                              onCurrent={(event, check) => {
+                                selectEvidence(version, attempt, event);
+                                inspect(
+                                  gradePart?.checks.findIndex(
+                                    (c) => c.name === check,
+                                  ),
+                                );
+                                jumpTo("event-" + event);
+                              }}
                               run={run}
                               attempt={attempt}
                             />
@@ -3146,6 +3166,7 @@ function App() {
           }}
         >
           <Changes
+            key={window.history.state?.investigation}
             restore={restore}
             open={selectRun}
             historySearch={dialog === "history" ? filter.trim() : undefined}
@@ -3200,7 +3221,12 @@ function App() {
               { ...source, include_caller: include },
             );
             if (generation !== navigation.current) return;
-            setTemplate({ draft, generation });
+            setTemplate({
+              draft,
+              generation,
+              hash: location.hash,
+              state: window.history.state,
+            });
             modal("draft");
           }}
         />

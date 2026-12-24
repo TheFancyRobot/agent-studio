@@ -177,8 +177,9 @@ test("pinned comparison reveals changed arguments on demand and opens each citat
   await request.post("/api/runs/" + before + "/pin?grade=1", { data: {} });
   await request.post("/api/runs/" + before + "/rejudge", { data: {} });
   const after = await launch(request, "reschedule", "demo-fixed");
+  await page.goto("/");
+  await openFromSearch(page, after);
   await page.setViewportSize({ width: 375, height: 760 });
-  await page.goto("/#" + after);
   await button(page, "Compare with pinned run").click();
   const comparison = page.getByRole("region", { name: "Baseline comparison" });
   await expect(comparison.getByRole("heading").first()).toBeFocused();
@@ -196,6 +197,12 @@ test("pinned comparison reveals changed arguments on demand and opens each citat
     .getByRole("link", { name: "Current event #4" })
     .first()
     .click();
+  await expect(page.locator("#event-4")).toBeFocused();
+  await expect(button(page, "Back to All runs")).toBeVisible();
+  await comparison
+    .getByRole("link", { name: "Current event #4" })
+    .first()
+    .press("Enter");
   await expect(page.locator("#event-4")).toBeFocused();
   await comparison
     .getByRole("link", { name: "Baseline event #4" })
@@ -349,4 +356,149 @@ test("historical review pauses Follow and keeps a manual copy fallback at enlarg
   );
   await resume.press("Enter");
   await expect(page).toHaveURL("/#" + next);
+});
+
+test("switching to a failed attempt clears the previous citation", async ({
+  page,
+  request,
+}) => {
+  const id = await launch(request);
+  const path = "/api/runs/" + id;
+  const run = await (await request.get(path)).json();
+  run.execution = "error";
+  run.error = "Connection closed";
+  run.attempts.push({ events: [], execution: "error" });
+  run.grades[0].attempts.push({ checks: [], verdict: "inconclusive" });
+  await page.route("**" + path, (r) => r.fulfill({ json: run }));
+  await page.goto("/#" + id + "?grade=1&attempt=1&event=2");
+  await button(page, "View error on attempt 2").click();
+  await expect(page).toHaveURL("/#" + id + "?grade=1&attempt=2");
+  await expect(page.getByRole("alert")).toContainText("Connection closed");
+  await page.reload();
+  await expect(page.getByLabel("Attempt", { exact: true })).toHaveValue("1");
+});
+
+async function openFromSearch(page: Page, id: string) {
+  await page.getByLabel("Search workspace").fill(id);
+  await button(page, "Search all runs").click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: new RegExp(id.slice(0, 8)) })
+    .click();
+  await expect(button(page, "Back to All runs")).toBeVisible();
+}
+
+test("Back through two investigations restores the correct search and row each time", async ({
+  page,
+  request,
+}) => {
+  const first = await launch(request),
+    second = await launch(request);
+  await page.goto("/");
+  await openFromSearch(page, first);
+  await openFromSearch(page, second);
+  const dialog = page.getByRole("dialog");
+  for (const id of [second, first]) {
+    await page.goBack();
+    await expect(dialog.getByRole("searchbox")).toHaveValue(id);
+    await expect(
+      dialog.getByRole("button", { name: new RegExp(id.slice(0, 8)) }),
+    ).toBeFocused();
+  }
+});
+
+test("declining to leave a generated draft preserves historical evidence and the return action", async ({
+  page,
+  request,
+}) => {
+  const id = await launch(request, "reschedule");
+  await request.post("/api/runs/" + id + "/rejudge", { data: {} });
+  await page.goto("/");
+  await openFromSearch(page, id);
+  await page.getByLabel("Grading version").selectOption("0");
+  const url = page.url();
+  await button(page, "Create test from failure").click();
+  await button(page, "Create draft").click();
+  const name = page.getByLabel("Name", { exact: true });
+  await name.fill("Unsaved");
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await page.goBack();
+  await expect(name).toHaveValue("Unsaved");
+  await expect(page).toHaveURL(url);
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.keyboard.press("Escape");
+  await expect(button(page, "Back to All runs")).toBeVisible();
+  await expect(page.getByLabel("Grading version")).toHaveValue("0");
+});
+
+test("Follow cannot interrupt report preparation", async ({
+  page,
+  request,
+}) => {
+  const id = await launch(request);
+  const wait = Promise.withResolvers<void>();
+  await page.route("**/report-preview", async (r) => {
+    await wait.promise;
+    await r.continue();
+  });
+  await page.goto("/#" + id);
+  await page.getByLabel("Follow", { exact: true }).check();
+  await button(page, "Preview report").click();
+  try {
+    const other = await launch(request);
+    await expect(page.locator("nav")).toContainText(other.slice(0, 8));
+    await expect(page).toHaveURL("/#" + id);
+  } finally {
+    wait.resolve();
+  }
+  await expect(page.getByRole("dialog")).toContainText("Preview only");
+});
+
+test("switching attempts keeps focus and hides previously revealed tool arguments", async ({
+  page,
+  request,
+}) => {
+  const before = await launch(request, "reschedule");
+  await request.post("/api/runs/" + before + "/pin?grade=1", { data: {} });
+  const after = await launch(request, "reschedule", "demo-fixed");
+  for (const id of [before, after]) {
+    const path = "/api/runs/" + id;
+    const run = await (await request.get(path)).json();
+    run.attempts.push(structuredClone(run.attempts[0]));
+    run.grades[0].attempts.push(structuredClone(run.grades[0].attempts[0]));
+    await page.route("**" + path, (r) => r.fulfill({ json: run }));
+  }
+  await page.route("**/compare?*", async (r) => {
+    const data = await (await r.fetch()).json();
+    data.checks.push(...data.checks.map((c: object) => ({ ...c, attempt: 2 })));
+    await r.fulfill({ json: data });
+  });
+  await page.goto("/#" + after);
+  await button(page, "Compare with pinned run").click();
+  const comparison = page.getByRole("region", { name: "Baseline comparison" });
+  await comparison
+    .getByRole("button", { name: /Show changed arguments/ })
+    .first()
+    .press("Enter");
+  await expect(comparison).toContainText("Thursday");
+  const picker = page.getByLabel("Attempt", { exact: true });
+  await picker.focus();
+  await picker.selectOption("1");
+  await expect(picker).toBeFocused();
+  await expect(comparison).not.toContainText("Thursday");
+  await expect(
+    comparison.getByRole("button", { name: /Show changed arguments/ }).first(),
+  ).toBeVisible();
+});
+
+test("an unknown run explains how to recover without changing workspaces", async ({
+  page,
+}) => {
+  await page.goto("/#" + "0".repeat(32) + "?grade=1&attempt=1");
+  await expect(page.getByRole("alert")).toContainText(
+    "unavailable in this workspace",
+  );
+  await button(page, "Open project").click();
+  await expect(page.getByRole("navigation")).toBeVisible();
+  await expect(page).toHaveURL("/");
 });

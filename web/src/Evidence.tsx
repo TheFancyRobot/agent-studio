@@ -97,11 +97,13 @@ function Arguments({ before, after }: { before: Item; after: Item }) {
 }
 
 export function Baseline({
+  onCurrent,
   diff,
   previous,
   run,
   attempt,
 }: {
+  onCurrent: (event: number, check: string) => void;
   diff: Comparison;
   previous: Run;
   run: Run;
@@ -157,7 +159,7 @@ export function Baseline({
           const tools = after.filter((e) => e.kind === "tool");
           return (
             <div
-              key={c.name}
+              key={attempt + ":" + c.name}
               className="border-t border-base-300 pt-2 text-sm space-y-1"
             >
               <p>
@@ -176,6 +178,18 @@ export function Baseline({
                         key={e.id}
                         className="linkbtn"
                         href={evidenceHash(id, version, attempt + 1, e.id)}
+                        onClick={(event) => {
+                          if (
+                            side === "Current" &&
+                            !event.ctrlKey &&
+                            !event.metaKey &&
+                            !event.shiftKey &&
+                            !event.altKey
+                          ) {
+                            event.preventDefault();
+                            onCurrent(e.id, c.name);
+                          }
+                        }}
                       >
                         {side} event #{e.id}
                       </a>

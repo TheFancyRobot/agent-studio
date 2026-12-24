@@ -100,8 +100,13 @@ export function LaunchReport({
   }
   return (
     <>
-      <button className="linkbtn" aria-disabled={busy} onClick={render}>
-        Preview report
+      <button
+        className="linkbtn"
+        aria-disabled={busy}
+        aria-busy={busy}
+        onClick={render}
+      >
+        {busy && !preview ? "Preparing preview…" : "Preview report"}
       </button>
       {!preview && error && (
         <p role="alert" className="text-error">

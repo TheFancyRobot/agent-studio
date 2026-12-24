@@ -249,7 +249,8 @@ for (const theme of ["light", "dark"] as const) {
         name: "Baseline for reschedule, demo-fixed, passed",
       })
       .press("Enter");
-    await expect(page).toHaveURL(new RegExp("#" + before[0] + "$"));
+    await expect(page).toHaveURL("/#" + before[0] + "?grade=1&attempt=1");
+    await page.reload();
     await expect(dialog).toHaveCount(0);
     await expect(page.getByLabel("Grading version")).toHaveValue("0");
     await page.getByRole("button", { name: "Compare launches" }).click();
