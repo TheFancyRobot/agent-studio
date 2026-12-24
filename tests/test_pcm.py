@@ -67,8 +67,13 @@ def test_endpoints_and_keys_are_isolated(monkeypatch):
     assert not vapi.socket_key and vapi.rate == VAPI_RATE == 24000
 
 
-@pytest.mark.parametrize("rate", [8000, 16000, 24000, 48000])
-async def test_pcm_rate_and_recording(rate, tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    ("rate", "chapters"),
+    [(8000, True), (16000, True), (24000, True), (48000, True), (16000, False)],
+)
+async def test_pcm_rate_and_recording(rate, chapters, tmp_path, monkeypatch):
+    if not chapters:
+        monkeypatch.setattr(pcm, "version", lambda _: "1.20.0")
     data = base64.b64encode(b"ab" * 1600).decode()
     sent = []
 
@@ -108,13 +113,16 @@ async def test_pcm_rate_and_recording(rate, tmp_path, monkeypatch):
     assert 120 <= timing["recognition_ms"] <= 370
     assert timing["reply_packet_span_ms"] == 0
     assert sent == [rate * 2 // 50] * 5
-    offset = events[0].data["recording_offset_ms"]
+    offset = events[0].data.get("recording_offset_ms")
     with wave.open(path, "rb") as wav:
         assert wav.getframerate() == rate
         assert wav.getsampwidth() == 2 and wav.getnframes() > 0
         pcm_bytes = wav.readframes(wav.getnframes())
         frame = pcm_bytes.index(b"xy" * 16) // 2
-        assert abs(offset - frame * 1000 / rate) <= 40
+        if chapters:
+            assert abs(offset - frame * 1000 / rate) <= 40
+        else:
+            assert offset is None
 
 
 def test_missing_voice_extra(monkeypatch):

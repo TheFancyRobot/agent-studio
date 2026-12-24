@@ -80,6 +80,22 @@ for (const theme of ["light", "dark"] as const) {
     expect(
       await media.evaluate((element: HTMLAudioElement) => element.paused),
     ).toBe(true);
+    const cited = page.getByRole("button", { name: /Seek to cited reply/ });
+    await cited.press("Enter");
+    await expect(cited).toBeFocused();
+    const wav = await (
+      await request.get("/api/runs/" + id + "/recordings/1")
+    ).body();
+    const pcmStart = wav.indexOf("data", 12) + 8;
+    const marker = Buffer.alloc(32, "b");
+    const firstFrame = wav.indexOf(marker, pcmStart);
+    const secondFrame = wav.indexOf(marker, firstFrame + 3200);
+    expect(firstFrame).toBeGreaterThanOrEqual(pcmStart);
+    expect(secondFrame).toBeGreaterThan(firstFrame);
+    expect(
+      Math.abs((secondFrame - pcmStart) / 32 - chapters[replies[1].id]),
+    ).toBeLessThanOrEqual(40);
+
     await page.getByText("Recording chapters", { exact: true }).press("Enter");
     await expect(
       page.getByRole("button", { name: new RegExp("^Reply " + replies[0].id) }),
