@@ -1,48 +1,211 @@
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { TriangleAlert } from "lucide-react";
 import { api, type Project } from "./types";
 import { Accounts } from "./Accounts";
 import { Plugins } from "./Plugins";
 import { Modal } from "./editor";
+import { ModelPicker } from "./ModelPicker";
 
-const roles = {
-  target: "Chat target",
-  caller: "Simulated caller",
-  judge: "Judge",
-  tts: "Caller voice",
-  stt: "Reply transcription",
-};
-type Role = keyof typeof roles;
+import {
+  accountName,
+  keyEdit,
+  keyName,
+  roles,
+  useSettingsEdit,
+  type Edit,
+  type Editor,
+  type Role,
+} from "./settingsEdit";
 type Props = { project: Project; update: (p: Project) => void };
+
+function serverSource(project: Project, role: Role) {
+  const model =
+    role === "judge" || role === "caller" ? project[role] : undefined;
+  const preset = project.inference_keys[role];
+  if (preset?.provider)
+    return [
+      preset.provider,
+      preset.model,
+      preset.active ? "Workspace key" : "Key required",
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  if (model)
+    return [model.host, model.plugin, model.model].filter(Boolean).join(" · ");
+  if (role === "target") {
+    const version = project.targets.chat?.version;
+    if (!version) return;
+    // Built-in chat stores the public model identity as its adapter version.
+    try {
+      const { model, host, plugin } = JSON.parse(version);
+      if (typeof model === "string")
+        return [host, plugin, model].filter(Boolean).join(" · ");
+    } catch {
+      // Plugin versions can be plain text.
+    }
+    return "Chat adapter · " + version;
+  }
+  if (role === "tts" || role === "stt") {
+    const profiles = Object.values(project.targets).find(
+      (t) => t.speech?.[role]?.length,
+    )?.speech[role];
+    return profiles
+      ?.map((p) => [p.name, p.provider, p.model].filter(Boolean).join(" · "))
+      .join(", ");
+  }
+}
+
+function roleEdit(project: Project, role: Role): Edit {
+  return {
+    kind: "role",
+    role,
+    saved: project.integrations[role],
+    managed: project.managed_roles.includes(role),
+  };
+}
 
 export function Settings({
   project,
   update,
   close,
   children,
-}: Props & { close: () => void; children: ReactNode }) {
-  const [section, select] = useState("Integrations");
-  const [editing, edit] = useState<Role>();
-  const [message, report] = useState("");
-  const opener = useRef<HTMLButtonElement | null>(null);
-  useLayoutEffect(() => {
-    if (editing === undefined) opener.current?.focus();
-  }, [editing]);
+  initialKey,
+  refreshSettings,
+}: Props & {
+  refreshSettings: () => Promise<void>;
+  close: () => void;
+  children: ReactNode;
+  initialKey?: string;
+}) {
+  const [section, select] = useState(
+    initialKey && !project.credentials_enabled ? "Security" : "Integrations",
+  );
+  const editor = useSettingsEdit(project, refreshSettings, initialKey);
+  const { active, receipt, busy, stale, discard } = editor;
+  const editing = active?.kind === "role" ? active.role : undefined;
+  const review = receipt?.transcription;
+  function navigate(name: string) {
+    editor.leave(() => select(name));
+  }
+  function configure(role: Role) {
+    if (editing === role) {
+      document.getElementById("role-provider-" + role)?.focus();
+      return;
+    }
+    editor.open(roleEdit(project, role));
+  }
   const storage = {
     file: "Private key file",
     passphrase: "Startup passphrase",
     keyring: "OS key store",
     plaintext: "Plaintext",
   }[project.unlock_mode];
-  function done(status = "") {
-    edit(undefined);
-    report(status);
-  }
+  const transcription = (
+    <TranscriptionSetup
+      key={project.integrations.stt?.revision}
+      project={project}
+      update={update}
+      review={!!review && review === project.integrations.stt?.revision}
+    />
+  );
   return (
-    <Modal title="Settings" close={close} page>
-      <div className="max-w-5xl mx-auto grid md:grid-cols-[12rem_minmax(0,1fr)] gap-5 md:gap-12 px-4 md:px-8 py-5 md:py-9">
+    <Modal title="Settings" close={() => editor.leave(close)} busy={busy} page>
+      {discard && (
+        <Modal
+          title="Discard unsaved changes?"
+          close={() => editor.setDiscard(undefined)}
+        >
+          <div className="p-5 space-y-4">
+            <p>
+              Leaving this form clears your edits, including any key you
+              entered.
+            </p>
+            <div className="flex flex-wrap gap-2 justify-end">
+              <button
+                className="btn"
+                autoFocus
+                onClick={() => editor.setDiscard(undefined)}
+              >
+                Stay
+              </button>
+              <button
+                className="btn btn-error"
+                onClick={() => {
+                  editor.setDiscard(undefined);
+                  discard();
+                }}
+              >
+                Discard changes
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
+      {receipt && (
+        <div
+          role="status"
+          className="shrink-0 px-4 py-2 text-sm bg-base-200 wrap-anywhere"
+        >
+          <div className="max-w-5xl mx-auto flex flex-wrap items-center gap-2">
+            <span>{receipt.message}</span>
+            {stale && (
+              <>
+                <span>
+                  Couldn’t refresh settings and targets. The list may be out of
+                  date.
+                </span>
+                <button
+                  className="btn btn-sm"
+                  id="refresh-settings"
+                  disabled={busy}
+                  onClick={() => void editor.refresh()}
+                >
+                  {busy ? "Refreshing…" : "Refresh status"}
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+      <div
+        role="status"
+        aria-label="Configuration warnings"
+        className="shrink-0 max-h-[22dvh] overflow-y-auto bg-warning/10 text-sm wrap-anywhere empty:hidden"
+      >
+        {project.settings_issues.length > 0 && (
+          <div className="max-w-5xl mx-auto flex items-start gap-2 px-4 md:px-8 py-2">
+            <TriangleAlert className="text-warning mt-0.5" aria-hidden="true" />
+            <ul className="space-y-1">
+              {project.settings_issues.map((issue) => (
+                <li key={issue}>{issue}</li>
+              ))}
+              {project.credentials_enabled &&
+                Object.entries(project.inference_keys)
+                  .filter(([, slot]) => slot.provider && !slot.active)
+                  .map(([role, slot]) => (
+                    <li key={role}>
+                      <button
+                        disabled={busy || stale}
+                        className="link text-left"
+                        onClick={() =>
+                          editor.open(keyEdit(role, slot), () =>
+                            select("Integrations"),
+                          )
+                        }
+                      >
+                        {slot.saved_provider ? "Review" : "Add key for"}{" "}
+                        {keyName(role)}
+                      </button>
+                    </li>
+                  ))}
+            </ul>
+          </div>
+        )}
+      </div>
+      <div className="w-full max-w-5xl mx-auto overflow-y-auto scroll-py-2 grid md:grid-cols-[12rem_minmax(0,1fr)] gap-5 md:gap-12 px-4 md:px-8 py-5 md:py-9">
         <nav
           aria-label="Settings"
-          className="grid grid-cols-2 md:flex md:flex-col gap-1"
+          className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,8rem),1fr))] md:flex md:flex-col gap-1"
         >
           {["Integrations", "Security", "Preferences", "Plugins"].map(
             (name) => (
@@ -53,12 +216,8 @@ export function Settings({
                   "btn btn-sm justify-start " +
                   (section === name ? "btn-primary" : "btn-ghost")
                 }
-                onClick={() => {
-                  opener.current = null;
-                  select(name);
-                  edit(undefined);
-                  report("");
-                }}
+                disabled={busy || stale}
+                onClick={() => navigate(name)}
               >
                 {name}
               </button>
@@ -71,9 +230,25 @@ export function Settings({
           ) : section === "Plugins" ? (
             <Plugins />
           ) : section === "Security" ? (
-            <Security project={project} update={update} storage={storage} />
+            <Security
+              project={project}
+              editor={editor}
+              storage={storage}
+              open={(draft) => editor.open(draft, () => select("Integrations"))}
+            />
           ) : (
-            <>
+            <fieldset
+              disabled={busy || stale}
+              className="min-w-0 space-y-5"
+              onChangeCapture={({ target }) => {
+                if (
+                  target instanceof HTMLInputElement &&
+                  target.role === "combobox"
+                )
+                  return;
+                editor.markDirty(target);
+              }}
+            >
               <div className="flex flex-wrap justify-between gap-2 items-center">
                 <h2>Integrations</h2>
                 <button
@@ -81,7 +256,7 @@ export function Settings({
                     "btn btn-sm " +
                     (project.encrypted ? "btn-ghost" : "btn-warning")
                   }
-                  onClick={() => select("Security")}
+                  onClick={() => navigate("Security")}
                 >
                   {project.encrypted ? "Encrypted · " : ""}
                   {storage}
@@ -92,24 +267,23 @@ export function Settings({
                   Anyone with the workspace files can read its history and saved
                   credentials.{" "}
                   {!project.credentials_enabled && (
-                    <button className="link" onClick={() => select("Security")}>
+                    <button
+                      className="link"
+                      onClick={() => navigate("Security")}
+                    >
                       Review storage options
                     </button>
                   )}
                 </p>
               )}
-              {project.speech_issue && (
-                <p role="alert" className="text-warning">
-                  {project.speech_issue}
-                </p>
-              )}
+              {!project.credentials_enabled && transcription}
               {project.credentials_enabled && (
                 <>
                   <p className="muted">
                     Configure each role separately. Environment settings take
                     precedence.
                   </p>
-                  {message && <p role="status">{message}</p>}
+
                   {(["Models", "Speech"] as const).map((group, i) => (
                     <section
                       key={group}
@@ -132,57 +306,84 @@ export function Settings({
                                 key={role}
                                 className="p-3 sm:p-4 space-y-3 wrap-anywhere"
                               >
-                                <div className="flex items-center gap-3 justify-between">
+                                <div className="flex flex-wrap items-center gap-3 justify-between">
                                   <div className="min-w-0">
-                                    <strong>{roles[role]}</strong>
-                                    <p className="muted">
-                                      {managed
-                                        ? "Managed by server" +
-                                          (saved
-                                            ? " · Saved settings inactive"
-                                            : "")
-                                        : saved
-                                          ? [
-                                              saved.provider,
-                                              saved.model,
-                                              saved.voice,
-                                            ]
-                                              .filter(Boolean)
-                                              .join(" · ")
-                                          : "Not configured"}
-                                    </p>
-                                  </div>
-                                  {(!managed || saved) && (
-                                    <button
-                                      className={
-                                        editing === role
-                                          ? "hidden"
-                                          : "btn btn-sm"
-                                      }
-                                      aria-expanded={editing === role}
-                                      aria-label={
-                                        (saved ? "Manage " : "Configure ") +
-                                        roles[role]
-                                      }
-                                      onClick={(e) => {
-                                        opener.current = e.currentTarget;
-                                        report("");
-                                        edit(role);
-                                      }}
+                                    <strong
+                                      tabIndex={-1}
+                                      id={"role-heading-" + role}
                                     >
-                                      {saved ? "Manage" : "Configure"}
+                                      {roles[role]}
+                                    </strong>
+                                    {managed && (
+                                      <p className="muted">
+                                        Managed by server ·{" "}
+                                        {serverSource(project, role) ||
+                                          "Contact the server operator for connection details"}
+                                      </p>
+                                    )}
+                                    {saved ? (
+                                      <>
+                                        <p className="muted">
+                                          {managed
+                                            ? "Inactive saved settings · "
+                                            : ""}
+                                          {[
+                                            saved.provider,
+                                            saved.model,
+                                            saved.voice,
+                                          ]
+                                            .filter(Boolean)
+                                            .join(" · ")}
+                                        </p>
+                                        {!managed && (
+                                          <p className="muted text-sm">
+                                            Saved ·{" "}
+                                            {i ? "Service access" : "Inference"}{" "}
+                                            not verified by saving
+                                          </p>
+                                        )}
+                                      </>
+                                    ) : (
+                                      !managed && (
+                                        <p className="muted">Not configured</p>
+                                      )
+                                    )}
+                                  </div>
+                                  {(!managed || saved) && editing !== role && (
+                                    <button
+                                      id={"role-" + role}
+                                      className="btn btn-sm h-auto min-h-8"
+                                      aria-label={
+                                        (managed
+                                          ? "Remove inactive settings for "
+                                          : saved
+                                            ? "Manage "
+                                            : "Configure ") + roles[role]
+                                      }
+                                      onClick={() => configure(role)}
+                                    >
+                                      {managed
+                                        ? "Remove inactive settings"
+                                        : saved
+                                          ? "Manage"
+                                          : "Configure"}
                                     </button>
                                   )}
                                 </div>
-                                {editing === role && (
-                                  <IntegrationForm
-                                    key={saved?.revision ?? ""}
-                                    role={role}
-                                    project={project}
-                                    update={update}
-                                    done={done}
-                                  />
-                                )}
+                                {active?.kind === "role" &&
+                                  editing === role && (
+                                    <IntegrationForm
+                                      key={
+                                        role + (active.remove ? "-remove" : "")
+                                      }
+                                      project={project}
+                                      editor={editor}
+                                      draft={active}
+                                    />
+                                  )}
+                                {role === "stt" &&
+                                  editing !== role &&
+                                  transcription}
                               </div>
                             );
                           })}
@@ -191,8 +392,12 @@ export function Settings({
                   ))}
                 </>
               )}
-              <Accounts project={project} update={update} />
-            </>
+              <Accounts
+                project={project}
+                editor={editor}
+                configure={configure}
+              />
+            </fieldset>
           )}
         </div>
       </div>
@@ -200,20 +405,159 @@ export function Settings({
   );
 }
 
-function Security({ project, update, storage }: Props & { storage: string }) {
+type Setup = NonNullable<Project["transcription_setup"]>[number];
+
+function TranscriptionSetup({
+  project,
+  update,
+  review,
+}: Props & { review: boolean }) {
+  const [pending, setPending] = useState<Setup>();
   const [error, fail] = useState("");
-  const [busy, lock] = useState(false);
-  async function change(enabled: boolean) {
-    lock(true);
+  const [started, setStarted] = useState<number>();
+  const notice = useRef<HTMLElement>(null);
+  const offers = project.transcription_setup ?? [];
+  const busy = pending ?? offers.find((offer) => offer.action === "busy");
+  useLayoutEffect(() => {
+    if (review && notice.current) {
+      notice.current.focus({ preventScroll: true });
+      notice.current.closest("details")?.scrollIntoView({ block: "center" });
+    }
+  }, [review]);
+
+  async function approve({ action, port }: Setup) {
+    setPending({ action, port });
     fail("");
     try {
-      await api("settings/plaintext", { enabled });
-      update(await api<Project>("project"));
+      update(
+        await api<Project>("integrations/transcription", {
+          integration_revision: project.integration_revision,
+          port,
+          action,
+          approved: true,
+        }),
+      );
+      setStarted(port);
     } catch (e) {
       fail((e as Error).message);
+      // A component may have finished installing before the request failed.
+      await api<Project>("project?settings=true").then(update, () => {});
     } finally {
-      lock(false);
+      setPending(undefined);
     }
+  }
+
+  if (busy)
+    return (
+      <p role="status">
+        {busy.action === "install"
+          ? "Installing Faster Whisper and downloading missing model files"
+          : busy.action === "start"
+            ? "Starting Faster Whisper"
+            : "Setting up Faster Whisper"}{" "}
+        on port {busy.port}…
+      </p>
+    );
+  if (!offers.length && !started && !error) return null;
+  return (
+    <div className="space-y-2">
+      {started && !offers.some(({ port }) => port === started) && (
+        <p role="status" className="text-success">
+          Wyoming transcription is ready on port {started}.
+        </p>
+      )}
+      {error && (
+        <p role="alert" tabIndex={-1} autoFocus className="text-error">
+          {error}
+        </p>
+      )}
+      {offers.map(({ port, action }) => (
+        <details
+          key={port + action}
+          open
+          aria-labelledby={"setup-" + port}
+          className="bg-base-200 rounded-box p-3 space-y-2"
+        >
+          <summary
+            ref={notice}
+            id={"setup-" + port}
+            className="cursor-pointer font-semibold"
+            aria-describedby={"disclosure-" + port}
+          >
+            Use Faster Whisper on port {port}?
+          </summary>
+          <p id={"disclosure-" + port}>
+            {action === "install" &&
+              "If needed, Studio uses uv to install Faster Whisper and its dependencies from PyPI and downloads Systran’s base model from Hugging Face (148 MB plus packages). "}
+            Studio starts English transcription locally on your CPU now and at
+            startup. Faster Whisper may create temporary WAV files.
+            {action === "start" &&
+              " Not now defers this start until you restart Studio."}
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <button
+              className="btn btn-sm"
+              onClick={(event) => {
+                const details = event.currentTarget.closest("details")!;
+                details.open = false;
+                details.querySelector("summary")?.focus();
+                fail("");
+              }}
+            >
+              Not now
+            </button>
+            <button
+              className="btn btn-sm btn-primary"
+              aria-describedby={`setup-${port} disclosure-${port}`}
+              onClick={() => void approve({ action, port })}
+            >
+              {action === "install"
+                ? "Install and start"
+                : "Start Faster Whisper"}
+            </button>
+          </div>
+        </details>
+      ))}
+    </div>
+  );
+}
+
+function Security({
+  project,
+  editor,
+  storage,
+  open,
+}: {
+  project: Project;
+  editor: Editor;
+  storage: string;
+  open: (item: Edit) => void;
+}) {
+  const records = [
+    ...Object.keys(project.integrations).map((name) => ({
+      label: roles[name as Role] + " settings",
+      draft: roleEdit(project, name as Role),
+    })),
+    ...Object.entries(project.inference_keys)
+      .filter(([, slot]) => !!slot.revision)
+      .map(([role, slot]) => ({
+        label: keyName(role) + " · saved key",
+        draft: { ...keyEdit(role, slot), remove: true } as Edit,
+      })),
+    ...project.accounts.map((account) => ({
+      label: accountName(account) + " account",
+      draft: { kind: "account", account, remove: true } as Edit,
+    })),
+  ];
+  const blocked = project.credentials_enabled && records.length > 0;
+  const { busy, stale, error } = editor;
+  function change(setting: "plaintext" | "keychain-prompt", enabled: boolean) {
+    void editor.save(async () => {
+      await api("settings/" + setting, { enabled });
+      const name =
+        setting === "plaintext" ? "Plaintext storage" : "Keychain prompt";
+      return { message: name + (enabled ? " enabled." : " disabled.") };
+    });
   }
   return (
     <>
@@ -226,33 +570,99 @@ function Security({ project, update, storage }: Props & { storage: string }) {
         {project.encrypted ? (
           <p className="muted">
             Credentials, history and recordings are encrypted together. To set
-            or change the startup passphrase, stop Studio and run{" "}
-            <code>agent-studio set-passphrase</code> in your workspace.
+            or change the startup passphrase, find “Opening workspace at” in the
+            startup terminal. Confirm the path before stopping Studio.{" "}
+            {project.unlock_mode === "file"
+              ? "Keep STUDIO_KEY_FILE set to the original key for this change. Unset it before restarting to test the passphrase."
+              : project.unlock_mode === "keyring"
+                ? "Use the same OS account with its key store unlocked."
+                : "Have your current passphrase ready, even if Studio unlocks automatically."}{" "}
+            Stop Studio.{" "}
+            <a
+              className="link"
+              href="https://thefancyrobot.github.io/agent-studio/guides/encryption/#back-up-and-recover"
+              rel="noreferrer"
+              target="_blank"
+            >
+              Back up the recovery key
+            </a>
+            , then run <code>agent-studio set-passphrase</code> followed by a
+            space and the path exactly as printed, including all quotes (Bash or
+            zsh).
           </p>
         ) : (
           <>
             <p className="text-warning" id="plain-risk">
               Anyone with these files or backups can read and use saved API
-              keys. Only use disposable test credentials. Turning this off does
-              not erase previous copies.
+              keys. Use disposable test credentials. Turning storage off stops
+              future credential writes. It does not encrypt existing files,
+              erase backups or revoke provider keys.
             </p>
+            {blocked && (
+              <div className="space-y-2">
+                <p id="cleanup">
+                  Remove these saved records before turning storage off. Migrate
+                  to an encrypted workspace to keep them.
+                </p>
+                <ul aria-label="Saved records" className="space-y-2">
+                  {records.map(({ label, draft }) => (
+                    <li key={label}>
+                      <button
+                        className="link text-left wrap-anywhere"
+                        onClick={() => open(draft)}
+                      >
+                        Review {label}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
             <label className="flex items-center gap-3 cursor-pointer">
               <input
+                id="storage-preference"
                 type="checkbox"
                 className="toggle toggle-warning"
                 checked={project.credentials_enabled}
-                disabled={busy}
-                aria-describedby="plain-risk"
-                onChange={(e) => void change(e.target.checked)}
+                disabled={busy || stale || blocked}
+                aria-describedby={blocked ? "plain-risk cleanup" : "plain-risk"}
+                onChange={(e) => change("plaintext", e.target.checked)}
               />
               Allow plaintext credential storage
             </label>
-            {error && (
-              <p role="alert" className="text-error">
-                {error}
-              </p>
-            )}
           </>
+        )}
+        {project.unlock_mode === "passphrase" && (
+          <div className="space-y-2">
+            <label className="flex items-start gap-3 cursor-pointer">
+              <input
+                id="storage-preference"
+                type="checkbox"
+                className="toggle toggle-primary shrink-0"
+                checked={project.keychain_prompt === true}
+                disabled={busy || stale || project.keychain_prompt === null}
+                aria-describedby="keychain-help"
+                onChange={(e) => change("keychain-prompt", e.target.checked)}
+              />
+              Ask to save this workspace’s passphrase in the system keychain
+            </label>
+            <p id="keychain-help" className="muted">
+              {project.keychain_prompt === null
+                ? "The server disabled this prompt with STUDIO_KEYCHAIN_PROMPT."
+                : "Studio asks in Terminal when you create a passphrase or unlock manually."}{" "}
+              Turning this off keeps any saved passphrase and automatic unlock.
+            </p>
+          </div>
+        )}
+        {error && (
+          <p
+            role="alert"
+            id="settings-edit-error"
+            tabIndex={-1}
+            className="text-error"
+          >
+            {error}
+          </p>
         )}
         <a
           className="link inline-block"
@@ -289,15 +699,18 @@ const httpEndpoint = /^https?:\/\//i;
 
 function IntegrationForm({
   project,
-  update,
-  role,
-  done,
-}: Props & { role: Role; done: (message?: string) => void }) {
-  const saved = project.integrations[role];
-  const managed = project.managed_roles.includes(role);
+  editor,
+  draft,
+}: {
+  project: Project;
+  editor: Editor;
+  draft: Extract<Edit, { kind: "role" }>;
+}) {
+  const { role, saved, managed } = draft;
+  const { error, fail, busy } = editor;
   const tts = role === "tts";
   const audio = tts || role === "stt";
-  const options = tts
+  const options: Record<string, string> = tts
     ? speech
     : audio
       ? { ...speech, openai: "OpenAI" }
@@ -307,64 +720,91 @@ function IntegrationForm({
     ? "local"
     : original.split(":")[0];
   const [provider, choose] = useState(initial || (audio ? "local" : "ollama"));
-  const [removing, remove] = useState(managed);
-  const [busy, lock] = useState(false);
-  const [error, fail] = useState("");
+  const [endpoint, setEndpoint] = useState(
+    initial === "local" || initial === "wyoming" ? original : "",
+  );
+  const [location, setLocation] = useState(original.split(":")[1] ?? "");
+  const [key, setKey] = useState("");
+  const [clearKey, setClearKey] = useState(false);
+  const removing = managed || draft.remove;
   const device = provider === "apple" || provider === "wyoming";
   const custom = provider === "local";
   const azure = provider === "azure";
   const regional = azure || provider === "bedrock";
-  const originalValues = provider === initial ? saved : undefined;
+  const base = endpoint.trim();
+  const httpOrigin =
+    httpEndpoint.test(base) && URL.canParse(base) ? new URL(base).origin : "";
+  const lookupTarget = custom
+    ? httpOrigin || "the base URL above"
+    : options[provider];
+  const destination = regional
+    ? `${provider}:${location.trim()}`
+    : custom || provider === "wyoming"
+      ? base
+      : provider;
+  const originalValues = destination === original ? saved : undefined;
+  const hasSavedKey = !!originalValues?.has_key;
+  const keepKey = hasSavedKey && !clearKey && !key;
+  const ready =
+    !removing &&
+    !device &&
+    (!custom || !!httpOrigin) &&
+    (!regional || !!location.trim()) &&
+    (custom || provider === "ollama" || !!key || keepKey);
+
+  function changeProvider(value: string) {
+    choose(value);
+    setEndpoint(
+      value === initial && (value === "local" || value === "wyoming")
+        ? original
+        : value === "wyoming"
+          ? "wyoming://127.0.0.1:10300"
+          : "",
+    );
+    setLocation(value === initial ? (original.split(":")[1] ?? "") : "");
+    setKey("");
+    setClearKey(false);
+    fail("");
+  }
   async function save(form: HTMLFormElement) {
-    lock(true);
     fail("");
     const data = new FormData(form);
-    const endpoint = String(data.get("endpoint")).trim();
     if (
       !removing &&
-      ((custom && !httpEndpoint.test(endpoint)) ||
-        (provider === "wyoming" && !endpoint.startsWith("wyoming://")))
+      ((custom && !httpOrigin) ||
+        (provider === "wyoming" && !base.startsWith("wyoming://")))
     ) {
       fail(
         custom
           ? "Enter a base URL starting with http:// or https://."
           : "Enter a loopback wyoming:// address.",
       );
-      lock(false);
+
       return;
     }
     const ref = { role, revision: saved?.revision ?? "" };
-    try {
+    await editor.save(async () => {
+      let result;
       if (removing) await api("integrations/remove", ref);
       else
-        await api(
+        result = await api<{ revision: string }>(
           "integrations",
           {
             ...ref,
-            provider: regional
-              ? provider + ":" + data.get("location")
-              : custom || provider === "wyoming"
-                ? endpoint
-                : provider,
+            provider: destination,
             model: data.get("model") ?? "",
             voice: data.get("voice") ?? "",
-            key: data.get("key") ?? "",
+            key,
+            use_saved_key: keepKey,
           },
           "POST",
           !project.encrypted,
         );
-      form.reset();
-      if (!form.isConnected) return;
-      done(
-        roles[role] +
-          (removing ? " removed." : " saved. Access has not been verified."),
-      );
-      update(await api<Project>("project"));
-    } catch (e) {
-      fail((e as Error).message);
-    } finally {
-      lock(false);
-    }
+      return {
+        message: roles[role] + (removing ? " removed." : " saved."),
+        transcription: role === "stt" ? result?.revision : undefined,
+      };
+    });
   }
   return (
     <form
@@ -377,21 +817,30 @@ function IntegrationForm({
       <fieldset className="space-y-3 min-w-0" disabled={busy}>
         {removing ? (
           <p>
-            Remove {saved?.provider} from this role? This can disable dependent
-            tests. Revoke any old key with the provider.
+            {managed ? (
+              <>
+                {roles[role]} will keep using the server connection. Only the
+                inactive saved settings for {saved?.provider} will be removed.
+                Ask the server operator to change the active connection.
+              </>
+            ) : (
+              <>
+                Remove {saved?.provider} from this role? This can disable
+                dependent tests.
+              </>
+            )}{" "}
+            Revoke any old key with the provider.
           </p>
         ) : (
           <>
             <label className="field">
               Provider
               <select
+                id={"role-provider-" + role}
                 autoFocus
                 className="select"
                 value={provider}
-                onChange={(e) => {
-                  choose(e.target.value);
-                  fail("");
-                }}
+                onChange={(e) => changeProvider(e.target.value)}
               >
                 {Object.entries(options).map(([id, title]) => (
                   <option value={id} key={id}>
@@ -408,7 +857,12 @@ function IntegrationForm({
                     name="location"
                     className="input"
                     required
-                    defaultValue={originalValues?.provider.split(":")[1]}
+                    value={location}
+                    onChange={(e) => {
+                      setLocation(e.target.value);
+                      setKey("");
+                      setClearKey(false);
+                    }}
                   />
                 </label>
               )}
@@ -420,12 +874,15 @@ function IntegrationForm({
                     className="input"
                     required
                     aria-describedby={custom ? "endpoint-help" : undefined}
-                    defaultValue={
-                      originalValues?.provider ??
-                      (custom
-                        ? "http://127.0.0.1:8080/v1"
-                        : "wyoming://127.0.0.1:10300")
+                    placeholder={
+                      custom ? "http://127.0.0.1:8080/v1" : undefined
                     }
+                    value={endpoint}
+                    onChange={(e) => {
+                      setEndpoint(e.target.value);
+                      setKey("");
+                      setClearKey(false);
+                    }}
                   />
                 </label>
               )}
@@ -435,38 +892,22 @@ function IntegrationForm({
                   encryption.
                 </p>
               )}
-              {!(tts && device) && (
-                <label className="field">
-                  {device
-                    ? "Locale (optional)"
-                    : azure
-                      ? "Deployment name"
-                      : "Model ID"}
-                  <input
-                    name="model"
-                    className="input"
-                    required={!device}
-                    defaultValue={originalValues?.model}
-                    placeholder={
-                      device
-                        ? "en-US"
-                        : provider === "synthetic"
-                          ? "hf:organization/model"
-                          : undefined
-                    }
-                  />
-                </label>
-              )}
-              {tts && provider !== "deepgram" && (
-                <label className="field">
-                  Voice ID{device ? " (optional)" : ""}
-                  <input
-                    name="voice"
-                    className="input"
-                    required={!device}
-                    defaultValue={originalValues?.voice}
-                  />
-                </label>
+              {!device && (
+                <p id="lookup-help" className="muted">
+                  {azure ? (
+                    "This key can’t list Azure deployments. Enter the deployment name."
+                  ) : (
+                    <>
+                      Load models contacts <strong>{lookupTarget}</strong>
+                      {keepKey
+                        ? " with your saved API key"
+                        : provider !== "ollama" &&
+                          " with any API key you enter"}
+                      . It saves nothing. You can also enter a model ID
+                      directly.
+                    </>
+                  )}
+                </p>
               )}
               {!device && provider !== "ollama" && (
                 <label className="field">
@@ -475,17 +916,77 @@ function IntegrationForm({
                     type="password"
                     className="input"
                     name="key"
-                    required={!custom}
+                    aria-describedby="lookup-help"
+                    required={!custom && !keepKey}
                     maxLength={4096}
                     autoComplete="new-password"
+                    placeholder={keepKey ? "Saved API key" : undefined}
+                    value={key}
+                    onChange={(e) => setKey(e.target.value)}
+                  />
+                </label>
+              )}
+              {custom && hasSavedKey && !key && (
+                <label className="flex gap-2 items-start">
+                  <input
+                    className="checkbox checkbox-sm"
+                    type="checkbox"
+                    checked={clearKey}
+                    onChange={(e) => setClearKey(e.target.checked)}
+                  />
+                  Remove saved API key
+                </label>
+              )}
+              {device ? (
+                !tts && (
+                  <label className="field">
+                    {provider === "wyoming"
+                      ? "Model name (optional)"
+                      : "Locale (optional)"}
+                    <input
+                      key={destination}
+                      name="model"
+                      className="input"
+                      defaultValue={originalValues?.model}
+                      placeholder={provider === "apple" ? "en-US" : undefined}
+                    />
+                    {provider === "wyoming" && (
+                      <span className="muted">
+                        Leave blank for local Faster Whisper (English). Only
+                        enter a name if your Wyoming server needs one.
+                      </span>
+                    )}
+                  </label>
+                )
+              ) : (
+                <ModelPicker
+                  onSelect={editor.markDirty}
+                  key={destination}
+                  role={role}
+                  provider={destination}
+                  revision={saved?.revision ?? ""}
+                  apiKey={key}
+                  keepKey={keepKey}
+                  ready={ready}
+                  initial={originalValues?.model}
+                  azure={azure}
+                />
+              )}
+              {tts && provider !== "deepgram" && (
+                <label className="field">
+                  Voice ID{device ? " (optional)" : ""}
+                  <input
+                    key={destination}
+                    name="voice"
+                    className="input"
+                    required={!device}
+                    defaultValue={originalValues?.voice}
                   />
                 </label>
               )}
             </div>
             <p className="muted">
-              {saved ? "Re-enter any key you want to keep. " : ""}Saving
-              replaces this role without contacting the provider. Anyone who can
-              run tests here can use it.
+              Anyone who can run tests here can use this integration.
             </p>
             {!project.encrypted && (
               <p className="text-warning">Saved in plaintext.</p>
@@ -493,7 +994,13 @@ function IntegrationForm({
           </>
         )}
         {error && (
-          <p role="alert" className="text-error">
+          <p
+            role="alert"
+            id="settings-edit-error"
+            tabIndex={-1}
+            className="text-error"
+          >
+            <strong>{roles[role]} · </strong>
             {error}
           </p>
         )}
@@ -502,22 +1009,27 @@ function IntegrationForm({
             type="button"
             autoFocus={removing}
             className="btn btn-sm"
-            onClick={() => done()}
+            onClick={editor.finish}
           >
             Cancel
           </button>
           <button
             className={"btn btn-sm " + (removing ? "btn-error" : "btn-primary")}
           >
-            {removing ? "Confirm removal" : "Save integration"}
+            {busy
+              ? removing
+                ? "Removing…"
+                : "Saving…"
+              : removing
+                ? "Confirm removal"
+                : "Save integration"}
           </button>
           {saved && !removing && (
             <button
               type="button"
-              className="btn btn-ghost btn-sm text-error ml-auto"
+              className="btn btn-ghost btn-sm enabled:text-error ml-auto"
               onClick={() => {
-                fail("");
-                remove(true);
+                editor.open({ ...draft, remove: true });
               }}
             >
               Remove

@@ -65,12 +65,21 @@ test("a missing caller key blocks launch before connecting", async ({
     name: "Caller voice",
     exact: true,
   });
+  await page.setViewportSize({ width: 375, height: 740 });
   await voice.selectOption("aura");
   const run = page.getByRole("button", { name: "Run test", exact: true });
   await expect(run).toBeDisabled();
   await expect(
-    page.getByText("Caller voice · aura needs a key. Add it in Settings."),
+    page.getByText("Caller voice · aura needs a key."),
   ).toBeVisible();
+  await page.getByRole("button", { name: "Add key in Settings" }).click();
+  await expect(page.getByLabel("New API key for aura")).toBeFocused();
+  await expect(page.getByLabel("New API key for aura")).toBeInViewport();
+  await page.getByRole("button", { name: "Back to workspace" }).click();
+  await expect(voice).toHaveValue("aura");
+  await expect(
+    page.getByRole("combobox", { name: "Target", exact: true }),
+  ).toHaveValue("websocket");
   await voice.selectOption("default");
   await expect(run).toBeEnabled();
 });
@@ -98,7 +107,7 @@ test("retry a failed project refresh without repeating a key change", async ({
     offline = true;
     return route.continue();
   });
-  await page.route("**/api/project", (route) =>
+  await page.route(/\/api\/project(\?settings=true)?$/, (route) =>
     offline ? route.abort() : route.continue(),
   );
   const key = section.getByLabel("New simulated caller API key");
@@ -111,7 +120,7 @@ test("retry a failed project refresh without repeating a key change", async ({
     ["Confirm removal", "Add key", 3],
   ] as const) {
     await button(action).click();
-    const retry = button("Refresh status");
+    const retry = page.getByRole("button", { name: "Refresh status" });
     await expect(retry).toBeEnabled({ timeout: 2500 });
     await expect(key).toHaveCount(0);
     await expect(button(action)).toHaveCount(0);

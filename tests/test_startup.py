@@ -1,5 +1,6 @@
 import json
 import os
+import shlex
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -8,11 +9,12 @@ import uvicorn
 from fastapi.testclient import TestClient
 
 from agent_studio import cli, startup, storage
+from agent_studio.api import create_app
 from agent_studio.workspace import init
 
 
 def test_serve_initializes_and_reopens_default_workspace(tmp_path, monkeypatch, capsys):
-    data = tmp_path / "data"
+    data = tmp_path / "Dino's $HOME folder"
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("XDG_DATA_HOME", str(data))
     monkeypatch.setenv("STUDIO_KEY_STORE", "passphrase")
@@ -30,7 +32,9 @@ def test_serve_initializes_and_reopens_default_workspace(tmp_path, monkeypatch, 
         assert host == "127.0.0.1" and port > 0 and not proxy_headers
         with TestClient(app, base_url="http://127.0.0.1") as client:
             project = client.get("/api/project").json()
+            assert str(data) not in json.dumps(project)
             assert project["encrypted"] and project["unlock_mode"] == "passphrase"
+            assert project["definition"]["scenarios"] == [] and not project["definition"]["suites"]
 
     monkeypatch.setattr(uvicorn, "run", serve)
     monkeypatch.setattr("sys.argv", ["ags", "serve"])
@@ -47,7 +51,88 @@ def test_serve_initializes_and_reopens_default_workspace(tmp_path, monkeypatch, 
     assert definition.read_bytes() == initial
     assert not (tmp_path / "studio.yaml").exists()
     stdout = capsys.readouterr().out
-    assert str(root) in stdout and "fictional startup passphrase" not in stdout
+    message = f"Opening workspace at {shlex.quote(str(root))}"
+    assert shlex.split(message)[-1] == str(root)
+    assert message in stdout and "fictional startup passphrase" not in stdout
+    monkeypatch.setattr("sys.argv", ["agent-studio", "serve", str(root)])
+    assert cli.main() is None
+    assert message in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "command,terms",
+    [
+        (["team", "reset"], ["passkeys", "invitations", "sessions", "grants", "team invite"]),
+        (["remove_account"], ["project.accounts[].revision", "provider key"]),
+    ],
+)
+def test_operator_help(command, terms, monkeypatch, capsys):
+    monkeypatch.setattr("sys.argv", ["ags", *command, "--help"])
+    with pytest.raises(SystemExit) as done:
+        cli.ags()
+    assert done.value.code == 0
+    help_text = " ".join(capsys.readouterr().out.split())
+    for term in terms:
+        assert term in help_text
+
+
+@pytest.mark.parametrize("examples", [False, True])
+def test_init_examples_are_opt_in(tmp_path, monkeypatch, examples):
+    args = ["ags", "init", str(tmp_path)]
+    monkeypatch.setattr("sys.argv", args + (["--examples"] if examples else []))
+    assert cli.ags() is None
+    with TestClient(create_app(tmp_path), base_url="http://127.0.0.1") as client:
+        project = client.get("/api/project").json()
+        definition = project["definition"]
+        assert definition["project"] == "Agent tests"
+        if examples:
+            assert [s["id"] for s in definition["scenarios"]] == ["reschedule", "confirm"]
+            assert definition["suites"] == {"booking": ["reschedule", "confirm"]}
+            return
+        assert definition["scenarios"] == [] and definition["suites"] == {}
+        assert client.post("/api/runs", json={"selection": "booking"}).status_code == 422
+        assert client.get("/api/runs").json() == []
+        for members in ([], ["missing"]):
+            draft = {**definition, "suites": {"test": members}}
+            assert (
+                client.put(
+                    "/api/project", json={"revision": project["revision"], "definition": draft}
+                ).status_code
+                == 422
+            )
+        definition["scenarios"].append(
+            {"id": "first", "name": "Greeting", "target": "demo", "turns": ["Hi"], "checks": []}
+        )
+        saved = client.put(
+            "/api/project", json={"revision": project["revision"], "definition": definition}
+        )
+        assert saved.json()["definition"]["scenarios"][0]["id"] == "first"
+
+
+@pytest.mark.parametrize("custom", [False, True])
+def test_adding_examples_preserves_the_project_and_guards_the_revision(tmp_path, custom):
+    init(tmp_path)
+    with TestClient(create_app(tmp_path), base_url="http://127.0.0.1") as client:
+        original = client.get("/api/project").json()
+        project = original
+        if custom:
+            definition = original["definition"]
+            definition.update(project="My project", fixtures={"welcome": ["Hello"]})
+            project = client.put(
+                "/api/project", json={"revision": original["revision"], "definition": definition}
+            ).json()
+        path = "/api/project/examples"
+        assert client.post(path, json={"revision": "stale"}).status_code == 422
+        imported = client.post(path, json={"revision": project["revision"]}).json()
+        assert imported["definition"]["suites"] == {"booking": ["reschedule", "confirm"]}
+        if custom:
+            assert imported["definition"]["project"] == "My project"
+            assert imported["definition"]["fixtures"] == {"welcome": ["Hello"]}
+        else:
+            assert imported["source"] == Path("src/agent_studio/studio.yaml").read_text()
+        assert client.post(path, json={"revision": imported["revision"]}).status_code == 422
+        assert client.get("/api/project").json()["source"] == imported["source"]
+        assert client.get("/api/runs").json() == []
 
 
 def test_quickstart_and_legacy_explicit_paths(tmp_path, monkeypatch):

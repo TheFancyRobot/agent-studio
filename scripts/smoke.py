@@ -73,7 +73,7 @@ async def main():
         keygen(key)
         os.environ["STUDIO_KEY_FILE"] = str(key)
         root = Path(directory) / "lab"
-        workspace.init(root)
+        workspace.init(root, examples=True)
         check_frontend_notice(package, root)
         os.environ.pop("STUDIO_TARGET_KEY", None)
         os.environ["STUDIO_TARGET_URL"] = "plugin:echo"

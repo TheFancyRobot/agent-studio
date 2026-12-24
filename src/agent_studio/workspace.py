@@ -14,9 +14,9 @@ from pathlib import Path
 from uuid import uuid4
 
 import yaml
-from pydantic import SecretStr
+from pydantic import SecretStr, TypeAdapter
 
-from . import apple
+from . import apple, transcription
 from .adapters import (
     PipecatResult,
     adapters,
@@ -25,18 +25,43 @@ from .adapters import (
     configured_model,
     preset_model,
     speech_profiles,
+    voice_requirements,
 )
+from .cases import Datasets, materialize
 from .evaluation import InferenceError, calibration, evaluate, now, score
 from .integrations import Integration, managed_roles
 from .plugins import RolePlugin, load_role
-from .providers import Account, HostedTargetError, profile_names
-from .schema import Project, digest, parse
+from .providers import Account, CatalogEntry, HostedTargetError, profile_names
+from .schema import Project, Scenario, digest, parse
 from .sdk import MAX_EVENT_SIZE, Event
-from .storage import locked, staged_history, storage, sync_directory, unlock_mode
-from .verification import GatePolicy, github_link, launch_results, outcome, regressions, report
-from .voice_worker import PcmCall, VapiCall
+from .storage import keychain_prompt, locked, staged_history, storage, sync_directory, unlock_mode
+from .traces import redacted_report
+from .verification import (
+    GatePolicy,
+    github_link,
+    launch_results,
+    outcome,
+    regressions,
+    release_trends,
+    report,
+    voice_measurements,
+    voice_timing_comparison,
+)
+from .voice_worker import PcmCall, VapiCall, VapiTransportError
 
 MAX_AUDIO_BYTES = 128 * 1024 * 1024
+ACCOUNT_CATALOG = TypeAdapter(list[CatalogEntry])
+EMPTY_PROJECT = "version: 1\nproject: Agent tests\nscenarios: []\n"
+
+
+def _apple_helper():
+    try:
+        return apple.build(), None
+    except (OSError, ValueError):
+        return (
+            None,
+            "Apple recognition unavailable. Check macOS and Command Line Tools or change Reply transcription in Settings.",
+        )
 
 
 def _caller(events, turn, text):
@@ -52,7 +77,7 @@ def _caller(events, turn, text):
     events.append(caller)
 
 
-def init(root, *, plaintext=False):
+def init(root, *, plaintext=False, examples=False):
     root.mkdir(parents=True, exist_ok=True)
     definition = root / "studio.yaml"
     ignore = root / ".gitignore"
@@ -68,7 +93,11 @@ def init(root, *, plaintext=False):
             staged_history(root, plaintext=plaintext) as (stage, created_key),
             tempfile.NamedTemporaryFile(dir=root) as draft,
         ):
-            draft.write(Path(__file__).with_name("studio.yaml").read_bytes())
+            draft.write(
+                Path(__file__).with_name("studio.yaml").read_bytes()
+                if examples
+                else EMPTY_PROJECT.encode()
+            )
             draft.flush()
             os.link(draft.name, definition)
             try:
@@ -107,6 +136,94 @@ _CURRENT_GRADE = """CASE WHEN NOT json_extract(body,'$.busy')
     AND json_extract(body,'$.grading_error') IS NULL THEN json_extract(body,'$.verdict') END"""
 
 
+class LaunchRejected(ValueError):
+    def __init__(self, reason, detail):
+        self.reason = reason
+        super().__init__(detail)
+
+
+def change_summary(before: Project, after: Project) -> list[str]:
+    """Describe behavior independently of comments, defaults and YAML layout."""
+    rows = []
+    old = {s.id: s for s in before.scenarios}
+    for spec in after.scenarios:
+        previous = old.pop(spec.id, None)
+        if not previous:
+            rows.append(f"{spec.id} · Added scenario")
+            continue
+        changes = []
+        if previous.name != spec.name:
+            changes.append("Name changed")
+        if previous.target != spec.target:
+            changes.append(f"Target {previous.target} → {spec.target}")
+        for attr, shared in (("turns", "fixture"), ("checks", "rubric")):
+            left, right = getattr(previous, attr), getattr(spec, attr)
+            if left != right and (isinstance(left, str) or isinstance(right, str)):
+                changes.append(
+                    f"{shared} {right}" if isinstance(right, str) else f"Detached {shared}"
+                )
+            a, b = getattr(before.resolved[spec.id], attr), getattr(after.resolved[spec.id], attr)
+            if a != b:
+                if attr == "checks":
+                    prior = {rule.name: rule for rule in a}
+                    proposed = {rule.name: rule for rule in b}
+                    affected = [k for k in prior if prior[k] != proposed.get(k)]
+                    affected.extend(k for k in proposed if k not in prior)
+                    if not affected:
+                        changes.append("Reordered checks")
+                    else:
+                        names = ", ".join(name[:60] for name in affected[:3])
+                        extra = f" and {len(affected) - 3} more" if len(affected) > 3 else ""
+                        changes.append(f"Changed checks · {names}{extra}")
+                elif len(a) != len(b):
+                    changes.append(f"Caller turns {len(a)} → {len(b)}")
+                else:
+                    indexes = [
+                        str(i)
+                        for i, pair in enumerate(zip(a, b, strict=True), 1)
+                        if pair[0] != pair[1]
+                    ]
+                    label = "turn" if len(indexes) == 1 else "turns"
+                    changes.append(f"Changed {label} " + ", ".join(indexes))
+        for field, label in (
+            ("interrupt", "Interruption"),
+            ("decision_prefix", "Decision prefix"),
+            ("repeats", "Attempts"),
+            ("threshold", "Pass rate"),
+            ("persona", "Caller persona"),
+            ("caller_profile", "Caller profile"),
+            ("acoustics", "Acoustic condition"),
+            ("max_turns", "Turn limit"),
+        ):
+            if getattr(previous, field) != getattr(spec, field):
+                changes.append(f"{label} changed")
+        if (
+            spec.caller_profile
+            and previous.caller_profile == spec.caller_profile
+            and before.resolved[spec.id].caller_profile_revision
+            != after.resolved[spec.id].caller_profile_revision
+        ):
+            changes.append(f"New revision of caller profile {spec.caller_profile}")
+        if digest(previous.mocks) != digest(spec.mocks):
+            changes.append("Mock responses changed")
+        if changes:
+            rows.append(spec.id + " · " + " · ".join(changes))
+    rows.extend(f"{name} · Removed scenario" for name in old)
+    for group in ("fixtures", "rubrics", "caller_profiles", "suites"):
+        a, b = getattr(before, group), getattr(after, group)
+        changed = sorted(k for k in a.keys() | b.keys() if a.get(k) != b.get(k))
+        if changed:
+            rows.append(f"Changed {group.replace('_', ' ')} · " + ", ".join(changed))
+    if before.project != after.project:
+        rows.append("Project name changed")
+    if (
+        list(before.resolved) != list(after.resolved)
+        and before.resolved.keys() == after.resolved.keys()
+    ):
+        rows.append("Scenario order changed")
+    return rows
+
+
 class Workspace:
     def __init__(self, root, *, created_key=None):
         try:
@@ -133,6 +250,7 @@ class Workspace:
         with ExitStack() as stack:
             self.db, self.encrypted = stack.enter_context(storage(root, initial_key=created_key))
             self._schema()
+            self.datasets = Datasets(self.db)
             self.credentials_enabled = self.encrypted or bool(
                 self.db.execute(
                     "SELECT 1 FROM sqlite_master WHERE type='table' AND name='plaintext_consent'"
@@ -140,13 +258,17 @@ class Workspace:
             )
             self._load_providers()
             self.resources = stack.pop_all()
+        self.transcription_pending = None
         self.jobs = {}
+        self.sip_jobs = set()
         self.queues = {}
         self.live = {}
         self.slots = asyncio.Semaphore(4)
         self.livekit_slot = asyncio.Lock()
         self.grading_slots = asyncio.Semaphore(4)
         self.preview_session = uuid4().hex
+        # Catalog refreshes rotate account write tokens without changing launch settings.
+        self.account_edits = 0
 
     def _load_providers(self):
         self.managed = managed_roles()
@@ -160,12 +282,14 @@ class Workspace:
                 setting = Integration.model_validate_json(body)
                 role = setting.role
                 self.integrations[role] = setting.model_dump(exclude={"key"})
+                self.integrations[role]["has_key"] = bool(setting.key.get_secret_value())
                 if role not in self.managed:
                     self.active[role] = setting.build()
         self.registry, self.speech = adapters(self.active)
         if "target" in self.active:
             self.registry["chat"] = chat_adapter(self.active["target"])
         self.accounts = {}
+        self.target_labels = {}
         self.configured = set(self.registry)
         self.judge = self.active.get("judge") or configured_model("JUDGE")
         self.caller = self.active.get("caller") or configured_model("CALLER")
@@ -199,23 +323,121 @@ class Workspace:
             self.db.execute(
                 "CREATE TABLE IF NOT EXISTS accounts(label TEXT PRIMARY KEY, body TEXT, checked TEXT)"
             )
-            for body, checked in self.db.execute(
-                "SELECT body,checked FROM accounts ORDER BY label"
+            self.db.execute(
+                "CREATE TABLE IF NOT EXISTS account_catalogs(label TEXT PRIMARY KEY, revision TEXT, body TEXT)"
+            )
+            for body, checked, revision, catalog in self.db.execute(
+                """SELECT accounts.body,checked,account_catalogs.revision,account_catalogs.body
+                   FROM accounts LEFT JOIN account_catalogs USING(label) ORDER BY accounts.label"""
             ):
                 account = Account.model_validate_json(body)
-                self.activate(account, checked, restoring=True)
-        self.speech_issue = None
-        if any(
+                items = (
+                    ACCOUNT_CATALOG.validate_json(catalog)
+                    if account.revision == revision and catalog is not None
+                    else None
+                )
+                self.activate(account, checked, items, restoring=True)
+        self._check_speech()
+
+    def _check_voice(self):
+        self.voice_issue = None
+        if any(a["voice"] and not a["overridden"] for a in self.accounts.values()):
+            self.voice_issue = voice_requirements(self.active)
+
+    def _settings_revision(self):
+        # Discovery can remove the last target using a speech profile.
+        return self.integration_revision(), tuple(a["revision"] for a in self.accounts.values())
+
+    async def recheck_settings(self, services=None):
+        self._check_voice()
+        revision = self._settings_revision()
+        offers = {}
+        issues = await transcription.check(self.active, services, offers=offers)
+        if revision != self._settings_revision():
+            return
+        self.transcription_issues = issues
+        self.transcription_setup = [
+            {"port": port, "action": action} for port, action in sorted(offers.items())
+        ]
+        if services is None and self._uses_apple():
+            result = await asyncio.to_thread(_apple_helper)
+            if revision == self._settings_revision():
+                self.apple_helper, self.speech_issue = result
+
+    def _uses_apple(self):
+        return (self.active.get("stt") and self.active["stt"].url == "apple") or any(
             profile.url == "apple"
             for roles in self.speech.values()
             for profile in roles.get("stt", {}).values()
+        )
+
+    def _check_speech(self):
+        self._check_voice()
+        self.transcription_issues = None
+        self.transcription_setup = []
+        self.apple_helper, self.speech_issue = (
+            _apple_helper() if self._uses_apple() else (None, None)
+        )
+
+    def settings_issues(self):
+        issues = [self.speech_issue] if self.speech_issue else []
+        issues.extend(self.transcription_issues or [])
+        unavailable = []
+        for label, account in self.accounts.items():
+            if account["overridden"]:
+                continue
+            if not account["targets"]:
+                issues.append(f"{label} has no targets. Check provider access and refresh targets.")
+            if account["voice"] and (
+                self.voice_issue
+                or (account["targets"] and not any(t in self.speech for t in account["targets"]))
+            ):
+                unavailable.append(label)
+        if unavailable:
+            action = self.voice_issue or "Restart Studio to enable voice calls."
+            issues.append(f"Voice calls unavailable for {', '.join(unavailable)}. {action}")
+        titles = {
+            "target": "Chat target",
+            "caller": "Simulated caller",
+            "judge": "Judge",
+            "tts": "Caller voice",
+            "stt": "Reply transcription",
+        }
+        for role, slot in self.inference_keys.items():
+            if slot["active"]:
+                continue
+            kind, _, name = role.partition(".")
+            title = titles.get(kind, kind) + (f" · {name}" if name else "")
+            if slot.get("saved_provider"):
+                issues.append(f"{title} has an inactive key. Check the server provider.")
+            elif slot.get("provider"):
+                action = (
+                    "Add it in Integrations."
+                    if self.credentials_enabled
+                    else "Review credential storage in Security first."
+                )
+                issues.append(f"{title} needs an API key. {action}")
+        return issues
+
+    def integration_connection(self, setting):
+        if not setting.use_saved_key:
+            return setting
+        saved = self.integrations.get(setting.role, {})
+        if (
+            setting.key.get_secret_value()
+            or not setting.revision
+            or saved.get("revision") != setting.revision
+            or saved.get("provider") != setting.provider
+            or setting.role in self.managed
         ):
-            try:
-                self.apple_helper = apple.build()
-            except ValueError:
-                if "stt" not in self.active:
-                    raise
-                self.speech_issue = "Apple recognition unavailable. Check macOS and Command Line Tools or change Reply transcription in Settings."
+            raise ValueError(
+                "Reload Settings and choose the saved provider before reusing its key."
+            )
+        (body,) = self.db.execute(
+            "SELECT body FROM integrations WHERE role=?", (setting.role,)
+        ).fetchone()
+        key = Integration.model_validate_json(body).key
+        return setting.model_copy(update={"key": key, "use_saved_key": False})
 
     def change_integration(self, setting):
         if not self.credentials_enabled:
@@ -236,6 +458,7 @@ class Workspace:
             if removing:
                 self.db.execute("DELETE FROM integrations WHERE role=?", (role,))
             else:
+                setting = self.integration_connection(setting)
                 body = setting.model_dump(exclude={"key"})
                 body.update(revision=uuid4().hex, key=setting.key.get_secret_value())
                 self.db.execute(
@@ -272,10 +495,27 @@ class Workspace:
 
     def _schema(self):
         self.db.create_function("change_ref", 1, lambda value: (value or "").strip())
+        self.db.create_function(
+            "history_match",
+            -1,
+            lambda term, *fields: any(term in (v or "").upper() for v in fields),
+        )
         self.db.executescript("""
+        CREATE TABLE IF NOT EXISTS change_reviews(
+            reference TEXT NOT NULL, revision INTEGER NOT NULL, decision TEXT NOT NULL,
+            note TEXT NOT NULL, run_ids TEXT NOT NULL, reviewer TEXT NOT NULL,
+            client TEXT NOT NULL, at TEXT NOT NULL,
+            PRIMARY KEY(reference, revision)
+        );
         CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY, body TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS pins(scenario TEXT PRIMARY KEY, id TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS requests(key TEXT PRIMARY KEY, fingerprint TEXT, ids TEXT);
+        CREATE TABLE IF NOT EXISTS launch_plans(
+            key TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, body TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS redacted_traces(
+            id TEXT PRIMARY KEY, revision TEXT NOT NULL, body TEXT NOT NULL
+        );
         """)
         if "grade" not in {row[1] for row in self.db.execute("PRAGMA table_info(pins)")}:
             with self.db:
@@ -284,24 +524,45 @@ class Workspace:
                     "UPDATE pins SET grade=(SELECT json_array_length(body,'$.grades') FROM runs WHERE runs.id=pins.id)"
                 )
 
-    def activate(self, account, checked, *, restoring=False):
+        if "run_id" in {row[1] for row in self.db.execute("PRAGMA table_info(change_reviews)")}:
+            with self.db:
+                self.db.execute("BEGIN IMMEDIATE")
+                self.db.execute("ALTER TABLE change_reviews RENAME COLUMN run_id TO run_ids")
+                self.db.execute(
+                    "ALTER TABLE change_reviews ADD COLUMN reviewer TEXT NOT NULL DEFAULT ''"
+                )
+                self.db.execute("""
+                    UPDATE change_reviews SET
+                        run_ids=CASE WHEN run_ids='' THEN '[]' ELSE json_array(run_ids) END,
+                        decision=CASE decision WHEN 'accepted' THEN 'pass'
+                            WHEN 'changes_requested' THEN 'needs_work' ELSE decision END
+                """)
+
+    def activate(self, account, checked, catalog=None, *, restoring=False):
         label = account.label
         shadowed = label in self.overrides
         targets = {} if shadowed else account.targets()
+        labels = {}
+        if not shadowed:
+            for target, (adapter, meta) in account.named_targets(catalog or ()).items():
+                targets[target] = adapter
+                labels[target] = meta
         speech = {}
-        if account.voice and not shadowed:
+        if account.voice and targets:
             try:
-                add_voice(targets, speech, [account.name], self.active)
+                profiles = {target.partition(".")[2] for target in targets}
+                add_voice(targets, speech, sorted(profiles), self.active)
             except (ValueError, PackageNotFoundError):
-                if not restoring:
-                    raise ValueError(
-                        "Install the voice extra and configure TTS and STT first."
-                    ) from None
+                # Chat stays usable. Report missing voice prerequisites in Settings.
+                pass
+            for target in speech:
+                name, suffix = target.split(".", 1)
+                text = f"{name.removesuffix('-voice')}.{suffix}"
+                if text in labels:
+                    labels[target] = labels[text]
         if self.configured.intersection(targets):
             raise ValueError("Account conflicts with a configured target.")
         if not restoring:
-            if any(p.url == "apple" for roles in speech.values() for p in roles["stt"].values()):
-                self.apple_helper = apple.build()
             # SecretStr masks its value on ordinary serialization. Only this write includes it.
             body = account.model_dump(mode="json")
             body["key"] = account.key.get_secret_value()
@@ -310,9 +571,21 @@ class Workspace:
                     "INSERT OR REPLACE INTO accounts VALUES (?,?,?)",
                     (label, json.dumps(body), checked),
                 )
+                if catalog is not None:
+                    self.db.execute(
+                        "INSERT OR REPLACE INTO account_catalogs VALUES (?,?,?)",
+                        (
+                            label,
+                            account.revision,
+                            ACCOUNT_CATALOG.dump_json(catalog),
+                        ),
+                    )
+                else:
+                    self.db.execute("DELETE FROM account_catalogs WHERE label=?", (label,))
         self.deactivate(label)
         self.registry.update(targets)
         self.speech.update(speech)
+        self.target_labels.update(labels)
         self.accounts[label] = {
             "provider": account.provider,
             "name": account.name,
@@ -321,13 +594,18 @@ class Workspace:
             "targets": list(targets),
             "voice": account.voice,
             "overridden": shadowed,
+            "catalog_loaded": catalog is not None,
+            "catalog_count": len(catalog or ()) if not shadowed else 0,
         }
+        if not restoring:
+            self._check_speech()
 
     def deactivate(self, label):
         if old := self.accounts.pop(label, None):
             for target in old["targets"]:
                 self.registry.pop(target)
                 self.speech.pop(target, None)
+                self.target_labels.pop(target, None)
 
     def check_change(self, ref):
         if not self.credentials_enabled:
@@ -344,9 +622,47 @@ class Workspace:
         self.check_change(account)
         if account.label in self.overrides:
             raise ValueError("This account is configured by the server environment.")
-        await account.verify()
-        self.check_change(account)
-        self.activate(account.model_copy(update={"revision": uuid4().hex}), now())
+        ref = account
+        catalog = None
+        explicit = bool({"assistant_id", "squad_id", "agent_id"} & account.model_fields_set)
+        if account.revision:
+            previous = self._saved_account(account)
+            if not account.key.get_secret_value():
+                account = account.model_copy(update={"key": previous.key})
+            if not explicit:
+                if account.org_id and previous.org_id and account.org_id != previous.org_id:
+                    raise ValueError(
+                        "Use a separate account profile for a different Vapi organization."
+                    )
+                account = account.model_copy(
+                    update={
+                        name: getattr(previous, name) or getattr(account, name)
+                        for name in ("org_id", "assistant_id", "squad_id", "agent_id")
+                    }
+                )
+        legacy = account.assistant_id or account.squad_id or account.agent_id
+        if explicit and legacy:
+            await account.verify()
+        if not explicit or not legacy or self.accounts.get(account.label, {}).get("catalog_loaded"):
+            account, catalog = await account.discover()
+        self.check_change(ref)
+        self.activate(account.model_copy(update={"revision": uuid4().hex}), now(), catalog)
+        self.account_edits += 1
+        return self.accounts[account.label]
+
+    def _saved_account(self, ref):
+        saved = self.db.execute("SELECT body FROM accounts WHERE label=?", (ref.label,)).fetchone()
+        if not saved or not ref.revision:
+            raise ValueError("Choose a saved account and its current revision.")
+        return Account.model_validate_json(saved[0])
+
+    async def refresh_account(self, ref):
+        self.check_change(ref)
+        if ref.label in self.overrides:
+            raise ValueError("This account is configured by the server environment.")
+        account, catalog = await self._saved_account(ref).discover()
+        self.check_change(ref)
+        self.activate(account.model_copy(update={"revision": uuid4().hex}), now(), catalog)
         return self.accounts[account.label]
 
     def remove_account(self, ref):
@@ -355,7 +671,10 @@ class Workspace:
             raise ValueError("Choose a saved account and its current revision.")
         with self.db:
             self.db.execute("DELETE FROM accounts WHERE label=?", (ref.label,))
+            self.db.execute("DELETE FROM account_catalogs WHERE label=?", (ref.label,))
         self.deactivate(ref.label)
+        self.account_edits += 1
+        self._check_speech()
         return {"removed": True}
 
     def _key_slot(self, role, provider, model):
@@ -439,17 +758,54 @@ class Workspace:
         )
 
     def integration_revision(self):
-        return digest([self.preview_session, self.integrations, self.accounts, self.inference_keys])
+        return digest(
+            [self.preview_session, self.integrations, self.account_edits, self.inference_keys]
+        )
+
+    def target_issue(self, name):
+        if name in self.speech and name not in self.configured and self.voice_issue:
+            return self.voice_issue
+        if name == "livekit-sip" and self.sip_jobs:
+            return "Use one scenario at a time for SIP. Wait for the current run or evaluation to finish."
+        return None
+
+    def speech_launch_issue(self, role, profile):
+        if role == "stt" and profile.url == "apple":
+            return self.speech_issue
+        return None
+
+    def _profile_option(self, role, profile):
+        option = profile.identity()
+        if issue := self.speech_launch_issue(role, profile):
+            option["launch_issue"] = issue
+        return option
 
     def project(self):
         source = self.path.read_text()
+        project = parse(source)
+        resolved_callers = {
+            id: {
+                "persona": scenario.persona,
+                "max_turns": scenario.max_turns,
+                "caller_profile_revision": scenario.caller_profile_revision,
+            }
+            for id, scenario in project.resolved.items()
+            if scenario.caller_profile
+        }
         return {
             "encrypted": self.encrypted,
             "unlock_mode": unlock_mode(self.directory),
+            "keychain_prompt": keychain_prompt(self.directory),
             "credentials_enabled": self.credentials_enabled,
             "managed_roles": sorted(self.managed),
             "integration_revision": self.integration_revision(),
             "speech_issue": self.speech_issue,
+            "settings_issues": self.settings_issues(),
+            "transcription_setup": (
+                [{"port": self.transcription_pending, "action": "busy"}]
+                if self.transcription_pending is not None
+                else self.transcription_setup
+            ),
             "integrations": self.integrations,
             "gate_policy": self.gate.model_dump(),
             "accounts": list(self.accounts.values()),
@@ -457,15 +813,20 @@ class Workspace:
             "source": source,
             "revision": digest(source),
             "rejudge_revision": self.rejudge_revision(source),
-            "definition": parse(source).model_dump(exclude_none=True),
+            "definition": project.model_dump(exclude_none=True),
+            **({"resolved_callers": resolved_callers} if resolved_callers else {}),
             "targets": {
                 name: {
                     "version": a.version,
                     "tools": a.tool_policy,
                     "mock_tools": list(a.mock_tools) if a.mock_factory else [],
+                    **({"acoustic_fixtures": True} if a.acoustic_fixtures else {}),
+                    **({"decision_prefix": True} if a.supports_decisions else {}),
                     "mode": a.mode,
+                    **self.target_labels.get(name, {}),
+                    **({"launch_issue": issue} if (issue := self.target_issue(name)) else {}),
                     "speech": {
-                        role: [profile.identity() for profile in options.values()]
+                        role: [self._profile_option(role, profile) for profile in options.values()]
                         for role, options in self.speech.get(name, {}).items()
                     },
                 }
@@ -480,6 +841,20 @@ class Workspace:
             },
         }
 
+    def add_examples(self, revision):
+        current = self.path.read_text()
+        project = parse(current)
+        if project.scenarios:
+            raise ValueError("Examples can only be added to an empty project.")
+        source = Path(__file__).with_name("studio.yaml").read_text()
+        if current == EMPTY_PROJECT:
+            # Keep the exact same source revision as init --examples.
+            return self.save(revision, source, None)
+        examples = parse(source)
+        definition = project.model_dump(exclude_none=True)
+        definition.update(scenarios=examples.scenarios, suites=examples.suites)
+        return self.save(revision, None, definition)
+
     def _draft(self, revision, source, definition):
         if (source is None) == (definition is None):
             raise ValueError("Supply source or definition")
@@ -491,14 +866,14 @@ class Workspace:
                 sort_keys=False,
                 allow_unicode=True,
             )
-        parse(source)
+        proposed = parse(source)
         current = self.path.read_text()
         if digest(current) != revision:
             raise ValueError("The file changed. Reload before saving.")
-        return current, source
+        return current, source, proposed
 
     def preview(self, revision, source, definition):
-        current, draft = self._draft(revision, source, definition)
+        current, draft, proposed = self._draft(revision, source, definition)
         # Bound sequence matching for large or highly repetitive project files.
         diff = None
         if current == draft:
@@ -509,10 +884,20 @@ class Workspace:
                     current.split("\n"), draft.split("\n"), "studio.yaml", "proposed", lineterm=""
                 )
             )
-        return {"source": draft, "diff": diff}
+        result = {"source": draft, "diff": diff}
+        if current != draft:
+            try:
+                previous = parse(current)
+            except (ValueError, yaml.YAMLError, TypeError, RecursionError):
+                # A valid replacement can repair a file edited outside Studio.
+                return result
+            summary = change_summary(previous, proposed)
+            if summary:
+                result["summary"] = summary
+        return result
 
     def save(self, revision, source, definition):
-        _, source = self._draft(revision, source, definition)
+        _, source, _ = self._draft(revision, source, definition)
         with tempfile.NamedTemporaryFile("w", dir=self.path.parent, delete=False) as f:
             f.write(source)
         os.replace(f.name, self.path)
@@ -577,7 +962,9 @@ class Workspace:
                 count(*) FILTER (WHERE grade='inconclusive') AS inconclusive,
                 count(*) FILTER (WHERE execution='error') AS errors,
                 count(*) FILTER (WHERE execution='cancelled') AS cancelled,
-                json_group_array(DISTINCT actor) AS actors
+                json_group_array(DISTINCT actor) AS actors,
+                (SELECT decision FROM change_reviews WHERE reference=summary.ref
+                 ORDER BY revision DESC LIMIT 1) AS review
             FROM summary WHERE ref != '' AND instr(ref, ?)
             GROUP BY ref ORDER BY max(seq) DESC LIMIT 100 OFFSET ?
             """,
@@ -586,6 +973,8 @@ class Workspace:
         items = _records(rows)
         for item in items:
             item["actors"] = sorted(json.loads(item["actors"]))
+            if item["review"] in (None, "cleared"):
+                item.pop("review")
             item["judged"] = item["passed"] + item["failed"] + item["inconclusive"]
         return {
             "total": total,
@@ -595,7 +984,98 @@ class Workspace:
             "items": items,
         }
 
-    def history(self, offset=0, change=None, metric=None):
+    def change_review(self, change):
+        reference = change.strip()
+        if not reference:
+            raise ValueError("Enter a change reference.")
+        entries = _records(
+            self.db.execute(
+                """SELECT revision, decision, note, run_ids, reviewer, client, at FROM change_reviews
+            WHERE reference=? ORDER BY revision DESC LIMIT 30""",
+                (reference,),
+            )
+        )
+        for entry in entries:
+            entry["run_ids"] = json.loads(entry["run_ids"])
+        return {
+            "change": reference,
+            "revision": entries[0]["revision"] if entries else 0,
+            "entries": entries,
+        }
+
+    def save_change_review(self, change, revision, decision, note, run_ids, reviewer, actor):
+        reference = change.strip()
+        if len(set(run_ids)) != len(run_ids):
+            raise ValueError("Choose distinct evidence runs.")
+        receipt = decision, note, json.dumps(run_ids), reviewer.strip(), actor
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            state = self.change_review(reference)
+            if state["revision"] != revision:
+                saved = self.db.execute(
+                    """SELECT decision,note,run_ids,reviewer,client FROM change_reviews
+                    WHERE reference=? AND revision=?""",
+                    (reference, revision + 1),
+                ).fetchone()
+                if saved == receipt:
+                    return state
+                raise ValueError("The review changed. Load the latest review before saving.")
+            if any(self.get(id).get("change", "").strip() != reference for id in run_ids):
+                raise ValueError("Choose an evidence run for this change reference.")
+            self.db.execute(
+                """INSERT INTO change_reviews
+                (reference,revision,decision,note,run_ids,reviewer,client,at)
+                VALUES (?,?,?,?,?,?,?,?)""",
+                (reference, revision + 1, *receipt, now()),
+            )
+        return self.change_review(reference)
+
+    def release_trends(self):
+        limit = 200
+        rows = self.db.execute(
+            """
+            SELECT id, change_ref(json_extract(body,'$.change')) AS change,
+                json_extract(body,'$.started') AS started,
+                json_extract(body,'$.target') AS target,
+                json_extract(body,'$.provenance.deployment') AS environment,
+                json_extract(body,'$.mode') AS mode,
+                json_extract(body,'$.adapter') AS adapter,
+                json_extract(body,'$.speech') AS speech,
+                json_extract(body,'$.caller') AS caller,
+                json_extract(body,'$.tool_policy') AS tools,
+                json_extract(body,'$.scenario') AS scenario,
+                json_extract(body,'$.case.id') AS case_id,
+                json_extract(body,'$.case.dataset') AS dataset,
+                json_extract(body,'$.case.revision') AS revision,
+                json_extract(body,'$.case.template') AS template,
+                json_extract(body,'$.grades[0].policy') AS policy,
+                (SELECT json_group_array(json_extract(value,'$.verdict'))
+                    FROM json_each(body,'$.grades[0].attempts')) AS verdicts
+            FROM runs
+            WHERE json_extract(body,'$.case.id') IS NOT NULL
+                AND json_extract(body,'$.original_graded') = 1
+                AND change_ref(json_extract(body,'$.change')) != ''
+            ORDER BY rowid DESC LIMIT ?
+            """,
+            (limit + 1,),
+        )
+        names = [column[0] for column in rows.description]
+        truncated = False
+
+        def summaries():
+            nonlocal truncated
+            for index, row in enumerate(rows):
+                if index == limit:
+                    truncated = True
+                    break
+                run = dict(zip(names, row, strict=True))
+                for field in ("scenario", "policy", "verdicts", "speech", "caller"):
+                    run[field] = json.loads(run[field]) if run[field] else None
+                yield run
+
+        return {"cohorts": release_trends(summaries()), "truncated": truncated}
+
+    def history(self, offset=0, change=None, metric=None, search="", *, inbox=False):
         return _records(
             self.db.execute(
                 f"""SELECT id,json_extract(body,'$.scenario.id') AS scenario,
@@ -605,16 +1085,27 @@ class Workspace:
                 json_extract(body,'$.verdict') AS verdict,
                 json_extract(body,'$.change') AS change, json_extract(body,'$.actor') AS actor,
                 json_extract(body,'$.target') AS target, json_extract(body,'$.busy') AS busy,
+                json_extract(body,'$.target_label') AS target_label,
+                json_extract(body,'$.target_account') AS target_account,
+                json_extract(body,'$.mode') AS mode,
                 json_extract(body,'$.grading_error') AS grading_error,
                 json_extract(body,'$.triage[#-1].owner') AS owner,
                 json_extract(body,'$.triage[#-1].disposition') AS disposition
             FROM runs WHERE (:ref IS NULL OR change_ref(json_extract(body,'$.change')) = :ref)
+                AND (NOT :inbox OR json_extract(body,'$.triage[#-1].disposition')
+                    IN ('investigating','confirmed'))
+                AND (:search = '' OR history_match(:search, id, scenario, name, change, target,
+                    target_label, target_account, verdict, owner, disposition,
+                    CASE WHEN busy THEN 'Running' WHEN grading_error IS NOT NULL THEN 'Grading interrupted'
+                    WHEN execution = 'error' THEN 'Execution error' ELSE execution END))
                 AND (:metric IS NULL OR :metric = CASE
                     WHEN :metric IN ('error','cancelled') THEN json_extract(body,'$.execution')
                     ELSE {_CURRENT_GRADE} END)
             ORDER BY rowid DESC LIMIT 100 OFFSET :offset""",
                 {
+                    "inbox": inbox,
                     "ref": change.strip() if change is not None else None,
+                    "search": search.strip().upper(),
                     "metric": metric,
                     "offset": offset,
                 },
@@ -661,6 +1152,14 @@ class Workspace:
         await asyncio.gather(*list(self.jobs.values()), return_exceptions=True)
         self.resources.close()
 
+    def launch_ids(self, key, fingerprint=None):
+        row = self.db.execute("SELECT fingerprint,ids FROM requests WHERE key=?", (key,)).fetchone()
+        if not row:
+            return []
+        if fingerprint is not None and row[0] != fingerprint:
+            raise ValueError("Request key already used with different parameters")
+        return json.loads(row[1])
+
     def launch(
         self,
         selection,
@@ -701,18 +1200,10 @@ class Workspace:
             params.append(provenance)
         if required_policy is not None:
             params.append({"required_policy": required_policy})
-        saved = None
         fingerprint = digest(params)
-        if key:
-            row = self.db.execute(
-                "SELECT fingerprint,ids FROM requests WHERE key=?", (key,)
-            ).fetchone()
-            if row:
-                if row[0] != fingerprint:
-                    raise ValueError("Request key already used with different parameters")
-                saved = json.loads(row[1])
-                if required_policy is None:
-                    return saved
+        saved = self.launch_ids(key, fingerprint) if key else []
+        if saved and required_policy is None:
+            return saved
         if integration_revision is not None and integration_revision != self.integration_revision():
             raise ValueError("Integrations changed. Check provider settings before launching.")
         source = self.path.read_text()
@@ -732,90 +1223,35 @@ class Workspace:
                 or required_policy != policy
             ):
                 raise ValueError("Check the approved suite, revisions and gate policy.")
-            if saved is not None:
+            if saved:
                 return saved
         choices = project.resolved
         ids = project.suites.get(selection, [selection])
-        if not set(ids) <= choices.keys() or len(ids) + len(self.jobs) > 100:
-            raise ValueError("Unknown scenario or queue full")
+        if not set(ids) <= choices.keys():
+            raise LaunchRejected(
+                "unknown_selection",
+                "Selection unavailable. Choose a scenario or suite from the current project.",
+            )
+        if len(ids) + len(self.jobs) > 100:
+            raise LaunchRejected(
+                "queue_full",
+                "Run queue full. Wait for active runs to finish, then retry with the same request key.",
+            )
         scenarios = [choices[i] for i in ids]
         if manual and (len(ids) != 1 or scenarios[0].repeats != 1):
             raise ValueError("Interactive mode requires one scenario with one attempt")
-        runs = []
-        for s in scenarios:
-            name = target or s.target
-            if name not in self.registry:
-                raise ValueError(f"Target {name} is not configured")
-            if s.persona and not manual and not self.caller:
-                raise ValueError("Configure a caller model for this persona")
-            adapter = self.registry[name]
-            if name == "livekit-sip" and (
-                len(ids) != 1
-                or s.repeats != 1
-                or any(self.get(job)["target"] == name for job in self.jobs)
-            ):
-                raise ValueError(
-                    "Use one scenario and one attempt at a time for an active SIP call."
-                )
-            if s.mocks is not None:
-                if adapter.mock_factory is None:
-                    raise ValueError(f"{name} does not support mock responses. No runs started.")
-                if set(adapter.mock_tools) != s.mocks.keys():
-                    raise ValueError(
-                        f"Provide exactly these mock responses for {name}: {', '.join(adapter.mock_tools)}"
-                    )
-            profiles = self.speech.get(name, {})
-            if s.interrupt and not manual and "tts" not in profiles:
-                raise ValueError(
-                    "Scripted interruptions require an audio target with caller synthesis"
-                )
-            if record and "stt" not in profiles:
-                raise ValueError("Recording requires two-way audio for every scenario")
-            for role, value in overrides.items():
-                if value not in profiles.get(role, {}):
-                    raise ValueError(f"Unknown {role.upper()} profile for {name}: {value}")
-            speech = {}
-            for role, options in profiles.items():
-                profile = options[overrides.get(role, next(iter(options)))]
-                if role == "stt" and profile.url == "apple" and self.speech_issue:
-                    raise ValueError(self.speech_issue)
-                if profile.key_role and not self.inference_keys.get(profile.key_role, {}).get(
-                    "active"
-                ):
-                    if not self.credentials_enabled:
-                        raise ValueError(
-                            f"Encrypt this workspace or enable plaintext storage before saving a key for {profile.key_role}."
-                        )
-                    raise ValueError(
-                        f"Save a key for {profile.key_role} in Settings before launching."
-                    )
-                speech[role] = profile.identity()
-            runs.append(
-                {
-                    "id": uuid4().hex,
-                    "started": now(),
-                    "target": name,
-                    "speech": speech,
-                    "record": record,
-                    "change": change,
-                    "provenance": provenance if any(provenance.values()) else None,
-                    "actor": actor,
-                    "mode": adapter.mode,
-                    "adapter": adapter.version,
-                    "tools_visible": adapter.tools_visible,
-                    "tool_policy": "mock" if s.mocks is not None else adapter.tool_policy,
-                    "caller": self.caller.identity() if s.persona and self.caller else None,
-                    "scenario": s.model_dump(),
-                    "project": project.project,
-                    "revision": digest(source),
-                    "attempts": [],
-                    "grades": [],
-                    "manual": manual,
-                    "execution": "queued",
-                    "verdict": "unjudged",
-                    "busy": True,
-                }
-            )
+        runs = self._prepare_runs(
+            scenarios,
+            target,
+            project.project,
+            digest(source),
+            change,
+            actor,
+            manual=manual,
+            record=record,
+            profiles_override=overrides,
+            provenance=provenance if any(provenance.values()) else None,
+        )
         result = [r["id"] for r in runs]
         for run in runs:
             run["launch"] = {"selection": selection, "ids": result, "incomplete": policy}
@@ -836,6 +1272,275 @@ class Workspace:
             self.schedule(r, self.execute(r, s))
         return result
 
+    def _prepare_runs(
+        self,
+        scenarios,
+        target,
+        project_name,
+        revision,
+        change,
+        actor,
+        *,
+        manual=False,
+        record=False,
+        profiles_override=None,
+        provenance=None,
+    ):
+        profiles_override = profiles_override or {}
+        runs = []
+        for s in scenarios:
+            name = target or s.target
+            if name not in self.registry:
+                raise ValueError(f"Target {name} is not configured")
+            if s.persona and not manual and not self.caller:
+                raise ValueError("Configure a caller model for this persona")
+            adapter = self.registry[name]
+            if issue := self.target_issue(name):
+                raise ValueError(issue)
+            if name == "livekit-sip" and (len(scenarios) != 1 or s.repeats != 1):
+                raise ValueError(
+                    "Use one scenario and one attempt at a time for an active SIP call."
+                )
+            if s.decision_prefix and (manual or record or not adapter.supports_decisions):
+                raise ValueError(
+                    "Decision tests require a scripted text target with mock prefix support."
+                )
+            if s.mocks is not None:
+                if adapter.mock_factory is None:
+                    raise ValueError(f"{name} does not support mock responses. No runs started.")
+                if set(adapter.mock_tools) != s.mocks.keys():
+                    raise ValueError(
+                        f"Provide exactly these mock responses for {name}: {', '.join(adapter.mock_tools)}"
+                    )
+            profiles = self.speech.get(name, {})
+            if s.acoustics and (manual or not adapter.acoustic_fixtures):
+                raise ValueError(
+                    "Acoustic conditions require a scripted local raw WebSocket target."
+                )
+            if s.interrupt and not manual and "tts" not in profiles:
+                raise ValueError(
+                    "Scripted interruptions require an audio target with caller synthesis"
+                )
+            if record and "stt" not in profiles:
+                raise ValueError("Recording requires two-way audio for every scenario")
+            for role, value in profiles_override.items():
+                if value not in profiles.get(role, {}):
+                    raise ValueError(f"Unknown {role.upper()} profile for {name}: {value}")
+            speech = {}
+            for role, options in profiles.items():
+                profile = options[profiles_override.get(role, next(iter(options)))]
+                if issue := self.speech_launch_issue(role, profile):
+                    raise ValueError(issue)
+                if profile.key_role and not self.inference_keys.get(profile.key_role, {}).get(
+                    "active"
+                ):
+                    if not self.credentials_enabled:
+                        raise ValueError(
+                            f"Encrypt this workspace or enable plaintext storage before saving a key for {profile.key_role}."
+                        )
+                    raise ValueError(
+                        f"Save a key for {profile.key_role} in Settings before launching."
+                    )
+                speech[role] = profile.identity()
+            runs.append(
+                {
+                    "id": uuid4().hex,
+                    "started": now(),
+                    "target": name,
+                    "speech": speech,
+                    "record": record,
+                    "change": change,
+                    "provenance": provenance,
+                    "actor": actor,
+                    "mode": adapter.mode,
+                    "adapter": adapter.version,
+                    "tools_visible": adapter.tools_visible,
+                    "tool_policy": "mock" if s.mocks is not None else adapter.tool_policy,
+                    "caller": self.caller.identity() if s.persona and self.caller else None,
+                    "scenario": s.model_dump(),
+                    "project": project_name,
+                    "revision": revision,
+                    "attempts": [],
+                    "grades": [],
+                    "manual": manual,
+                    "execution": "queued",
+                    "verdict": "unjudged",
+                    "busy": True,
+                }
+            )
+            if name in self.target_labels:
+                runs[-1]["target_label"] = self.target_labels[name]["label"]
+                runs[-1]["target_account"] = self.target_labels[name]["account"]
+        return runs
+
+    def _plan(self, requested, actor):
+        source = self.path.read_text()
+        project = parse(source)
+        revision = digest(source)
+        integration_revision = self.integration_revision()
+        cases = []
+        if requested.dataset:
+            template = project.resolved.get(requested.selection)
+            if template is None:
+                raise ValueError("Choose one scenario to use as a case template.")
+            dataset = self.datasets.get(requested.dataset, requested.dataset_revision)
+            cases = dataset["cases"]
+            scenarios = [materialize(template, dataset["name"], case) for case in cases]
+            # Identify the same set across revisions, separately from regular launches.
+            selection = "dataset-" + digest([dataset["name"], template.id])
+            policy = self.gate.incomplete
+        else:
+            ids = project.suites.get(requested.selection, [requested.selection])
+            if not set(ids) <= project.resolved.keys():
+                raise ValueError("Choose a scenario or suite from the current project.")
+            scenarios = [project.resolved[id] for id in ids]
+            selection = requested.selection
+            policy = self.gate.suites.get(selection, self.gate.incomplete)
+        count = len(scenarios) * len(requested.targets) * requested.attempts
+        if count > 100:
+            raise ValueError("Use at most 100 planned attempts.")
+        if any(
+            s.persona
+            or s.interrupt
+            or getattr(s, "acoustics", None)
+            or getattr(s, "decision_prefix", None)
+            or any(c.kind in {"judge", "evaluator"} for c in s.checks)
+            for s in scenarios
+        ):
+            raise ValueError(
+                "Local plans require plain scripted text and checks that do not call a model "
+                "or plugin. Run acoustic conditions or decision prefixes from a compatible scenario."
+            )
+        scenarios = [s.model_copy(update={"repeats": requested.attempts}) for s in scenarios]
+        groups = []
+        targets = []
+        for target in requested.targets:
+            adapter = self.registry.get(target)
+            if not adapter or adapter.tool_policy != "mock" or adapter.mode != "text":
+                raise ValueError("Choose a built-in local demo target.")
+            targets.append({"name": target, "version": adapter.version})
+            runs = self._prepare_runs(
+                scenarios, target, project.project, revision, requested.change, actor
+            )
+            ids = [run["id"] for run in runs]
+            for index, run in enumerate(runs):
+                run["launch"] = {"selection": selection, "ids": ids, "incomplete": policy}
+                if cases:
+                    run["case"] = {
+                        "dataset": requested.dataset,
+                        "revision": requested.dataset_revision,
+                        "template": requested.selection,
+                        **cases[index],
+                    }
+                    run["launch"].update(
+                        dataset=requested.dataset,
+                        label=f"{requested.dataset} · {requested.selection}",
+                    )
+            groups.append(runs)
+        preview = {
+            "selection": requested.selection,
+            "dataset": requested.dataset,
+            "dataset_revision": requested.dataset_revision,
+            "project_revision": revision,
+            "integration_revision": integration_revision,
+            "targets": targets,
+            "attempts": requested.attempts,
+            "planned": count,
+            "mode": "local mock text",
+            "cases": [
+                {
+                    "id": cases[index]["id"] if cases else scenario.id,
+                    **({} if cases else {"name": scenario.name}),
+                    "turns": scenario.turns,
+                    "checks": [check.model_dump() for check in scenario.checks],
+                }
+                for index, scenario in enumerate(scenarios)
+            ],
+        }
+        preview["preview"] = digest([self.preview_session, requested.model_dump(), preview])
+        return preview, groups, scenarios
+
+    def plan_preview(self, requested):
+        return self._plan(requested, "api")[0]
+
+    def _saved_plan(self, key):
+        return self.db.execute(
+            "SELECT fingerprint, body FROM launch_plans WHERE key=?", (key,)
+        ).fetchone()
+
+    def plan_status(self, key):
+        saved = self._saved_plan(key)
+        if not saved:
+            raise ValueError("Launch plan receipt not found. Check the request key.")
+        body = json.loads(saved[1])
+        rows = self.db.execute(
+            """
+            SELECT id, json_extract(body,'$.execution'), json_extract(body,'$.busy'),
+                json_extract(body,'$.original_outcome')
+            FROM runs WHERE id IN (SELECT value FROM json_each(?)) ORDER BY rowid
+        """,
+            (json.dumps([id for group in body["launches"] for id in group["ids"]]),),
+        )
+        body["runs"] = [
+            {"id": id, "execution": state, "busy": bool(busy), "outcome": result}
+            for id, state, busy, result in rows
+        ]
+        return body
+
+    def start_plan(self, body, actor):
+        fingerprint = digest(body.model_dump())
+        if saved := self._saved_plan(body.key):
+            if saved[0] != fingerprint:
+                raise ValueError("Request key already used with different parameters.")
+            return self.plan_status(body.key)
+        stale = "The launch preview changed. Review it again before starting."
+        try:
+            preview, groups, scenarios = self._plan(body.selection, actor)
+        except ValueError:
+            raise LaunchRejected("plan_stale", stale) from None
+        if preview["preview"] != body.preview:
+            raise LaunchRejected("plan_stale", stale)
+        if sum(map(len, groups)) + len(self.jobs) > 100:
+            raise LaunchRejected("queue_full", "Wait for active runs and retry with the same key.")
+        receipt = {
+            "key": body.key,
+            "planned": preview["planned"],
+            "launches": [
+                {"target": target, "ids": [run["id"] for run in group]}
+                for target, group in zip(body.selection.targets, groups, strict=True)
+            ],
+        }
+        with self.db:
+            self.db.executemany(
+                "INSERT INTO runs VALUES (?,?)",
+                ((run["id"], json.dumps(run)) for group in groups for run in group),
+            )
+            self.db.execute(
+                "INSERT INTO launch_plans VALUES(?,?,?)",
+                (
+                    body.key,
+                    fingerprint,
+                    json.dumps(receipt),
+                ),
+            )
+        lock = asyncio.Lock()
+        for group in groups:
+            for run, scenario in zip(group, scenarios, strict=True):
+                self.schedule(run, self._execute_plan_run(lock, run, scenario))
+        return self.plan_status(body.key)
+
+    async def _execute_plan_run(self, lock, run, scenario):
+        async with lock:
+            await self.execute(run, scenario)
+
+    def cancel_plan(self, key):
+        receipt = self.plan_status(key)
+        for row in receipt["runs"]:
+            task = self.jobs.get(row["id"])
+            if task and row["execution"] == "queued":
+                task.cancel()
+        return {"key": key}
+
     def _membership(self, id):
         launch = self.get(id).get("launch")
         if not launch:
@@ -844,26 +1549,54 @@ class Workspace:
             raise ValueError("Inconsistent launch membership.")
         return launch
 
+    def baselines(self, id):
+        launch = self._membership(id)
+        return _records(
+            self.db.execute(
+                """SELECT id, json_extract(body,'$.started') AS started,
+                    json_extract(body,'$.change') AS change, json_extract(body,'$.target') AS target
+                FROM runs WHERE json_extract(body,'$.launch.selection')=?
+                    AND json_extract(body,'$.launch.dataset') IS ?
+                    AND id=json_extract(body,'$.launch.ids[0]') AND id != ?
+                ORDER BY rowid DESC LIMIT 100""",
+                (launch["selection"], launch.get("dataset"), launch["ids"][0]),
+            )
+        )
+
     def _comparison(self, id, baseline):
         launch = self._membership(id)
         first = launch["ids"][0]
         if not baseline:
             row = self.db.execute(
                 """SELECT id FROM runs WHERE rowid < (SELECT rowid FROM runs WHERE id=?)
-                AND json_extract(body,'$.launch.selection')=? ORDER BY rowid DESC LIMIT 1""",
-                (first, launch["selection"]),
+                AND json_extract(body,'$.launch.selection')=?
+                AND json_extract(body,'$.launch.dataset') IS ? ORDER BY rowid DESC LIMIT 1""",
+                (first, launch["selection"], launch.get("dataset")),
             ).fetchone()
             if not row:
                 raise ValueError("No earlier launch for this selection. Choose a baseline run ID.")
             baseline = row[0]
         previous = self._membership(baseline)
-        if previous["selection"] != launch["selection"] or first in previous["ids"]:
+        if (
+            previous["selection"] != launch["selection"]
+            or previous.get("dataset") != launch.get("dataset")
+            or first in previous["ids"]
+        ):
             raise ValueError("Choose a different launch of the same scenario or suite.")
         return previous, launch
 
     def regression_report(self, id, baseline=""):
         previous, launch = self._comparison(id, baseline)
-        rows = regressions(launch_results(previous, self.get), launch_results(launch, self.get))
+        measurements = {}
+
+        def get(run_id):
+            run = self.get(run_id)
+            if captured := voice_measurements(run):
+                measurements[run_id] = captured
+            return run
+
+        rows = regressions(launch_results(previous, get), launch_results(launch, get))
+        voice_timing = voice_timing_comparison(rows, measurements)
         return {
             "selection": launch["selection"],
             "baseline": previous["ids"][0],
@@ -875,6 +1608,7 @@ class Workspace:
                 "total": len(rows),
             },
             "rows": rows,
+            **({"voice_timing": voice_timing} if voice_timing is not None else {}),
         }
 
     def verification(self, id):
@@ -887,6 +1621,45 @@ class Workspace:
         if len(rows) != len(launch["ids"]):
             raise ValueError("Missing evidence for this launch.")
         return report((row[0] for row in rows), launch["incomplete"])
+
+    def _report_destination(self):
+        # Only a public display label is allowed. Never inspect plugin configuration.
+        label = os.getenv("STUDIO_REPORT_DESTINATION_LABEL", "").strip()
+        if (
+            1 <= len(label) <= 64
+            and label.replace(" ", "").replace("-", "").isalpha()
+            and not re.search(r"\S{25}", label)
+        ):
+            return label
+        return None
+
+    def trace_import(self, trace, revision=None):
+        draft = trace.preview(False)
+        if revision is not None and revision != draft["revision"]:
+            raise ValueError("The file changed. Preview the trace again before importing.")
+        with self.db:
+            if revision is not None:
+                added = self.db.execute(
+                    "INSERT OR IGNORE INTO redacted_traces VALUES (?,?,?)",
+                    (trace.trace, revision, trace.model_dump_json()),
+                ).rowcount
+            else:
+                added = 0
+            saved = self.db.execute(
+                "SELECT revision FROM redacted_traces WHERE id=?", (trace.trace,)
+            ).fetchone()
+            if saved and saved[0] != draft["revision"]:
+                raise ValueError("This trace ID already belongs to a different file.")
+        return {**draft, "duplicate": bool(saved and not added)}
+
+    def saved_trace(self, id):
+        saved = self.db.execute("SELECT body FROM redacted_traces WHERE id=?", (id,)).fetchone()
+        if not saved:
+            raise ValueError("Trace unavailable in this workspace.")
+        return json.loads(saved[0])
+
+    def trace_report(self, id, number):
+        return redacted_report(self.get(id), number)
 
     async def preview_report(self, id):
         gate = self.verification(id)
@@ -916,12 +1689,22 @@ class Workspace:
             "integration": self.integration.identity() if self.integration else None,
         }
         if self.integration:
+            destination = self._report_destination()
+            if destination:
+                preview["destination"] = destination
             # Bind the exact rendered text to a short-lived, single-use preview.
             request_id = digest([self._membership(id)["ids"], preview])
             token = uuid4().hex
             if len(self.report_previews) >= 100:
                 self.report_previews.pop(next(iter(self.report_previews)))
-            self.report_previews[token] = (id, time.monotonic() + 300, text, request_id)
+            self.report_previews[token] = (
+                id,
+                time.monotonic() + 300,
+                text,
+                request_id,
+                self.integration,
+                destination,
+            )
             preview.update(token=token, request_id=request_id)
         return preview
 
@@ -929,7 +1712,9 @@ class Workspace:
         saved = self.report_previews.get(token)
         if not self.integration or not saved or saved[0] != id or time.monotonic() >= saved[1]:
             raise ValueError("Preview the report again before publishing.")
-        _, _, text, request_id = self.report_previews.pop(token)
+        _, _, text, request_id, integration, destination = self.report_previews.pop(token)
+        if self.integration is not integration or self._report_destination() != destination:
+            raise ValueError("Preview the report again. The destination changed.")
         if request_id in self.publishing:
             raise ValueError("This report is already being published.")
         self.publishing.add(request_id)
@@ -949,9 +1734,12 @@ class Workspace:
         id = run["id"]
         task = asyncio.create_task(work)
         self.jobs[id] = task
+        if run["target"] == "livekit-sip":
+            self.sip_jobs.add(id)
 
         def done(task):
             self.jobs.pop(id, None)
+            self.sip_jobs.discard(id)
             self.queues.pop(id, None)
             if task.cancelled() or task.exception():
                 self.interrupt(id, "cancelled" if task.cancelled() else "failed")
@@ -1115,6 +1903,8 @@ class Workspace:
 
     async def attempt(self, run, s):
         adapter = self.registry[run["target"]]
+        if s.decision_prefix and not adapter.supports_decisions:
+            raise ValueError("The target no longer supports mock decision prefixes.")
         if s.mocks is not None:
             if adapter.mock_factory is None or set(adapter.mock_tools) != s.mocks.keys():
                 raise ValueError("The target no longer supports these mock tools.")
@@ -1126,11 +1916,17 @@ class Workspace:
             if profile.key_role:
                 profile = self.key_models[profile.key_role]
             session.speech_env.update(profile.environment(role))
+        if s.acoustics:
+            if not adapter.acoustic_fixtures or not isinstance(session, PcmCall):
+                raise ValueError("The target no longer supports acoustic conditions.")
+            session.acoustics = s.acoustics.model_dump()
         attempt = {"execution": "running", "events": []}
         run["attempts"].append(attempt)
         events = attempt["events"]
         fd = audio = None
         try:
+            if s.decision_prefix and not callable(getattr(session, "decide", None)):
+                raise ValueError("The mock session cannot evaluate a decision prefix.")
             if run["target"] in self.speech and session.speech_env.get("STUDIO_STT_URL") == "apple":
                 await apple.recognize(self.apple_helper, session.speech_env["STUDIO_STT_MODEL"])
                 session.speech_env["STUDIO_APPLE_HELPER"] = self.apple_helper
@@ -1149,17 +1945,30 @@ class Workspace:
             live = run["manual"] and run["target"] in self.speech
             if live:
                 session.live = True
-            async with asyncio.timeout(60):
-                if isinstance(session, VapiCall):
-                    attempt["call_id"] = await session.create()
-                    self.store(run)
-                await session.start()
-                if isinstance(session, PcmCall):
-                    if session.greeting_unavailable:
-                        attempt["greeting_unavailable"] = True
-                    elif session.greeting:
-                        attempt["greeting"] = session.greeting
-                    self.store(run)
+            try:
+                async with asyncio.timeout(60):
+                    if isinstance(session, VapiCall):
+                        attempt["call_id"] = await session.create()
+                        self.store(run)
+                    await session.start()
+                    if isinstance(session, PcmCall):
+                        if session.greeting_unavailable:
+                            attempt["greeting_unavailable"] = True
+                        elif session.greeting:
+                            attempt["greeting"] = session.greeting
+                        self.store(run)
+            except VapiTransportError as exc:
+                attempt["call_id"] = exc.call_id
+                raise
+            except TimeoutError:
+                if not isinstance(session, VapiCall):
+                    raise
+                if "call_id" in attempt:
+                    raise VapiTransportError(attempt["call_id"], "Audio setup timed out.") from None
+                raise HostedTargetError(
+                    "Call setup timed out. Studio could not confirm whether Vapi created the "
+                    "call. Check Vapi call logs before retrying."
+                ) from None
             if run["target"] in self.speech:
                 self.live[run["id"]] = session
             limit = 50 if run["manual"] else (s.max_turns if s.persona else len(s.turns))
@@ -1212,7 +2021,12 @@ class Workspace:
                     }
                 first_turn = turn
                 async with asyncio.timeout(220 if pair else 100) as timeout:
-                    async for event in session.turn(text):
+                    stream = (
+                        session.decide(deepcopy(s.decision_prefix), text)
+                        if s.decision_prefix
+                        else session.turn(text)
+                    )
+                    async for event in stream:
                         data = Event.model_validate(event).model_dump()
                         if (
                             (pair or live)
@@ -1236,6 +2050,13 @@ class Workspace:
                             raise ValueError("Event limit reached")
                         if event.kind == "agent":
                             received = True
+                            if isinstance(session, PcmCall):
+                                evidence_id = str(len(events) + 1)
+                                if timing := data["data"].pop("voice_timing", None):
+                                    attempt.setdefault("voice_timing", {})[evidence_id] = timing
+                                offset = data["data"].pop("recording_offset_ms", None)
+                                if offset is not None:
+                                    attempt.setdefault("audio_chapters", {})[evidence_id] = offset
                             data["latency_ms"] = round((time.monotonic() - start) * 1000)
                         events.append(dict(id=len(events) + 1, turn=event_turn, at=now(), **data))
                         self.store(run)
@@ -1326,11 +2147,18 @@ class Workspace:
         if len(runs) + len(self.jobs) > 100:
             raise ValueError("Queue full. Wait for active jobs to finish.")
         request_id = uuid4().hex
+        work = []
         for run in runs:
             if run["busy"] or run["id"] in self.jobs:
                 raise ValueError("Run is busy")
-            if run["scenario"]["id"] not in scenarios:
+            scenario = (
+                Scenario.model_validate(run["scenario"])
+                if run.get("case")
+                else scenarios.get(run["scenario"]["id"])
+            )
+            if scenario is None:
                 raise ValueError("Original scenario ID no longer exists")
+            work.append((run, scenario))
             run["busy"] = True
             # Consecutive cancellations can leave the same grade and error.
             run["grading_request"] = request_id
@@ -1340,8 +2168,8 @@ class Workspace:
                 "UPDATE runs SET body=? WHERE id=?",
                 ((json.dumps(r, allow_nan=False), r["id"]) for r in runs),
             )
-        for run in runs:
-            self.schedule(run, self.grade(run, scenarios[run["scenario"]["id"]]))
+        for run, scenario in work:
+            self.schedule(run, self.grade(run, scenario))
 
     def rejudge(self, id, revision=None):
         source = self.path.read_text()
@@ -1369,7 +2197,9 @@ class Workspace:
                 raise ValueError("Inconsistent launch membership.")
             seen.add(identity)
             requests.append(run.get("grading_request"))
-            scenario = scenarios.get(name)
+            scenario = (
+                Scenario.model_validate(run["scenario"]) if run.get("case") else scenarios.get(name)
+            )
             if scenario:
                 evaluator_checks += len(run["attempts"]) * sum(
                     c.kind == "evaluator" for c in scenario.checks
@@ -1420,8 +2250,7 @@ class Workspace:
         self._queue_grades(runs, scenarios)
         return {"ids": [row["id"] for row in rows]}
 
-    def failure_draft(self, id, grade, attempt, include_caller=False):
-        run = self.get(id)
+    def _failed_checks(self, run, grade, attempt):
         if not 1 <= grade <= len(run["grades"]):
             raise ValueError("Choose an available grading version")
         edition = run["grades"][grade - 1]
@@ -1435,6 +2264,24 @@ class Workspace:
         ]
         if not checks:
             raise ValueError("Choose an attempt with failed checks")
+        return checks
+
+    def valid_case_source(self, source):
+        try:
+            run = self.get(source.run)
+            if run["busy"] or run["execution"] != "completed":
+                return False
+            checks = self._failed_checks(run, source.grade, source.attempt)
+        except ValueError:
+            return False
+        requested = set(source.checks)
+        return len(requested) == len(source.checks) and requested <= {
+            rule["name"] for rule in checks
+        }
+
+    def failure_draft(self, id, grade, attempt, include_caller=False):
+        run = self.get(id)
+        checks = self._failed_checks(run, grade, attempt)
         turns = []
         for event in run["attempts"][attempt - 1]["events"]:
             if event["kind"] == "caller":

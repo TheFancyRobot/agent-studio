@@ -14,6 +14,8 @@ Use a reference outcome to record how you would grade a specific check on a reco
 3. If you have a [judge configured](/agent-studio/guides/inference/), inspect its cited events. **Agrees** means its answer matches your saved label. **Disagrees** means the two outcomes differ. An unavailable judge or invalid citation is excluded from the comparison. An explicit **Inconclusive** judgment with valid citations counts.
 4. To test another model, change the judge settings and restart Studio. Open the same run, choose **Rejudge** and compare grading versions. Rejudging sends saved evidence to the selected judge and may cost money. The agent stays idle.
 
+Unsaved selections stay with the grade, attempt and check while this run is open. Return to that grade to finish. If another reviewer changed the saved label, discard the stale draft and review their choice. Save before leaving or reloading the run.
+
 References apply only to the same run, attempt and unchanged check definition. Changing the criterion, name, turn, required or critical flag starts an unlabeled comparison. Changing the judge or reordering checks preserves matching references. Saving a correction updates comparisons for every matching grade.
 
 ## Read agreement and coverage

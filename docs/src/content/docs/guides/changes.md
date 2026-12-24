@@ -9,10 +9,12 @@ A change reference groups related runs in this workspace. Use a stable label suc
 
 ## Check a fix
 
-1. [Start a workspace](/agent-studio/guides/quickstart/). Select **Reschedule an appointment**, enter `fix-17` in **Change reference** and run against **demo**.
+1. [Add the examples](/agent-studio/guides/quickstart/#try-the-examples) if needed. Select **Reschedule an appointment**, enter `fix-17` in **Change reference** and run against **demo**.
 2. Pin the failing run. Select **Run again**, keep the same reference and choose **demo-fixed**. Run the test.
 3. Open **Changes** in the sidebar. Search for `fix-17`. In a fresh workspace, expect two judged runs, one failed and one passed. The failure remains visible after the fix.
 4. Select the reference to see its exact runs. Open the passing run and choose **Compare with pinned run** to inspect the changed tool arguments. Opening a specific run turns off **Follow**.
+
+Open a count such as **1 failed** to see just those runs. After opening a run, use **Back to Changes** or browser Back. Studio restores the search, page, filter and focused row in the same tab. If a run moved or no longer matches, adjust the filter or search again. **Back to All runs** works the same way in run history. This search context stays in memory and is lost on reload.
 
 A suite applies its reference to each scenario run. Each run counts once, even with repeated attempts or multiple grading versions. Search is case-sensitive and literal. It can find both `fix-17` and `fix-170`. Selecting a row matches only that reference, ignoring surrounding whitespace. Use **Untagged runs** to inspect missing or whitespace-only references.
 
@@ -42,7 +44,7 @@ These are statements supplied by the launcher. Studio never checks out code or q
 
 ## Triage a run
 
-Open a finished run and find **Run triage** beside the checks. Select the latest grading version, then **Add triage note**. Enter a team or owner label, choose a disposition and record the evidence behind your decision. For example, “Event 5 saved Thursday after the caller asked for Friday.” Choose **Save note**. Find the run again by searching for the owner or disposition in **Search workspace**. This search covers the 100 most recent runs.
+Open a finished run and find **Run triage** beside the checks. Select the latest grading version, then **Add triage note**. Enter a team or owner label, choose a disposition and record the evidence behind your decision. For example, “Event 5 saved Thursday after the caller asked for Friday.” Choose **Save note**. Find the run again by searching for the owner or disposition in **Search workspace**. This search covers the 100 most recent runs. Choose **Search all runs** to find older matches by the latest owner or disposition. The search excludes note text.
 
 | Disposition | Use it when |
 | --- | --- |
@@ -113,3 +115,24 @@ With the [local service running](/agent-studio/guides/automation/), try these co
 MCP exposes the same `changes` and `runs` arguments. REST uses `GET /api/changes?search=fix` and `GET /api/runs?change=fix-17`. Omit `change` for all runs. Send an empty value for untagged runs. URL-encode special characters such as `#` as `%23`.
 
 Both lists return up to 100 entries, newest first. Use **Next** or increment `offset` by 100 until you receive fewer than 100. If new runs start while paging, refresh from the first page. Use the returned run ID with `show` to read its evidence.
+
+
+## Record an optional human review
+
+Open a change reference in **Changes** and expand **Human review**. You can record **Pass**, **Needs work** or **Inconclusive**. Add an optional reviewer label, a short note and up to ten evidence run IDs from that change. The reviewer label is supplied by the person recording the outcome. Choose **Clear current outcome** to remove the current label. The previous decisions stay in local review history. A review can record work done outside Studio without a run link.
+
+Expand **Share review summary** to preview the exact text before copying. It includes the decision and time. Choose separately whether to include the note and whether to include the change reference, reviewer label and evidence run IDs. Run data and private transcript evidence remain in the workspace. If two clients update the same review, Studio asks the second client to load the latest outcome before applying its draft.
+
+Teams may skip this step. Human review outcomes are recorded separately from test verdicts, coverage counts and CI gates. Use `GET /api/change-review?change=REF` to read the current revision, then `POST /api/change-review` with `change`, `revision` and `decision` to record a local outcome. The matching CLI and MCP commands are `change_review` and `save_change_review`.
+
+## Compare release trends
+
+Start dataset plans with a change reference for each release. Open **Changes → Release trends** and expand a case group. Each row shows the original passed and failed attempts, the planned count, and any inconclusive attempts. **Unstable** means that the same setup recorded both a pass and a failure for that change. Use the run buttons to inspect the original result and its evidence. Rejudging preserves the trend.
+
+Groups have the same case revision, scenario template, target, saved environment and evaluation definition. A changed criterion or case revision appears in a separate group. Compare the counts when attempt totals differ. The view covers the latest 200 graded dataset runs with change references. It leaves the automated gate and any human release decision independent.
+
+## Open the optional review inbox
+
+Open **Changes → Review inbox** to find runs explicitly marked **Investigating** or **Confirmed** through Run triage. Search by owner, change reference or scenario. Open the run for its original evidence and triage notes, then use **Back to Review inbox** to return to the result. Updating the disposition to **Resolved** or **Expected** removes it from the inbox and preserves the notes in the run.
+
+Use the inbox only if it fits your process. Studio leaves untriaged runs in ordinary history and does not create review items automatically. The inbox uses local workspace access. Team evidence access and retention checks are separate milestones.

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Mic, MicOff, Play, Send, Square } from "lucide-react";
 import type { Run } from "./types";
+import { recordedTarget } from "./Targets";
 
 function encode(samples: Float32Array) {
   const pcm = new DataView(new ArrayBuffer(samples.length * 2));
@@ -22,9 +23,11 @@ export function VoiceTurn({
   run,
   loading,
   send: submit,
+  onCapture,
   children,
 }: {
   run: Run;
+  onCapture: (active: boolean) => void;
   loading: boolean;
   send: (pcm: string, accepted: () => void) => void;
   children: React.ReactNode;
@@ -37,7 +40,7 @@ export function VoiceTurn({
   function send(pcm: string) {
     submit(pcm, () => setActive(null));
   }
-  const [error, setError] = useState("");
+  const [error, setError] = useState(false);
   const [seconds, setSeconds] = useState<number>();
   const [clip, setClip] = useState<AudioBuffer>();
   const [muted, setMuted] = useState(false);
@@ -50,6 +53,7 @@ export function VoiceTurn({
 
   useEffect(() => {
     if (!active) return;
+    onCapture(true);
     let disposed = false;
     let watchdog: number | undefined;
     let stream: MediaStream | undefined;
@@ -60,9 +64,7 @@ export function VoiceTurn({
     }
     function fail() {
       if (disposed) return;
-      setError(
-        "Couldn’t record. Check microphone access and your input device, or type a message.",
-      );
+      setError(true);
       setActive(null);
     }
     async function start() {
@@ -118,6 +120,7 @@ export function VoiceTurn({
       disposed = true;
       document.removeEventListener("visibilitychange", hide);
       release();
+      onCapture(false);
       node.current?.port.close();
       node.current = null;
       player.current = null;
@@ -130,7 +133,7 @@ export function VoiceTurn({
       setPlaying(false);
       mic.current?.focus();
     };
-  }, [active]);
+  }, [active, onCapture]);
 
   const status = (run.live || active?.reply || advanced) && (
     <p className="w-full text-sm" role="status">
@@ -146,7 +149,7 @@ export function VoiceTurn({
   if (!active)
     return (
       <>
-        {status}
+        {!error && status}
         {!run.live && children}
         {turn && (
           <button
@@ -155,7 +158,7 @@ export function VoiceTurn({
             className="btn"
             disabled={loading}
             onClick={() => {
-              setError("");
+              setError(false);
               setActive({ turn, reply: !!run.live });
             }}
           >
@@ -163,9 +166,22 @@ export function VoiceTurn({
             {run.live ? "Record reply" : "Record"}
           </button>
         )}
+        {turn && (
+          <p className="muted text-sm w-full">
+            Record a temporary clip for up to 30 seconds. Preview or discard
+            before sending.{" "}
+            {run.record
+              ? "Call recording is on. Studio saves both voices locally after the attempt completes."
+              : "Call recording is off. Sent audio goes to the target."}
+            {run.live && " End and evaluate returns when the agent finishes."}
+          </p>
+        )}
         {error && (
           <p className="text-error w-full" role="alert">
-            {error}
+            Couldn’t record. Check microphone access and your input device.{" "}
+            {run.live
+              ? "Try Record reply again or type when the agent finishes speaking."
+              : "Type a message or try Record again."}
           </p>
         )}
       </>
@@ -186,8 +202,14 @@ export function VoiceTurn({
   return (
     <>
       {status}
-      <p className="w-full muted">
-        Voice to <strong>{run.target}</strong> ·{" "}
+      <p className="w-full muted wrap-anywhere">
+        This clip is unsent.{" "}
+        {clip
+          ? "Send or discard it to return to the conversation."
+          : seconds === undefined
+            ? "Discard to cancel the request."
+            : "Stop to preview without sending."}{" "}
+        Voice to <strong>{recordedTarget(run)}</strong> ·{" "}
         {run.record ? "Call recording on" : "Call recording off"}
       </p>
       {clip ? (

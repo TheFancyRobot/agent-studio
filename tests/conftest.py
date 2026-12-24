@@ -11,6 +11,9 @@ def key_store(monkeypatch):
         def set_password(self, service, name, value):
             keys[service, name] = value
 
+        def delete_password(self, service, name):
+            del keys[service, name]
+
         def get_password(self, service, name):
             return keys.get((service, name))
 

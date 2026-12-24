@@ -1,0 +1,57 @@
+---
+title: Deploy a Vapi pizza squad
+description: Test a fictional delivery across four assistants and check the price returned by a Vapi code tool.
+sidebar:
+  order: 7
+---
+
+Juniper Pizza is a fictional restaurant. The host routes the caller to Orders or the kitchen. Orders hands a complete cart to Checkout. Checkout calls `price_pizza`, reads back the quote and asks for **confirm order**. A separate confirmation hands a simulated ticket to Kitchen. A change before confirmation sends the cart back for review.
+
+The [example source](https://github.com/TheFancyRobot/agent-studio/tree/main/examples/vapi_pizza) includes all four assistants, inline tools, a deployment script and four Studio scenarios. No phone number, webhook, point of sale or payment service is needed. Ticket 417 is always in the oven and 618 is always out for delivery. These fixtures do not track previous calls.
+
+:::caution[Use a test organization]
+Use fictional details only. Vapi can retain transcripts and tool arguments. Voice and chat runs can spend credits. Use a private key that can list, read and create assistants and squads. Check whether your organization supports [code tools](https://github.com/VapiAI/skills/blob/main/create-tool/SKILL.md) before deploying. A saved configuration alone does not prove execution.
+:::
+
+## Deploy from a checkout
+
+Use the [source setup](/agent-studio/guides/quickstart/). Run these commands at the repository root. Preview the full configuration offline first.
+
+```sh
+.venv/bin/python -m examples.vapi_pizza.deploy
+```
+
+To use a [saved account](/agent-studio/guides/accounts/), finish active runs and stop Studio to release the workspace lock. Substitute your workspace directory and profile for the examples below. Unlock the workspace normally when prompted.
+
+```sh
+.venv/bin/python -m examples.vapi_pizza.deploy --profile qa --workspace ~/.local/share/agent-studio/workspace --apply
+```
+
+To keep Studio running, omit `--workspace` and supply `STUDIO_VAPI_QA_KEY` and `STUDIO_VAPI_QA_ORG_ID` to the script through your secret manager. This mode uses the named environment profile only. Keep keys out of command arguments, logs and YAML.
+
+A saved or supplied organization ID pins the destination. Studio checks it against the organization returned for existing assistants and squads. An empty catalog cannot confirm a pin, so the script stops before creating anything. For a brand-new, empty organization, verify the test key and organization in Vapi first. To bootstrap using that key alone, run in environment mode without an organization ID. This first deployment relies entirely on the organization owning the key.
+
+Expect four verified assistant names and **Juniper Pizza Demo** with its squad ID. Deployment makes no call. It creates missing resources, checks the saved settings and reuses matching resources. Run one deployment at a time. If a request fails, inspect the Vapi dashboard before retrying. A partial deployment can leave assistants behind. Resolve duplicate names or conflicting settings manually. The script never overwrites or deletes a resource. To remove the demo, verify the IDs and remove its squad first, then its four assistants. The tools live on the assistants.
+
+## Test one delivery
+
+1. Enable [Vapi voice](/agent-studio/guides/vapi/) and configure both speech roles. For a saved account, start Studio and unlock your workspace. For an environment-only server profile, supply `STUDIO_VAPI_QA_KEY` to Studio and set `STUDIO_VAPI_QA_ORG_ID` to the verified organization ID even if you omitted it for the initial deployment. Set `STUDIO_VAPI_QA_SQUAD_ID` to the returned squad ID and include `qa` in both `STUDIO_VAPI_PROFILES` and `STUDIO_VAPI_VOICE_PROFILES` before starting Studio.
+2. In an empty test workspace, choose **Create scenario → Project YAML** and replace the editor contents with the [scenario file](https://github.com/TheFancyRobot/agent-studio/blob/main/examples/vapi_pizza/studio.yaml). In an existing project, choose **Edit → Project YAML** and merge only the new scenarios and suite into the corresponding lists to preserve existing definitions. Choose **Preview**, check the changes, then choose **Save changes**.
+3. Select **Confirm a delivery with a side**. The placeholder target is intentionally unavailable. For a saved account, choose **Refresh targets** in **Test setup**, then select **Juniper Pizza Demo · Squad · Voice** under your account in **Target**. For an environment profile, select `vapi-squad-voice.qa`. For a suite, use **Target override**. Selecting an individual assistant skips the squad routing.
+4. Review the target and costs, then run one attempt. The script orders a large pepperoni with garlic knots for delivery to 10 Test Lane under Alex, then says “Confirm order.” Expect a $27 quote, a confirmation prompt and demo ticket 618. Verify names and amounts manually. The text checks look for phrases and cannot establish a correct tool result.
+
+The other tests change a garden pizza before cancelling, ask about pickup ticket 417 and ask about a severe allergy. Delivery is limited to the two fictional addresses 10 Test Lane and 22 Demo Way. The [handoff rule](https://docs.vapi.ai/squads/handoff/messages-and-rejection) checks the latest caller message for the confirmation phrase. Never rely on this demonstration for actual purchase authorization.
+
+## Check the quote
+
+In Vapi, open the finished call and find the `price_pizza` result. For the delivery above, expect $18 for the pizza, $5 for garlic knots and $4 for delivery. The tool returns amounts in cents and an estimate in minutes.
+
+```json
+{"ok":true,"pizza_cents":1800,"knots_cents":500,"delivery_cents":400,"total_cents":2700,"eta_minutes":40}
+```
+
+## Cost and verification
+
+The demo uses Gemini 2.5 Flash-Lite, AssemblyAI Universal Streaming English and a shared Cartesia voice. These providers had the lowest starting estimates in the three categories on the [Vapi calculator](https://vapi.ai/pricing) when tested. Actual cost depends on usage and account terms. Each assistant limits responses to 160 tokens and sets a 120-second maximum. The demo disables Vapi audio and video recording, live listening and control links, summaries and success evaluations. If you deployed an earlier version, turn off live listening, live control and video recording on all four demo assistants before checking them again.
+
+A live test with [Vapi Web SDK](https://docs.vapi.ai/quickstart/web) 3.1.1 sent scripted text during a browser voice call. It reached all four assistants, returned 2700 cents and handed the confirmed cart to Kitchen. The transcript rendered some names and address words incorrectly. The structured ticket retained the intended values. This check did not exercise microphone recognition or Studio’s direct audio transport. A separate chat request required a payment method. Check your account before selecting Chat.

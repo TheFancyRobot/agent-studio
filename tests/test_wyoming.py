@@ -13,6 +13,8 @@ from wyoming.asr import Transcript, TranscriptChunk, TranscriptStart, Transcript
 from wyoming.audio import AudioChunk, AudioStart, AudioStop
 from wyoming.event import Event, async_read_event, async_write_event
 
+from agent_studio.wyoming import recognizer_available
+
 
 @pytest.fixture(autouse=True)
 def clear_speech_env(monkeypatch):
@@ -65,6 +67,57 @@ async def service(monkeypatch, handler):
             monkeypatch.setenv(f"STUDIO_{role}_URL", url)
         async with asyncio.timeout(5):
             yield
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        b"HTTP/1.0 200 OK\r\n",
+        b"[]\n",
+        b"{}\n",
+        b'{"type":"info","data_length":999999999}\n',
+        b'{"type":"info","data":null}\n',
+        Event(type="info", data={"tts": [{"name": "voice"}]}),
+        Event(type="info", data={"asr": "whisper"}),
+        Event(type="info", data={"asr": [None]}),
+        Event(type="info", data={"asr": [{"name": "whisper", "installed": True, "models": []}]}),
+        Event(
+            type="info",
+            data={
+                "asr": [
+                    {
+                        "name": "whisper",
+                        "installed": True,
+                        "models": [{"name": "base", "installed": False}],
+                    }
+                ]
+            },
+        ),
+    ],
+)
+async def test_describe_rejects_unusable_recognizers(monkeypatch, reply):
+    requests = []
+
+    async def respond(reader, writer):
+        requests.append((await async_read_event(reader)).type)
+        if isinstance(reply, bytes):
+            writer.write(reply)
+            await writer.drain()
+        else:
+            await async_write_event(reply, writer)
+        await reader.read()
+
+    async with service(monkeypatch, respond):
+        assert not await recognizer_available(os.environ["STUDIO_STT_URL"])
+    assert requests == ["describe"]
+
+
+async def test_describe_times_out_on_silent_listener(monkeypatch):
+    async def silent(reader, writer):
+        await reader.read()
+
+    async with service(monkeypatch, silent), asyncio.timeout(3):
+        assert not await recognizer_available(os.environ["STUDIO_STT_URL"])
 
 
 async def test_speech_round_trip(monkeypatch):

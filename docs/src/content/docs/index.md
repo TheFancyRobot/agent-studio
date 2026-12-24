@@ -11,11 +11,11 @@ Agent Studio is a local-first tool for AI integration engineers. Its purpose is 
 
 Before using private evidence or real credentials, read the [local threat model](/agent-studio/reference/threat-model/).
 
-## Start with a scheduling regression
+## Design your first test
 
-1. [Write a test](/agent-studio/guides/write-a-test/) that catches an incorrect appointment day.
+1. [Write a test](/agent-studio/guides/write-a-test/) for your agent or [try the offline examples](/agent-studio/guides/quickstart/#try-the-examples).
 2. [Choose the evidence](/agent-studio/guides/choose-a-mode/) a connection can actually provide.
-3. [Interpret a result](/agent-studio/reference/verdicts/) when the caller hears a confirmation but the scheduling tool disagrees.
+3. [Interpret a result](/agent-studio/reference/verdicts/) using the transcript and tool events.
 4. [Verify a change](/agent-studio/guides/changes/) across scenarios, targets and test clients.
 
 ## How the pieces fit

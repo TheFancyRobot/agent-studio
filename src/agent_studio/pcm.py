@@ -3,18 +3,26 @@
 import asyncio
 import base64
 import json
+import math
+import random
+import sys
 import time
 import wave
+from array import array
+from importlib.metadata import version
 from uuid import uuid4
 
 from pipecat.audio.utils import create_file_resampler, is_silence, mix_channels, pcm_to_wav
 from pipecat.evals.client_transport import EvalClientRecorder
 from websockets.asyncio.client import connect
+from websockets.exceptions import ConnectionClosedOK
 
 from . import deepgram, elevenlabs
 from .providers import synthesize, transcribe
 from .realtime import Realtime
+from .schema import AcousticCondition
 from .sdk import Event
+from .verification import VOICE_TIMING_CLOCK, VOICE_TIMING_DEFINITION
 
 QUIET = 0.8
 
@@ -40,6 +48,31 @@ async def caller_audio(text, output_rate):
         return await create_file_resampler().resample(audio, rate, output_rate)
 
 
+def apply_acoustics(pcm, rate, condition):
+    if condition is None or condition.fixture == "quiet":
+        return pcm
+    samples = array("h", pcm)
+    if sys.byteorder == "big":
+        samples.byteswap()
+    if condition.fixture == "noise":
+        rng = random.Random(condition.seed)
+        for i, sample in enumerate(samples):
+            noise = int(rng.random() * 2401) - 1200
+            samples[i] = max(-32768, min(32767, sample + noise))
+    else:
+        high = math.exp(-2 * math.pi * 300 / rate)
+        low = 1 - math.exp(-2 * math.pi * 3400 / rate)
+        previous = filtered = output = 0
+        for i, sample in enumerate(samples):
+            filtered = high * (filtered + sample - previous)
+            output += low * (filtered - output)
+            samples[i] = max(-32768, min(32767, round(output)))
+            previous = sample
+    if sys.byteorder == "big":
+        samples.byteswap()
+    return samples.tobytes()
+
+
 class PcmSocket:
     def __init__(
         self,
@@ -52,8 +85,10 @@ class PcmSocket:
         settings=None,
         *,
         eleven=False,
+        acoustics=None,
     ):
         self.rate = rate
+        self.acoustics = AcousticCondition.model_validate(acoustics) if acoustics else None
         self.frame = rate * 2 // 50  # 20 ms of mono PCM16.
         self.key = key
         self.livekit = settings if settings and settings["type"] == "livekit" else None
@@ -68,9 +103,21 @@ class PcmSocket:
         self.url, self.live, self.record_path = url, live, record_path
         self.expect_greeting = expect_greeting
         self.recorder = EvalClientRecorder(self.rate) if record_path else None
+        self.recorded_bot_end = self.reply_audio_offset = None
+        self.chapter_tracks = None
+        self.chapter_gap = None
+        if self.recorder and version("pipecat-ai") == "1.19.0":
+            bot = getattr(getattr(self.recorder, "_bot", None), "_chunks", None)
+            user = getattr(getattr(self.recorder, "_user", None), "_chunks", None)
+            gap = getattr(self.recorder, "GAP_S", None)
+            if isinstance(bot, list) and isinstance(user, list) and isinstance(gap, (int, float)):
+                self.chapter_tracks = bot, user
+                self.chapter_gap = gap
+        self.recorded_bot_frames = 0
         self.socket = self.reader = None
         self.window = self.clip = None
         self.segment = self.started = None
+        self.caller_end = self.caller_prepare_ms = None
         self.last_voice = 0
         self.settling = self.ambiguous = False
         self.audio_done = self.awaiting_old_end = False
@@ -125,6 +172,33 @@ class PcmSocket:
             self.audio_done = True
         self.changed.set()
 
+    def record_bot(self, packet):
+        self.recorder.add_bot(packet, self.rate)
+        if self.chapter_tracks is None:
+            return None
+        bot, user = self.chapter_tracks
+        try:
+            observed, recorded = bot[-1]
+            if recorded != packet:
+                self.chapter_tracks = None
+                return None
+            if self.recorded_bot_end is None:
+                origin = min(observed, user[0][0]) if user else observed
+                self.recorded_bot_frames = int((observed - origin) * self.rate)
+            # shortcut: use the pinned recorder's timestamps and layout until it exposes positions.
+            elif observed - self.recorded_bot_end > self.chapter_gap:
+                self.recorded_bot_frames += int((observed - self.recorded_bot_end) * self.rate)
+            frames = len(packet) // 2
+            offset = round(self.recorded_bot_frames * 1000 / self.rate)
+            self.recorded_bot_end = (
+                max(observed, self.recorded_bot_end or observed) + frames / self.rate
+            )
+        except (IndexError, TypeError, ValueError, OverflowError):
+            self.chapter_tracks = None
+            return None
+        self.recorded_bot_frames += frames
+        return offset
+
     async def receive(self):
         total = 0
         try:
@@ -148,8 +222,7 @@ class PcmSocket:
                 total += len(packet)
                 if len(packet) % 2 or total > 2 * self.rate * 1800:
                     raise ValueError("Invalid or excessive audio")
-                if self.recorder:
-                    self.recorder.add_bot(packet, self.rate)
+                offset = self.record_bot(packet) if self.recorder else None
                 if self.audio_done and self.segment is not None:
                     continue
                 if not is_silence(packet):
@@ -167,7 +240,9 @@ class PcmSocket:
                             self.ambiguous = True
                     self.last_voice = now
                     if self.segment is not None:
-                        self.started = self.started or self.last_voice
+                        if self.started is None:
+                            self.started = self.last_voice
+                            self.reply_audio_offset = offset
                         self.changed.set()
                 if self.segment is not None and self.started:
                     if len(self.segment) + len(packet) > self.rate * 2 * 60:
@@ -204,7 +279,7 @@ class PcmSocket:
         await self.socket.send(chunk)
         self.last_sent = asyncio.get_running_loop().time()
 
-    async def send(self, pcm, *, interrupt=False):
+    async def send(self, pcm, *, interrupt=False, prepare_ms=None):
         if self.realtime:
             if interrupt:
                 await self.realtime.interrupt()
@@ -212,6 +287,8 @@ class PcmSocket:
             pcm = pcm.ljust(self.rate // 5, b"\0")
         # The peer can answer before the caller's send coroutine resumes.
         self.started, self.segment = None, bytearray()
+        self.caller_end = None
+        self.caller_prepare_ms = prepare_ms
         self.eleven_first = None
         self.eleven_pending = False
         self.awaiting_old_end = interrupt and bool(self.settings) and not self.realtime
@@ -228,21 +305,28 @@ class PcmSocket:
                 self.recorder.add_user(chunk, self.rate)
             if offset + self.frame < len(pcm):
                 await asyncio.sleep(0.02)
+        self.caller_end = time.monotonic()
         if self.realtime:
             await self.realtime.commit()
+
+    async def prepare_caller(self, text):
+        pcm = await caller_audio(text, self.rate)
+        return apply_acoustics(pcm, self.rate, self.acoustics)
 
     async def turn(self, text):
         followup = None
         if isinstance(text, dict) and "interrupt" in text:
-            followup = (await caller_audio(text["interrupt"], self.rate), text["after_ms"] / 1000)
+            followup = (await self.prepare_caller(text["interrupt"]), text["after_ms"] / 1000)
             text = text["text"]
-        pcm = await caller_audio(text, self.rate)
+        prepared_at = time.monotonic()
+        pcm = await self.prepare_caller(text)
+        prepare_ms = round((time.monotonic() - prepared_at) * 1000)
         # Don't count a greeting or a delayed prompt as an answer.
         while (delay := self.last_voice + QUIET - time.monotonic()) > 0:
             if self.reader.done():
                 self.reader.result()
             await asyncio.sleep(delay)
-        await self.send(pcm)
+        await self.send(pcm, prepare_ms=prepare_ms)
         async for event in self.listen(followup=followup):
             yield event
 
@@ -274,7 +358,12 @@ class PcmSocket:
             wake = deadline
             # Send trailing silence so the remote detector can close the caller turn.
             if not self.realtime and not self.started and now < silence_until:
-                await self.send_audio(bytes(self.frame))
+                try:
+                    await self.send_audio(bytes(self.frame))
+                except ConnectionClosedOK:
+                    # The close may reach the sender before the reader drains the final reply.
+                    await self.reader
+                    continue
                 wake = now + 0.02
             if self.started:
                 if self.overlap_until is not None:
@@ -338,13 +427,35 @@ class PcmSocket:
                     # Extended trailing silence can produce an empty macOS final transcript.
                     while len(audio) > self.frame and is_silence(audio[-self.frame :]):
                         del audio[-self.frame :]
+                    first, last = self.started, self.last_voice
+                    caller_end, caller_prepare_ms = self.caller_end, self.caller_prepare_ms
+                    audio_offset = self.reply_audio_offset
                     try:
-                        text = (await transcribe(pcm_to_wav(audio, self.rate))).strip()
+                        wav = pcm_to_wav(audio, self.rate)
+                        recognize_at = time.monotonic()
+                        text = (await transcribe(wav)).strip()
                         if self.segment is not None:
                             continue  # A provider interruption replaced this segment during recognition.
                         if not text:
                             raise ValueError("Missing final transcript")
-                        reply = Event(kind="agent", text=text, data={"source": "audio"})
+                        data = {"source": "audio"}
+                        if not greeting and audio_offset is not None:
+                            data["recording_offset_ms"] = audio_offset
+                        if not greeting and caller_end is not None:
+                            data["voice_timing"] = {
+                                "definition": VOICE_TIMING_DEFINITION,
+                                "clock": VOICE_TIMING_CLOCK,
+                                "caller_prepare_ms": caller_prepare_ms,
+                                "caller_end_to_first_audio_ms": (
+                                    round((first - caller_end) * 1000)
+                                    if first >= caller_end
+                                    else None
+                                ),
+                                "reply_packet_span_ms": round((last - first) * 1000),
+                                "reply_end_to_recognition_ms": round((recognize_at - last) * 1000),
+                                "recognition_ms": round((time.monotonic() - recognize_at) * 1000),
+                            }
+                        reply = Event(kind="agent", text=text, data=data)
                     except Exception:
                         if self.segment is not None:
                             continue

@@ -121,7 +121,8 @@ async def test_room_round_trip(settings, monkeypatch, mute):
                     else:
                         events = [e async for e in session.turn(clip)]
                         assert [event.text for event in events] == ["Friday"]
-                        assert events[0].data == {"source": "audio"}
+                        assert events[0].data["source"] == "audio"
+                        assert events[0].data["voice_timing"]["definition"] == "pcm-observed-v1"
             finally:
                 await session.close()
     finally:
@@ -154,7 +155,7 @@ def test_invalid_room(settings, monkeypatch, field, bad):
 
 
 async def test_one_participant_at_a_time(settings, monkeypatch, tmp_path):
-    init(tmp_path)
+    init(tmp_path, examples=True)
     w = Workspace(tmp_path)
     active = []
 
@@ -359,7 +360,7 @@ async def test_sip_requires_pinned_active_call(case):
 
 async def test_sip_single_attempt_and_no_call_metadata(settings, monkeypatch, tmp_path):
     monkeypatch.setenv("STUDIO_LIVEKIT_SIP_CALL_ID", "private-call")
-    init(tmp_path)
+    init(tmp_path, examples=True)
     w = Workspace(tmp_path)
     try:
         assert "livekit" not in w.registry
@@ -374,11 +375,18 @@ async def test_sip_single_attempt_and_no_call_metadata(settings, monkeypatch, tm
         definition["scenarios"][1]["repeats"] = 1
         w.save(w.project()["revision"], None, definition)
         (id,) = w.launch("confirm", "", "livekit-sip", False, "request")
+        assert (
+            "Wait for the current run or evaluation"
+            in w.project()["targets"]["livekit-sip"]["launch_issue"]
+        )
         assert w.launch("confirm", "", "livekit-sip", False, "request") == [id]
         with pytest.raises(ValueError, match="one scenario"):
             w.launch("confirm", "", "livekit-sip", False, None)
         run = w.get(id)
         assert run["mode"] == "telephony" and "private-call" not in repr(run)
+        w.jobs[id].cancel()
+        await asyncio.gather(w.jobs[id], return_exceptions=True)
+        assert "launch_issue" not in w.project()["targets"]["livekit-sip"]
     finally:
         await w.stop()
 
@@ -530,7 +538,7 @@ async def test_carrier_outage_keeps_grade_separate(carrier, tmp_path, monkeypatc
         return httpx.Response(503, text="private-error")
 
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", offline)
-    init(tmp_path)
+    init(tmp_path, examples=True)
     w = Workspace(tmp_path)
     try:
         (id,) = w.launch("confirm", "", "livekit-sip", False, None)

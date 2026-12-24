@@ -2,28 +2,44 @@ import asyncio
 import json
 import re
 from collections import Counter
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Literal
 
 import yaml
-from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import Field, SecretStr, ValidationError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from .integrations import Integration, IntegrationRef
+from . import transcription
+from .cases import (
+    CaseRevision,
+    Curation,
+    CurationCommit,
+    DatasetCommit,
+    DatasetImport,
+    PlanSelection,
+    PlanStart,
+)
+from .integrations import Integration, IntegrationConnection, IntegrationRef
+from .model_catalog import list_models
 from .plugins import discover
 from .providers import KEY_ROLE, Account, AccountRef
 from .schema import Name, Schema, Text
+from .storage import set_keychain_prompt
+from .traces import TRACE_LIMIT, TraceId, read_trace
 from .verification import Incomplete
-from .workspace import Workspace
+from .workspace import LaunchRejected, Workspace
 
 
-class Write(Schema):
+class ProjectRevision(Schema):
     revision: str
+
+
+class Write(ProjectRevision):
     source: str | None = None
     definition: dict | None = None
 
@@ -84,6 +100,17 @@ class Triage(Schema):
     note: Text
 
 
+class ChangeReview(Schema):
+    change: str = Field(min_length=1, max_length=200)
+    revision: int = Field(ge=0, le=2**53 - 2)
+    decision: Literal["pass", "needs_work", "inconclusive", "cleared"]
+    note: str = Field(default="", max_length=2000)
+    reviewer: str = Field(default="", max_length=80)
+    run_ids: list[Annotated[str, Field(pattern=r"^[a-f0-9]{32}$")]] = Field(
+        default_factory=list, max_length=10
+    )
+
+
 class Calibration(Schema):
     grade: int = Field(ge=1)
     attempt: int = Field(ge=1)
@@ -92,8 +119,15 @@ class Calibration(Schema):
     previous: Reference = "unset"
 
 
-class PlaintextConsent(Schema):
+class ToggleSetting(Schema):
     enabled: bool
+
+
+class TranscriptionSetup(Schema):
+    integration_revision: str = Field(pattern=r"^[0-9a-f]{64}$")
+    port: int = Field(ge=1, le=65535)
+    action: Literal["install", "start"]
+    approved: bool
 
 
 class KeyRef(Schema):
@@ -121,9 +155,13 @@ def create_app(root: Path, *, created_key=None):
 
     @asynccontextmanager
     async def lifespan(app):
-        w.recover()
-        yield
-        await w.stop()
+        async with AsyncExitStack() as services:
+            try:
+                w.recover()
+                await w.recheck_settings(services)
+                yield {"services": services}
+            finally:
+                await w.stop()
 
     app = FastAPI(title="Agent Studio", lifespan=lifespan, docs_url=None, redoc_url=None)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
@@ -159,6 +197,8 @@ def create_app(root: Path, *, created_key=None):
     @app.exception_handler(RecursionError)
     @app.exception_handler(TypeError)
     async def invalid(request, exc):
+        if isinstance(exc, LaunchRejected):
+            return JSONResponse({"detail": str(exc), "reason": exc.reason}, 422)
         if isinstance(exc, ValidationError):
             msg = " | ".join(
                 ".".join(map(str, e["loc"])) + " " + e["msg"] for e in exc.errors()[:4]
@@ -169,6 +209,11 @@ def create_app(root: Path, *, created_key=None):
             msg = "Invalid YAML or unsupported value"
             if mark := getattr(exc, "problem_mark", None):
                 msg += f" at line {mark.line + 1}"
+        if (
+            request.url.path in ("/api/project", "/api/project/preview")
+            and type(exc) is not ValueError
+        ):
+            return JSONResponse({"detail": msg, "reason": "invalid_project"}, 422)
         return JSONResponse({"detail": msg}, 422)
 
     @app.get("/api/plugins")
@@ -176,21 +221,55 @@ def create_app(root: Path, *, created_key=None):
         return discover()
 
     @app.get("/api/project")
-    async def project():
+    async def project(settings: bool = False):
+        if settings or w.transcription_issues is None:
+            await w.recheck_settings()
         return w.project()
 
     @app.post("/api/project/preview")
     async def preview(body: Write):
         return w.preview(**body.model_dump())
 
+    @app.post("/api/project/examples")
+    async def examples(body: ProjectRevision):
+        return w.add_examples(body.revision)
+
     @app.put("/api/project")
     async def save(body: Write):
         return w.save(**body.model_dump())
 
-    async def account_body(request, model):
+    @app.get("/api/datasets")
+    async def datasets():
+        return w.datasets.list()
+
+    @app.get("/api/datasets/{name}")
+    async def dataset(name: Name, revision: CaseRevision | Literal[""] = ""):
+        return w.datasets.get(name, revision)
+
+    @app.post("/api/datasets/{name}/preview")
+    async def dataset_preview(name: Name, body: DatasetImport):
+        return w.datasets.preview(name, body)
+
+    @app.put("/api/datasets/{name}")
+    async def dataset_commit(name: Name, body: DatasetCommit):
+        return w.datasets.commit(name, body)
+
+    @app.post("/api/datasets/{name}/curation/preview")
+    async def curation_preview(name: Name, body: Curation):
+        return w.datasets.curate_preview(name, body, w.valid_case_source)[0]
+
+    @app.post("/api/datasets/{name}/curation")
+    async def curation_commit(name: Name, body: CurationCommit):
+        return w.datasets.curate_commit(name, body, w.valid_case_source)
+
+    @app.get("/api/datasets/{name}/sources")
+    async def case_sources(name: Name, revision: CaseRevision):
+        return w.datasets.sources(name, revision)
+
+    async def account_body(request, model, *, stores_credentials=False):
         # FastAPI's default validation responses can echo a rejected key or request.
         if (
-            model in (Account, InferenceKey, Integration)
+            (stores_credentials or model in (Account, InferenceKey, Integration))
             and not w.encrypted
             and request.headers.get("x-studio-storage") != "plaintext"
         ):
@@ -205,21 +284,55 @@ def create_app(root: Path, *, created_key=None):
         try:
             return model.model_validate_json(data)
         except ValidationError:
-            if model in (Integration, IntegrationRef):
+            if model in (Integration, IntegrationConnection, IntegrationRef):
                 raise ValueError("Check the integration, model, voice and key.") from None
             if model in (KeyRef, InferenceKey):
                 raise ValueError("Check the role, provider, revision and private key.") from None
-            raise ValueError(
-                "Check the provider, profile name, private key and target IDs."
-            ) from None
+            raise ValueError("Check the provider, profile name and account details.") from None
+
+    @app.post("/api/settings/keychain-prompt")
+    async def keychain_prompt(body: ToggleSetting):
+        return set_keychain_prompt(w.directory, body.enabled)
 
     @app.post("/api/settings/plaintext")
-    async def plaintext(body: PlaintextConsent):
+    async def plaintext(body: ToggleSetting):
         return w.plaintext_consent(body.enabled)
 
     @app.post("/api/integrations")
     async def integration(request: Request):
         return w.change_integration(await account_body(request, Integration))
+
+    @app.post("/api/integrations/models")
+    async def integration_models(request: Request):
+        setting = await account_body(request, IntegrationConnection)
+        return await list_models(w.integration_connection(setting))
+
+    @app.post("/api/integrations/transcription")
+    async def setup_transcription(request: Request, body: TranscriptionSetup):
+        if (
+            not body.approved
+            or request.headers.get("x-studio-client") != "web"
+            or request.headers.get("origin") != "http://" + request.headers["host"]
+        ):
+            raise HTTPException(403, "Approve local transcription setup in Settings first.")
+
+        def current():
+            return body.integration_revision == w.integration_revision()
+
+        offer = {"port": body.port, "action": body.action}
+        if w.transcription_pending is not None:
+            raise HTTPException(409, "Transcription setup is already in progress.")
+        if not current() or offer not in w.transcription_setup:
+            raise HTTPException(409, "Transcription setup changed. Reopen Settings to review.")
+        w.transcription_pending = body.port
+        try:
+            await transcription.setup(
+                w.active, body.port, body.action, request.state.services, current
+            )
+        finally:
+            w.transcription_pending = None
+            await w.recheck_settings()
+        return w.project()
 
     @app.post("/api/integrations/remove")
     async def remove_integration(request: Request):
@@ -233,6 +346,12 @@ def create_app(root: Path, *, created_key=None):
     async def remove_account(request: Request):
         return w.remove_account(await account_body(request, AccountRef))
 
+    @app.post("/api/accounts/refresh")
+    async def refresh_account(request: Request):
+        return await w.refresh_account(
+            await account_body(request, AccountRef, stores_credentials=True)
+        )
+
     @app.post("/api/inference-keys")
     async def save_key(request: Request):
         return w.change_key(**(await account_body(request, InferenceKey)).model_dump())
@@ -240,6 +359,42 @@ def create_app(root: Path, *, created_key=None):
     @app.post("/api/inference-keys/remove")
     async def remove_key(request: Request):
         return w.change_key(**(await account_body(request, KeyRef)).model_dump())
+
+    @app.get("/api/release-trends")
+    async def release_trends():
+        return w.release_trends()
+
+    async def trace_file(request):
+        data = bytearray()
+        async for chunk in request.stream():
+            if len(data) + len(chunk) > TRACE_LIMIT:
+                raise HTTPException(413, "Trace files must be 64 KiB or smaller.")
+            data.extend(chunk)
+        try:
+            return read_trace(data)
+        except (ValueError, RecursionError):
+            raise ValueError(
+                "Expected a version 1 workspace trace with redacted event fields."
+            ) from None
+
+    @app.post("/api/trace-files/preview")
+    async def preview_trace_file(request: Request):
+        return w.trace_import(await trace_file(request))
+
+    @app.put("/api/trace-files")
+    async def import_trace_file(
+        request: Request,
+        revision: Annotated[str, Query(pattern=r"^[a-f0-9]{64}$")],
+    ):
+        return w.trace_import(await trace_file(request), revision)
+
+    @app.get("/api/trace-files/{id}")
+    async def saved_trace_file(id: TraceId):
+        return w.saved_trace(id)
+
+    @app.get("/api/runs/{id}/trace-files/{attempt}")
+    async def run_trace_file(id: str, attempt: int):
+        return w.trace_report(id, attempt)
 
     @app.get("/api/changes")
     async def changes(offset: int = 0, search: str = ""):
@@ -250,16 +405,50 @@ def create_app(root: Path, *, created_key=None):
         offset: int = 0,
         change: str | None = None,
         metric: Literal["pass", "fail", "inconclusive", "error", "cancelled"] | None = None,
+        search: Annotated[str, Query(max_length=200)] = "",
+        inbox: bool = False,
     ):
-        return w.history(offset, change, metric)
+        return w.history(offset, change, metric, search, inbox=inbox)
 
     def client_name(request):
         actor = request.headers.get("x-studio-client")
         return actor if actor in {"web", "cli", "mcp"} else "api"
 
+    @app.get("/api/change-review")
+    async def change_review(change: Annotated[str, Query(min_length=1, max_length=200)]):
+        return w.change_review(change)
+
+    @app.post("/api/change-review")
+    async def save_change_review(body: ChangeReview, request: Request):
+        return w.save_change_review(**body.model_dump(), actor=client_name(request))
+
     @app.post("/api/runs", status_code=202)
     async def launch(body: Launch, request: Request):
         return {"ids": w.launch(actor=client_name(request), **body.model_dump())}
+
+    @app.post("/api/launch-plans/preview")
+    async def launch_plan_preview(body: PlanSelection):
+        return w.plan_preview(body)
+
+    @app.post("/api/launch-plans", status_code=202)
+    async def launch_plan_start(body: PlanStart, request: Request):
+        return w.start_plan(body, client_name(request))
+
+    @app.get("/api/launch-plans/{key}")
+    async def launch_plan_status(key: Name):
+        return w.plan_status(key)
+
+    @app.post("/api/launch-plans/{key}/cancel")
+    async def launch_plan_cancel(key: Name):
+        return w.cancel_plan(key)
+
+    @app.get("/api/launches/{key}")
+    async def launch_status(key: Name):
+        return {"ids": w.launch_ids(key)}
+
+    @app.get("/api/runs/{id}/baselines")
+    async def baselines(id: str):
+        return w.baselines(id)
 
     @app.get("/api/runs/{id}/regressions")
     async def regressions(id: str, baseline: str = ""):

@@ -11,6 +11,13 @@ from agent_studio import team, team_projects
 from agent_studio.schema import digest
 
 
+def test_empty_project_cannot_replace_a_team_catalog(tmp_path):
+    source = tmp_path / "studio.yaml"
+    source.write_text("version: 1\nproject: Agent tests\nscenarios: []\n")
+    with pytest.raises(ValueError, match="at least one scenario"):
+        team_projects.publish(None, None, ("lab", "desk", "demo"), source, 1)
+
+
 def test_project_binding_and_key_requirements(tmp_path, monkeypatch):
     monkeypatch.delenv("STUDIO_TEAM_KEY_FILE", raising=False)
     with pytest.raises(ValueError, match="STUDIO_TEAM_KEY_FILE"):
@@ -65,7 +72,7 @@ def test_operator_project_history(monkeypatch):
             timeout=10,
         )
         assert result.returncode == expected, result.stderr
-        assert "Appointment desk" not in result.stdout + result.stderr
+        assert "Agent tests" not in result.stdout + result.stderr
         assert "Traceback" not in result.stderr
         return json.loads(result.stdout) if result.stdout else None
 
@@ -92,14 +99,14 @@ def test_operator_project_history(monkeypatch):
     assert (lab / "old").read_bytes() == data and (lab / "old").stat().st_mode & 0o077 == 0
     run("export", "lab", "desk", "prod", "--output", lab / "missing", expected=2)
     assert not (lab / "missing").exists()
-    for case in ("Appointment desk", "!!bool 'Appointment desk'", "!!int ''", "!!timestamp x"):
+    for case in ("Agent tests", "!!bool 'Agent tests'", "!!int ''", "!!timestamp x"):
         source.write_text("invalid: " + case)
         run(*save, "2", expected=2)
     with team.connect("agent-studio") as db:
         rows = db.execute(
             "SELECT ciphertext FROM studio.project_versions WHERE org='lab' ORDER BY version"
         ).fetchall()
-        assert len(rows) == 2 and all(b"Appointment desk" not in row[0] for row in rows)
+        assert len(rows) == 2 and all(b"Agent tests" not in row[0] for row in rows)
         db.execute(
             "UPDATE studio.project_versions SET ciphertext=%s WHERE org='lab' AND version=2",
             (rows[0][0],),
