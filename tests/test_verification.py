@@ -493,6 +493,15 @@ def test_voice_timing_percentiles_exclude_missing_incompatible_and_changed_resul
         "phone": recorded("telephony", [sample(1000)]),
         "deepgram": recorded("audio", [sample(1000)], "deepgram"),
     }
+    for id, fixture, seed, ms in [
+        ("quiet", "quiet", 0, 55),
+        ("noise", "noise", 19, 800),
+        ("other-noise", "noise", 20, 900),
+    ]:
+        runs[id] = recorded("audio", [sample(ms)])
+        runs[id]["scenario"] = {
+            "acoustics": {"fixture": fixture, "version": "pcm-v1", "seed": seed}
+        }
     measurements = {id: voice_measurements(run) for id, run in runs.items()}
     assert voice_measurements({"mode": "text"}) is None
     assert voice_timing_comparison([], {}) is None
@@ -512,3 +521,16 @@ def test_voice_timing_percentiles_exclude_missing_incompatible_and_changed_resul
         "p95": None,
         "count": 0,
     }
+
+    cohorts = voice_timing_comparison(
+        [
+            row("old", "new"),
+            row("quiet", "quiet"),
+            row("noise", "noise"),
+            row("noise", "other-noise"),
+        ],
+        measurements,
+    )
+    assert len(cohorts) == 3
+    assert [c.get("acoustics", {}).get("fixture") for c in cohorts] == [None, "noise", "quiet"]
+    assert [c["current"]["stages"]["recognition_ms"]["p95"] for c in cohorts] == [125, 800, 55]

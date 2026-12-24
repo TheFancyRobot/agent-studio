@@ -67,11 +67,56 @@ def test_endpoints_and_keys_are_isolated(monkeypatch):
     assert not vapi.socket_key and vapi.rate == VAPI_RATE == 24000
 
 
+def test_acoustic_fixture_samples_are_repeatable_and_bounded():
+    original = (b"\xff\x7f\x00\x80" * 160) + bytes(320)
+    quiet = pcm.AcousticCondition(fixture="quiet")
+    noise = pcm.AcousticCondition(fixture="noise", seed=17)
+    narrow = pcm.AcousticCondition(fixture="narrowband")
+    with pytest.raises(ValueError, match="Only the noise fixture takes a seed"):
+        pcm.AcousticCondition(fixture="quiet", seed=17)
+    transform = pcm.apply_acoustics
+    assert transform(original, 8000, quiet) == original
+    noisy = transform(original, 8000, noise)
+    assert noisy == transform(original, 8000, noise)
+    assert noisy != transform(original, 8000, noise.model_copy(update={"seed": 18}))
+    assert noisy != original and len(noisy) == len(original)
+    filtered = transform(original, 8000, narrow)
+    assert filtered == transform(original, 8000, narrow)
+    assert filtered != noisy and len(filtered) == len(original)
+
+
+async def test_acoustic_launch_rejects_unsupported_targets_before_dispatch(tmp_path, monkeypatch):
+    from agent_studio.workspace import Workspace, init
+
+    monkeypatch.setenv("STUDIO_WEBSOCKET_URL", "wss://example.invalid/audio")
+    init(tmp_path, examples=True)
+    w = Workspace(tmp_path)
+    try:
+        p = w.project()
+        spec = p["definition"]["scenarios"][0]
+        spec["acoustics"] = {"fixture": "noise", "seed": 19}
+        w.save(p["revision"], None, p["definition"])
+        for target in ("demo", "websocket"):
+            with pytest.raises(ValueError, match="scripted local raw WebSocket"):
+                w.launch(spec["id"], "", target, False, None)
+        assert not w.jobs
+        assert w.db.execute("SELECT count(*) FROM runs").fetchone()[0] == 0
+    finally:
+        await w.stop()
+
+
 @pytest.mark.parametrize(
-    ("rate", "chapters"),
-    [(8000, True), (16000, True), (24000, True), (48000, True), (16000, False)],
+    ("rate", "chapters", "acoustics"),
+    [
+        (8000, True, None),
+        (16000, True, None),
+        (24000, True, None),
+        (48000, True, None),
+        (16000, False, None),
+        (16000, True, {"fixture": "noise", "seed": 19}),
+    ],
 )
-async def test_pcm_rate_and_recording(rate, chapters, tmp_path, monkeypatch):
+async def test_pcm_rate_and_recording(rate, chapters, acoustics, tmp_path, monkeypatch):
     if not chapters:
         monkeypatch.setattr(pcm, "version", lambda _: "1.20.0")
     data = base64.b64encode(b"ab" * 1600).decode()
@@ -80,7 +125,7 @@ async def test_pcm_rate_and_recording(rate, chapters, tmp_path, monkeypatch):
     async def bot(ws):
         async for packet in ws:
             if any(packet):
-                sent.append(len(packet))
+                sent.append(packet)
             elif sent:
                 await asyncio.sleep(0.25)
                 await ws.send(json.dumps({"type": "transcript", "text": "incorrect"}))
@@ -100,7 +145,7 @@ async def test_pcm_rate_and_recording(rate, chapters, tmp_path, monkeypatch):
     path = str(tmp_path / "recording.wav")
     async with serve(bot, "127.0.0.1", 0) as server:
         url = f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}"
-        session = pcm.PcmSocket(url, False, path, rate)
+        session = pcm.PcmSocket(url, False, path, rate, acoustics=acoustics)
         await session.start()
         try:
             events = [e async for e in session.turn({"pcm": data})]
@@ -112,7 +157,10 @@ async def test_pcm_rate_and_recording(rate, chapters, tmp_path, monkeypatch):
     assert 250 <= timing["caller_end_to_first_audio_ms"] <= 600
     assert 120 <= timing["recognition_ms"] <= 370
     assert timing["reply_packet_span_ms"] == 0
-    assert sent == [rate * 2 // 50] * 5
+    assert list(map(len, sent)) == [rate * 2 // 50] * 5
+    if acoustics:
+        fixture = pcm.AcousticCondition.model_validate(acoustics)
+        assert b"".join(sent) == pcm.apply_acoustics(b"ab" * 1600, rate, fixture)
     offset = events[0].data.get("recording_offset_ms")
     with wave.open(path, "rb") as wav:
         assert wav.getframerate() == rate
@@ -427,6 +475,9 @@ async def test_interrupted_deepgram_completion_does_not_end_new_reply(
 ):
     from unittest.mock import AsyncMock
 
+    silence_waiting = asyncio.Event()
+    force_close_race = tail == "marker" and gap == 0
+
     async def bot(ws):
         await ws.send('{"type":"Welcome"}')
         await ws.recv()
@@ -435,6 +486,8 @@ async def test_interrupted_deepgram_completion_does_not_end_new_reply(
             if packet == b"aa" * 320:
                 await ws.send(b"xx" * 320)
             if packet == b"bb" * 320:
+                if force_close_race:
+                    await silence_waiting.wait()
                 if tail == "delayed":
                     await asyncio.sleep(0.3)
                 if tail in ("audio", "delayed"):
@@ -456,6 +509,16 @@ async def test_interrupted_deepgram_completion_does_not_end_new_reply(
         url = f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}"
         session = pcm.PcmSocket(url, False, None, 16000, settings=agent[1])
         await session.start()
+        if force_close_race:
+            send_audio = session.send_audio
+
+            async def close_before_silence(packet):
+                if session.awaiting_old_end and not any(packet):
+                    silence_waiting.set()
+                    await session.socket.wait_closed()
+                await send_audio(packet)
+
+            monkeypatch.setattr(session, "send_audio", close_before_silence)
         try:
             async with asyncio.timeout(4):
                 pair = {"text": "Friday", "interrupt": "Monday", "after_ms": 0}

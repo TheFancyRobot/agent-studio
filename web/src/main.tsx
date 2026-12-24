@@ -1624,6 +1624,12 @@ function App() {
     (m) =>
       m.interrupt && !p.targets[suiteTarget || m.target]?.speech?.tts?.length,
   );
+  const unsupportedAcoustics = members.filter(
+    (m) =>
+      m.acoustics && !p.targets[suiteTarget || m.target]?.acoustic_fixtures,
+  );
+  const acousticIssue =
+    s?.acoustics && (mode === "Interactive" || !adapter?.acoustic_fixtures);
   const batch = speechSetup(
     p,
     members.map((s) => p.targets[suiteTarget || s.target]),
@@ -1729,11 +1735,16 @@ function App() {
       pending ||
       loading ||
       (suite
-        ? suiteChanged || suiteCaller || suiteSip || batch.missing
+        ? suiteChanged ||
+          suiteCaller ||
+          suiteSip ||
+          batch.missing ||
+          unsupportedAcoustics.length > 0
         : setupChanged ||
           attemptLimit ||
           sipLimit ||
           missingCaller ||
+          acousticIssue ||
           setup.missing)
     )
       return;
@@ -2373,6 +2384,7 @@ function App() {
                           attemptLimit ||
                           sipLimit ||
                           missingCaller ||
+                          !!acousticIssue ||
                           setup.missing ||
                           !!(
                             s.interrupt &&
@@ -2577,6 +2589,20 @@ function App() {
                               : "Text"}
                         </span>
                       </div>
+                      {s.acoustics &&
+                        (acousticIssue ? (
+                          <p role="alert" className="mt-3 text-error">
+                            Acoustic conditions require a scripted local raw
+                            WebSocket target.
+                          </p>
+                        ) : (
+                          <p className="muted mt-3">
+                            Caller audio · {s.acoustics.fixture} ·{" "}
+                            {s.acoustics.version}
+                            {s.acoustics.fixture === "noise" &&
+                              " · seed " + s.acoustics.seed}
+                          </p>
+                        ))}
                       {mode === "Interactive" ? (
                         <p className="muted mt-4">
                           {adapter?.speech?.tts
@@ -2703,6 +2729,14 @@ function App() {
                             {run.scenario.persona}
                           </p>
                         </details>
+                      )}
+                      {run.scenario.acoustics && (
+                        <p className="muted mt-3">
+                          Caller audio · {run.scenario.acoustics.fixture} ·{" "}
+                          {run.scenario.acoustics.version}
+                          {run.scenario.acoustics.fixture === "noise" &&
+                            " · seed " + run.scenario.acoustics.seed}
+                        </p>
                       )}
                       {run.error && (
                         <div
@@ -3779,6 +3813,15 @@ function App() {
                 {needsCallerVoice.map((m) => m.name).join(", ")}.
               </p>
             )}
+            {unsupportedAcoustics.length > 0 && (
+              <p role="alert">
+                Select a local raw WebSocket target for{" "}
+                {unsupportedAcoustics
+                  .map((scenario) => scenario.name)
+                  .join(", ")}
+                .
+              </p>
+            )}
             {batch.fields}
             <p className="muted">External targets may perform real actions.</p>
             <label className="field">
@@ -3802,6 +3845,7 @@ function App() {
                 incompatible.length > 0 ||
                 suiteCaller ||
                 suiteSip ||
+                unsupportedAcoustics.length > 0 ||
                 needsCallerVoice.length > 0
               }
               onClick={() => launch(dialog.slice(6), true)}

@@ -228,3 +228,57 @@ for (const theme of ["light", "dark"] as const) {
     },
   );
 }
+
+test("preview a seeded caller condition and block unsupported targets", async ({
+  page,
+  request,
+}) => {
+  const read = async () => (await request.get("/api/project")).json();
+  const original = await read();
+  test.skip(!original.targets.websocket, "Requires voice extra");
+  const definition = original.definition;
+  definition.scenarios[0].acoustics = { fixture: "noise", seed: 19 };
+  const count = async () =>
+    (await (await request.get("/api/runs")).json()).length;
+  const before = await count();
+  await expect(
+    await request.put("/api/project", {
+      data: { revision: original.revision, definition },
+    }),
+  ).toBeOK();
+  try {
+    await page.emulateMedia({ colorScheme: "dark" });
+    await page.setViewportSize({ width: 320, height: 780 });
+    await page.goto("/");
+    const run = page.getByRole("button", { name: "Run test", exact: true });
+    await expect(run).toBeDisabled();
+    await expect(page.getByRole("alert")).toContainText(
+      "scripted local raw WebSocket",
+    );
+    await page
+      .getByRole("combobox", { name: "Target", exact: true })
+      .selectOption("websocket");
+    const info = page.getByText("Caller audio · noise · pcm-v1 · seed 19");
+    await expect(info).toBeVisible();
+    expect(await count()).toBe(before);
+    await run.press("Enter");
+    await expect(
+      page.getByRole("button", { name: "Run again", exact: true }),
+    ).toBeVisible({ timeout: 16000 });
+    const id = new URL(page.url()).hash.slice(1);
+    const saved = await (await request.get("/api/runs/" + id)).json();
+    expect(saved.execution).toBe("completed");
+    expect(saved.scenario.acoustics).toEqual({
+      fixture: "noise",
+      version: "pcm-v1",
+      seed: 19,
+    });
+    await expect(info).toBeVisible();
+  } finally {
+    await expect(
+      await request.put("/api/project", {
+        data: { revision: (await read()).revision, source: original.source },
+      }),
+    ).toBeOK();
+  }
+});

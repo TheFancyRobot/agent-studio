@@ -13,6 +13,11 @@ export type Check = {
   required?: boolean;
   critical?: boolean;
 };
+export type Acoustics = {
+  fixture: "quiet" | "noise" | "narrowband";
+  version: "pcm-v1";
+  seed: number;
+};
 export type Scenario = {
   id: string;
   name: string;
@@ -20,6 +25,7 @@ export type Scenario = {
   turns: string[];
   mocks?: Record<string, Record<string, unknown>>;
   interrupt?: { turn: number; after_ms: number };
+  acoustics?: Acoustics;
   checks: Check[];
   persona?: string;
   caller_profile?: string;
@@ -105,6 +111,7 @@ export type Project = {
       version: string;
       tools: string;
       mock_tools: string[];
+      acoustic_fixtures?: boolean;
       launch_issue?: string;
       mode: string;
       speech: Partial<Record<SpeechRole, SpeechProfile[]>>;

@@ -89,6 +89,18 @@ class CallerProfile(Schema):
         return self.goal + "\nCaller behavior: " + instruction
 
 
+class AcousticCondition(Schema):
+    fixture: Literal["quiet", "noise", "narrowband"]
+    version: Literal["pcm-v1"] = "pcm-v1"
+    seed: int = Field(default=0, ge=0, le=4294967295)
+
+    @model_validator(mode="after")
+    def check_seed(self):
+        if self.seed and self.fixture != "noise":
+            raise ValueError("Only the noise fixture takes a seed")
+        return self
+
+
 class ScenarioDefinition(Schema):
     id: Name
     name: Text
@@ -99,6 +111,9 @@ class ScenarioDefinition(Schema):
         default=None, min_length=1, max_length=50, exclude_if=lambda value: value is None
     )
     interrupt: Interruption | None = None
+    acoustics: AcousticCondition | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     persona: Text | None = None
     caller_profile: Name | None = Field(default=None, exclude_if=lambda value: value is None)
     max_turns: int = Field(default=6, ge=1, le=50)
