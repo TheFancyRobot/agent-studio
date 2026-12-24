@@ -105,6 +105,12 @@ Enter a dataset name and choose **Preview curated cases**. Remove duplicate inte
 
 The dataset contains the fictional values you entered and an editable case ID generated independently of the source run. Source run IDs, grades, attempts, and check names are kept in local history. Open the saved revision’s **Private source evidence** to return to a cited attempt. The source lists the exact checks selected during curation. Saving a newer revision refreshes the revision list and keeps an explicitly selected historical revision open. Studio does not copy transcripts, audio, provider details, or tool payloads into the curated dataset.
 
+## Reuse a simulated caller profile
+
+Choose **Caller profile** in the scenario editor to reuse caller behavior across tests. Create a shared profile with a goal, a turn limit and one behavior: **Brevity**, **Correction**, or **Handoff**. The profile applies when the simulated caller continues after the scripted turns. The scenario still owns its expected replies and tool checks. A configured caller model is required for scripted execution with a profile.
+
+The launch shows the resolved caller instructions and profile revision. Edit a shared profile in **Project YAML** under `caller_profiles` and preview the project change. The next run uses the updated revision. Existing runs keep their original resolved instructions, turn limit and profile revision.
+
 ## Create a test from a failed attempt
 
 Run **Reschedule an appointment** on **demo**. Select the failed attempt and grading version you want to reproduce, then choose **Create test from failure** under **Evaluation**. The button appears when the attempt has at least one failed check, including an optional check.

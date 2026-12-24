@@ -1,3 +1,8 @@
+export type CallerProfile = {
+  behavior: "correction" | "brevity" | "handoff";
+  goal: string;
+  max_turns: number;
+};
 export type Check = {
   name: string;
   kind: string;
@@ -17,6 +22,9 @@ export type Scenario = {
   interrupt?: { turn: number; after_ms: number };
   checks: Check[];
   persona?: string;
+  caller_profile?: string;
+  caller_profile_revision?: string;
+  max_turns?: number;
   repeats?: number;
   threshold?: number;
 };
@@ -76,10 +84,15 @@ export type Project = {
   revision: string;
   source: string;
   rejudge_revision: string;
+  resolved_callers?: Record<
+    string,
+    Pick<Scenario, "persona" | "max_turns" | "caller_profile_revision">
+  >;
   definition: {
     project: string;
     fixtures: Record<string, string[]>;
     rubrics: Record<string, Check[]>;
+    caller_profiles?: Record<string, CallerProfile>;
     scenarios: (Omit<Scenario, "turns" | "checks"> & {
       turns: string[] | string;
       checks: Check[] | string;

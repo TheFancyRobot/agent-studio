@@ -87,6 +87,10 @@ A milestone is complete when its dependencies, deliverables, acceptance tests an
 
 - **M2, M5 · CA-09.** [Recording chapters](docs/src/content/docs/guides/connect.md#seek-to-a-reply-in-saved-call-audio) link reply and check evidence to opt-in PCM recordings. The loopback compares chapter offsets to the rendered WAV within 40 ms. Browser checks cover keyboard focus, seeking without starting playback and continued transcript access after audio deletion. Additional recording layouts and device validation remain open.
 
+## M4 · Reusable caller behavior
+
+[Caller profiles](docs/src/content/docs/guides/write-a-test.md#reuse-a-simulated-caller-profile) implement the local CA-07 workflow. Scenarios can share a goal, behavior and turn limit. Launch snapshots keep the resolved instructions and revision. [Workspace tests](tests/test_library.py) verify edited profiles and older snapshots using a local caller fixture. [Browser tests](web/tests/library.spec.ts) cover linking a shared profile and previewing the change. Live caller and voice verification remain open.
+
 ## M7 · Optional passphrase storage
 
 [Workspace startup](docs/src/content/docs/guides/encryption.md#remember-a-passphrase) supports opt-in automatic unlock, manual fallback and prompt suppression through server configuration or Security. [Storage tests](tests/test_storage.py) cover consent, recovery and rotation. [Browser tests](web/tests/credentials.spec.ts) check the preference and server override. The [Linux lab](scripts/secret_service.py) checks separate Secret Service sessions. A local macOS check verified that accepting the Terminal offer enabled automatic unlock on restart. Native permission dialogs and other desktop policies still need manual validation.

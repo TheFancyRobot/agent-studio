@@ -110,7 +110,12 @@ test("abandoning an uncertain request allows an explicitly new launch", async ({
   expect(new Set(keys).size).toBe(2);
 });
 
-for (const update of ["destination", "integrations", "tool policy"]) {
+for (const update of [
+  "destination",
+  "integrations",
+  "linked caller",
+  "tool policy",
+]) {
   test(
     "require review after a background change to " + update,
     async ({ page, request }) => {
@@ -120,6 +125,26 @@ for (const update of ["destination", "integrations", "tool policy"]) {
         p.definition.scenarios[0].target = "chat";
         p.integrations.target = {
           role: "target",
+          provider: "https://old.example/v1",
+          model: "same-model",
+          voice: "",
+          revision: "1".repeat(32),
+        };
+      }
+      if (update === "linked caller") {
+        const first = p.definition.scenarios[0];
+        first.caller_profile = "booking";
+        p.resolved_callers = {
+          [first.id]: {
+            persona: "Resolve the booking question.",
+            max_turns: 4,
+            caller_profile_revision: "a".repeat(64),
+          },
+        };
+        p.caller = { model: "same-model" };
+        p.managed_roles = p.managed_roles.filter((role) => role !== "caller");
+        p.integrations.caller = {
+          role: "caller",
           provider: "https://old.example/v1",
           model: "same-model",
           voice: "",
@@ -147,6 +172,9 @@ for (const update of ["destination", "integrations", "tool policy"]) {
       } else if (update === "integrations") {
         p.integrations.target.provider = "https://new.example/v1";
         p.integration_revision = "d".repeat(64);
+      } else if (update === "linked caller") {
+        p.integrations.caller.provider = "https://new.example/v1";
+        p.integration_revision = "c".repeat(64);
       } else {
         p.targets.demo.tools = "external";
         p.integration_revision = "e".repeat(64);
@@ -162,7 +190,7 @@ for (const update of ["destination", "integrations", "tool policy"]) {
       expect(posted).toHaveLength(0);
       await button(page, p.definition.scenarios[0].name).click();
       await expect(run).toBeDisabled();
-      if (update !== "integrations")
+      if (update !== "integrations" && update !== "linked caller")
         await expect(
           page.getByRole("group", { name: "Setup review" }),
         ).toContainText("external");
@@ -170,7 +198,7 @@ for (const update of ["destination", "integrations", "tool policy"]) {
         await expect(
           page.getByRole("group", { name: "Setup review" }),
         ).toContainText(/Previous.*old\.example.*Current.*new\.example/);
-      if (update !== "tool policy") {
+      if (update !== "tool policy" && update !== "linked caller") {
         await page.route("**/api/project/preview", (route) =>
           route.fulfill({
             json: { source: p.source, diff: "Edited scenario" },

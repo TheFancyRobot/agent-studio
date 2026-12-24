@@ -1515,6 +1515,7 @@ function App() {
     : [];
   const scenarios = p.definition.scenarios.map((v) => ({
     ...v,
+    ...p.resolved_callers?.[v.id],
     turns:
       typeof v.turns === "string" ? p.definition.fixtures[v.turns] : v.turns,
     checks:
@@ -2597,32 +2598,58 @@ function App() {
                             </p>
                           )}
                           <div className="thread">
-                            {s.turns.map((v, i) => (
-                              <div className="entry" key={i}>
-                                <span className="iconbox caller font-mono">
-                                  {i + 1}
-                                </span>
-                                <div className="min-w-0">
-                                  <div className="h-8 flex items-center font-semibold">
-                                    Caller
+                            {s.turns
+                              .slice(
+                                0,
+                                s.caller_profile ? s.max_turns : undefined,
+                              )
+                              .map((v, i) => (
+                                <div className="entry" key={i}>
+                                  <span className="iconbox caller font-mono">
+                                    {i + 1}
+                                  </span>
+                                  <div className="min-w-0">
+                                    <div className="h-8 flex items-center font-semibold">
+                                      Caller
+                                    </div>
+                                    <p>{v}</p>
+                                    {s.interrupt?.turn === i + 1 && (
+                                      <p className="mt-1 text-sm text-primary font-medium">
+                                        Interrupt {s.interrupt.after_ms} ms
+                                        after the agent starts speaking
+                                      </p>
+                                    )}
                                   </div>
-                                  <p>{v}</p>
-                                  {s.interrupt?.turn === i + 1 && (
-                                    <p className="mt-1 text-sm text-primary font-medium">
-                                      Interrupt {s.interrupt.after_ms} ms after
-                                      the agent starts speaking
-                                    </p>
-                                  )}
                                 </div>
-                              </div>
-                            ))}
+                              ))}
                           </div>
-                          {s.persona && (
-                            <p className="cardline p-3">
-                              Continue as {s.persona} ·{" "}
-                              {p.caller?.model || "Configure a caller model"}
+                          {s.caller_profile && (
+                            <p className="muted">
+                              Caller profile {s.caller_profile} · revision{" "}
+                              {s.caller_profile_revision?.slice(0, 8)} ·{" "}
+                              {s.max_turns} total caller turns
+                              {s.max_turns !== undefined &&
+                                s.turns.length > s.max_turns &&
+                                " · " +
+                                  (s.turns.length - s.max_turns) +
+                                  " scripted turns exceed this limit"}
                             </p>
                           )}
+                          {s.persona &&
+                            (!s.caller_profile ||
+                              s.turns.length < (s.max_turns ?? 0)) && (
+                              <p className="cardline p-3">
+                                {s.caller_profile && (
+                                  <>
+                                    Caller profile {s.caller_profile} · revision{" "}
+                                    {s.caller_profile_revision?.slice(0, 8)}{" "}
+                                    ·{" "}
+                                  </>
+                                )}
+                                Continue as {s.persona} ·{" "}
+                                {p.caller?.model || "Configure a caller model"}
+                              </p>
+                            )}
                           {name === "demo" && s.id === "reschedule" && (
                             <div className="cardline p-4 flex gap-3 items-start mt-2">
                               <span className="iconbox">
@@ -2664,6 +2691,19 @@ function App() {
                         )}
                         <small className="ml-auto">{date(run.started)}</small>
                       </div>
+                      {!run.manual && run.scenario.caller_profile && (
+                        <details className="cardline p-3 mt-3 wrap-anywhere">
+                          <summary>
+                            Caller profile {run.scenario.caller_profile} ·
+                            revision{" "}
+                            {run.scenario.caller_profile_revision?.slice(0, 8)}{" "}
+                            · {run.scenario.max_turns} total caller turns
+                          </summary>
+                          <p className="mt-2 whitespace-pre-line">
+                            {run.scenario.persona}
+                          </p>
+                        </details>
+                      )}
                       {run.error && (
                         <div
                           role="alert"
