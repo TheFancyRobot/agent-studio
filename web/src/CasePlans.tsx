@@ -1,15 +1,26 @@
-import { useEffect, useRef, useState } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type Dispatch,
+  type SetStateAction,
+} from "react";
 import { api, ApiError, type Project, type Run } from "./types";
 import { Modal, Seg } from "./editor";
+import {
+  FailureCases,
+  type FailureSource,
+  type StagedFailure,
+} from "./FailureCases";
 
-type Case = {
+export type Case = {
   id: string;
   inputs: Record<string, string>;
   expected: Record<string, string>;
   tags: string[];
 };
-type DatasetSummary = { name: string; revision: string; count: number };
-type Dataset = {
+export type DatasetSummary = { name: string; revision: string; count: number };
+export type Dataset = {
   name: string;
   revision: string;
   revisions: string[];
@@ -64,14 +75,27 @@ export function CasePlans({
   close,
   openRun,
   replay,
+  staged,
+  stage,
+  openSource,
 }: {
   project: Project;
   close: () => void;
   openRun: (id: string) => void;
-  replay?: Replay;
+  replay?: Replay | "curate";
+  staged: StagedFailure[];
+  stage: Dispatch<SetStateAction<StagedFailure[]>>;
+  openSource: (source: FailureSource) => void;
 }) {
-  const [tab, setTab] = useState(replay ? "Launch plan" : "Datasets");
+  const [tab, setTab] = useState(
+    replay === "curate"
+      ? "Curate failures"
+      : replay
+        ? "Launch plan"
+        : "Datasets",
+  );
   const [datasets, setDatasets] = useState<DatasetSummary[]>([]);
+  const [curated, setCurated] = useState<Dataset>();
   const [error, fail] = useState("");
   useEffect(() => {
     const controller = new AbortController();
@@ -82,17 +106,63 @@ export function CasePlans({
       false,
       controller.signal,
     )
-      .then(setDatasets)
+      .then((summaries) => {
+        if (controller.signal.aborted) return;
+        setDatasets((current) =>
+          [
+            ...current,
+            ...summaries.filter(
+              (item) => !current.some((next) => next.name === item.name),
+            ),
+          ].sort((a, b) => a.name.localeCompare(b.name)),
+        );
+      })
       .catch((e) => {
         if (!controller.signal.aborted) fail(e.message);
       });
     return () => controller.abort();
   }, []);
+  function saveDataset(dataset: Dataset) {
+    if (dataset.revision !== dataset.revisions[0]) return;
+    setDatasets((items) => {
+      const existing = items.find((item) => item.name === dataset.name);
+      if (existing && !dataset.revisions.includes(existing.revision))
+        return items;
+      return [
+        ...items.filter((item) => item.name !== dataset.name),
+        {
+          name: dataset.name,
+          revision: dataset.revision,
+          count: dataset.cases.length,
+        },
+      ].sort((a, b) => a.name.localeCompare(b.name));
+    });
+  }
+  async function saveCurated(dataset: Dataset) {
+    try {
+      const latest =
+        dataset.revision === dataset.revisions[0]
+          ? dataset
+          : await api<Dataset>("datasets/" + encodeURIComponent(dataset.name));
+      saveDataset(latest);
+      setCurated((current) =>
+        current?.name === latest.name &&
+        !latest.revisions.includes(current.revision)
+          ? current
+          : latest,
+      );
+    } catch (e) {
+      fail(
+        "The curated revision was saved. Reopen the dataset to refresh: " +
+          (e as Error).message,
+      );
+    }
+  }
   return (
     <Modal title="Datasets and test plans" close={close}>
       <div className="p-5 space-y-4 wrap-anywhere">
         <Seg
-          values={["Datasets", "Launch plan"]}
+          values={["Datasets", "Launch plan", "Curate failures"]}
           current={tab}
           choose={setTab}
         />
@@ -100,26 +170,27 @@ export function CasePlans({
         <div hidden={tab !== "Datasets"}>
           <DatasetLibrary
             summaries={datasets}
-            canSave={(dataset) =>
-              setDatasets((items) =>
-                [
-                  ...items.filter((item) => item.name !== dataset.name),
-                  {
-                    name: dataset.name,
-                    revision: dataset.revision,
-                    count: dataset.cases.length,
-                  },
-                ].sort((a, b) => a.name.localeCompare(b.name)),
-              )
-            }
+            canSave={saveDataset}
+            curated={curated}
+            openSource={openSource}
           />
         </div>
         <div hidden={tab !== "Launch plan"}>
           <LaunchPlan
             project={project}
             datasets={datasets}
+            curated={curated}
             openRun={openRun}
-            replay={replay}
+            replay={replay === "curate" ? undefined : replay}
+          />
+        </div>
+        <div hidden={tab !== "Curate failures"}>
+          <FailureCases
+            datasets={datasets}
+            staged={staged}
+            saved={saveCurated}
+            change={stage}
+            open={openSource}
           />
         </div>
       </div>
@@ -127,17 +198,68 @@ export function CasePlans({
   );
 }
 
+function withCuratedRevision(
+  current: Dataset | undefined,
+  curated: Dataset | undefined,
+  followLatest = false,
+) {
+  if (
+    !current ||
+    !curated ||
+    current.name !== curated.name ||
+    current.revisions[0] === curated.revisions[0] ||
+    !curated.revisions.includes(current.revisions[0])
+  )
+    return current;
+  return followLatest && current.revision === current.revisions[0]
+    ? curated
+    : { ...current, revisions: curated.revisions };
+}
+
 function DatasetLibrary({
   summaries,
   canSave,
+  curated,
+  openSource,
 }: {
   summaries: DatasetSummary[];
   canSave: (value: Dataset) => void;
+  curated?: Dataset;
+  openSource: (source: FailureSource) => void;
 }) {
   const [name, setName] = useState("");
   const [format, setFormat] = useState("csv");
   const [source, setSource] = useState("");
-  const [saved, setSaved] = useState<Dataset>();
+  const [loaded, setSaved] = useState<Dataset>();
+  const [sources, setSources] = useState<Record<string, FailureSource>>({});
+  const saved = withCuratedRevision(loaded, curated, true);
+  useEffect(() => {
+    if (saved !== loaded) setSaved(saved);
+  }, [loaded, saved]);
+  const savedName = saved?.name;
+  const savedRevision = saved?.revision;
+  useEffect(() => {
+    setSources({});
+    if (!savedName || !savedRevision) return;
+    const controller = new AbortController();
+    api<Record<string, FailureSource>>(
+      "datasets/" +
+        encodeURIComponent(savedName) +
+        "/sources?revision=" +
+        savedRevision,
+      undefined,
+      "GET",
+      false,
+      controller.signal,
+    )
+      .then((data) => {
+        if (!controller.signal.aborted) setSources(data);
+      })
+      .catch((e) => {
+        if (!controller.signal.aborted) fail(e.message);
+      });
+    return () => controller.abort();
+  }, [savedName, savedRevision]);
   const [preview, setPreview] = useState<ImportPreview>();
   const [busy, setBusy] = useState(false);
   const [error, fail] = useState("");
@@ -239,6 +361,29 @@ function DatasetLibrary({
             </select>
           </label>
           <CaseList cases={saved.cases} />
+          {Object.keys(sources).length > 0 && (
+            <details>
+              <summary className="cursor-pointer">
+                Private source evidence
+              </summary>
+              <ul>
+                {Object.entries(sources).map(([id, source]) => (
+                  <li key={id}>
+                    <button
+                      type="button"
+                      className="linkbtn"
+                      onClick={() => openSource(source)}
+                    >
+                      {id} · grade v{source.grade}, attempt {source.attempt}
+                    </button>
+                    <p className="muted">
+                      Cited checks · {source.checks.join(", ")}
+                    </p>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
         </>
       )}
       <form
@@ -415,11 +560,13 @@ function CaseList({ cases }: { cases: Case[] }) {
 function LaunchPlan({
   project,
   datasets,
+  curated,
   openRun,
   replay,
 }: {
   project: Project;
   datasets: DatasetSummary[];
+  curated?: Dataset;
   openRun: (id: string) => void;
   replay?: Replay;
 }) {
@@ -431,7 +578,11 @@ function LaunchPlan({
       count: 0,
     },
   );
-  const [versions, setVersions] = useState<Dataset>();
+  const [loadedVersions, setVersions] = useState<Dataset>();
+  const versions = withCuratedRevision(loadedVersions, curated);
+  useEffect(() => {
+    if (versions !== loadedVersions) setVersions(versions);
+  }, [loadedVersions, versions]);
   const [selection, setSelection] = useState(
     project.definition.scenarios.some((item) => item.id === replay?.template)
       ? replay!.template

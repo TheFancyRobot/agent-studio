@@ -62,6 +62,7 @@ import { Triage } from "./Triage";
 import { Baseline, Copy, readEvidence, evidenceHash } from "./Evidence";
 import { Changes, type Investigation } from "./Changes";
 import { CasePlans } from "./CasePlans";
+import { failureKey, type StagedFailure } from "./FailureCases";
 import {
   TargetChoices,
   describeProfile,
@@ -740,10 +741,12 @@ function FailureDraft({
   attempt,
   close,
   create,
+  stage,
 }: {
   grade: number;
   attempt: number;
   close: () => void;
+  stage?: (source: { grade: number; attempt: number }) => void;
   create: (
     include: boolean,
     source: { grade: number; attempt: number },
@@ -790,6 +793,15 @@ function FailureDraft({
           <button className="btn" disabled={busy} onClick={close}>
             Cancel
           </button>
+          {stage && (
+            <button
+              className="btn"
+              disabled={busy}
+              onClick={() => stage(source)}
+            >
+              Stage dataset case
+            </button>
+          )}
           <button className="btn btn-primary" disabled={busy} onClick={start}>
             Create draft
           </button>
@@ -902,6 +914,7 @@ function App() {
   const searchInput = useRef<HTMLInputElement>(null);
   const focusDestination = useRef<"task" | "search" | "opening" | null>(null);
   const [dialog, modal] = useState("");
+  const [stagedFailures, setStagedFailures] = useState<StagedFailure[]>([]);
   const [template, setTemplate] = useState<{
     draft: Scenario;
     generation: number;
@@ -1103,6 +1116,40 @@ function App() {
     modal("");
     setFollow(false);
     show(key, "", destination, returnTo);
+  }
+  function openCuratedSource(source: StagedFailure["source"]) {
+    const hash = evidenceHash(source.run, source.grade, source.attempt);
+    if (window.location.hash !== hash) window.history.pushState(null, "", hash);
+    selectRun(source.run, undefined, readEvidence());
+  }
+  function stageFailure(saved: { grade: number; attempt: number }) {
+    if (!run || run.execution !== "completed") return;
+    const checks = run.grades[saved.grade - 1]?.attempts[
+      saved.attempt - 1
+    ]?.checks
+      .filter((check) => check.outcome === "fail")
+      .map((check) => check.name);
+    if (!checks?.length) return;
+    const source = { run: run.id, ...saved, checks };
+    const id = "failure-" + crypto.randomUUID();
+    setStagedFailures((current) =>
+      current.some((row) => failureKey(row.source) === failureKey(source)) ||
+      current.length >= 20
+        ? current
+        : [
+            ...current,
+            {
+              source,
+              selected: checks,
+              id,
+              inputKey: "request",
+              input: "",
+              expectedKey: "reply",
+              expected: "",
+            },
+          ],
+    );
+    modal("case-curation");
   }
   function selectScenario(key: string) {
     focusDestination.current = "task";
@@ -2214,7 +2261,9 @@ function App() {
                                   stt: run.speech?.stt?.name,
                                 });
                                 ref(run.change);
-                                modeSet(run.manual ? "Interactive" : "Scripted");
+                                modeSet(
+                                  run.manual ? "Interactive" : "Scripted",
+                                );
                               }}
                             >
                               <Play />
@@ -3274,12 +3323,23 @@ function App() {
           )}
         </main>
       </div>
-      {(dialog === "case-plans" || dialog === "case-replay") && (
+      {(dialog === "case-plans" ||
+        dialog === "case-replay" ||
+        dialog === "case-curation") && (
         <CasePlans
           project={p}
-          replay={dialog === "case-replay" ? run?.case : undefined}
+          replay={
+            dialog === "case-curation"
+              ? "curate"
+              : dialog === "case-replay"
+                ? run?.case
+                : undefined
+          }
+          staged={stagedFailures}
+          stage={setStagedFailures}
           close={() => modal("")}
           openRun={(member) => selectRun(member)}
+          openSource={openCuratedSource}
         />
       )}
       {(dialog === "changes" || dialog === "history") && (
@@ -3345,6 +3405,11 @@ function App() {
           grade={version}
           attempt={attempt + 1}
           close={() => modal("")}
+          stage={
+            run.execution === "completed" && stagedFailures.length < 20
+              ? stageFailure
+              : undefined
+          }
           create={async (include, source) => {
             const generation = draftView.current;
             const draft = await api<Scenario>(

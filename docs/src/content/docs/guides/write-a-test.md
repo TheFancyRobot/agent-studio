@@ -89,6 +89,16 @@ Datasets use the history database and follow that workspace’s storage mode. Th
 
 Plans currently use the built-in mock text targets, a maximum of 100 total attempts, and deterministic checks. They exclude simulated callers, audio and external graders. **Cancel queued runs** leaves the active run and completed evidence available. If a start response is lost, use **Retry same request** or **Find receipt** with the same request key. The [automation reference](/agent-studio/guides/automation/#case-datasets-and-launch-plans) covers CLI, REST and MCP.
 
+## Curate a saved failure into a case
+
+After a run completes, open a graded attempt with a failed check. Choose **Create test from failure**, then **Stage dataset case**. You can stage up to 20 attempts from different runs in one browser tab. Return via **Datasets and test plans → Curate failures**. Staging and saving issue no target calls.
+
+Enter fictional values for the input and expected fields used by your scenario template. For example, a template with `{{input.day}}` and `{{expect.day}}` uses the field name `day` for both values. Select the saved failed checks that explain why the case matters. These checks remain evidence references. The template defines how the new case is graded.
+
+Enter a dataset name and choose **Preview curated cases**. Remove duplicate intent and expected values, fix any case IDs already in use, and review the exact additions before saving. Saving appends the reviewed cases to a new immutable revision. If another editor has changed the destination since preview, review the new contents before retrying.
+
+The dataset contains the fictional values you entered and an editable case ID generated independently of the source run. Source run IDs, grades, attempts, and check names are kept in local history. Open the saved revision’s **Private source evidence** to return to a cited attempt. The source lists the exact checks selected during curation. Saving a newer revision refreshes the revision list and keeps an explicitly selected historical revision open. Studio does not copy transcripts, audio, provider details, or tool payloads into the curated dataset.
+
 ## Create a test from a failed attempt
 
 Run **Reschedule an appointment** on **demo**. Select the failed attempt and grading version you want to reproduce, then choose **Create test from failure** under **Evaluation**. The button appears when the attempt has at least one failed check, including an optional check.

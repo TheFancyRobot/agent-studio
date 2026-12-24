@@ -2025,8 +2025,7 @@ class Workspace:
         self._queue_grades(runs, scenarios)
         return {"ids": [row["id"] for row in rows]}
 
-    def failure_draft(self, id, grade, attempt, include_caller=False):
-        run = self.get(id)
+    def _failed_checks(self, run, grade, attempt):
         if not 1 <= grade <= len(run["grades"]):
             raise ValueError("Choose an available grading version")
         edition = run["grades"][grade - 1]
@@ -2040,6 +2039,24 @@ class Workspace:
         ]
         if not checks:
             raise ValueError("Choose an attempt with failed checks")
+        return checks
+
+    def valid_case_source(self, source):
+        try:
+            run = self.get(source.run)
+            if run["busy"] or run["execution"] != "completed":
+                return False
+            checks = self._failed_checks(run, source.grade, source.attempt)
+        except ValueError:
+            return False
+        requested = set(source.checks)
+        return len(requested) == len(source.checks) and requested <= {
+            rule["name"] for rule in checks
+        }
+
+    def failure_draft(self, id, grade, attempt, include_caller=False):
+        run = self.get(id)
+        checks = self._failed_checks(run, grade, attempt)
         turns = []
         for event in run["attempts"][attempt - 1]["events"]:
             if event["kind"] == "caller":

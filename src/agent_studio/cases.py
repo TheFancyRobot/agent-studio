@@ -35,6 +35,27 @@ class DatasetCommit(DatasetImport):
     revision: CaseRevision
 
 
+class FailureSource(Schema):
+    run: Annotated[str, Field(pattern=r"^[a-f0-9]{32}$")]
+    grade: int = Field(ge=1)
+    attempt: int = Field(ge=1)
+    checks: list[Text] = Field(min_length=1, max_length=50)
+
+
+class CuratedCase(Schema):
+    case: Case
+    source: FailureSource
+
+
+class Curation(Schema):
+    previous: CaseRevision | Literal[""] = ""
+    rows: list[CuratedCase] = Field(min_length=1, max_length=20)
+
+
+class CurationCommit(Curation):
+    preview: CaseRevision
+
+
 class PlanSelection(Schema):
     selection: Name
     dataset: Name | None = None
@@ -164,6 +185,13 @@ class Datasets:
             )
         """)
 
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS case_sources(
+                name TEXT NOT NULL, revision TEXT NOT NULL, body TEXT NOT NULL,
+                request TEXT UNIQUE, PRIMARY KEY(name, revision)
+            )
+        """)
+
     def list(self):
         return [
             {"name": name, "revision": revision, "created": created, "count": count}
@@ -200,13 +228,18 @@ class Datasets:
             return result
         raise ValueError("Choose a saved dataset revision.")
 
-    def preview(self, name, body):
-        previous = self.find(name)
-        earlier = previous["cases"] if previous else []
-        revision = previous["revision"] if previous else ""
-        if body.previous != revision:
+    def _current(self, name, previous):
+        current = self.find(name)
+        if previous != (current["revision"] if current else ""):
             raise ValueError("The dataset changed. Load its latest revision and preview again.")
+        return current["cases"] if current else []
+
+    def preview(self, name, body):
+        earlier = self._current(name, body.previous)
         cases, errors = parse_cases(body.source, body.format)
+        return self._diff(name, body.previous, earlier, cases, errors)
+
+    def _diff(self, name, revision, earlier, cases, errors):
         before = {case["id"]: case for case in earlier}
         after = {case["id"]: case for case in cases}
         return {
@@ -222,6 +255,91 @@ class Datasets:
             "changed": sorted(id for id in before.keys() & after.keys() if before[id] != after[id]),
         }
 
+    def _insert(self, draft, sources=None, request=None):
+        name = draft["name"]
+        revision = draft["revision"]
+        changed = set(draft["changed"]) | set(draft["removed"])
+        links = {
+            id: source
+            for id, source in self.sources(name, draft["previous"]).items()
+            if id not in changed
+        }
+        links.update(sources or {})
+        self.db.execute(
+            "INSERT INTO datasets VALUES(?,?,?,?)",
+            (
+                name,
+                revision,
+                now(),
+                json.dumps(draft["cases"], ensure_ascii=False),
+            ),
+        )
+        if links or request:
+            self.db.execute(
+                "INSERT INTO case_sources VALUES(?,?,?,?)",
+                (name, revision, json.dumps(links, ensure_ascii=False), request),
+            )
+
+    def sources(self, name, revision):
+        row = self.db.execute(
+            "SELECT body FROM case_sources WHERE name=? AND revision=?", (name, revision)
+        ).fetchone()
+        return json.loads(row[0]) if row else {}
+
+    def curate_preview(self, name, body, validate_source):
+        earlier = self._current(name, body.previous)
+        cases = earlier.copy()
+        ids = {case["id"] for case in earlier}
+        intents = {_intent(case) for case in earlier}
+        errors = []
+        sources = {}
+        for line, item in enumerate(body.rows, 1):
+            case = item.case.model_dump()
+            case["tags"] = sorted(set(case["tags"]))
+            intent = _intent(case)
+            if case["id"] in ids:
+                errors.append({"line": line, "message": "This case ID is already in use."})
+            elif intent in intents:
+                errors.append(
+                    {"line": line, "message": "This intent and expectation already exist."}
+                )
+            elif not case["inputs"] or not case["expected"]:
+                errors.append(
+                    {"line": line, "message": "Enter fictional input and expected values."}
+                )
+            elif not validate_source(item.source):
+                errors.append(
+                    {"line": line, "message": "Choose checks from a saved failed attempt."}
+                )
+            else:
+                cases.append(case)
+                ids.add(case["id"])
+                intents.add(intent)
+                sources[case["id"]] = item.source.model_dump()
+        if len(cases) > MAX_CASES:
+            errors.append({"line": 0, "message": "Use at most 100 cases in a dataset."})
+        elif len(json.dumps(cases, ensure_ascii=False, separators=(",", ":"))) > MAX_CASE_SOURCE:
+            errors.append({"line": 0, "message": "Keep the dataset within 500,000 characters."})
+        cases.sort(key=lambda case: case["id"])
+        draft = self._diff(name, body.previous, earlier, cases, errors)
+        draft["preview"] = digest([draft["revision"], sources]) if not errors else None
+        return draft, sources
+
+    def curate_commit(self, name, body, validate_source):
+        request = digest([name, body.model_dump()])
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            saved = self.db.execute(
+                "SELECT revision FROM case_sources WHERE request=?", (request,)
+            ).fetchone()
+            if saved:
+                return self.get(name, saved[0])
+            draft, sources = self.curate_preview(name, body, validate_source)
+            if draft["preview"] != body.preview:
+                raise ValueError("The curation changed or has errors. Preview it again.")
+            self._insert(draft, sources, request)
+        return self.get(name, draft["revision"])
+
     def commit(self, name, body):
         with self.db:
             # Serialize the compare-and-swap even if two processes open a workspace.
@@ -234,16 +352,17 @@ class Datasets:
             draft = self.preview(name, body)
             if draft["revision"] != body.revision:
                 raise ValueError("The import changed or has errors. Preview it again.")
-            self.db.execute(
-                "INSERT INTO datasets VALUES(?,?,?,?)",
-                (
-                    name,
-                    body.revision,
-                    now(),
-                    json.dumps(draft["cases"], ensure_ascii=False),
-                ),
-            )
+            self._insert(draft)
         return self.get(name, body.revision)
+
+
+def _intent(case):
+    return digest(
+        [
+            {key: " ".join(value.casefold().split()) for key, value in case[group].items()}
+            for group in ("inputs", "expected")
+        ]
+    )
 
 
 def materialize(template, dataset, case):
