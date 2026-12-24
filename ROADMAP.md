@@ -30,7 +30,8 @@ A milestone is complete when its dependencies, deliverables, acceptance tests an
 - **M5, M9 · CA-03.** The [launch comparison](docs/src/content/docs/guides/regressions.md#review-a-launch) puts regressions first, filters outcomes and scenario IDs, and returns reviewers to the selected original result. A [100-scenario browser fixture](web/tests/verification.spec.ts) checks eight regressions, three recoveries and four unmatched scenarios at phone width. Real reviewer tasks, screen reader output and physical phones remain open.
 - **M4, M5, M7 · CA-10 and CA-11.** Any guided release testing, assignment, sharing or per-change review outcome is opt-in. Teams choose which steps they use. An optional human review outcome has its own record and is independent of recorded test evidence and the existing CI gate.
 - **M4, M6, M9 · CA-15 and CA-16.** Cost aggregation and tests generated from requirements are deferred behind the case, comparison and voice evidence work.
-- **Next work.** Add failure curation (CA-05) and measured voice stages (CA-04) before broadening the workload.
+- **M4, M5, M7 · CA-05.** [Local failure curation](docs/src/content/docs/guides/write-a-test.md#curate-a-saved-failure-into-a-case) stages completed attempts, checks duplicates and appends explicitly reviewed fictional values to a dataset revision. Source evidence lives separately in workspace history. [Workspace tests](tests/test_cases.py) check a batch of five failures, duplicate exclusion, source privacy and no additional target calls. Suite destinations and external evidence intake remain open.
+- **Next work.** Add measured voice stages (CA-04) before broadening the workload.
 
 ## Phase 1 UX verification
 

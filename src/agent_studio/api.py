@@ -15,7 +15,15 @@ from pydantic import Field, SecretStr, ValidationError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import transcription
-from .cases import CaseRevision, DatasetCommit, DatasetImport, PlanSelection, PlanStart
+from .cases import (
+    CaseRevision,
+    Curation,
+    CurationCommit,
+    DatasetCommit,
+    DatasetImport,
+    PlanSelection,
+    PlanStart,
+)
 from .integrations import Integration, IntegrationConnection, IntegrationRef
 from .model_catalog import list_models
 from .plugins import discover
@@ -233,6 +241,18 @@ def create_app(root: Path, *, created_key=None):
     @app.put("/api/datasets/{name}")
     async def dataset_commit(name: Name, body: DatasetCommit):
         return w.datasets.commit(name, body)
+
+    @app.post("/api/datasets/{name}/curation/preview")
+    async def curation_preview(name: Name, body: Curation):
+        return w.datasets.curate_preview(name, body, w.valid_case_source)[0]
+
+    @app.post("/api/datasets/{name}/curation")
+    async def curation_commit(name: Name, body: CurationCommit):
+        return w.datasets.curate_commit(name, body, w.valid_case_source)
+
+    @app.get("/api/datasets/{name}/sources")
+    async def case_sources(name: Name, revision: CaseRevision):
+        return w.datasets.sources(name, revision)
 
     async def account_body(request, model, *, stores_credentials=False):
         # FastAPI's default validation responses can echo a rejected key or request.

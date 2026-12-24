@@ -1,15 +1,20 @@
 import { useEffect, useRef, useState } from "react";
 import { api, ApiError, type Project, type Run } from "./types";
 import { Modal, Seg } from "./editor";
+import {
+  FailureCases,
+  type FailureSource,
+  type StagedFailure,
+} from "./FailureCases";
 
-type Case = {
+export type Case = {
   id: string;
   inputs: Record<string, string>;
   expected: Record<string, string>;
   tags: string[];
 };
-type DatasetSummary = { name: string; revision: string; count: number };
-type Dataset = {
+export type DatasetSummary = { name: string; revision: string; count: number };
+export type Dataset = {
   name: string;
   revision: string;
   revisions: string[];
@@ -64,13 +69,25 @@ export function CasePlans({
   close,
   openRun,
   replay,
+  staged,
+  stage,
+  openSource,
 }: {
   project: Project;
   close: () => void;
   openRun: (id: string) => void;
-  replay?: Replay;
+  replay?: Replay | "curate";
+  staged: StagedFailure[];
+  stage: (rows: StagedFailure[]) => void;
+  openSource: (source: FailureSource) => void;
 }) {
-  const [tab, setTab] = useState(replay ? "Launch plan" : "Datasets");
+  const [tab, setTab] = useState(
+    replay === "curate"
+      ? "Curate failures"
+      : replay
+        ? "Launch plan"
+        : "Datasets",
+  );
   const [datasets, setDatasets] = useState<DatasetSummary[]>([]);
   const [error, fail] = useState("");
   useEffect(() => {
@@ -88,11 +105,23 @@ export function CasePlans({
       });
     return () => controller.abort();
   }, []);
+  function saveDataset(dataset: Dataset) {
+    setDatasets((items) =>
+      [
+        ...items.filter((item) => item.name !== dataset.name),
+        {
+          name: dataset.name,
+          revision: dataset.revision,
+          count: dataset.cases.length,
+        },
+      ].sort((a, b) => a.name.localeCompare(b.name)),
+    );
+  }
   return (
     <Modal title="Datasets and test plans" close={close}>
       <div className="p-5 space-y-4 wrap-anywhere">
         <Seg
-          values={["Datasets", "Launch plan"]}
+          values={["Datasets", "Launch plan", "Curate failures"]}
           current={tab}
           choose={setTab}
         />
@@ -100,18 +129,8 @@ export function CasePlans({
         <div hidden={tab !== "Datasets"}>
           <DatasetLibrary
             summaries={datasets}
-            canSave={(dataset) =>
-              setDatasets((items) =>
-                [
-                  ...items.filter((item) => item.name !== dataset.name),
-                  {
-                    name: dataset.name,
-                    revision: dataset.revision,
-                    count: dataset.cases.length,
-                  },
-                ].sort((a, b) => a.name.localeCompare(b.name)),
-              )
-            }
+            canSave={saveDataset}
+            openSource={openSource}
           />
         </div>
         <div hidden={tab !== "Launch plan"}>
@@ -119,7 +138,16 @@ export function CasePlans({
             project={project}
             datasets={datasets}
             openRun={openRun}
-            replay={replay}
+            replay={replay === "curate" ? undefined : replay}
+          />
+        </div>
+        <div hidden={tab !== "Curate failures"}>
+          <FailureCases
+            datasets={datasets}
+            staged={staged}
+            saved={saveDataset}
+            change={stage}
+            open={openSource}
           />
         </div>
       </div>
@@ -130,14 +158,41 @@ export function CasePlans({
 function DatasetLibrary({
   summaries,
   canSave,
+  openSource,
 }: {
   summaries: DatasetSummary[];
   canSave: (value: Dataset) => void;
+  openSource: (source: FailureSource) => void;
 }) {
   const [name, setName] = useState("");
   const [format, setFormat] = useState("csv");
   const [source, setSource] = useState("");
   const [saved, setSaved] = useState<Dataset>();
+  const [sources, setSources] = useState<Record<string, FailureSource>>({});
+  const savedName = saved?.name;
+  const savedRevision = saved?.revision;
+  useEffect(() => {
+    setSources({});
+    if (!savedName || !savedRevision) return;
+    const controller = new AbortController();
+    api<Record<string, FailureSource>>(
+      "datasets/" +
+        encodeURIComponent(savedName) +
+        "/sources?revision=" +
+        savedRevision,
+      undefined,
+      "GET",
+      false,
+      controller.signal,
+    )
+      .then((data) => {
+        if (!controller.signal.aborted) setSources(data);
+      })
+      .catch((e) => {
+        if (!controller.signal.aborted) fail(e.message);
+      });
+    return () => controller.abort();
+  }, [savedName, savedRevision]);
   const [preview, setPreview] = useState<ImportPreview>();
   const [busy, setBusy] = useState(false);
   const [error, fail] = useState("");
@@ -239,6 +294,26 @@ function DatasetLibrary({
             </select>
           </label>
           <CaseList cases={saved.cases} />
+          {Object.keys(sources).length > 0 && (
+            <details>
+              <summary className="cursor-pointer">
+                Private source evidence
+              </summary>
+              <ul>
+                {Object.entries(sources).map(([id, source]) => (
+                  <li key={id}>
+                    <button
+                      type="button"
+                      className="linkbtn"
+                      onClick={() => openSource(source)}
+                    >
+                      {id} · grade v{source.grade}, attempt {source.attempt}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
         </>
       )}
       <form
