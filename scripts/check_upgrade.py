@@ -105,6 +105,8 @@ print(json.dumps([sys.prefix, workspace.__file__, editable]))
         parser.error("Install a separate Agent Studio wheel in each virtual environment.")
     if Path(old[0]).samefile(new[0]):
         parser.error("Use two different virtual environments.")
+    if Path(old[1]).resolve() == Path(new[1]).resolve():
+        parser.error("Install a separate Agent Studio wheel in each virtual environment.")
     for prefix, module, editable in (old, new):
         if editable or not Path(module).resolve().is_relative_to(Path(prefix).resolve()):
             parser.error("Install a separate Agent Studio wheel in each virtual environment.")

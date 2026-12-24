@@ -33,9 +33,11 @@ def test_reject_same_upgrade_environment(tmp_path):
     assert not result.stdout
 
 
-@pytest.mark.parametrize("editable", [False, True], ids=["shared", "editable"])
-def test_reject_environments_without_their_own_wheel(tmp_path, editable):
-    environments = [tmp_path / name for name in ("previous", "candidate")]
+@pytest.mark.parametrize("layout", ["shared", "editable", "nested"])
+def test_reject_environments_without_their_own_wheel(tmp_path, layout):
+    previous = tmp_path / "previous"
+    candidate = (previous if layout == "nested" else tmp_path) / "candidate"
+    environments = [previous, candidate]
     subprocess.run(
         [sys.executable, "-m", "venv", "--without-pip", *environments],
         check=True,
@@ -52,7 +54,13 @@ def test_reject_environments_without_their_own_wheel(tmp_path, editable):
                 timeout=10,
             ).strip()
         )
-        if editable:
+        if layout == "shared":
+            (library / "shared.pth").write_text("\n".join(shared) + "\n")
+        elif layout == "nested" and environment == previous:
+            (library / "shared.pth").write_text(
+                str(candidate / library.relative_to(previous)) + "\n"
+            )
+        else:
             package = library / "agent_studio"
             package.mkdir()
             (package / "__init__.py").touch()
@@ -60,9 +68,8 @@ def test_reject_environments_without_their_own_wheel(tmp_path, editable):
             info = library / "agent_studio-0.0.dist-info"
             info.mkdir()
             (info / "METADATA").write_text("Name: agent-studio\nVersion: 0.0\n")
-            (info / "direct_url.json").write_text('{"dir_info":{"editable":true}}')
-        else:
-            (library / "shared.pth").write_text("\n".join(shared) + "\n")
+            if layout == "editable":
+                (info / "direct_url.json").write_text('{"dir_info":{"editable":true}}')
         interpreters.append(python)
     result = subprocess.run(
         [sys.executable, SCRIPT, *interpreters],
