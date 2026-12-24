@@ -30,6 +30,7 @@ for (const theme of ["light", "dark"] as const) {
       .selectOption("websocket");
     const setup = page.getByText("PCM16 · 16000 Hz · agent first");
     await expect(setup).toBeVisible();
+    await page.getByLabel(/Save call audio/).check();
     await page
       .getByRole("button", { name: "Run test", exact: true })
       .press("Enter");
@@ -58,6 +59,47 @@ for (const theme of ["light", "dark"] as const) {
           JSON.stringify(reply.data) === '{"source":"audio"}',
       ),
     ).toBe(true);
+    const chapters = run.attempts[0].audio_chapters;
+    expect(Object.keys(chapters)).toHaveLength(2);
+    const media = page.getByLabel("Caller and agent audio");
+    await expect
+      .poll(() =>
+        media.evaluate((element: HTMLAudioElement) => element.readyState),
+      )
+      .toBeGreaterThan(0);
+    const second = page.getByRole("button", {
+      name: new RegExp("Seek to reply " + replies[1].id),
+    });
+    await second.press("Enter");
+    await expect(second).toBeFocused();
+    expect(
+      (await media.evaluate(
+        (element: HTMLAudioElement) => element.currentTime,
+      )) * 1000,
+    ).toBeCloseTo(chapters[replies[1].id], -1);
+    expect(
+      await media.evaluate((element: HTMLAudioElement) => element.paused),
+    ).toBe(true);
+    const cited = page.getByRole("button", { name: /Seek to cited reply/ });
+    await cited.press("Enter");
+    await expect(cited).toBeFocused();
+    const wav = await (
+      await request.get("/api/runs/" + id + "/recordings/1")
+    ).body();
+    const pcmStart = wav.indexOf("data", 12) + 8;
+    const marker = Buffer.alloc(32, "b");
+    const firstFrame = wav.indexOf(marker, pcmStart);
+    const secondFrame = wav.indexOf(marker, firstFrame + 3200);
+    expect(firstFrame).toBeGreaterThanOrEqual(pcmStart);
+    expect(secondFrame).toBeGreaterThan(firstFrame);
+    expect(
+      Math.abs((secondFrame - pcmStart) / 32 - chapters[replies[1].id]),
+    ).toBeLessThanOrEqual(40);
+
+    await page.getByText("Recording chapters", { exact: true }).press("Enter");
+    await expect(
+      page.getByRole("button", { name: new RegExp("^Reply " + replies[0].id) }),
+    ).toBeVisible();
     const timing = run.attempts[0].voice_timing;
     expect(Object.keys(timing)).toHaveLength(2);
     expect(timing[replies[0].id]).toMatchObject({
@@ -108,6 +150,39 @@ for (const theme of ["light", "dark"] as const) {
         ),
       ).toBe(true);
     }
+    await page.evaluate(() => {
+      location.hash = "";
+    });
+    await expect(media).toHaveCount(0);
+    await page.evaluate((runId) => {
+      location.hash = runId;
+    }, id);
+    await expect(media).toBeVisible();
+    await expect(page.getByText(/^Audio positioned at /)).toHaveCount(0);
+    const recording = "**/recordings/1";
+    await page.route(recording, (route) => route.fulfill({ status: 410 }));
+    await page.reload();
+    await expect(
+      page
+        .getByRole("alert")
+        .filter({ hasText: "Couldn’t load the recording" }),
+    ).toBeVisible();
+    await expect(second).toHaveCount(0);
+    await expect(cited).toHaveCount(0);
+    await page.unroute(recording);
+    const deletion = await request.post(
+      "/api/runs/" + id + "/recordings/1/delete",
+      { data: {} },
+    );
+    await expect(deletion).toBeOK();
+    await page.reload();
+    await expect(
+      page.getByText("Call audio deleted.", { exact: true }),
+    ).toBeVisible();
+    await expect(second).toHaveCount(0);
+    await expect(
+      page.getByRole("article", { name: "Evidence event " + replies[1].id }),
+    ).toBeVisible();
     await page.screenshot({ path: "test-results/socket-" + theme + ".png" });
   });
 }

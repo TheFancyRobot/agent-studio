@@ -155,6 +155,12 @@ In a plaintext workspace, if Studio says **Recording missing**, restore the orig
 
 By default, new workspaces keep saved calls in [encrypted history](/agent-studio/guides/encryption/). Playback decrypts audio on demand. New encrypted recordings are limited to 128 MiB per attempt. If a recording exceeds that limit, Studio reports the reason and keeps the transcript and evaluation. Plaintext workspaces, including those created with `init --plaintext`, retain separate WAV files until migration. Local clients with access to Studio can retrieve and delete recordings. Wait for playback or downloads to finish before deleting audio. After the run finishes, **Delete audio** removes only the selected attempt’s audio after confirmation. The transcript, tool data and grades remain. Remove downloaded copies and backups separately. See [automation commands](/agent-studio/guides/automation/#record-a-two-way-test) for CLI and MCP access.
 
+### Seek to a reply in saved call audio
+
+When a supported PCM run has an opt-in recording, expand **Recording chapters** or select **Seek to reply** beside a transcript event. For a check that cites a mapped reply, use **Seek to cited reply**. Studio moves the player to that reply and keeps keyboard focus on the selected action. Use the audio player to start or resume playback.
+
+Studio calculates positions from the recorded packets and the recorder’s pause handling. Chapter markers are available for new PCM recordings made with the verified Pipecat 1.19.0 recording layout. Older recordings and other layouts can still be played from the normal controls. When audio is unavailable or deleted, the original evidence and transcript remain readable.
+
 ### Inspect observed voice timing
 
 Open **Voice timing** above the transcript in a saved voice attempt. Supported PCM targets record stages on the Studio audio worker’s monotonic clock. The view shows p50 and p95 using nearest rank, and the sample count for each stage. Choose **Slowest reply** to inspect its evidence event.
