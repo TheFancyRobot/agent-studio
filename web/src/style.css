@@ -17,7 +17,7 @@
   --color-error: #a63428;
   --color-error-content: #fff;
   --color-warning: #845113;
-  --color-success: #1c704b;
+  --color-success: #45760f;
   --radius-selector: 0.45rem;
   --radius-field: 0.45rem;
   --radius-box: 0.7rem;
@@ -40,7 +40,7 @@
   --color-error: #ffa294;
   --color-error-content: #150406;
   --color-warning: #eec279;
-  --color-success: #8cdeb3;
+  --color-success: #b0d96a;
   --radius-selector: 0.45rem;
   --radius-field: 0.45rem;
   --radius-box: 0.7rem;
@@ -203,6 +203,12 @@ h2 {
 .workspace-search input:disabled {
   color: var(--muted);
   opacity: 1;
+}
+.run-row.selected small {
+  font-weight: 400;
+}
+.checkbox {
+  border-radius: 0.25rem;
 }
 .run-row:focus-visible .truncate {
   white-space: normal;
@@ -368,6 +374,10 @@ dialog:has(> .sidebar) {
   align-items: center;
   gap: 5px;
 }
+button.linkbtn,
+summary.linkbtn {
+  min-height: 24px;
+}
 .linkbtn:hover {
   text-decoration: underline;
 }
@@ -526,8 +536,20 @@ pre {
     flex: 1 1 0;
   }
   .sidebar .row,
-  .workspace-search {
+  .workspace-search,
+  .btn,
+  .input,
+  .select,
+  .seg button,
+  button.linkbtn,
+  summary.linkbtn {
     min-height: 44px;
+  }
+  .btn-square {
+    min-width: 44px;
+  }
+  summary:not(.linkbtn, .p-3) {
+    padding-block: 0.75rem;
   }
   .entry {
     gap: 10px;

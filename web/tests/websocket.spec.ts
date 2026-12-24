@@ -38,7 +38,7 @@ for (const theme of ["light", "dark"] as const) {
       page.getByText("Welcome to the desk.", { exact: false }),
     ).toBeVisible({ timeout: 16000 });
     await expect(
-      page.getByRole("button", { name: "Run again", exact: true }),
+      page.getByRole("button", { name: "Set up rerun", exact: true }),
     ).toBeVisible({ timeout: 16000 });
     await expect(setup).toBeVisible();
     const id = new URL(page.url()).hash.slice(1);
@@ -263,7 +263,7 @@ test("preview a seeded caller condition and block unsupported targets", async ({
     expect(await count()).toBe(before);
     await run.press("Enter");
     await expect(
-      page.getByRole("button", { name: "Run again", exact: true }),
+      page.getByRole("button", { name: "Set up rerun", exact: true }),
     ).toBeVisible({ timeout: 16000 });
     const id = new URL(page.url()).hash.slice(1);
     const saved = await (await request.get("/api/runs/" + id)).json();

@@ -21,7 +21,7 @@ export STUDIO_JUDGE_MODEL=your-model-id
 .venv/bin/agent-studio serve ../booking-lab
 ```
 
-2. Open **Settings → Integrations**. Under **Judge inference key**, confirm the provider and model, then select **Add key**. Enter a dedicated test key and choose **Save key**. For the chat target or simulated caller, replace `JUDGE` in all four variable names with `TARGET` or `CALLER`.
+2. Open **Settings → Integrations**. In the **Judge** row, find **Judge inference key**. Confirm the provider and model, then select **Add key**. Enter a dedicated test key and choose **Save key**. For the chat target or simulated caller, replace `JUDGE` in all four variable names with `TARGET` or `CALLER`.
 3. Expect **Saved · Access not verified**. Studio makes no request when saving. To verify access, run one short fictional scenario that uses the selected role and inspect the result. The provider can receive the prompt and evidence and may charge for the request.
 4. Restart with the same server settings to reuse the key. Studio never returns the saved value. A role without a matching key stays unavailable.
 

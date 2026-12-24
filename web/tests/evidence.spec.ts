@@ -31,7 +31,7 @@ test("an explicit link wins over the Follow startup preference", async ({
   await launch(request);
   await page.addInitScript(() => (localStorage.home = "Follow runs"));
   await page.goto("/#" + id);
-  await expect(button(page, "Run again")).toBeVisible();
+  await expect(button(page, "Set up rerun")).toBeVisible();
   await expect(page.getByLabel("Follow", { exact: true })).not.toBeChecked();
   await expect(page).toHaveURL("/#" + id);
 });
@@ -257,7 +257,7 @@ test("an open preview survives Follow, and a missing evidence version has a reco
   await page.goto("/#" + id + "?grade=99&attempt=1");
   await button(page, "Open latest result").click();
   await expect(page).toHaveURL("/#" + id);
-  await expect(button(page, "Run again")).toBeVisible();
+  await expect(button(page, "Set up rerun")).toBeVisible();
 });
 
 test("unsaved calibration stays with its own grade and attempt", async ({

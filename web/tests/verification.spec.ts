@@ -104,7 +104,7 @@ for (const suite of [false, true]) {
       expect(
         await page.evaluate(() => document.body.scrollWidth <= innerWidth),
       ).toBe(true);
-      await page.getByRole("button", { name: "Run again" }).click();
+      await page.getByRole("button", { name: "Set up rerun" }).click();
       await page.getByText("Agent version (optional)").press("Enter");
       await expect(page.getByLabel("Git commit")).toHaveValue("");
     },

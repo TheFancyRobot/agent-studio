@@ -7,7 +7,7 @@ sidebar:
 
 [Start Studio](/agent-studio/guides/quickstart/) and select **Settings → Integrations**. On a narrow screen, use the settings icon next to Docs. The storage indicator at the top opens **Security**. Make changes between runs. Select **Back to workspace** or press Escape to return.
 
-A warning at the top of Settings describes missing requirements for saved connections. Studio checks them when you open Settings and after each change. Editing a draft leaves the warning unchanged. These local checks do not send keys, list models or start calls. For automation, `GET /api/project?settings=true` rechecks local dependencies and returns the messages in `settings_issues`.
+A warning at the top of Settings describes missing requirements for saved connections. When credential storage is enabled, **Integrations** shows missing or inactive inference keys in the matching role instead. Other sections keep them in the top warning. Studio checks them when you open Settings and after each change. Editing a draft leaves the warning unchanged. These local checks do not send keys, list models or start calls. For automation, `GET /api/project?settings=true` rechecks local dependencies and returns the messages in `settings_issues`.
 
 ## Try a local model
 
@@ -41,7 +41,7 @@ Typing, reopening a saved role and cancelling do not start a lookup. Loading, re
 
 **Managed by server** means environment settings or a configured target plugin take precedence. Compare the active server details with any inactive saved settings. **Remove inactive settings** deletes only the workspace copy. The server connection stays active.
 
-To return control to Settings, stop Studio and remove the role’s environment variables. For **Chat target**, also remove `chat` from `STUDIO_PLUGINS` if listed. Keep the other plugin names. Restart Studio and check the role under **Settings → Integrations**. Use [server configuration](/agent-studio/guides/connect/) for transport endpoints, additional named speech profiles or plugins. A server preset using [workspace keys](/agent-studio/guides/inference-keys/) has separate key controls below the role list.
+To return control to Settings, stop Studio and remove the role’s environment variables. For **Chat target**, also remove `chat` from `STUDIO_PLUGINS` if listed. Keep the other plugin names. Restart Studio and check the role under **Settings → Integrations**. Use [server configuration](/agent-studio/guides/connect/) for transport endpoints, additional named speech profiles or plugins. A server preset using [workspace keys](/agent-studio/guides/inference-keys/) has its key controls in the matching role.
 
 ## Manage access
 
