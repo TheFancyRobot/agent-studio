@@ -252,10 +252,111 @@ test("retry read failures without repeating a launch or clearing action errors",
   await expect(failure).toBeVisible();
   offline = true;
   const retry = page.getByRole("status").filter({ hasText: "Refresh failed" });
-  await expect(retry).toBeVisible();
+  await expect(retry).toContainText("Can’t reach Studio");
   await expect(failure).toBeVisible();
+  const header = page.locator("header");
+  await expect(header).toContainText("Disconnected");
   offline = false;
   await expect(retry).toHaveCount(0, { timeout: 8000 });
+  await expect(header).toContainText("Local workspace");
   await expect(failure).toBeVisible();
   expect(launches).toBe(1);
+});
+
+test("name the page, explain a server error and load without blocked content", async ({
+  page,
+}) => {
+  const blocked: string[] = [];
+  page.on("console", (message) => {
+    if (message.text().includes("Content Security Policy"))
+      blocked.push(message.text());
+  });
+  await page.goto("/");
+  await expect(page).toHaveTitle("Reschedule an appointment · Agent Studio");
+  await page.route("**/api/project/preview", (route) =>
+    route.fulfill({
+      status: 500,
+      contentType: "text/plain",
+      body: "Internal Server Error",
+    }),
+  );
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Name", { exact: true }).fill("Changed");
+  await dialog.getByRole("button", { name: "Preview", exact: true }).click();
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "Studio couldn’t complete this request (500). Check the current state before trying again.",
+  );
+  expect(blocked).toEqual([]);
+  await page.goto("/#" + "0".repeat(32));
+  await page.reload();
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Run unavailable" }),
+  ).toBeVisible();
+  await expect(page).toHaveTitle("Agent Studio");
+});
+
+test("a link followed during the first paint opens its run", async ({
+  page,
+  request,
+}) => {
+  const { ids } = await (
+    await request.post("/api/runs", {
+      data: { selection: "reschedule", target: "demo", manual: false },
+    })
+  ).json();
+  await expect
+    .poll(
+      async () =>
+        (await (await request.get("/api/runs/" + ids[0])).json()).busy,
+    )
+    .toBe(false);
+  await page.addInitScript((id) => {
+    if (location.hash) return;
+    new MutationObserver((_, o) => {
+      if (!document.getElementById("root")?.hasChildNodes()) return;
+      o.disconnect();
+      location.hash = id;
+    }).observe(document, { childList: true, subtree: true });
+  }, ids[0]);
+  await page.goto("/");
+  await expect(page.getByText("Run history", { exact: true })).toBeVisible();
+});
+
+test("a run that opens after a failed request receives focus", async ({
+  page,
+  request,
+}) => {
+  const ids: string[] = [];
+  for (let i = 0; i < 2; i++) {
+    const launched = await request.post("/api/runs", {
+      data: { selection: "reschedule", target: "demo", manual: false },
+    });
+    ids.push((await launched.json()).ids[0]);
+    await expect
+      .poll(
+        async () =>
+          (await (await request.get("/api/runs/" + ids[i])).json()).busy,
+      )
+      .toBe(false);
+  }
+  await page.goto("/#" + ids[1]);
+  let offline = true;
+  await page.route("**/api/runs/" + ids[0], (route) =>
+    offline ? route.abort() : route.continue(),
+  );
+  await page.getByRole("button", { name: "Run history", exact: true }).click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button")
+    .filter({ hasText: ids[0].slice(0, 8) })
+    .first()
+    .press("Enter");
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Run unavailable" }),
+  ).toBeFocused();
+  offline = false;
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Reschedule an appointment" }),
+  ).toBeFocused({ timeout: 8000 });
 });

@@ -17,6 +17,11 @@ def now():
     return datetime.now(UTC).isoformat()
 
 
+def shown(value):
+    """Show a tool value as JSON, matching the transcript and YAML spelling."""
+    return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+
+
 def verdict(statuses):
     for outcome in ("fail", "inconclusive", "pass"):
         if outcome in statuses:
@@ -122,9 +127,14 @@ async def check(rule, attempt, tools_visible, judge, evaluator=None):
     if rule.kind == "tool":
         return report("pass", f"Observed {rule.tool}.", calls)
     for e in calls:
-        if rule.field in e["data"] and str(e["data"][rule.field]) != rule.expect:
-            actual = e["data"][rule.field]
-            return report("fail", f"Expected {rule.field} = {rule.expect}. Received {actual}.", [e])
+        if rule.field not in e["data"]:
+            continue
+        actual = e["data"][rule.field]
+        # Saved scenarios can use Python spellings such as True.
+        if rule.expect not in (shown(actual), str(actual)):
+            return report(
+                "fail", f"Expected {rule.field} = {rule.expect}. Received {shown(actual)}.", [e]
+            )
     if any(rule.field not in e["data"] for e in calls):
         return report("inconclusive", f"Missing field {rule.field}.", calls)
     return report("pass", f"{rule.field} = {rule.expect}.", calls)

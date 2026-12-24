@@ -4,6 +4,7 @@ import binascii
 import json
 import os
 import re
+import stat
 import tempfile
 import time
 from contextlib import ExitStack, nullcontext
@@ -245,6 +246,8 @@ class Workspace:
         self.integration = load_role(integration, "integration") if integration else None
         self.report_previews = {}
         self.publishing = set()
+        self.apple_helper = self.speech_issue = None
+        self.preparing_speech = False
         evaluator = os.getenv("STUDIO_EVALUATOR_PLUGIN")
         self.evaluator = load_role(evaluator, "evaluator") if evaluator else None
         with ExitStack() as stack:
@@ -257,6 +260,9 @@ class Workspace:
                 ).fetchone()
             )
             self._load_providers()
+            # Nothing is being served yet. Team workers never call prepare_speech.
+            if self._uses_apple():
+                self.apple_helper, self.speech_issue = _apple_helper()
             self.resources = stack.pop_all()
         self.transcription_pending = None
         self.jobs = {}
@@ -359,10 +365,22 @@ class Workspace:
         self.transcription_setup = [
             {"port": port, "action": action} for port, action in sorted(offers.items())
         ]
-        if services is None and self._uses_apple():
+        # Startup already built the helper.
+        if services is None:
+            await self.prepare_speech(recheck=True)
+
+    async def prepare_speech(self, *, recheck=False):
+        """Build the Apple helper off the event loop. Compilation can take a minute."""
+        if self.preparing_speech or not self._uses_apple() or (self.apple_helper and not recheck):
+            return
+        self.preparing_speech = True
+        try:
             result = await asyncio.to_thread(_apple_helper)
-            if revision == self._settings_revision():
-                self.apple_helper, self.speech_issue = result
+        finally:
+            self.preparing_speech = False
+        # The helper does not depend on settings. Apply it if they still use Apple.
+        if self._uses_apple():
+            self.apple_helper, self.speech_issue = result
 
     def _uses_apple(self):
         return (self.active.get("stt") and self.active["stt"].url == "apple") or any(
@@ -375,9 +393,11 @@ class Workspace:
         self._check_voice()
         self.transcription_issues = None
         self.transcription_setup = []
-        self.apple_helper, self.speech_issue = (
-            _apple_helper() if self._uses_apple() else (None, None)
-        )
+        # Requests follow with prepare_speech. Until then, block native recognition.
+        if not self._uses_apple():
+            self.apple_helper = self.speech_issue = None
+        elif not self.apple_helper and not self.speech_issue:
+            self.speech_issue = "Preparing Apple recognition. Try again shortly."
 
     def settings_issues(self):
         issues = [self.speech_issue] if self.speech_issue else []
@@ -906,9 +926,19 @@ class Workspace:
 
     def save(self, revision, source, definition):
         _, source, _ = self._draft(revision, source, definition)
-        with tempfile.NamedTemporaryFile("w", dir=self.path.parent, delete=False) as f:
-            f.write(source)
-        os.replace(f.name, self.path)
+        # Follow a linked project file and keep its mode instead of replacing the link.
+        path = self.path.resolve()
+        with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False) as f:
+            try:
+                f.write(source)
+                f.flush()
+                os.fchmod(f.fileno(), stat.S_IMODE(path.stat().st_mode))
+                os.fsync(f.fileno())
+                os.replace(f.name, path)
+            except BaseException:
+                os.unlink(f.name)
+                raise
+        sync_directory(path.parent)
         return self.project()
 
     def get(self, id):

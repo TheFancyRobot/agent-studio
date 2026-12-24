@@ -369,3 +369,62 @@ def test_restored_apple_recognition_can_be_replaced(tmp_path, monkeypatch):
         updated = client.get("/api/project").json()
         assert fixed.is_success and not updated["speech_issue"]
         assert len(updated["settings_issues"]) == 1 and "Wyoming" in updated["settings_issues"][0]
+
+
+def test_apple_setup_leaves_other_requests_responsive(tmp_path, monkeypatch):
+    from threading import Event, Thread
+
+    building, release = Event(), Event()
+
+    def build():
+        building.set()
+        assert release.wait(10)
+        return "helper", None
+
+    monkeypatch.setattr("agent_studio.workspace._apple_helper", build)
+    monkeypatch.setenv("STUDIO_JUDGE_URL", "openai")
+    monkeypatch.setenv("STUDIO_JUDGE_MODEL", "test")
+    monkeypatch.setenv("STUDIO_JUDGE_KEY_SOURCE", "workspace")
+    init(tmp_path, examples=True)
+    with server(tmp_path) as client:
+        saved = []
+        body = {"role": "stt", "provider": "apple"}
+        save = Thread(target=lambda: saved.append(client.post(SAVE, json=body)))
+        save.start()
+        try:
+            assert building.wait(5)
+            assert client.get("/api/runs").is_success and not saved
+            # Polling must not wait for the build. Changing a key must not discard it.
+            assert "Preparing" in client.get("/api/project").json()["speech_issue"]
+            key = {"role": "judge", "provider": "openai", "key": "fixture"}
+            assert client.post("/api/inference-keys", json=key).is_success
+        finally:
+            release.set()
+            save.join(10)
+        assert saved[0].is_success
+        assert not client.get("/api/project").json()["speech_issue"]
+
+
+def test_failed_apple_setup_builds_once_and_keeps_its_reason(tmp_path, monkeypatch):
+    builds = []
+
+    def build():
+        builds.append(1)
+        return None, "Missing helper"
+
+    monkeypatch.setattr("agent_studio.workspace._apple_helper", build)
+    init(tmp_path, examples=True)
+    with server(tmp_path) as client:
+        saved = client.post(SAVE, json={"role": "stt", "provider": "apple"})
+        assert saved.is_success
+    builds.clear()
+    w = Workspace(tmp_path)
+    try:
+        assert len(builds) == 1 and w.speech_issue == "Missing helper"
+        w._check_speech()
+        assert w.speech_issue == "Missing helper"
+    finally:
+        w.resources.close()
+    builds.clear()
+    with server(tmp_path):
+        assert len(builds) == 1

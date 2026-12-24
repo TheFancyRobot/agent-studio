@@ -131,7 +131,9 @@ for (const colorScheme of ["light", "dark"] as const) {
       );
       const retry = review.getByRole("button", { name: "Retry same request" });
       await retry.press("Enter");
-      await expect(dialog.getByRole("alert")).toContainText("Failed to fetch");
+      await expect(dialog.getByRole("alert")).toContainText(
+        "Can’t reach Studio",
+      );
       await expect(retry).toBeEnabled();
       await retry.press("Enter");
       const receipt = dialog.getByRole("region", { name: "Launch receipt" });
@@ -216,7 +218,7 @@ test("a response from a closed plan preserves the next plan recovery key", async
     page.once("dialog", (confirm) => confirm.accept());
     await dialog.getByRole("button", { name: "Discard recovery key" }).click();
     await setup();
-    await expect(dialog.getByRole("alert")).toContainText("Failed to fetch");
+    await expect(dialog.getByRole("alert")).toContainText("Can’t reach Studio");
     const oldResponse = page.waitForResponse(
       (response) =>
         response.request().postDataJSON()?.key === keys[0] &&

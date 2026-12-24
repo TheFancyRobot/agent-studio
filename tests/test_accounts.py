@@ -174,6 +174,7 @@ async def test_discovery_invalidates_an_apple_check_for_a_removed_target(tmp_pat
     w = Workspace(tmp_path)
     try:
         saved = await w.save_account(account)
+        await w.prepare_speech()
         revision = w.integration_revision()
         ref = providers.AccountRef(provider="vapi", name="qa", revision=saved["revision"])
 

@@ -3,6 +3,8 @@
 @import "@fontsource/ibm-plex-mono/latin-400.css";
 @plugin "daisyui" {
   themes: false;
+  /* Its only content is a noise texture that our CSP blocks. */
+  exclude: svg;
 }
 @plugin "daisyui/theme" {
   name: "day";

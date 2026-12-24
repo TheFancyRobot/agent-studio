@@ -138,6 +138,8 @@ Register a stdio server using the absolute path of the CLI. Adapt the outer conf
 
 Grant access only to trusted clients. They can edit definitions, read raw evidence and trigger every enabled target. Turn off providers you do not want accessible. Treat tool output and model replies as untrusted input.
 
+Each tool carries hints for clients that ask before acting. Tools that only read saved data or validate a draft are marked read-only. Tools that overwrite or remove data, publish a report or act on a live target are marked destructive. Clients choose how to use these hints. They do not restrict access.
+
 Try this sequence on the example project.
 
 1. Call `project` and check that `demo` has mock tools.

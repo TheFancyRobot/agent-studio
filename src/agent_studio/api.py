@@ -300,7 +300,9 @@ def create_app(root: Path, *, created_key=None):
 
     @app.post("/api/integrations")
     async def integration(request: Request):
-        return w.change_integration(await account_body(request, Integration))
+        result = w.change_integration(await account_body(request, Integration))
+        await w.prepare_speech()
+        return result
 
     @app.post("/api/integrations/models")
     async def integration_models(request: Request):
@@ -336,11 +338,15 @@ def create_app(root: Path, *, created_key=None):
 
     @app.post("/api/integrations/remove")
     async def remove_integration(request: Request):
-        return w.change_integration(await account_body(request, IntegrationRef))
+        result = w.change_integration(await account_body(request, IntegrationRef))
+        await w.prepare_speech()
+        return result
 
     @app.post("/api/accounts")
     async def save_account(request: Request):
-        return await w.save_account(await account_body(request, Account))
+        result = await w.save_account(await account_body(request, Account))
+        await w.prepare_speech()
+        return result
 
     @app.post("/api/accounts/remove")
     async def remove_account(request: Request):
@@ -348,9 +354,11 @@ def create_app(root: Path, *, created_key=None):
 
     @app.post("/api/accounts/refresh")
     async def refresh_account(request: Request):
-        return await w.refresh_account(
+        result = await w.refresh_account(
             await account_body(request, AccountRef, stores_credentials=True)
         )
+        await w.prepare_speech()
+        return result
 
     @app.post("/api/inference-keys")
     async def save_key(request: Request):

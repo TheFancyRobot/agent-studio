@@ -72,6 +72,12 @@ A live read-only Retell v2 check on 24 December 2026 reproduced HTTP 400 for a m
 - **M6** · [Settings](web/tests/clutter.spec.ts) explains a missing key once, beside its control in the matching role. Other configuration warnings remain on every Settings section.
 - **Remaining verification** · Fixtures cover both themes, contrast, narrow layouts and 44 px phone controls. Physical phones, spoken screen reader output and participant tasks remain open. These checks complete no milestone.
 
+## Review follow-up
+
+- **M1, M4** · [Project saving](tests/test_studio.py) follows a linked `studio.yaml`, keeps its mode and leaves the original intact when a write fails. Checks accept booleans and null [as the transcript shows them](docs/src/content/docs/reference/definitions.md#evidence-rules).
+- **M1, M6** · [Apple recognition setup](tests/test_integrations.py) no longer blocks other requests. MCP tools [carry hints](docs/src/content/docs/guides/automation.md#connect-an-mcp-client) that separate reading from destructive actions.
+- **M5** · [Navigation checks](web/tests/navigation.spec.ts) cover a lost connection, an unreadable server error, page titles, the unavailable run heading and a page load without blocked content.
+
 ## Phase 6 UX verification
 
 - **M0, M1, M6** · [Plugin tests](tests/test_plugins.py) isolate a broken declaration between two valid packages without loading factories. [Operator help](tests/test_startup.py) and [account tests](tests/test_accounts.py) cover the workspace path, the revision for removing credentials, stale writes and MCP descriptions. [Security](web/tests/credentials.spec.ts) covers passphrase, key store and private file instructions.
