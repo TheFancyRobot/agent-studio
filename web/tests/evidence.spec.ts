@@ -543,3 +543,78 @@ test("returning to another grade cancels a pending failure draft", async ({
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(grade).toHaveValue("1");
 });
+
+test("an externally ended session keeps unsent text recoverable without trapping Follow", async ({
+  page,
+  request,
+}) => {
+  const { ids } = await (
+    await request.post("/api/runs", {
+      data: { selection: "confirm", manual: true },
+    })
+  ).json();
+  await page.goto("/#" + ids[0]);
+  await page.getByLabel("Follow", { exact: true }).check();
+  await page.getByLabel("Caller message").fill("Retain locally");
+  await request.post("/api/runs/" + ids[0] + "/cancel", { data: {} });
+  const next = await launch(request);
+  await expect(button(page, "Resume Follow")).toBeDisabled();
+  await expect(page.getByLabel("Unsent message", { exact: true })).toHaveValue(
+    "Retain locally",
+  );
+  await button(page, "Discard unsent message").click();
+  await button(page, "Resume Follow").click();
+  await expect(page).toHaveURL("/#" + next);
+});
+
+test("a comparison ignores object key order and matches only unambiguous cited calls", async ({
+  page,
+  request,
+}) => {
+  const before = await launch(request, "reschedule");
+  await request.post("/api/runs/" + before + "/pin?grade=1", { data: {} });
+  const after = await launch(request, "reschedule", "demo-fixed");
+  for (const id of [before, after]) {
+    const path = "/api/runs/" + id;
+    const run = await (await request.get(path)).json();
+    const events = run.attempts[0].events;
+    const call = events.find((e: { id: number }) => e.id === 4);
+    const old = id === before;
+    call.data = {
+      slot: old
+        ? { nested: { day: "Friday", time: "10" } }
+        : { nested: { time: "10", day: "Friday" } },
+      order: old ? [1, 2] : [2, 1],
+    };
+    events.unshift({
+      ...call,
+      id: 10,
+      turn: 1,
+      name: "lookup",
+      data: { number: old ? 1 : 2 },
+    });
+    events.push({
+      ...call,
+      id: 11,
+      turn: 1,
+      name: "lookup",
+      data: { number: old ? 3 : 4 },
+    });
+    run.grades[0].attempts[0].checks[1].evidence = old ? [10, 4, 11] : [4, 11];
+    await page.route("**" + path, (r) => r.fulfill({ json: run }));
+  }
+  await page.goto("/#" + after);
+  await button(page, "Compare with pinned run").click();
+  const diff = page.getByRole("region", { name: "Baseline comparison" });
+  await expect(
+    diff.getByRole("link", { name: "Current event #11" }),
+  ).toBeVisible();
+  await expect(
+    diff.getByRole("button", { name: /Show changed arguments · lookup/ }),
+  ).toHaveCount(0);
+  await diff
+    .getByRole("button", { name: /Show changed arguments · reschedule/ })
+    .click();
+  await expect(diff).not.toContainText("slot");
+  await expect(diff).toContainText("[1,2] → [2,1]");
+});

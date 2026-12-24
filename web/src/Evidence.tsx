@@ -67,12 +67,39 @@ export function Copy({ value, label }: { value: string; label: string }) {
   );
 }
 
+function comparable(value: unknown) {
+  return JSON.stringify(value, (_, v) =>
+    v && typeof v === "object" && !Array.isArray(v)
+      ? Object.fromEntries(
+          Object.keys(v)
+            .sort()
+            .map((k) => [k, v[k]]),
+        )
+      : v,
+  );
+}
+
+function callKey(e: Item) {
+  return JSON.stringify([e.turn, e.name]);
+}
+
+// A citation may omit other calls of the same tool. Check the entire turn.
+function uniqueCalls(events: Item[] = []) {
+  const calls = new Map<string, Item | null>();
+  for (const e of events) {
+    if (e.kind !== "tool" || !e.name) continue;
+    const key = callKey(e);
+    calls.set(key, calls.has(key) ? null : e);
+  }
+  return calls;
+}
+
 function Arguments({ before, after }: { before: Item; after: Item }) {
   const [visible, set] = useState(false);
   const a = before.data ?? {},
     b = after.data ?? {};
   const fields = Object.keys({ ...a, ...b }).filter(
-    (key) => JSON.stringify(a[key]) !== JSON.stringify(b[key]),
+    (key) => comparable(a[key]) !== comparable(b[key]),
   );
   if (!fields.length) return null;
   return (
@@ -109,6 +136,8 @@ export function Baseline({
   run: Run;
   attempt: number;
 }) {
+  const oldCalls = uniqueCalls(previous.attempts[attempt]?.events);
+  const newCalls = uniqueCalls(run.attempts[attempt]?.events);
   const heading = useRef<HTMLHeadingElement>(null);
   useLayoutEffect(() => {
     heading.current?.focus({ preventScroll: true });
@@ -156,7 +185,6 @@ export function Baseline({
         .map((c) => {
           const before = events(previous, diff.baseline_version, c.name);
           const after = events(run, diff.version, c.name);
-          const tools = after.filter((e) => e.kind === "tool");
           return (
             <div
               key={attempt + ":" + c.name}
@@ -201,11 +229,15 @@ export function Baseline({
               ))}
               {before
                 .filter((e) => e.kind === "tool")
-                .map((e, i) => {
-                  const next = tools[i];
+                .map((e) => {
+                  const key = callKey(e);
+                  const next = newCalls.get(key);
                   return (
-                    next?.name === e.name &&
-                    next && <Arguments key={i} before={e} after={next} />
+                    oldCalls.get(key) === e &&
+                    next &&
+                    after.includes(next) && (
+                      <Arguments key={e.id} before={e} after={next} />
+                    )
                   );
                 })}
             </div>

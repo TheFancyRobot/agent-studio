@@ -2726,6 +2726,27 @@ function App() {
                           )}
                         </div>
                       </div>
+                      {!run.busy && message.text && (
+                        <div className="space-y-2 mt-3">
+                          <p>
+                            The session ended before you sent this message. Copy
+                            it before leaving this run.
+                          </p>
+                          <input
+                            className="input w-full"
+                            aria-label="Unsent message"
+                            readOnly
+                            value={message.text}
+                            onFocus={(e) => e.target.select()}
+                          />
+                          <button
+                            className="btn btn-sm"
+                            onClick={() => write({ text: "" })}
+                          >
+                            Discard unsent message
+                          </button>
+                        </div>
+                      )}
                       {run.busy && (
                         <div
                           ref={composer}
@@ -3276,10 +3297,14 @@ function App() {
                 disabled={loading}
                 onClick={() => {
                   confirm(undefined);
+                  const discard = () =>
+                    write((draft) =>
+                      draft === message ? { text: "" } : draft,
+                    );
                   if (confirmStop === "cancel") {
                     if (capturing) resetClip((v) => v + 1);
-                    request("cancel");
-                  } else request("turn", { text: null });
+                    request("cancel", {}, discard);
+                  } else request("turn", { text: null }, discard);
                 }}
               >
                 {confirmStop === "cancel"
