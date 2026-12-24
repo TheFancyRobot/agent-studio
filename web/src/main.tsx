@@ -638,6 +638,7 @@ function Verification({
   comparing,
   setComparing,
   restore,
+  restoreKey,
   openOriginal,
   open,
 }: {
@@ -647,6 +648,7 @@ function Verification({
   comparing: boolean;
   setComparing: (open: boolean) => void;
   restore?: LaunchInvestigation;
+  restoreKey?: string;
   openOriginal: (
     id: string,
     graded: boolean,
@@ -717,7 +719,7 @@ function Verification({
           close={() => setComparing(false)}
         >
           <Regressions
-            key={id}
+            key={restoreKey ?? id}
             id={id}
             restore={restore}
             preview={(baseline) => {
@@ -3153,6 +3155,11 @@ function App() {
                       }}
                       restore={
                         restore && "comparison" in restore ? restore : undefined
+                      }
+                      restoreKey={
+                        restore && "comparison" in restore
+                          ? window.history.state?.investigation
+                          : undefined
                       }
                       openOriginal={(member, graded, review) =>
                         selectRun(

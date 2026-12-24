@@ -240,10 +240,23 @@ for (const theme of ["light", "dark"] as const) {
         planned: 3,
         attempts: ["pass", "fail"],
       });
+      const incomplete = report.rows[1];
+      incomplete.status = "incomplete";
+      Object.assign(incomplete.before, {
+        outcome: "incomplete",
+        attempts: null,
+      });
+      report.coverage.comparable = 1;
       await route.fulfill({ json: report });
     });
     await input.press("Enter");
     await expect(dialog).toContainText("Mixed · 1 of 3 passed · 1 missing");
+    await expect(
+      dialog.getByRole("button", {
+        name: "Open latest run for baseline confirm, demo-fixed",
+      }),
+    ).toHaveText("Open latest run");
+    await expect(dialog.getByText("Original grades unavailable")).toBeVisible();
     await dialog
       .getByRole("button", {
         name: "Baseline for reschedule, demo-fixed, passed",
@@ -392,7 +405,7 @@ test("find regressions in a large launch and return to the selected original res
             },
     });
   }
-  await page.route("**/api/runs/" + after[1] + "/regressions?*", (route) =>
+  await page.route("**/api/runs/*/regressions?*", (route) =>
     route.fulfill({
       json: { ...report, rows, coverage: { comparable: 96, total: 100 } },
     }),
@@ -451,4 +464,17 @@ test("find regressions in a large launch and return to the selected original res
     "scrollWidth",
     await review.evaluate((el) => el.clientWidth),
   );
+  // Repeated inspections of the same run still have separate Back entries.
+  await page.goto("/#" + after[0]);
+  for (const query of ["reschedule", "res"]) {
+    await page.getByRole("button", { name: "Compare launches" }).press("Enter");
+    await search.fill(query);
+    await result.press("Enter");
+    await expect(review).toHaveCount(0);
+  }
+  await page.goBack();
+  await expect(search).toHaveValue("res");
+  await page.goBack();
+  await expect(search).toHaveValue("reschedule");
+  await expect(result).toBeFocused();
 });

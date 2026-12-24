@@ -108,17 +108,21 @@ export function Regressions({
   const [report, show] = useState<Report>();
   const [error, fail] = useState("");
   useEffect(() => {
-    let active = true;
-    api<Report>("runs/" + id + "/regressions?" + new URLSearchParams(query))
+    const controller = new AbortController();
+    api<Report>(
+      "runs/" + id + "/regressions?" + new URLSearchParams(query),
+      undefined,
+      "GET",
+      false,
+      controller.signal,
+    )
       .then((data) => {
-        if (active) show(data);
+        if (!controller.signal.aborted) show(data);
       })
       .catch((e) => {
-        if (active) fail(e.message);
+        if (!controller.signal.aborted) fail(e.message);
       });
-    return () => {
-      active = false;
-    };
+    return () => controller.abort();
   }, [id, query]);
   useEffect(() => {
     if ((!report && !error) || !pending.current) return;
@@ -162,6 +166,10 @@ export function Regressions({
       </p>
       <form
         className="flex flex-wrap items-end gap-2"
+        onFocus={() => {
+          // Do not move focus back to a row after the reviewer starts a new query.
+          pending.current = undefined;
+        }}
         onSubmit={(e) => {
           e.preventDefault();
           show(undefined);
@@ -334,9 +342,18 @@ export function Regressions({
                               <div className="muted">{label}</div>
                               {member ? (
                                 <>
+                                  {!member.attempts?.length && (
+                                    <div>
+                                      {member.target} · {member.outcome}
+                                    </div>
+                                  )}
                                   <button
                                     className="linkbtn text-left"
-                                    aria-label={`${label} for ${row.scenario}, ${member.target}, ${member.outcome}`}
+                                    aria-label={
+                                      member.attempts?.length
+                                        ? `${label} for ${row.scenario}, ${member.target}, ${member.outcome}`
+                                        : `Open latest run for ${label.toLowerCase()} ${row.scenario}, ${member.target}`
+                                    }
                                     data-result={member.id}
                                     onClick={(event) =>
                                       open(
@@ -357,7 +374,9 @@ export function Regressions({
                                       )
                                     }
                                   >
-                                    {member.target} · {member.outcome}
+                                    {member.attempts?.length
+                                      ? `${member.target} · ${member.outcome}`
+                                      : "Open latest run"}
                                   </button>
                                   {attempts(member)}
                                   <AgentVersion
