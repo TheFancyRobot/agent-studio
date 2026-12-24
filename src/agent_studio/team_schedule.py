@@ -77,7 +77,7 @@ def prune(w, apply):
                 or run["record"]
                 or run["launch"]["ids"] != ids
                 or run.get("triage")
-                or len(run["grades"]) > 1
+                or len(run["grades"]) != int(run.get("original_graded", False))
                 for run in map(w.get, ids)
             ):
                 held.append(key)

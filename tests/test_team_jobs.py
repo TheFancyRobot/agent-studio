@@ -239,6 +239,7 @@ def test_worker_retention_limits_the_batch_and_rechecks_held_launches(tmp_path, 
                 receipt = f"team/{i:02}"
                 run = {
                     "actor": "team",
+                    "original_graded": True,
                     "busy": False,
                     "record": False,
                     "launch": {"ids": ids},
@@ -259,3 +260,34 @@ def test_worker_retention_limits_the_batch_and_rechecks_held_launches(tmp_path, 
         assert team_schedule.prune(w, False)["held"] == 5
     finally:
         w.resources.close()
+
+
+async def test_first_grade_after_interruption_is_a_regrade_for_retention(tmp_path, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from agent_studio import team_schedule
+
+    key = tmp_path / "key"
+    storage.keygen(key)
+    monkeypatch.setenv("STUDIO_KEY_FILE", str(key))
+    path = tmp_path / "worker"
+    init(path, examples=True)
+    w = Workspace(path)
+    try:
+        spec = team_jobs.Submission(
+            version=1, revision=w.project()["revision"], selection="confirm"
+        )
+        with monkeypatch.context() as patch:
+            patch.setattr(w, "grade", AsyncMock(side_effect=asyncio.CancelledError))
+            await team_jobs.execute(w, "team/retry", spec, "demo-fixed", False, lambda: None)
+        (run_id,) = w.launch_ids("team/retry")
+        assert not w.get(run_id)["original_graded"]
+        team_schedule.prepare(w)
+        with w.db:
+            w.db.execute("INSERT INTO team_expiry VALUES ('team/retry',1)")
+        w.rejudge(run_id)
+        await w.jobs[run_id]
+        assert team_schedule.prune(w, True)["held"] == 1
+        assert w.get(run_id)["verdict"] == "pass"
+    finally:
+        await w.stop()
