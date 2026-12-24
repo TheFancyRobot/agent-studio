@@ -46,6 +46,7 @@ import {
   XCircle,
   CircleDashed,
   Clock3,
+  FileUp,
   Layers,
   MessageSquareText,
   AlertTriangle,
@@ -53,6 +54,7 @@ import {
 import {
   api,
   ApiError,
+  checkKinds,
   mocksSupported,
   type Project,
   type Scenario,
@@ -981,6 +983,11 @@ function App() {
   const searchInput = useRef<HTMLInputElement>(null);
   const focusDestination = useRef<"task" | "search" | "opening" | null>(null);
   const [dialog, modal] = useState("");
+  const [showActions, setShowActions] = useState(
+    localStorage.runActions === "true",
+  );
+  // Returning to a comparison renders its dialog inside this disclosure.
+  if (dialog === "comparison" && !showActions) setShowActions(true);
   const [stagedFailures, setStagedFailures] = useState<StagedFailure[]>([]);
   const [template, setTemplate] = useState<{
     draft: Scenario;
@@ -1563,6 +1570,43 @@ function App() {
   const threshold = grade?.policy.threshold ?? s?.threshold ?? 1;
   const gradePart = grade?.attempts[attempt];
   const checks = gradePart?.checks ?? s?.checks ?? [];
+  const failed = (c: object) => "outcome" in c && c.outcome === "fail";
+  const failuresFirst = [...checks.entries()].sort(
+    ([, a], [, b]) => Number(failed(b)) - Number(failed(a)),
+  );
+  const triage = run?.triage?.at(-1);
+  const facts = s && (
+    <div className="border-t border-base-300 mt-5 pt-4 space-y-2 muted">
+      <p className="flex items-center gap-2">
+        <Clock3 />
+        {s.repeats ?? 1} attempt
+        {(s.repeats ?? 1) > 1 ? "s" : ""} · {passRate(threshold)} required
+      </p>
+      {checks.some((c) => c.kind === "evaluator") && (
+        <p>
+          Evaluator ·{" "}
+          {(grade ? grade.policy.evaluator : p.evaluator)?.model ||
+            "Unavailable"}
+        </p>
+      )}
+      {checks.some((c) => c.kind === "judge") && (
+        <p>
+          Judge ·{" "}
+          {(grade ? grade.policy.judge : p.judge)?.model || "Unavailable"}
+        </p>
+      )}
+      <p className="flex items-center gap-2">
+        <GitBranch />
+        Definition <code>{(run?.revision ?? p.revision).slice(0, 8)}</code>
+      </p>
+      {run?.case && (
+        <p className="muted">
+          Dataset {run.case.dataset} · revision{" "}
+          <code>{run.case.revision.slice(0, 8)}</code> · case {run.case.id}
+        </p>
+      )}
+    </div>
+  );
   const events = run?.attempts[attempt]?.events ?? [];
   const part = run?.attempts[attempt];
   const recordingPath = "recordings/" + (attempt + 1);
@@ -1875,6 +1919,9 @@ function App() {
     ].some(includes),
   );
   const count = matches.length + suites.length + recent.length;
+  const shown = term
+    ? recent
+    : recent.filter((r, i) => i < 10 || r.busy || r.id === id);
   return (
     <>
       <button className="skip" onClick={skipNavigation}>
@@ -1961,7 +2008,7 @@ function App() {
                   : "No matches"}
               </p>
             )}
-            {(term || history.length >= 100) && (
+            {term && (
               <button className="linkbtn" onClick={() => modal("history")}>
                 <History /> Search all runs
               </button>
@@ -1970,7 +2017,7 @@ function App() {
           {(!term || matches.length > 0 || !scenarios.length) && (
             <div>
               <div className="flex flex-wrap items-center justify-between mb-2 px-2">
-                <h3 className="kicker">Scenarios</h3>
+                <h2 className="kicker">Scenarios</h2>
                 <button
                   className="btn btn-ghost btn-sm"
                   title="New scenario"
@@ -2001,7 +2048,7 @@ function App() {
           )}
           {suites.length > 0 && (
             <div>
-              <h3 className="kicker px-2 mb-1">Suites</h3>
+              <h2 className="kicker px-2 mb-1">Suites</h2>
               {suites.map(([k, v]) => (
                 <button
                   className="row"
@@ -2030,11 +2077,11 @@ function App() {
             <Layers /> Datasets and test plans
           </button>
           <button className="row" onClick={() => modal("trace-files")}>
-            Import trace file
+            <FileUp /> Import trace file
           </button>
           <div className="border-t border-base-300 pt-4">
             <div className="flex flex-wrap gap-y-1 items-center justify-between px-2 mb-2">
-              <h3 className="kicker">Recent runs</h3>
+              <h2 className="kicker">Recent runs</h2>
               <label className="muted flex items-center gap-1">
                 <input
                   className="toggle toggle-xs toggle-primary"
@@ -2056,7 +2103,7 @@ function App() {
             {term && !recent.length && (
               <p className="muted p-2">No recent runs match.</p>
             )}
-            {recent.map((r) => (
+            {shown.map((r) => (
               <button
                 key={r.id}
                 className={"row run-row " + (id === r.id ? "selected" : "")}
@@ -2076,8 +2123,8 @@ function App() {
                 onClick={() => selectRun(r.id)}
               >
                 <div className="min-w-0 w-full">
-                  <div className="truncate font-medium">{r.name}</div>
-                  <div className="mt-1 flex flex-wrap justify-between gap-x-2 items-center">
+                  <div className="flex gap-2 items-baseline justify-between">
+                    <span className="truncate font-medium">{r.name}</span>
                     <span
                       className={
                         "meta shrink-0 font-medium capitalize " +
@@ -2090,23 +2137,30 @@ function App() {
                     >
                       {historyStatus(r)}
                     </span>
-                    <code className="meta">{r.id.slice(0, 8)}</code>
                   </div>
-                  <small className="block truncate">{recordedTarget(r)}</small>
-                  <small className="block">
+                  <small className="block truncate">
                     <time dateTime={r.started}>{date(r.started)}</time>
+                    {[
+                      "",
+                      recordedTarget(r),
+                      r.change,
+                      r.disposition,
+                      r.disposition && (r.owner || "Unassigned"),
+                    ]
+                      .filter((v, i) => !i || v)
+                      .join(" · ")}
                   </small>
-                  {r.change && (
-                    <small className="block truncate">{r.change}</small>
-                  )}
-                  {r.disposition && (
-                    <div className="truncate muted text-xs">
-                      {r.disposition} · {r.owner || "Unassigned"}
-                    </div>
-                  )}
+                  <code className={term ? "meta" : "sr-only"}>
+                    {r.id.slice(0, 8)}
+                  </code>
                 </div>
               </button>
             ))}
+            {shown.length < recent.length && (
+              <button className="row" onClick={() => modal("history")}>
+                <History /> All runs
+              </button>
+            )}
           </div>
         </WorkspaceNavigation>
         <main className="flex flex-col min-w-0 min-h-0">
@@ -2288,8 +2342,17 @@ function App() {
                       </button>
                     )}
                     {run ? <History /> : <FlaskConical />}
-                    {run ? "Run history" : "Scenarios"}
-                    <ChevronRight />
+                    {run && (
+                      <>
+                        <button
+                          className="linkbtn"
+                          onClick={() => modal("history")}
+                        >
+                          Run history
+                        </button>
+                        <ChevronRight />
+                      </>
+                    )}
                     <span className="font-mono">
                       {run ? id.slice(0, 8) : s.id}
                     </span>
@@ -2380,7 +2443,6 @@ function App() {
                               className="btn btn-primary"
                               onClick={() => modal("case-replay")}
                             >
-                              <Play />
                               Plan another test
                             </button>
                           ) : (
@@ -2400,8 +2462,7 @@ function App() {
                                 );
                               }}
                             >
-                              <Play />
-                              Run again
+                              Set up rerun
                             </button>
                           )}
                         </>
@@ -3226,19 +3287,6 @@ function App() {
                       ))}
                     </select>
                   )}
-                  {run &&
-                    !run.busy &&
-                    gradePart?.checks.some((c) => c.outcome === "fail") && (
-                      <button
-                        className="linkbtn mb-3"
-                        onClick={() => {
-                          setFollow(false);
-                          modal("failure");
-                        }}
-                      >
-                        Create test from failure
-                      </button>
-                    )}
                   {!!calibration?.total && (
                     <p role="status" className="mb-3 text-sm">
                       {calibration.compared
@@ -3253,7 +3301,7 @@ function App() {
                     </p>
                   )}
                   <div className="space-y-3">
-                    {checks.map((c, i) => {
+                    {failuresFirst.map(([i, c]) => {
                       const r = "outcome" in c ? (c as Result) : undefined;
                       const key = JSON.stringify([attempt, c.name]);
                       const refKey = version + key;
@@ -3285,7 +3333,7 @@ function App() {
                                 <Status v={r.outcome} />
                               ) : (
                                 <span className="kicker">
-                                  {c.kind === "judge" ? "LLM judge" : c.kind}
+                                  {checkKinds[c.kind] ?? c.kind}
                                 </span>
                               )}
                               <small className="ml-auto">
@@ -3412,163 +3460,170 @@ function App() {
                       No checks configured. Runs will be unjudged.
                     </p>
                   )}
-                  <div className="border-t border-base-300 mt-5 pt-4 space-y-2 muted">
-                    <p className="flex items-center gap-2">
-                      <Clock3 />
-                      {s.repeats ?? 1} attempt{(s.repeats ?? 1) > 1 ? "s" : ""}{" "}
-                      · {passRate(threshold)} required
-                    </p>
-                    {checks.some((c) => c.kind === "evaluator") && (
-                      <p>
-                        Evaluator ·{" "}
-                        {(grade ? grade.policy.evaluator : p.evaluator)
-                          ?.model || "Unavailable"}
-                      </p>
+                  {run &&
+                    !run.busy &&
+                    gradePart?.checks.some((c) => c.outcome === "fail") && (
+                      <button
+                        className="linkbtn mt-3"
+                        onClick={() => {
+                          setFollow(false);
+                          modal("failure");
+                        }}
+                      >
+                        Create test from failure
+                      </button>
                     )}
-                    {checks.some((c) => c.kind === "judge") && (
-                      <p>
-                        Judge ·{" "}
-                        {(grade ? grade.policy.judge : p.judge)?.model ||
-                          "Unavailable"}
-                      </p>
-                    )}
-                    <p className="flex items-center gap-2">
-                      <GitBranch />
-                      Definition{" "}
-                      <code>{(run?.revision ?? p.revision).slice(0, 8)}</code>
-                    </p>
-                    {run?.case && (
-                      <p className="muted">
-                        Dataset {run.case.dataset} · revision{" "}
-                        <code>{run.case.revision.slice(0, 8)}</code> · case{" "}
-                        {run.case.id}
-                      </p>
-                    )}
-                  </div>
-                  {run && (
-                    <Triage
-                      key={"triage-" + run.id}
-                      onEditing={setTriaging}
-                      run={run}
-                      version={version}
-                      loading={loading}
-                      save={(entry, done) => request("triage", entry, done)}
-                    />
-                  )}
-                  {run?.launch && (
-                    <Verification
-                      key={run.id}
-                      id={run.id}
-                      selection={run.launch.label ?? run.launch.selection}
-                      multiple={run.launch.ids.length > 1}
-                      comparing={dialog === "comparison"}
-                      setComparing={(value) => {
-                        setRestore(undefined);
-                        if (value) setFollow(false);
-                        else if (restore && "comparison" in restore) {
-                          window.history.replaceState(
-                            {
-                              ...window.history.state,
-                              investigation: undefined,
-                            },
-                            "",
-                          );
-                        }
-                        modal(value ? "comparison" : "");
+                  {run ? (
+                    <details
+                      className="border-t border-base-300 mt-5 pt-4"
+                      open={showActions}
+                      onToggle={(e) => {
+                        localStorage.runActions = e.currentTarget.open;
+                        setShowActions(e.currentTarget.open);
                       }}
-                      restore={
-                        restore && "comparison" in restore ? restore : undefined
-                      }
-                      restoreKey={
-                        restore && "comparison" in restore
-                          ? window.history.state?.investigation
-                          : undefined
-                      }
-                      openOriginal={(member, graded, review) =>
-                        selectRun(
-                          member,
-                          review,
-                          graded
-                            ? {
-                                id: member,
-                                grade: 1,
-                                attempt: 1,
-                                event: undefined,
-                                invalid: false,
-                              }
-                            : undefined,
-                        )
-                      }
-                      open={(member, version) => {
-                        setFollow(false);
-                        show(member);
-                        selectEdition(version);
-                      }}
-                    />
-                  )}
-                  {run && !run.busy && grade && (
-                    <div className="mt-5 pt-4 border-t border-base-300 space-y-3">
-                      <h3>Baseline</h3>
-                      {pin?.id === id && pin.grade === version ? (
-                        <p className="muted">This run is pinned.</p>
-                      ) : (
-                        <>
-                          {(pin || suggestion) && (
-                            <button
-                              className="linkbtn"
-                              onClick={() =>
-                                action(async () => {
-                                  const generation = navigation.current;
-                                  const diff = await api<Comparison>(
-                                    "runs/" +
-                                      id +
-                                      "/compare?grade=" +
-                                      version +
-                                      (pin
-                                        ? ""
-                                        : "&baseline=" + suggestion?.id),
-                                  );
-                                  const previous = await api<Run>(
-                                    "runs/" + diff.baseline,
-                                  );
-                                  if (generation === navigation.current)
-                                    compare({ diff, previous });
-                                })
-                              }
-                            >
-                              Compare with {pin ? "pinned" : "suggested"} run
-                            </button>
-                          )}
-                          {baseline && baseline.diff.version === version && (
-                            <Baseline
-                              key={[
-                                baseline.previous.id,
-                                baseline.diff.baseline_version,
-                              ].join(":")}
-                              {...baseline}
-                              onCurrent={(event, check) => {
-                                selectEvidence(version, attempt, event);
-                                inspect(
-                                  gradePart?.checks.findIndex(
-                                    (c) => c.name === check,
-                                  ),
-                                );
-                                jumpTo("event-" + event);
-                              }}
-                              run={run}
-                              attempt={attempt}
-                            />
-                          )}
-                          <button
-                            className="btn btn-sm w-full"
-                            onClick={() => request("pin?grade=" + version)}
-                          >
-                            <Pin />
-                            Pin this run
-                          </button>
-                        </>
+                    >
+                      <summary className="cursor-pointer font-semibold min-h-6">
+                        Triage, reports and baseline
+                        {triage && (
+                          <span className="muted block font-normal capitalize">
+                            {triage.disposition} ·{" "}
+                            {triage.owner || "Unassigned"}
+                          </span>
+                        )}
+                      </summary>
+                      {run && (
+                        <Triage
+                          key={"triage-" + run.id}
+                          onEditing={setTriaging}
+                          run={run}
+                          version={version}
+                          loading={loading}
+                          save={(entry, done) => request("triage", entry, done)}
+                        />
                       )}
-                    </div>
+                      {run?.launch && (
+                        <Verification
+                          key={run.id}
+                          id={run.id}
+                          selection={run.launch.label ?? run.launch.selection}
+                          multiple={run.launch.ids.length > 1}
+                          comparing={dialog === "comparison"}
+                          setComparing={(value) => {
+                            setRestore(undefined);
+                            if (value) setFollow(false);
+                            else if (restore && "comparison" in restore) {
+                              window.history.replaceState(
+                                {
+                                  ...window.history.state,
+                                  investigation: undefined,
+                                },
+                                "",
+                              );
+                            }
+                            modal(value ? "comparison" : "");
+                          }}
+                          restore={
+                            restore && "comparison" in restore
+                              ? restore
+                              : undefined
+                          }
+                          restoreKey={
+                            restore && "comparison" in restore
+                              ? window.history.state?.investigation
+                              : undefined
+                          }
+                          openOriginal={(member, graded, review) =>
+                            selectRun(
+                              member,
+                              review,
+                              graded
+                                ? {
+                                    id: member,
+                                    grade: 1,
+                                    attempt: 1,
+                                    event: undefined,
+                                    invalid: false,
+                                  }
+                                : undefined,
+                            )
+                          }
+                          open={(member, version) => {
+                            setFollow(false);
+                            show(member);
+                            selectEdition(version);
+                          }}
+                        />
+                      )}
+                      {run && !run.busy && grade && (
+                        <div className="mt-5 pt-4 border-t border-base-300 space-y-3">
+                          <h3>Baseline</h3>
+                          {pin?.id === id && pin.grade === version ? (
+                            <p className="muted">This run is pinned.</p>
+                          ) : (
+                            <>
+                              {(pin || suggestion) && (
+                                <button
+                                  className="linkbtn"
+                                  onClick={() =>
+                                    action(async () => {
+                                      const generation = navigation.current;
+                                      const diff = await api<Comparison>(
+                                        "runs/" +
+                                          id +
+                                          "/compare?grade=" +
+                                          version +
+                                          (pin
+                                            ? ""
+                                            : "&baseline=" + suggestion?.id),
+                                      );
+                                      const previous = await api<Run>(
+                                        "runs/" + diff.baseline,
+                                      );
+                                      if (generation === navigation.current)
+                                        compare({ diff, previous });
+                                    })
+                                  }
+                                >
+                                  Compare with {pin ? "pinned" : "suggested"}{" "}
+                                  run
+                                </button>
+                              )}
+                              {baseline &&
+                                baseline.diff.version === version && (
+                                  <Baseline
+                                    key={[
+                                      baseline.previous.id,
+                                      baseline.diff.baseline_version,
+                                    ].join(":")}
+                                    {...baseline}
+                                    onCurrent={(event, check) => {
+                                      selectEvidence(version, attempt, event);
+                                      inspect(
+                                        gradePart?.checks.findIndex(
+                                          (c) => c.name === check,
+                                        ),
+                                      );
+                                      jumpTo("event-" + event);
+                                    }}
+                                    run={run}
+                                    attempt={attempt}
+                                  />
+                                )}
+                              <button
+                                className="btn btn-sm w-full"
+                                onClick={() => request("pin?grade=" + version)}
+                              >
+                                <Pin />
+                                Pin this run
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      )}
+                      {facts}
+                    </details>
+                  ) : (
+                    facts
                   )}
                 </aside>
               </div>

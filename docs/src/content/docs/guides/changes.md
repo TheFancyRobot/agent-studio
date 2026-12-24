@@ -10,7 +10,7 @@ A change reference groups related runs in this workspace. Use a stable label suc
 ## Check a fix
 
 1. [Add the examples](/agent-studio/guides/quickstart/#try-the-examples) if needed. Select **Reschedule an appointment**, enter `fix-17` in **Change reference** and run against **demo**.
-2. Pin the failing run. Select **Run again**, keep the same reference and choose **demo-fixed**. Run the test.
+2. Open **Triage, reports and baseline** and pin the failing run. Select **Set up rerun**, keep the same reference and choose **demo-fixed**. Run the test.
 3. Open **Changes** in the sidebar. Search for `fix-17`. In a fresh workspace, expect two judged runs, one failed and one passed. The failure remains visible after the fix.
 4. Select the reference to see its exact runs. Open the passing run and choose **Compare with pinned run** to inspect the changed tool arguments. Opening a specific run turns off **Follow**.
 
@@ -30,7 +30,7 @@ Keep the same change reference while comparing two builds. In **Test setup** or 
 | Local edits | Choose **Clean** for an unchanged checkout or **Modified** if local changes contributed to the test. Leave **Unknown** for an unverified build. |
 | Deployment label | A release or environment identifier such as `staging-42`. Start with an ASCII letter or digit and use up to 80 letters, digits, dots, underscores or hyphens. |
 
-Run the test. Look for **Reported version** beside the run details. Changing the target or its integration settings clears the fields. **Run again** starts with blank version fields so you can describe the new build. A suite applies one set of values to every member. Leave the deployment blank if it differs across members. If another client changes the project or its integrations while the suite dialog is open, reopen it to check the current targets and enter the version again.
+Run the test. Look for **Reported version** beside the run details. Changing the target or its integration settings clears the fields. **Set up rerun** starts with blank version fields so you can describe the new build. A suite applies one set of values to every member. Leave the deployment blank if it differs across members. If another client changes the project or its integrations while the suite dialog is open, reopen it to check the current targets and enter the version again.
 
 From the agent repository, first check `git status --short`. If there is no output and you know the deployment came from that commit, for example, run
 
@@ -44,7 +44,7 @@ These are statements supplied by the launcher. Studio never checks out code or q
 
 ## Triage a run
 
-Open a finished run and find **Run triage** beside the checks. Select the latest grading version, then **Add triage note**. Enter a team or owner label, choose a disposition and record the evidence behind your decision. For example, “Event 5 saved Thursday after the caller asked for Friday.” Choose **Save note**. Find the run again by searching for the owner or disposition in **Search workspace**. This search covers the 100 most recent runs. Choose **Search all runs** to find older matches by the latest owner or disposition. The search excludes note text.
+Open a finished run, then open **Triage, reports and baseline** below the checks and find **Run triage**. Select the latest grading version, then **Add triage note**. Enter a team or owner label, choose a disposition and record the evidence behind your decision. For example, “Event 5 saved Thursday after the caller asked for Friday.” Choose **Save note**. Find the run again by searching for the owner or disposition in **Search workspace**. This search covers the 100 most recent runs. Choose **Search all runs** to find older matches by the latest owner or disposition. The search excludes note text.
 
 | Disposition | Use it when |
 | --- | --- |

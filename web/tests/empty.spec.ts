@@ -141,7 +141,7 @@ test("history remains readable without a scenario and distinguishes a setup erro
     "Studio rejected the audio connection details",
   );
   await expect(page.getByText(/no reply to evaluate/)).toBeVisible();
-  await expect(button(page, "Run again")).toBeDisabled();
+  await expect(button(page, "Set up rerun")).toBeDisabled();
   await page.getByLabel("Search workspace").fill("execution error");
   await expect(
     page.getByRole("navigation").getByText("Execution error"),

@@ -41,7 +41,7 @@ Typing, reopening a saved role and cancelling do not start a lookup. Loading, re
 
 **Managed by server** means environment settings or a configured target plugin take precedence. Compare the active server details with any inactive saved settings. **Remove inactive settings** deletes only the workspace copy. The server connection stays active.
 
-To return control to Settings, stop Studio and remove the role’s environment variables. For **Chat target**, also remove `chat` from `STUDIO_PLUGINS` if listed. Keep the other plugin names. Restart Studio and check the role under **Settings → Integrations**. Use [server configuration](/agent-studio/guides/connect/) for transport endpoints, additional named speech profiles or plugins. A server preset using [workspace keys](/agent-studio/guides/inference-keys/) has separate key controls below the role list.
+To return control to Settings, stop Studio and remove the role’s environment variables. For **Chat target**, also remove `chat` from `STUDIO_PLUGINS` if listed. Keep the other plugin names. Restart Studio and check the role under **Settings → Integrations**. Use [server configuration](/agent-studio/guides/connect/) for transport endpoints, additional named speech profiles or plugins. A server preset using [workspace keys](/agent-studio/guides/inference-keys/) has its key controls in the matching role.
 
 ## Manage access
 

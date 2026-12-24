@@ -1,7 +1,7 @@
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { TriangleAlert } from "lucide-react";
 import { api, type Project } from "./types";
-import { Accounts } from "./Accounts";
+import { Accounts, InferenceKey } from "./Accounts";
 import { Plugins } from "./Plugins";
 import { Modal } from "./editor";
 import { ModelPicker } from "./ModelPicker";
@@ -84,6 +84,23 @@ export function Settings({
   const { active, receipt, busy, stale, discard } = editor;
   const editing = active?.kind === "role" ? active.role : undefined;
   const review = receipt?.transcription;
+  // Each role shows its own missing or inactive key next to the fix.
+  const shownInRole = project.credentials_enabled
+    ? Object.entries(project.inference_keys)
+        .filter(([, slot]) => !slot.active)
+        .map(([id]) => {
+          const [kind, name] = id.split(".");
+          return roles[kind as Role] + (name ? " · " + name : "");
+        })
+    : [];
+  const warnings = project.settings_issues.filter(
+    (issue) =>
+      !shownInRole.some(
+        (title) =>
+          issue.startsWith(title + " needs an API key.") ||
+          issue.startsWith(title + " has an inactive key."),
+      ),
+  );
   function navigate(name: string) {
     editor.leave(() => select(name));
   }
@@ -172,32 +189,13 @@ export function Settings({
         aria-label="Configuration warnings"
         className="shrink-0 max-h-[22dvh] overflow-y-auto bg-warning/10 text-sm wrap-anywhere empty:hidden"
       >
-        {project.settings_issues.length > 0 && (
+        {warnings.length > 0 && (
           <div className="max-w-5xl mx-auto flex items-start gap-2 px-4 md:px-8 py-2">
             <TriangleAlert className="text-warning mt-0.5" aria-hidden="true" />
             <ul className="space-y-1">
-              {project.settings_issues.map((issue) => (
+              {warnings.map((issue) => (
                 <li key={issue}>{issue}</li>
               ))}
-              {project.credentials_enabled &&
-                Object.entries(project.inference_keys)
-                  .filter(([, slot]) => slot.provider && !slot.active)
-                  .map(([role, slot]) => (
-                    <li key={role}>
-                      <button
-                        disabled={busy || stale}
-                        className="link text-left"
-                        onClick={() =>
-                          editor.open(keyEdit(role, slot), () =>
-                            select("Integrations"),
-                          )
-                        }
-                      >
-                        {slot.saved_provider ? "Review" : "Add key for"}{" "}
-                        {keyName(role)}
-                      </button>
-                    </li>
-                  ))}
             </ul>
           </div>
         )}
@@ -214,7 +212,8 @@ export function Settings({
                 aria-current={section === name ? "page" : undefined}
                 className={
                   "btn btn-sm justify-start " +
-                  (section === name ? "btn-primary" : "btn-ghost")
+                  "btn-ghost" +
+                  (section === name ? " selected" : "")
                 }
                 disabled={busy || stale}
                 onClick={() => navigate(name)}
@@ -381,6 +380,17 @@ export function Settings({
                                       draft={active}
                                     />
                                   )}
+                                {Object.entries(project.inference_keys)
+                                  .filter(([id]) => id.split(".")[0] === role)
+                                  .map(([id, slot]) => (
+                                    <InferenceKey
+                                      key={id}
+                                      encrypted={project.encrypted}
+                                      role={id}
+                                      settings={slot}
+                                      editor={editor}
+                                    />
+                                  ))}
                                 {role === "stt" &&
                                   editing !== role &&
                                   transcription}
@@ -568,28 +578,50 @@ function Security({
           {storage} · {project.encrypted ? "Encrypted" : "Unencrypted"}
         </p>
         {project.encrypted ? (
-          <p className="muted">
-            Credentials, history and recordings are encrypted together. To set
-            or change the startup passphrase, find “Opening workspace at” in the
-            startup terminal. Confirm the path before stopping Studio.{" "}
-            {project.unlock_mode === "file"
-              ? "Keep STUDIO_KEY_FILE set to the original key for this change. Unset it before restarting to test the passphrase."
-              : project.unlock_mode === "keyring"
-                ? "Use the same OS account with its key store unlocked."
-                : "Have your current passphrase ready, even if Studio unlocks automatically."}{" "}
-            Stop Studio.{" "}
-            <a
-              className="link"
-              href="https://thefancyrobot.github.io/agent-studio/guides/encryption/#back-up-and-recover"
-              rel="noreferrer"
-              target="_blank"
-            >
-              Back up the recovery key
-            </a>
-            , then run <code>agent-studio set-passphrase</code> followed by a
-            space and the path exactly as printed, including all quotes (Bash or
-            zsh).
-          </p>
+          <>
+            <p className="muted">
+              Credentials, history and recordings are encrypted together.
+            </p>
+            <h4 className="font-medium">
+              Set or change the startup passphrase
+            </h4>
+            <ol className="list-decimal pl-5 space-y-2">
+              <li>
+                {project.unlock_mode === "file"
+                  ? "Keep STUDIO_KEY_FILE set to the original key."
+                  : project.unlock_mode === "keyring"
+                    ? "Use the same OS account with its key store unlocked."
+                    : "Have your current passphrase ready, even if Studio unlocks automatically."}
+              </li>
+              <li>
+                Find “Opening workspace at” in the startup terminal and confirm
+                the path.
+              </li>
+              <li>
+                Stop Studio, then{" "}
+                <a
+                  className="link"
+                  href="https://thefancyrobot.github.io/agent-studio/guides/encryption/#back-up-and-recover"
+                  rel="noreferrer"
+                  target="_blank"
+                >
+                  back up the recovery key
+                </a>
+                .
+              </li>
+              <li>
+                Run <code>agent-studio set-passphrase</code> followed by a space
+                and the path exactly as printed, including all quotes (Bash or
+                zsh).
+              </li>
+              {project.unlock_mode === "file" && (
+                <li>
+                  Unset STUDIO_KEY_FILE before restarting to test the
+                  passphrase.
+                </li>
+              )}
+            </ol>
+          </>
         ) : (
           <>
             <p className="text-warning" id="plain-risk">

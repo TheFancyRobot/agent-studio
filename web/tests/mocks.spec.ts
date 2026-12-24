@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { openSections } from "./sections";
 
 for (const theme of ["light", "dark"] as const) {
   test("edit and run mock responses in " + theme, async ({ page, request }) => {
@@ -11,6 +12,7 @@ for (const theme of ["light", "dark"] as const) {
         await page.setViewportSize({ width: 360, height: 800 });
       await page.goto("/");
       await btn("Edit").press("Enter");
+      await openSections(page);
       await page.getByLabel("Mock tool responses").press("Space");
       const input = page.getByLabel("Responses (JSON)");
       await input.fill("{");
@@ -121,7 +123,7 @@ test("preview frozen context and inspect a single mocked decision", async ({
       .getByRole("button", { name: "Run test", exact: true })
       .press("Enter");
     await expect(
-      page.getByRole("button", { name: "Run again", exact: true }),
+      page.getByRole("button", { name: "Set up rerun", exact: true }),
     ).toBeVisible();
     expect(await count()).toBe(before + 1);
     const id = new URL(page.url()).hash.slice(1);

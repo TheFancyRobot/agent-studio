@@ -237,16 +237,6 @@ export function Accounts({
   }
   return (
     <>
-      {project.credentials_enabled &&
-        Object.entries(project.inference_keys).map(([role, settings]) => (
-          <InferenceKey
-            key={role}
-            encrypted={project.encrypted}
-            role={role}
-            settings={settings}
-            editor={editor}
-          />
-        ))}
       <section
         aria-label="Provider accounts"
         className={
@@ -476,7 +466,7 @@ export function Accounts({
   );
 }
 
-function InferenceKey({
+export function InferenceKey({
   encrypted,
   role,
   settings,
@@ -515,19 +505,16 @@ function InferenceKey({
     });
   }
   return (
-    <section
-      className="border-t border-base-300 space-y-2 pt-4 wrap-anywhere"
-      aria-label={heading}
-    >
-      <h3 tabIndex={-1} id={"key-heading-" + role}>
+    <section className="space-y-2 wrap-anywhere" aria-label={heading}>
+      <h4 className="font-medium" tabIndex={-1} id={"key-heading-" + role}>
         {heading}
-      </h3>
-      {provider && (
+      </h4>
+      {provider && name && (
         <p>
           {provider} · {model}
         </p>
       )}
-      <p className="muted" role="status">
+      <p className={active ? "muted" : "text-warning"} role="status">
         {active
           ? "Saved · Access not verified"
           : saved_provider

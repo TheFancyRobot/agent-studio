@@ -12,6 +12,7 @@ import {
   api,
   ApiError,
   mocksSupported,
+  checkKinds,
   type Scenario,
   type Project,
   type Check,
@@ -157,6 +158,43 @@ function Library({
   );
 }
 
+function Shared({ link }: { link: Link }) {
+  if (!link.source || link.source === "+") return null;
+  return (
+    <p className="muted">
+      Linked to <strong>{link.source}</strong>. Change it under Advanced.
+    </p>
+  );
+}
+
+// Browsers cannot focus a field inside a closed disclosure.
+function reveal(field: HTMLElement | null) {
+  let parent = field?.closest("details");
+  while (parent) {
+    parent.open = true;
+    parent = parent.parentElement?.closest("details");
+  }
+  field?.focus();
+}
+
+function describeCheck(c: Check) {
+  const subject = [c.tool, c.field].filter(Boolean).join(".");
+  const expected =
+    c.kind === "tool" ||
+    c.kind === "forbidden_tool" ||
+    c.kind === "interruption"
+      ? ""
+      : c.expect;
+  return [
+    checkKinds[c.kind] ?? c.kind,
+    [subject, expected].filter(Boolean).join(" = "),
+    c.turn && "Turn " + c.turn,
+    c.critical ? "Critical" : c.required === false ? "Optional" : "Required",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
 type Preview = { source: string; diff: string | null; summary?: string[] };
 
 const validId = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}$/;
@@ -259,7 +297,7 @@ function RemoveTurn({
   turn: number;
   shared?: Check[];
   close: () => void;
-  apply: (scenario: Scenario) => void;
+  apply: (scenario: Scenario, kept: (check: number) => boolean) => void;
 }) {
   const { checks, interrupt } = scenario;
   const turns = scenario.turns.filter((_, i) => i + 1 !== turn);
@@ -323,19 +361,27 @@ function RemoveTurn({
                     turn: lostCut ? Number(choice) : cut - 1,
                   };
           }
-          apply({
-            ...scenario,
-            turns,
-            interrupt: nextCut,
-            checks: checks.flatMap((c, i) => {
-              if (!affected(c)) return [c];
-              if (c.turn !== turn) return [{ ...c, turn: c.turn - 1 }];
-              const value = data.get(String(i));
-              return value === "remove"
-                ? []
-                : [{ ...c, turn: value === "any" ? undefined : Number(value) }];
-            }),
-          });
+          apply(
+            {
+              ...scenario,
+              turns,
+              interrupt: nextCut,
+              checks: checks.flatMap((c, i) => {
+                if (!affected(c)) return [c];
+                if (c.turn !== turn) return [{ ...c, turn: c.turn - 1 }];
+                const value = data.get(String(i));
+                return value === "remove"
+                  ? []
+                  : [
+                      {
+                        ...c,
+                        turn: value === "any" ? undefined : Number(value),
+                      },
+                    ];
+              }),
+            },
+            (check) => data.get(String(check)) !== "remove",
+          );
         }}
       >
         <p>{scenario.turns[turn - 1]}</p>
@@ -472,7 +518,7 @@ export function Editor({
   const mockInput = useRef<HTMLTextAreaElement>(null);
   function invalidMock(message: string) {
     setMockError(message);
-    mockInput.current?.focus();
+    reveal(mockInput.current);
   }
   const [useMocks, toggleMocks] = useState(!!s.mocks);
   const [responses, editResponses] = useState<string | undefined>(
@@ -493,7 +539,7 @@ export function Editor({
   const [preview, review] = useState<Preview>();
   useLayoutEffect(() => {
     if (preview) document.getElementById("change-summary")?.focus();
-    else if (focusAttempts) document.getElementById("edit-attempts")?.focus();
+    else if (focusAttempts) reveal(document.getElementById("edit-attempts"));
   }, [preview, focusAttempts]);
   const form = JSON.stringify([
     s,
@@ -548,9 +594,38 @@ export function Editor({
   }, [dirty]);
   useImperativeHandle(dirtyDraft, () => (busy && preview ? "saving" : dirty));
   const [removing, remove] = useState<number>();
+  const [advanced, setAdvanced] = useState(
+    !!(
+      s.mocks ||
+      s.persona ||
+      fixture.source ||
+      rubric.source ||
+      profile.source ||
+      (s.repeats ?? 1) > 1 ||
+      (s.threshold ?? 1) < 1
+    ),
+  );
+  // Failure drafts need a review of every check, so they start open.
+  const [openChecks, setOpenChecks] = useState(() =>
+    s.checks.map(() => !!template),
+  );
+  function showCheck(i: number, open: boolean) {
+    setOpenChecks((previous) => {
+      const next = [...previous];
+      next[i] = open;
+      return next;
+    });
+  }
   const turnInputs = useRef<(HTMLInputElement | null)[]>([]);
-  function applyRemoval(turn: number, next: Scenario) {
+  function applyRemoval(
+    turn: number,
+    next: Scenario,
+    kept: (check: number) => boolean = () => true,
+  ) {
     remove(undefined);
+    setOpenChecks(
+      s.checks.map((_, i) => !!openChecks[i]).filter((_, i) => kept(i)),
+    );
     set(next);
     const index = Math.min(turn, next.turns.length) - 1;
     requestAnimationFrame(() => turnInputs.current[index]?.focus());
@@ -565,7 +640,18 @@ export function Editor({
     fail("");
     diagnose("");
     showIssues(true);
-    if (Object.keys(issues).length) {
+    const invalid = Object.keys(issues);
+    if (invalid.length) {
+      setOpenChecks(
+        s.checks.map(
+          (_, i) =>
+            openChecks[i] ||
+            invalid.some(
+              (key) => /^(?!turn-).*-(\d+)$/.exec(key)?.[1] === "" + i,
+            ),
+        ),
+      );
+      if (issues.attempts) setAdvanced(true);
       summary.current?.focus();
       return;
     }
@@ -623,6 +709,7 @@ export function Editor({
       threshold = Number(`${digits}e${Number(exponent) - 2}`);
     }
     if (mode === "Form" && !(threshold > 0 && threshold <= 1)) {
+      setAdvanced(true);
       fail("Enter a pass rate above 0% and up to 100%.");
       return;
     }
@@ -639,6 +726,7 @@ export function Editor({
           link.source === "+" &&
           (!validId.test(link.name) || Object.hasOwn(items, link.name))
         ) {
+          setAdvanced(true);
           fail(
             Object.hasOwn(items, link.name)
               ? "Choose a new " + kind + " ID. This one is already in use."
@@ -874,7 +962,7 @@ export function Editor({
             turn={removing}
             shared={linkedChecks}
             close={() => remove(undefined)}
-            apply={(next) => applyRemoval(removing, next)}
+            apply={(next, kept) => applyRemoval(removing, next, kept)}
           />
         )}
         {template ? (
@@ -935,7 +1023,7 @@ export function Editor({
                     className="block link text-left"
                     id={"issue-" + key}
                     onClick={() =>
-                      document.getElementById("edit-" + key)?.focus()
+                      reveal(document.getElementById("edit-" + key))
                     }
                   >
                     {text}
@@ -984,66 +1072,8 @@ export function Editor({
                 <TargetChoices targets={project.targets} selected={s.target} />
               </select>
             </label>
-            {(tools.length > 0 || useMocks) && (
-              <fieldset className="space-y-2">
-                <label className="flex gap-2 items-center font-medium">
-                  <input
-                    type="checkbox"
-                    checked={useMocks}
-                    className="checkbox checkbox-sm checkbox-primary"
-                    onChange={(e) => {
-                      toggleMocks(e.target.checked);
-                      setMockError("");
-                    }}
-                  />
-                  Mock tool responses
-                </label>
-                {useMocks && (
-                  <>
-                    <p className="muted wrap-anywhere">
-                      {unavailable
-                        ? "Saved responses are read-only until you select an available target."
-                        : tools.length
-                          ? "Enter a fixed result for each tool. Include " +
-                            tools.join(", ") +
-                            ". Use fictional data only."
-                          : "This target does not support mocks. Your responses are preserved while editing."}
-                    </p>
-                    <label className="field">
-                      Responses (JSON)
-                      <textarea
-                        className="textarea w-full font-mono min-h-44"
-                        ref={mockInput}
-                        readOnly={unavailable}
-                        aria-invalid={!!mockError}
-                        aria-describedby={mockError ? "mock-error" : undefined}
-                        spellCheck={false}
-                        value={draft}
-                        onChange={(e) => {
-                          editResponses(e.target.value);
-                          setMockError("");
-                        }}
-                      />
-                    </label>
-                    {mockError && (
-                      <p id="mock-error" role="alert" className="text-error">
-                        {mockError}
-                      </p>
-                    )}
-                  </>
-                )}
-              </fieldset>
-            )}
             <h3>Caller turns</h3>
-            <Library
-              kind="fixture"
-              names={Object.keys(d.fixtures)}
-              link={fixture}
-              change={(value) => {
-                fail("");
-                linkFixture(value);
-              }}
-            />
+            <Shared link={fixture} />
             {linkedTurns ? (
               <ol className="list-decimal pl-5 space-y-2 whitespace-pre-wrap wrap-anywhere">
                 {linkedTurns.map((text, i) => (
@@ -1192,95 +1222,8 @@ export function Editor({
                   )}
                 </section>
               )}
-            <Library
-              kind="caller profile"
-              names={Object.keys(d.caller_profiles ?? {})}
-              link={profile}
-              change={(value) => {
-                fail("");
-                linkProfile(value);
-              }}
-            />
-            {linkedProfile && (
-              <p className="muted">
-                {linkedProfile.goal} · {linkedProfile.behavior} · up to{" "}
-                {linkedProfile.max_turns} caller turns
-              </p>
-            )}
-            {profile.source === "+" && (
-              <div className="space-y-2">
-                <label className="field">
-                  Caller behavior
-                  <select
-                    className="select"
-                    value={callerDraft.behavior}
-                    onChange={(event) =>
-                      editCaller({
-                        ...callerDraft,
-                        behavior: event.target
-                          .value as CallerProfile["behavior"],
-                      })
-                    }
-                  >
-                    <option value="brevity">Brevity</option>
-                    <option value="correction">Correction</option>
-                    <option value="handoff">Handoff</option>
-                  </select>
-                </label>
-                <label className="field">
-                  Caller goal
-                  <textarea
-                    className="textarea"
-                    maxLength={7800}
-                    required
-                    value={callerDraft.goal}
-                    onChange={(event) =>
-                      editCaller({ ...callerDraft, goal: event.target.value })
-                    }
-                  />
-                </label>
-                <label className="field">
-                  Caller turn limit
-                  <input
-                    className="input"
-                    type="number"
-                    required
-                    min={1}
-                    max={50}
-                    value={callerDraft.max_turns}
-                    onChange={(event) =>
-                      editCaller({
-                        ...callerDraft,
-                        max_turns: Number(event.target.value),
-                      })
-                    }
-                  />
-                </label>
-              </div>
-            )}
-            {!profile.source && (
-              <label className="field">
-                Simulated caller instructions (optional)
-                <textarea
-                  className="textarea"
-                  placeholder="Continue after scripted turns using the caller model"
-                  value={s.persona ?? ""}
-                  onChange={(e) =>
-                    set({ ...s, persona: e.target.value || undefined })
-                  }
-                />
-              </label>
-            )}
             <h3>Evaluation criteria</h3>
-            <Library
-              kind="rubric"
-              names={Object.keys(d.rubrics)}
-              link={rubric}
-              change={(value) => {
-                fail("");
-                linkRubric(value);
-              }}
-            />
+            <Shared link={rubric} />
             {(linkedChecks || linkedTurns) &&
               (linkedChecks ?? s.checks).some(
                 (c) => c.turn && c.turn > turns.length,
@@ -1303,7 +1246,9 @@ export function Editor({
                           ? "Optional"
                           : "Required"}{" "}
                       · {c.turn ? "Turn " + c.turn : "Any turn"} ·{" "}
-                      {[c.kind, c.tool, c.field].filter(Boolean).join(" · ")}
+                      {[checkKinds[c.kind], c.tool, c.field]
+                        .filter(Boolean)
+                        .join(" · ")}
                     </p>
                     <p className="whitespace-pre-wrap">{c.expect}</p>
                   </li>
@@ -1312,226 +1257,403 @@ export function Editor({
             ) : (
               <>
                 {s.checks.map((c, i) => (
-                  <section key={i} className="cardline p-3 space-y-3">
-                    <div className="flex items-end gap-2">
-                      <label className="field">
-                        Check name
-                        <input
-                          className="input"
-                          {...field("check-" + i)}
-                          value={c.name}
-                          onChange={(e) => update(i, { name: e.target.value })}
-                        />
-                      </label>
-                      <button
-                        aria-label={"Delete check " + (i + 1)}
-                        className="btn btn-ghost"
-                        onClick={() =>
-                          set({
-                            ...s,
-                            checks: s.checks.filter((_, j) => i !== j),
-                          })
-                        }
-                      >
-                        <Trash2 />
-                      </button>
-                    </div>
-                    <div className="flex flex-wrap gap-2 max-sm:flex-col">
-                      <label className="field">
-                        Rule
-                        <select
-                          className="select"
-                          value={c.kind}
-                          onChange={(e) =>
-                            update(i, {
-                              kind: e.target.value,
-                              expect:
-                                e.target.value === "interruption"
-                                  ? "reported"
-                                  : e.target.value === "forbidden_tool"
-                                    ? "absent"
-                                    : c.kind === "interruption" ||
-                                        c.kind === "forbidden_tool"
-                                      ? ""
-                                      : c.expect,
-                              tool: undefined,
-                              field: undefined,
-                            })
-                          }
-                        >
-                          {Object.entries({
-                            contains: "Agent says",
-                            tool: "Tool called",
-                            forbidden_tool: "Tool must be absent",
-                            argument: "Tool argument",
-                            result: "Tool result",
-                            latency: "Reply within (ms)",
-                            interruption: "Target reports interruption",
-                            evaluator: "Evaluator plugin",
-                            judge: "LLM judge",
-                            manual: "Manual review",
-                          }).map(([v, t]) => (
-                            <option key={v} value={v}>
-                              {t}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                      <label className="field">
-                        Turn
-                        <input
-                          type="number"
-                          min={1}
-                          className="input"
-                          placeholder="Any"
-                          max={50}
-                          {...field("scope-" + i)}
-                          value={c.turn ?? ""}
-                          onChange={(e) =>
-                            update(i, {
-                              turn: e.target.value
-                                ? Number(e.target.value)
-                                : undefined,
-                            })
-                          }
-                        />
-                      </label>
-                    </div>
-                    {["tool", "forbidden_tool", "argument", "result"].includes(
-                      c.kind,
-                    ) && (
-                      <div className="flex gap-2">
+                  <details
+                    key={i}
+                    className="cardline"
+                    open={!!openChecks[i]}
+                    onToggle={(event) => showCheck(i, event.currentTarget.open)}
+                  >
+                    <summary className="cursor-pointer p-3 wrap-anywhere">
+                      <strong>{c.name || "Check " + (i + 1)}</strong>
+                      <span className="muted block">{describeCheck(c)}</span>
+                    </summary>
+                    <div className="p-3 pt-1 space-y-3">
+                      <div className="flex items-end gap-2">
                         <label className="field">
-                          Tool name
+                          Check name
                           <input
                             className="input"
-                            {...field("tool-" + i)}
-                            value={c.tool ?? ""}
+                            {...field("check-" + i)}
+                            value={c.name}
+                            onChange={(e) =>
+                              update(i, { name: e.target.value })
+                            }
+                          />
+                        </label>
+                        <button
+                          aria-label={"Delete check " + (i + 1)}
+                          className="btn btn-ghost"
+                          onClick={() => {
+                            setOpenChecks(openChecks.filter((_, j) => i !== j));
+                            set({
+                              ...s,
+                              checks: s.checks.filter((_, j) => i !== j),
+                            });
+                          }}
+                        >
+                          <Trash2 />
+                        </button>
+                      </div>
+                      <div className="flex flex-wrap gap-2 max-sm:flex-col">
+                        <label className="field">
+                          Rule
+                          <select
+                            className="select"
+                            value={c.kind}
                             onChange={(e) =>
                               update(i, {
-                                tool: e.target.value,
-                                ...(c.kind === "tool"
-                                  ? { expect: e.target.value }
-                                  : {}),
+                                kind: e.target.value,
+                                expect:
+                                  e.target.value === "interruption"
+                                    ? "reported"
+                                    : e.target.value === "forbidden_tool"
+                                      ? "absent"
+                                      : c.kind === "interruption" ||
+                                          c.kind === "forbidden_tool"
+                                        ? ""
+                                        : c.expect,
+                                tool: undefined,
+                                field: undefined,
+                              })
+                            }
+                          >
+                            {Object.entries(checkKinds).map(([v, t]) => (
+                              <option key={v} value={v}>
+                                {t}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <label className="field">
+                          Turn
+                          <input
+                            type="number"
+                            min={1}
+                            className="input"
+                            placeholder="Any"
+                            max={50}
+                            {...field("scope-" + i)}
+                            value={c.turn ?? ""}
+                            onChange={(e) =>
+                              update(i, {
+                                turn: e.target.value
+                                  ? Number(e.target.value)
+                                  : undefined,
                               })
                             }
                           />
                         </label>
-                        {(c.kind === "argument" || c.kind === "result") && (
+                      </div>
+                      {[
+                        "tool",
+                        "forbidden_tool",
+                        "argument",
+                        "result",
+                      ].includes(c.kind) && (
+                        <div className="flex gap-2">
                           <label className="field">
-                            Field
+                            Tool name
                             <input
                               className="input"
-                              {...field("field-" + i)}
-                              value={c.field ?? ""}
+                              {...field("tool-" + i)}
+                              value={c.tool ?? ""}
                               onChange={(e) =>
-                                update(i, { field: e.target.value })
+                                update(i, {
+                                  tool: e.target.value,
+                                  ...(c.kind === "tool"
+                                    ? { expect: e.target.value }
+                                    : {}),
+                                })
+                              }
+                            />
+                          </label>
+                          {(c.kind === "argument" || c.kind === "result") && (
+                            <label className="field">
+                              Field
+                              <input
+                                className="input"
+                                {...field("field-" + i)}
+                                value={c.field ?? ""}
+                                onChange={(e) =>
+                                  update(i, { field: e.target.value })
+                                }
+                              />
+                            </label>
+                          )}
+                        </div>
+                      )}
+                      {c.kind === "evaluator" && (
+                        <p className="muted text-sm wrap-anywhere">
+                          {project.evaluator
+                            ? "Selected by server · " +
+                              project.evaluator.model +
+                              " · " +
+                              project.evaluator.version
+                            : "No evaluator configured. This check will be inconclusive."}
+                        </p>
+                      )}
+                      {c.kind !== "tool" &&
+                        c.kind !== "forbidden_tool" &&
+                        c.kind !== "interruption" && (
+                          <label className="field">
+                            {c.kind === "judge" || c.kind === "manual"
+                              ? "Grading instructions"
+                              : "Expected value"}
+                            <input
+                              className="input"
+                              {...field("expect-" + i)}
+                              value={c.expect}
+                              onChange={(e) =>
+                                update(i, { expect: e.target.value })
                               }
                             />
                           </label>
                         )}
-                      </div>
-                    )}
-                    {c.kind === "evaluator" && (
-                      <p className="muted text-sm wrap-anywhere">
-                        {project.evaluator
-                          ? "Selected by server · " +
-                            project.evaluator.model +
-                            " · " +
-                            project.evaluator.version
-                          : "No evaluator configured. This check will be inconclusive."}
-                      </p>
-                    )}
-                    {c.kind !== "tool" &&
-                      c.kind !== "forbidden_tool" &&
-                      c.kind !== "interruption" && (
-                        <label className="field">
-                          {c.kind === "judge" || c.kind === "manual"
-                            ? "Grading instructions"
-                            : "Expected value"}
-                          <input
-                            className="input"
-                            {...field("expect-" + i)}
-                            value={c.expect}
-                            onChange={(e) =>
-                              update(i, { expect: e.target.value })
-                            }
-                          />
-                        </label>
-                      )}
-                    <label className="mr-4">
-                      <input
-                        type="checkbox"
-                        className="checkbox checkbox-xs"
-                        checked={c.required !== false}
-                        onChange={(e) =>
-                          update(i, {
-                            required: e.target.checked,
-                            critical: false,
-                          })
-                        }
-                      />{" "}
-                      Required
-                    </label>
-                    <label>
-                      <input
-                        className="checkbox checkbox-xs"
-                        type="checkbox"
-                        checked={!!c.critical}
-                        onChange={(e) =>
-                          update(i, {
-                            critical: e.target.checked,
-                            required: true,
-                          })
-                        }
-                      />{" "}
-                      Critical
-                    </label>
-                  </section>
+                      <label className="mr-4">
+                        <input
+                          type="checkbox"
+                          className="checkbox checkbox-xs"
+                          checked={c.required !== false}
+                          onChange={(e) =>
+                            update(i, {
+                              required: e.target.checked,
+                              critical: false,
+                            })
+                          }
+                        />{" "}
+                        Required
+                      </label>
+                      <label>
+                        <input
+                          className="checkbox checkbox-xs"
+                          type="checkbox"
+                          checked={!!c.critical}
+                          onChange={(e) =>
+                            update(i, {
+                              critical: e.target.checked,
+                              required: true,
+                            })
+                          }
+                        />{" "}
+                        Critical
+                      </label>
+                    </div>
+                  </details>
                 ))}
                 <button
                   className="linkbtn"
-                  onClick={() =>
+                  onClick={() => {
+                    showCheck(s.checks.length, true);
                     set({
                       ...s,
                       checks: [
                         ...s.checks,
                         { name: "", kind: "contains", expect: "" },
                       ],
-                    })
-                  }
+                    });
+                  }}
                 >
                   <Plus />
                   Add check
                 </button>
               </>
             )}
-            <div className="flex flex-wrap items-end gap-3">
-              <label className="field">
-                Attempts
-                <input
-                  className="input"
-                  type="number"
-                  min="1"
-                  max="20"
-                  {...field("attempts")}
-                  value={s.repeats ?? 1}
-                  onChange={(e) => set({ ...s, repeats: +e.target.value })}
+            <details
+              className="cardline"
+              open={advanced}
+              onToggle={(event) => setAdvanced(event.currentTarget.open)}
+            >
+              <summary className="cursor-pointer p-3 font-semibold">
+                Advanced
+                <span className="muted block font-normal">
+                  Attempts, simulated caller, shared definitions and mocks
+                </span>
+              </summary>
+              <div className="p-3 pt-1 space-y-4">
+                <div className="flex flex-wrap items-end gap-3">
+                  <label className="field">
+                    Attempts
+                    <input
+                      className="input"
+                      type="number"
+                      min="1"
+                      max="20"
+                      {...field("attempts")}
+                      value={s.repeats ?? 1}
+                      onChange={(e) => set({ ...s, repeats: +e.target.value })}
+                    />
+                  </label>
+                  <label className="field">
+                    Required pass rate (%)
+                    <input
+                      className="input"
+                      type="number"
+                      min={Number.MIN_VALUE}
+                      max="100"
+                      step="any"
+                      value={rate ?? passRate(s.threshold ?? 1).slice(0, -1)}
+                      onChange={(e) => setRate(e.target.value)}
+                    />
+                  </label>
+                </div>
+                <Library
+                  kind="caller profile"
+                  names={Object.keys(d.caller_profiles ?? {})}
+                  link={profile}
+                  change={(value) => {
+                    fail("");
+                    linkProfile(value);
+                  }}
                 />
-              </label>
-              <label className="field">
-                Required pass rate (%)
-                <input
-                  className="input"
-                  type="number"
-                  min={Number.MIN_VALUE}
-                  max="100"
-                  step="any"
-                  value={rate ?? passRate(s.threshold ?? 1).slice(0, -1)}
-                  onChange={(e) => setRate(e.target.value)}
+                {linkedProfile && (
+                  <p className="muted">
+                    {linkedProfile.goal} · {linkedProfile.behavior} · up to{" "}
+                    {linkedProfile.max_turns} caller turns
+                  </p>
+                )}
+                {profile.source === "+" && (
+                  <div className="space-y-2">
+                    <label className="field">
+                      Caller behavior
+                      <select
+                        className="select"
+                        value={callerDraft.behavior}
+                        onChange={(event) =>
+                          editCaller({
+                            ...callerDraft,
+                            behavior: event.target
+                              .value as CallerProfile["behavior"],
+                          })
+                        }
+                      >
+                        <option value="brevity">Brevity</option>
+                        <option value="correction">Correction</option>
+                        <option value="handoff">Handoff</option>
+                      </select>
+                    </label>
+                    <label className="field">
+                      Caller goal
+                      <textarea
+                        className="textarea"
+                        maxLength={7800}
+                        required
+                        value={callerDraft.goal}
+                        onChange={(event) =>
+                          editCaller({
+                            ...callerDraft,
+                            goal: event.target.value,
+                          })
+                        }
+                      />
+                    </label>
+                    <label className="field">
+                      Caller turn limit
+                      <input
+                        className="input"
+                        type="number"
+                        required
+                        min={1}
+                        max={50}
+                        value={callerDraft.max_turns}
+                        onChange={(event) =>
+                          editCaller({
+                            ...callerDraft,
+                            max_turns: Number(event.target.value),
+                          })
+                        }
+                      />
+                    </label>
+                  </div>
+                )}
+                {!profile.source && (
+                  <label className="field">
+                    Simulated caller instructions (optional)
+                    <textarea
+                      className="textarea"
+                      placeholder="Continue after scripted turns using the caller model"
+                      value={s.persona ?? ""}
+                      onChange={(e) =>
+                        set({ ...s, persona: e.target.value || undefined })
+                      }
+                    />
+                  </label>
+                )}
+                <Library
+                  kind="fixture"
+                  names={Object.keys(d.fixtures)}
+                  link={fixture}
+                  change={(value) => {
+                    fail("");
+                    linkFixture(value);
+                  }}
                 />
-              </label>
-            </div>
+                <Library
+                  kind="rubric"
+                  names={Object.keys(d.rubrics)}
+                  link={rubric}
+                  change={(value) => {
+                    fail("");
+                    linkRubric(value);
+                  }}
+                />
+                {(tools.length > 0 || useMocks) && (
+                  <fieldset className="space-y-2">
+                    <label className="flex gap-2 items-center font-medium">
+                      <input
+                        type="checkbox"
+                        checked={useMocks}
+                        className="checkbox checkbox-sm checkbox-primary"
+                        onChange={(e) => {
+                          toggleMocks(e.target.checked);
+                          setMockError("");
+                        }}
+                      />
+                      Mock tool responses
+                    </label>
+                    {useMocks && (
+                      <>
+                        <p className="muted wrap-anywhere">
+                          {unavailable
+                            ? "Saved responses are read-only until you select an available target."
+                            : tools.length
+                              ? "Enter a fixed result for each tool. Include " +
+                                tools.join(", ") +
+                                ". Use fictional data only."
+                              : "This target does not support mocks. Your responses are preserved while editing."}
+                        </p>
+                        <label className="field">
+                          Responses (JSON)
+                          <textarea
+                            className="textarea w-full font-mono min-h-44"
+                            ref={mockInput}
+                            readOnly={unavailable}
+                            aria-invalid={!!mockError}
+                            aria-describedby={
+                              mockError ? "mock-error" : undefined
+                            }
+                            spellCheck={false}
+                            value={draft}
+                            onChange={(e) => {
+                              editResponses(e.target.value);
+                              setMockError("");
+                            }}
+                          />
+                        </label>
+                        {mockError && (
+                          <p
+                            id="mock-error"
+                            role="alert"
+                            className="text-error"
+                          >
+                            {mockError}
+                          </p>
+                        )}
+                      </>
+                    )}
+                  </fieldset>
+                )}
+              </div>
+            </details>
           </>
         ) : (
           <>

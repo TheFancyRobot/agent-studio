@@ -311,3 +311,16 @@ export function mocksSupported(
     names.every((name) => Object.hasOwn(mocks, name))
   );
 }
+
+export const checkKinds: Record<string, string> = {
+  contains: "Agent says",
+  tool: "Tool called",
+  forbidden_tool: "Tool must be absent",
+  argument: "Tool argument",
+  result: "Tool result",
+  latency: "Reply within (ms)",
+  interruption: "Target reports interruption",
+  evaluator: "Evaluator plugin",
+  judge: "LLM judge",
+  manual: "Manual review",
+};

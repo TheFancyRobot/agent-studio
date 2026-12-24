@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { openSections } from "./sections";
 import type { Project } from "../src/types";
 const button = (p: Page, name: string) =>
   p.getByRole("button", { name, exact: true });
@@ -141,7 +142,7 @@ test("slow launch announces acceptance and the final verdict with reduced motion
   await page.goBack();
   await expect(button(page, "Run test")).toBeVisible();
   await page.goForward();
-  await expect(button(page, "Run again")).toBeVisible();
+  await expect(button(page, "Set up rerun")).toBeVisible();
   await expect(status).toBeEmpty();
   expect(
     announcements.filter((a) => a.startsWith("Run finished")),
@@ -183,7 +184,7 @@ test("suite announcement waits for all original results even when the first run 
   await page.getByRole("button", { name: /^booking/ }).click();
   await button(page, "Run suite").click();
   const status = page.getByRole("status", { name: "Run status" });
-  await expect(button(page, "Run again")).toBeVisible();
+  await expect(button(page, "Set up rerun")).toBeVisible();
   await expect(status).toHaveText("Suite running. 1 of 2 finished.");
   await button(page, "Rejudge").click();
   await expect(page.getByLabel("Grading version")).toHaveValue("1");
@@ -240,7 +241,7 @@ test("phone composer follows five replies and protects the final unsent turn", a
   await expect(message).toHaveValue("Keep my draft");
   await b("End and evaluate").click();
   await b("Discard and evaluate").click();
-  await expect(b("Run again")).toBeEnabled();
+  await expect(b("Set up rerun")).toBeEnabled();
   await expect(b("Discard unsent message")).toHaveCount(0);
 });
 test("a capacity retry preserves the key and an unknown selection ends retries", async ({
@@ -413,6 +414,7 @@ test("form errors name the invalid check and accept Unicode at the server limit"
 }) => {
   await page.goto("/");
   await button(page, "Edit").click();
+  await openSections(page);
   await page.getByLabel("Turn 1", { exact: true }).fill("🚀".repeat(8000));
   const names = page.getByLabel("Check name", { exact: true });
   await names.nth(1).fill(await names.first().inputValue());
@@ -533,7 +535,7 @@ test("cancelling a rejudge stops grading and a suite start is visible from histo
   );
   await button(page, "Keep running").click();
   await page.unroute("**" + path);
-  await expect(button(page, "Run again")).toBeEnabled();
+  await expect(button(page, "Set up rerun")).toBeEnabled();
   const release = Promise.withResolvers<void>();
   await page.route("**/api/runs", async (route) => {
     if (route.request().method() !== "POST") return route.continue();
