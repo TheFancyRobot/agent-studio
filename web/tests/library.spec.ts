@@ -301,3 +301,72 @@ for (const [width, height, colorScheme] of [
     },
   );
 }
+
+test("reuse a versioned caller profile across scenarios", async ({
+  page,
+  request,
+}) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.setViewportSize({ width: 320, height: 780 });
+  const before = (await (await request.get("/api/runs")).json()).length;
+  await page.goto("/");
+  await page.getByRole("button", { name: "Edit", exact: true }).press("Enter");
+  let editor = page.getByRole("dialog");
+  await editor
+    .getByRole("combobox", { name: "Caller profile", exact: true })
+    .selectOption("+");
+  await editor.getByLabel("New caller profile ID").fill("booking-correction");
+  await editor
+    .getByRole("combobox", { name: "Caller behavior" })
+    .selectOption("correction");
+  await editor
+    .getByLabel("Caller goal")
+    .fill("Correct the requested appointment day.");
+  await editor.getByLabel("Caller turn limit").fill("3");
+  await editor
+    .getByRole("button", { name: "Preview", exact: true })
+    .press("Enter");
+  await expect(
+    editor.getByText("Changed caller profiles · booking-correction"),
+  ).toBeVisible();
+  await editor
+    .getByRole("button", { name: "Save changes", exact: true })
+    .press("Enter");
+  await expect(editor).toHaveCount(0);
+  const initial = await (await request.get("/api/project")).json();
+  const ids = initial.definition.scenarios.map(
+    (scenario: { id: string }) => scenario.id,
+  );
+  expect(initial.resolved_callers[ids[0]]).toMatchObject({
+    max_turns: 3,
+    caller_profile_revision: expect.stringMatching(/^[a-f0-9]{64}$/),
+  });
+  const nextName = initial.definition.scenarios[1].name;
+  await page.getByRole("button", { name: "Toggle navigation" }).press("Enter");
+  await page
+    .getByRole("button", { name: nextName, exact: true })
+    .press("Enter");
+  await page.getByRole("button", { name: "Edit", exact: true }).press("Enter");
+  editor = page.getByRole("dialog");
+  await editor
+    .getByRole("combobox", { name: "Caller profile", exact: true })
+    .selectOption("booking-correction");
+  await expect(
+    editor.getByText(
+      /Correct the requested appointment day.*up to 3 caller turns/,
+    ),
+  ).toBeVisible();
+  await editor
+    .getByRole("button", { name: "Preview", exact: true })
+    .press("Enter");
+  await expect(editor.getByText(/Caller profile changed/)).toBeVisible();
+  await editor
+    .getByRole("button", { name: "Save changes", exact: true })
+    .press("Enter");
+  await expect(editor).toHaveCount(0);
+  const final = await (await request.get("/api/project")).json();
+  expect(final.resolved_callers[ids[0]]).toEqual(
+    final.resolved_callers[ids[1]],
+  );
+  expect((await (await request.get("/api/runs")).json()).length).toBe(before);
+});

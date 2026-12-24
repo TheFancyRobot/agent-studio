@@ -178,6 +178,7 @@ def change_summary(before: Project, after: Project) -> list[str]:
             ("repeats", "Attempts"),
             ("threshold", "Pass rate"),
             ("persona", "Caller persona"),
+            ("caller_profile", "Caller profile"),
             ("max_turns", "Turn limit"),
         ):
             if getattr(previous, field) != getattr(spec, field):
@@ -187,11 +188,11 @@ def change_summary(before: Project, after: Project) -> list[str]:
         if changes:
             rows.append(spec.id + " · " + " · ".join(changes))
     rows.extend(f"{name} · Removed scenario" for name in old)
-    for group in ("fixtures", "rubrics", "suites"):
+    for group in ("fixtures", "rubrics", "caller_profiles", "suites"):
         a, b = getattr(before, group), getattr(after, group)
         changed = sorted(k for k in a.keys() | b.keys() if a.get(k) != b.get(k))
         if changed:
-            rows.append(f"Changed {group} · " + ", ".join(changed))
+            rows.append(f"Changed {group.replace('_', ' ')} · " + ", ".join(changed))
     if before.project != after.project:
         rows.append("Project name changed")
     if (
@@ -733,6 +734,16 @@ class Workspace:
 
     def project(self):
         source = self.path.read_text()
+        project = parse(source)
+        resolved_callers = {
+            id: {
+                "persona": scenario.persona,
+                "max_turns": scenario.max_turns,
+                "caller_profile_revision": scenario.caller_profile_revision,
+            }
+            for id, scenario in project.resolved.items()
+            if scenario.caller_profile
+        }
         return {
             "encrypted": self.encrypted,
             "unlock_mode": unlock_mode(self.directory),
@@ -754,7 +765,8 @@ class Workspace:
             "source": source,
             "revision": digest(source),
             "rejudge_revision": self.rejudge_revision(source),
-            "definition": parse(source).model_dump(exclude_none=True),
+            "definition": project.model_dump(exclude_none=True),
+            **({"resolved_callers": resolved_callers} if resolved_callers else {}),
             "targets": {
                 name: {
                     "version": a.version,

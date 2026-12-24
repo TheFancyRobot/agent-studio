@@ -66,6 +66,12 @@ Make the test target submit Thursday. Save the request, result and final reply a
 
 If you can only hear the call, [choose a mode](/agent-studio/guides/choose-a-mode/) that exposes tool events or expect an [inconclusive check](/agent-studio/reference/verdicts/).
 
+## Reuse a simulated caller profile
+
+Choose **Caller profile** in the scenario editor to reuse caller behavior across tests. Create a shared profile with a goal, a turn limit and one behavior: **Brevity**, **Correction**, or **Handoff**. The profile applies when the simulated caller continues after the scripted turns. The scenario still owns its expected replies and tool checks. A configured caller model is required for scripted execution with a profile.
+
+The launch shows the resolved caller instructions and profile revision. Edit a shared profile in **Project YAML** under `caller_profiles` and preview the project change. The next run uses the updated revision. Existing runs keep their original resolved instructions, turn limit and profile revision.
+
 ## Create a test from a failed attempt
 
 Run **Reschedule an appointment** on **demo**. Select the failed attempt and grading version you want to reproduce, then choose **Create test from failure** under **Evaluation**. The button appears when the attempt has at least one failed check, including an optional check.

@@ -15,6 +15,7 @@ import {
   type Scenario,
   type Project,
   type Check,
+  type CallerProfile,
 } from "./types";
 
 export function Seg({
@@ -109,7 +110,7 @@ function Library({
   link,
   change,
 }: {
-  kind: "fixture" | "rubric";
+  kind: "fixture" | "rubric" | "caller profile";
   names: string[];
   link: Link;
   change: (v: Link) => void;
@@ -117,7 +118,11 @@ function Library({
   return (
     <div className="space-y-2">
       <label className="field">
-        {kind === "fixture" ? "Caller fixture" : "Evaluation rubric"}
+        {kind === "fixture"
+          ? "Caller fixture"
+          : kind === "rubric"
+            ? "Evaluation rubric"
+            : "Caller profile"}
         <select
           className="select"
           value={link.source}
@@ -408,12 +413,33 @@ export function Editor({
 }) {
   const [project] = useState(initialProject);
   const [scenario] = useState(initialScenario);
-  const [s, set] = useState<Scenario>(
-    scenario ??
-      template ?? { id: "", name: "", target: "demo", turns: [""], checks: [] },
-  );
   const d = project.definition;
   const original = scenario && d.scenarios.find((v) => v.id === scenario.id);
+  const [s, set] = useState<Scenario>(
+    scenario
+      ? {
+          ...scenario,
+          persona: original?.persona,
+          caller_profile_revision: undefined,
+        }
+      : (template ?? {
+          id: "",
+          name: "",
+          target: "demo",
+          turns: [""],
+          checks: [],
+        }),
+  );
+  const [profile, linkProfile] = useState({
+    source: original?.caller_profile ?? "",
+    name: "",
+  });
+  const [callerDraft, editCaller] = useState<CallerProfile>({
+    behavior: "brevity",
+    goal: "",
+    max_turns: 6,
+  });
+  const linkedProfile = d.caller_profiles?.[profile.source];
   const [fixture, linkFixture] = useState({
     source: typeof original?.turns === "string" ? original.turns : "",
     name: "",
@@ -461,7 +487,16 @@ export function Editor({
     if (preview) document.getElementById("change-summary")?.focus();
     else if (focusAttempts) document.getElementById("edit-attempts")?.focus();
   }, [preview, focusAttempts]);
-  const form = JSON.stringify([s, fixture, rubric, rate, useMocks, responses]);
+  const form = JSON.stringify([
+    s,
+    fixture,
+    rubric,
+    profile,
+    callerDraft,
+    rate,
+    useMocks,
+    responses,
+  ]);
   const [originalForm] = useState(form);
   const formDirty = form !== originalForm;
   const yamlDirty = source !== project.source;
@@ -585,10 +620,12 @@ export function Editor({
     }
     const fixtures = { ...d.fixtures };
     const rubrics = { ...d.rubrics };
+    const callerProfiles = { ...d.caller_profiles };
     if (mode === "Form") {
       for (const [kind, link, items] of [
         ["fixture", fixture, fixtures],
         ["rubric", rubric, rubrics],
+        ["caller profile", profile, callerProfiles],
       ] as const) {
         if (
           link.source === "+" &&
@@ -606,6 +643,7 @@ export function Editor({
       }
       if (fixture.source === "+") fixtures[fixture.name] = s.turns;
       if (rubric.source === "+") rubrics[rubric.name] = s.checks;
+      if (profile.source === "+") callerProfiles[profile.name] = callerDraft;
     }
     const edited = {
       ...s,
@@ -613,6 +651,12 @@ export function Editor({
       threshold,
       turns: fixture.source === "+" ? fixture.name : fixture.source || s.turns,
       checks: rubric.source === "+" ? rubric.name : rubric.source || s.checks,
+      caller_profile:
+        (profile.source === "+" ? profile.name : profile.source) || undefined,
+      persona: profile.source ? undefined : s.persona,
+      max_turns: profile.source
+        ? undefined
+        : (original?.max_turns ?? s.max_turns),
     };
     lock(true);
     const scenarios = scenario
@@ -624,7 +668,15 @@ export function Editor({
         ...(preview
           ? { source: preview.source }
           : mode === "Form"
-            ? { definition: { ...d, fixtures, rubrics, scenarios } }
+            ? {
+                definition: {
+                  ...d,
+                  fixtures,
+                  rubrics,
+                  caller_profiles: callerProfiles,
+                  scenarios,
+                },
+              }
             : { source }),
       };
       if (
@@ -1135,17 +1187,85 @@ export function Editor({
                   )}
                 </section>
               )}
-            <label className="field">
-              Simulated caller instructions (optional)
-              <textarea
-                className="textarea"
-                placeholder="Continue after scripted turns using the caller model"
-                value={s.persona ?? ""}
-                onChange={(e) =>
-                  set({ ...s, persona: e.target.value || undefined })
-                }
-              />
-            </label>
+            <Library
+              kind="caller profile"
+              names={Object.keys(d.caller_profiles ?? {})}
+              link={profile}
+              change={(value) => {
+                fail("");
+                linkProfile(value);
+              }}
+            />
+            {linkedProfile && (
+              <p className="muted">
+                {linkedProfile.goal} · {linkedProfile.behavior} · up to{" "}
+                {linkedProfile.max_turns} caller turns
+              </p>
+            )}
+            {profile.source === "+" && (
+              <div className="space-y-2">
+                <label className="field">
+                  Caller behavior
+                  <select
+                    className="select"
+                    value={callerDraft.behavior}
+                    onChange={(event) =>
+                      editCaller({
+                        ...callerDraft,
+                        behavior: event.target
+                          .value as CallerProfile["behavior"],
+                      })
+                    }
+                  >
+                    <option value="brevity">Brevity</option>
+                    <option value="correction">Correction</option>
+                    <option value="handoff">Handoff</option>
+                  </select>
+                </label>
+                <label className="field">
+                  Caller goal
+                  <textarea
+                    className="textarea"
+                    maxLength={7800}
+                    required
+                    value={callerDraft.goal}
+                    onChange={(event) =>
+                      editCaller({ ...callerDraft, goal: event.target.value })
+                    }
+                  />
+                </label>
+                <label className="field">
+                  Caller turn limit
+                  <input
+                    className="input"
+                    type="number"
+                    required
+                    min={1}
+                    max={50}
+                    value={callerDraft.max_turns}
+                    onChange={(event) =>
+                      editCaller({
+                        ...callerDraft,
+                        max_turns: Number(event.target.value),
+                      })
+                    }
+                  />
+                </label>
+              </div>
+            )}
+            {!profile.source && (
+              <label className="field">
+                Simulated caller instructions (optional)
+                <textarea
+                  className="textarea"
+                  placeholder="Continue after scripted turns using the caller model"
+                  value={s.persona ?? ""}
+                  onChange={(e) =>
+                    set({ ...s, persona: e.target.value || undefined })
+                  }
+                />
+              </label>
+            )}
             <h3>Evaluation criteria</h3>
             <Library
               kind="rubric"

@@ -65,6 +65,10 @@ A milestone is complete when its dependencies, deliverables, acceptance tests an
 - **M2, M5** · [Conversation tests](web/tests/workflow.spec.ts) follow five turns at phone width, preserve scrollback, guard unsent text and verify the warning and loss of pending audio on cancellation using a loopback call. [Microphone tests](web/tests/microphone.spec.ts) use synthetic audio for permission errors, cancellation and missed interruption windows. [Execution tests](web/tests/studio.spec.ts) check cancellation and the grade independently.
 - **Remaining verification** · Real microphones, provider calls, physical phones, spoken screen reader output and participant testing remain open for these workflows. These checks do not complete the remaining milestone acceptance tests.
 
+## M4 · Reusable caller behavior
+
+[Caller profiles](docs/src/content/docs/guides/write-a-test.md#reuse-a-simulated-caller-profile) implement the local CA-07 workflow. Scenarios can share a goal, behavior and turn limit. Launch snapshots keep the resolved instructions and revision. [Workspace tests](tests/test_library.py) verify edited profiles and older snapshots using a local caller fixture. [Browser tests](web/tests/library.spec.ts) cover linking a shared profile and previewing the change. Live caller and voice verification remain open.
+
 ## M7 · Optional passphrase storage
 
 [Workspace startup](docs/src/content/docs/guides/encryption.md#remember-a-passphrase) supports opt-in automatic unlock, manual fallback and prompt suppression through server configuration or Security. [Storage tests](tests/test_storage.py) cover consent, recovery and rotation. [Browser tests](web/tests/credentials.spec.ts) check the preference and server override. The [Linux lab](scripts/secret_service.py) checks separate Secret Service sessions. A local macOS check verified that accepting the Terminal offer enabled automatic unlock on restart. Native permission dialogs and other desktop policies still need manual validation.

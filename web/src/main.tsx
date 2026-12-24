@@ -1380,6 +1380,7 @@ function App() {
     : [];
   const scenarios = p.definition.scenarios.map((v) => ({
     ...v,
+    ...p.resolved_callers?.[v.id],
     turns:
       typeof v.turns === "string" ? p.definition.fixtures[v.turns] : v.turns,
     checks:
@@ -2436,6 +2437,13 @@ function App() {
                           </div>
                           {s.persona && (
                             <p className="cardline p-3">
+                              {s.caller_profile && (
+                                <>
+                                  Caller profile {s.caller_profile} · revision{" "}
+                                  {s.caller_profile_revision?.slice(0, 8)}{" "}
+                                  ·{" "}
+                                </>
+                              )}
                               Continue as {s.persona} ·{" "}
                               {p.caller?.model || "Configure a caller model"}
                             </p>

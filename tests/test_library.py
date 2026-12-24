@@ -93,3 +93,62 @@ async def test_shared_inputs_and_regrading_preserve_snapshots(tmp_path):
         assert w.get(fresh)["scenario"]["turns"] == ["A different caller."]
     finally:
         await w.stop()
+
+
+async def test_shared_caller_profile_has_a_revision_and_preserves_previous_runs(tmp_path):
+    class Caller:
+        def __init__(self):
+            self.prompts = []
+
+        def identity(self):
+            return {"model": "local-fixture", "version": "1"}
+
+        async def complete(self, messages):
+            self.prompts.append(messages[1]["content"])
+            return "I meant Thursday."
+
+    init(tmp_path)
+    w = Workspace(tmp_path)
+    try:
+        caller = Caller()
+        w.caller = caller
+        definition = shared_project()
+        definition["caller_profiles"] = {
+            "booking": {"behavior": "correction", "goal": "Correct the booked day.", "max_turns": 2}
+        }
+        for scenario in definition["scenarios"]:
+            scenario["caller_profile"] = "booking"
+        saved = w.save(w.project()["revision"], None, definition)
+        previous = saved["resolved_callers"]["first"]
+        assert saved["resolved_callers"]["second"] == previous
+        ids = w.launch("both", "", None, False, None)
+        await asyncio.gather(*w.jobs.values())
+        before = w.get(ids[0])
+        assert before["scenario"]["caller_profile_revision"] == previous["caller_profile_revision"]
+        assert "Correct the booked day." in before["scenario"]["persona"]
+        assert before["scenario"]["max_turns"] == 2
+        assert len(caller.prompts) == 2
+        assert all("correct it once" in prompt for prompt in caller.prompts)
+
+        definition["caller_profiles"]["booking"].update(
+            goal="Ask for one handoff.", behavior="handoff"
+        )
+        preview = w.preview(saved["revision"], None, definition)
+        assert any("caller profiles" in line for line in preview["summary"])
+        after = w.save(saved["revision"], preview["source"], None)
+        current = after["resolved_callers"]["first"]
+        assert current["caller_profile_revision"] != previous["caller_profile_revision"]
+        assert w.get(ids[0])["scenario"] == before["scenario"]
+        fresh = w.launch("first", "", None, False, None)[0]
+        await w.jobs[fresh]
+        assert (
+            w.get(fresh)["scenario"]["caller_profile_revision"]
+            == current["caller_profile_revision"]
+        )
+        assert "Ask for one handoff." in caller.prompts[-1]
+
+        definition["scenarios"][0]["persona"] = "Conflicting inline instructions"
+        with pytest.raises(ValueError, match="Choose a caller profile or inline persona"):
+            parse(yaml.safe_dump(definition))
+    finally:
+        await w.stop()
