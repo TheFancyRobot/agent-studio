@@ -81,6 +81,14 @@ Leave **Baseline run ID** blank for the preceding launch of the same scenario or
 
 The baseline must be a different launch with the same selection. If no earlier launch exists, run the selection again or supply another launch explicitly. Runs from before launch tracking remain available for individual inspection. Reusing a suite ID for an unrelated purpose can make the comparison misleading.
 
+## Review a launch
+
+Regressions appear first among scenarios that occur in both launches. Narrow the rows by scenario ID or result in **Show results**. **Unmatched** shows additions and removals separately from failures. Each result lists the original outcome and the number of passing attempts out of the planned attempts. The summary covers both full launches. The displayed row count reflects your filters.
+
+Open a baseline or current result to inspect its evidence. **Back to launch comparison** or browser Back restores your baseline, filters, sort and selected row in the current browser session. **Export JSON** downloads the complete comparison, including rows outside your filters.
+
+Launch comparisons are available whenever you need them. Teams can share the JSON or use the existing report preview and publication controls at their discretion.
+
 ## Interpret the rows
 
 | Status | What to check |
