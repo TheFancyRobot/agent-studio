@@ -116,6 +116,8 @@ With the [local service running](/agent-studio/guides/automation/), try these co
 
 MCP exposes the same `changes` and `runs` arguments. REST uses `GET /api/changes?search=fix` and `GET /api/runs?change=fix-17`. Omit `change` for all runs. Send an empty value for untagged runs. URL-encode special characters such as `#` as `%23`.
 
+The totals in `changes` include the whole workspace even when a search or an offset leaves no matching rows. For example, search for a reference you have never used. Expect an empty `items` list and the same overall run, tag and actor counts.
+
 Both lists return up to 100 entries, newest first. Use **Next** or increment `offset` by 100 until you receive fewer than 100. If new runs start while paging, refresh from the first page. Use the returned run ID with `show` to read its evidence.
 
 

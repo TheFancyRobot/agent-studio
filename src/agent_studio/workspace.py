@@ -997,21 +997,11 @@ class Workspace:
             )
 
     def changes(self, offset=0, search=""):
-        total, tagged, distinct, actors = self.db.execute("""
-            WITH tags AS (
-                SELECT nullif(change_ref(json_extract(body,'$.change')), '') AS ref,
-                    coalesce(json_extract(body,'$.actor'), 'unknown') AS actor
-                FROM runs
-            )
-            SELECT count(*), count(ref), count(DISTINCT ref),
-                (SELECT json_group_object(actor, n)
-                 FROM (SELECT actor, count(*) AS n FROM tags GROUP BY actor))
-            FROM tags
-        """).fetchone()
-        rows = self.db.execute(
+        # Parse each saved run once. Keep only summary fields for the totals and filtered page.
+        cursor = self.db.execute(
             f"""
-            WITH summary AS (
-                SELECT rowid AS seq, change_ref(json_extract(body,'$.change')) AS ref,
+            WITH summary AS MATERIALIZED (
+                SELECT rowid AS seq, nullif(change_ref(json_extract(body,'$.change')), '') AS ref,
                     json_extract(body,'$.target') AS target,
                     json_extract(body,'$.scenario.id') AS scenario,
                     coalesce(json_extract(body,'$.actor'), 'unknown') AS actor,
@@ -1019,23 +1009,36 @@ class Workspace:
                     json_extract(body,'$.execution') AS execution,
                     {_CURRENT_GRADE} AS grade
                 FROM runs
+            ), totals AS (
+                SELECT count(*), count(ref), count(DISTINCT ref),
+                    (SELECT json_group_object(actor, n)
+                     FROM (SELECT actor, count(*) AS n FROM summary GROUP BY actor))
+                FROM summary
+            ), page AS (
+                SELECT max(seq) AS newest, ref AS change,
+                    count(*) AS runs, count(DISTINCT target) AS targets,
+                    count(DISTINCT scenario) AS scenarios, max(started) AS latest,
+                    count(*) FILTER (WHERE grade='pass') AS passed,
+                    count(*) FILTER (WHERE grade='fail') AS failed,
+                    count(*) FILTER (WHERE grade='inconclusive') AS inconclusive,
+                    count(*) FILTER (WHERE execution='error') AS errors,
+                    count(*) FILTER (WHERE execution='cancelled') AS cancelled,
+                    json_group_array(DISTINCT actor) AS actors,
+                    (SELECT decision FROM change_reviews WHERE reference=summary.ref
+                     ORDER BY revision DESC LIMIT 1) AS review
+                FROM summary WHERE instr(ref, ?)
+                GROUP BY ref ORDER BY newest DESC LIMIT 100 OFFSET ?
             )
-            SELECT ref AS change, count(*) AS runs, count(DISTINCT target) AS targets,
-                count(DISTINCT scenario) AS scenarios, max(started) AS latest,
-                count(*) FILTER (WHERE grade='pass') AS passed,
-                count(*) FILTER (WHERE grade='fail') AS failed,
-                count(*) FILTER (WHERE grade='inconclusive') AS inconclusive,
-                count(*) FILTER (WHERE execution='error') AS errors,
-                count(*) FILTER (WHERE execution='cancelled') AS cancelled,
-                json_group_array(DISTINCT actor) AS actors,
-                (SELECT decision FROM change_reviews WHERE reference=summary.ref
-                 ORDER BY revision DESC LIMIT 1) AS review
-            FROM summary WHERE ref != '' AND instr(ref, ?)
-            GROUP BY ref ORDER BY max(seq) DESC LIMIT 100 OFFSET ?
+            SELECT * FROM totals LEFT JOIN page ON true ORDER BY newest DESC
             """,
             (search, offset),
         )
-        items = _records(rows)
+        # The left join preserves totals even when the page has no matches.
+        rows = cursor.fetchall()
+        total, tagged, distinct, actors, *_ = rows[0]
+        columns = [column[0] for column in cursor.description]
+        start = columns.index("change")
+        items = [dict(zip(columns[start:], row[start:])) for row in rows if row[start] is not None]
         for item in items:
             item["actors"] = sorted(json.loads(item["actors"]))
             if item["review"] in (None, "cleared"):
