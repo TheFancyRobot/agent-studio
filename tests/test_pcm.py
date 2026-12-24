@@ -125,6 +125,22 @@ async def test_pcm_rate_and_recording(rate, chapters, tmp_path, monkeypatch):
             assert offset is None
 
 
+async def test_recording_chapter_uses_the_recorders_timestamp_at_gap_boundary(
+    tmp_path, monkeypatch
+):
+    path = tmp_path / "gap.wav"
+    session = pcm.PcmSocket("ws://127.0.0.1", False, str(path), 16000)
+    timestamps = iter((1.0, 1.22001))
+    with monkeypatch.context() as patch:
+        patch.setattr(pcm.time, "monotonic", lambda: next(timestamps))
+        assert session.record_bot(b"ab" * 320) == 0
+        chapter = session.record_bot(b"cd" * 320)
+    assert await session.recorder.write(str(path))
+    with wave.open(str(path), "rb") as wav:
+        actual = wav.readframes(wav.getnframes()).index(b"cd" * 16) // 2
+    assert chapter == round(actual * 1000 / 16000) == 220
+
+
 def test_missing_voice_extra(monkeypatch):
     from importlib.metadata import PackageNotFoundError
 

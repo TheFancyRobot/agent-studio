@@ -610,6 +610,8 @@ function Recording({
   player,
   chapters,
   seek,
+  failed,
+  onError,
 }: {
   url: string;
   disabled: boolean;
@@ -617,8 +619,9 @@ function Recording({
   player: RefObject<HTMLAudioElement | null>;
   chapters?: Record<number, number>;
   seek: (offset: number) => void;
+  failed: boolean;
+  onError: () => void;
 }) {
-  const [failed, setFailed] = useState(false);
   return (
     <section aria-label="Call recording" className="mt-4">
       <div className="flex items-center flex-wrap gap-2 mb-2">
@@ -648,7 +651,7 @@ function Recording({
         className="w-full h-10"
         src={url}
         aria-label="Caller and agent audio"
-        onError={() => setFailed(true)}
+        onError={onError}
       />
       {!failed && chapters && (
         <details className="mt-2">
@@ -945,6 +948,7 @@ function App() {
   const heading = useRef<HTMLHeadingElement>(null);
   const scrollback = useRef<HTMLDivElement>(null);
   const audioPlayer = useRef<HTMLAudioElement>(null);
+  const [failedRecording, setFailedRecording] = useState("");
   const [seekStatus, setSeekStatus] = useState({ url: "", text: "" });
   const composer = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -1451,8 +1455,11 @@ function App() {
   const part = run?.attempts[attempt];
   const recordingPath = "recordings/" + (attempt + 1);
   const recordingUrl = run ? "/api/runs/" + run.id + "/" + recordingPath : "";
+  const recordingFailed = !!recordingUrl && failedRecording === recordingUrl;
   const chapters =
-    part?.recording === "available" ? part.audio_chapters : undefined;
+    part?.recording === "available" && !recordingFailed
+      ? part.audio_chapters
+      : undefined;
   const focus =
     selectedCheck !== undefined
       ? gradePart?.checks[selectedCheck]
@@ -1462,7 +1469,11 @@ function App() {
   );
   function seekAudio(offset: number) {
     const player = audioPlayer.current;
-    if (!player || player.error) return;
+    if (!player) return;
+    if (player.error) {
+      setFailedRecording(recordingUrl);
+      return;
+    }
     const seek = () => {
       if (player !== audioPlayer.current || !Number.isFinite(player.duration))
         return;
@@ -2730,6 +2741,8 @@ function App() {
                           player={audioPlayer}
                           chapters={chapters}
                           seek={seekAudio}
+                          failed={recordingFailed}
+                          onError={() => setFailedRecording(recordingUrl)}
                           disabled={loading || run.busy}
                           remove={() => request(recordingPath + "/delete")}
                         />

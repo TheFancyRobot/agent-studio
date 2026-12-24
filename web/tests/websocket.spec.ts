@@ -150,6 +150,17 @@ for (const theme of ["light", "dark"] as const) {
         ),
       ).toBe(true);
     }
+    const recording = "**/recordings/1";
+    await page.route(recording, (route) => route.fulfill({ status: 410 }));
+    await page.reload();
+    await expect(
+      page
+        .getByRole("alert")
+        .filter({ hasText: "Couldn’t load the recording" }),
+    ).toBeVisible();
+    await expect(second).toHaveCount(0);
+    await expect(cited).toHaveCount(0);
+    await page.unroute(recording);
     const deletion = await request.post(
       "/api/runs/" + id + "/recordings/1/delete",
       { data: {} },
