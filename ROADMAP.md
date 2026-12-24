@@ -62,6 +62,10 @@ A milestone is complete when its dependencies, deliverables, acceptance tests an
 - **M10** · [Report tests](tests/test_reports.py) bind a preview to its integration and public label. [Browser fixtures](web/tests/reports.spec.ts) distinguish a blocked gate from conflicting reporter text, exercise Cancel and cover unconfirmed delivery.
 - **Remaining verification** · Check private routing and receipt with a real operator and destination. Validate the review tasks with participants, physical devices and spoken screen reader output. Fixture coverage leaves those milestone acceptance tests open.
 
+## M5 · Optional human review
+
+[Change outcomes](docs/src/content/docs/guides/changes.md#record-an-optional-human-review) cover the first CA-10 and CA-11 slice. A local reviewer can record an outcome, cite a run in that change, retain history and copy a summary. [Workspace tests](tests/test_changes.py) and [browser tests](web/tests/change-review.spec.ts) cover conflicts and check that a human pass leaves the automated gate result intact. Sharing and evidence access across team accounts, guided walkthroughs and reviewer assignment remain open. Each workflow is opt-in.
+
 ## Phase 4 UX verification
 
 - **M5** · [Workspace navigation](docs/src/content/docs/guides/quickstart.md#navigate-recorded-evidence) reaches Edit from search in three keystrokes with 100 scenarios and 100 runs. [Browser tests](web/tests/workspace.spec.ts) cover focus, current rows, same-minute runs, contrast and Settings at 320 CSS pixels with enlarged text. [Stream tests](web/tests/workflow.spec.ts) exercise stale responses and updates to the selected run.
