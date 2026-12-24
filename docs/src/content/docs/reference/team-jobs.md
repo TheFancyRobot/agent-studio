@@ -23,6 +23,10 @@ For a queue already on 006, record the counts and IDs of queued and completed jo
 
 In a PostgreSQL 19.0 exercise with fictional data, applying 007 through 010 preserved one queued job, one encrypted result, an existing test session and two saved worker runs. Both the 006 and 010 dumps restored into fresh databases. Restoring 006 and reapplying the migrations preserved the same data. An environment limit of zero hid the saved result on the upgraded schema.
 
+For an installation with [shared reviews](#review-a-shared-result), check one previously reviewed result after restoration. Compare its job ID, version, original outcomes and review revision. Check a queued job too. A fresh copy of migration 012 leaves reviews disabled in every environment. Restoring a database that already had 012 also restores its sharing settings. Review those settings before opening access.
+
+In a separate PostgreSQL 19.0 rehearsal, the 010 backup restored without a human decision. The 012 backup restored the saved decision next to the same original results. The earlier server code could still read the results with 012 installed. Clearing the stored summary removed the decision.
+
 ## Prepare the queue
 
 Start with the [published booking catalog](/agent-studio/reference/team-projects/#show-the-published-catalog) and a separate database login named `studio_worker` without privileged memberships. Use different identities for provisioning, the HTTPS server and the worker. Stop the server. Run this once in `psql` as the schema owner from the repository root.
