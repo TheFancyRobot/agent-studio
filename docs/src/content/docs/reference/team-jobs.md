@@ -211,4 +211,8 @@ Start the team server with both `--jobs` and `--retention`. The server clears up
 - **Provider disconnected** — A finished job can show an execution error with an inconclusive verdict. Check the worker’s local evidence and provider logs for effects before considering a new job. A missing reply is no guarantee that a tool did nothing.
 - **Result unconfirmed** — Query status. If finished, use the saved result. If still running, use recovery. Do not delete the workspace or queue row to retry.
 
+For a hosted call, verify termination separately. Check the provider’s call log before attempting another job. After recovery, stop worker access to the dedicated workspace before opening it locally in Studio. Use **Refresh call details** for the original attempt when available. Keep call IDs, recordings and account details out of shared reports.
+
+A disposable PostgreSQL worker stopped after the greeting during an authorized [Juniper Pizza web call](/agent-studio/guides/vapi-pizza/). Recovery kept one local run with its greeting, caller event and receipt. It made no provider requests. The finished job reported an execution error and an inconclusive verdict. Resubmitting the same ID returned that result. A separate read confirmed the call had ended with no tool requests. This tested worker loss on a live call. A provider outage can behave differently.
+
 See the [worker trust boundary](/agent-studio/reference/threat-model/#team-workers) before using anything beyond the disposable exercise. This preview has no bundled background service, automatic job cleanup or shared transcript viewer.
