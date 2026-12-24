@@ -1,0 +1,108 @@
+import { chromium, expect } from "@playwright/test";
+import { readFileSync } from "node:fs";
+
+const [url, tester, reviewer] = process.argv.slice(2);
+const browser = await chromium.launch();
+
+async function signIn(file, name, colorScheme) {
+  const context = await browser.newContext({
+    ignoreHTTPSErrors: true,
+    colorScheme,
+    viewport: { width: 360, height: 760 },
+  });
+  const page = await context.newPage();
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("WebAuthn.enable");
+  await cdp.send("WebAuthn.addVirtualAuthenticator", {
+    options: {
+      protocol: "ctap2",
+      transport: "internal",
+      hasResidentKey: true,
+      hasUserVerification: true,
+      isUserVerified: true,
+      automaticPresenceSimulation: true,
+    },
+  });
+  await page.goto(url);
+  await page
+    .getByRole("button", { name: "Use an invitation code" })
+    .press("Enter");
+  const input = page.getByLabel("Invitation code");
+  await input.fill(readFileSync(file, "utf8"));
+  await input.press("Enter");
+  await expect(page.getByRole("status")).toContainText("Passkey saved");
+  await page
+    .getByRole("button", { name: "Sign in with a passkey" })
+    .press("Enter");
+  await expect(page.getByText(name + "@north")).toBeVisible();
+  return page;
+}
+
+async function results(page) {
+  await page
+    .getByRole("button", { name: "Details for demo / dev" })
+    .press("Enter");
+  const queue = page.getByRole("region", { name: "Team queue" });
+  const check = queue
+    .locator("p")
+    .filter({ hasText: "reschedule · v1 · finished" })
+    .locator("..")
+    .getByRole("button", { name: /Check status/ });
+  await expect(check).toBeEnabled();
+  await check.press("Enter");
+  await expect(
+    queue.getByText("reschedule · error · inconclusive"),
+  ).toBeVisible();
+  return check;
+}
+
+try {
+  const alice = await signIn(tester, "alice", "dark");
+  const bob = await signIn(reviewer, "bob", "light");
+  const refresh = await results(alice);
+  await expect(alice.getByText("Human review · No decision")).toBeVisible();
+  await expect(alice.getByLabel("Review outcome")).toHaveCount(0);
+  const check = await results(bob);
+  await expect(bob.getByRole("button", { name: "Queue test" })).toHaveCount(0);
+  const other = await bob.context().newPage();
+  await other.goto(url);
+  const recheck = await results(other);
+  const select = bob.getByLabel("Review outcome");
+  await select.selectOption("needs_work");
+  const save = bob.getByRole("button", { name: "Save review" });
+  await save.press("Enter");
+  await expect(bob.getByText("Human review · Needs work")).toBeVisible();
+  await other.getByLabel("Review outcome").selectOption("pass");
+  await other.getByRole("button", { name: "Save review" }).press("Enter");
+  await expect(other.getByRole("alert")).toContainText("Check status");
+  await expect(recheck).toBeEnabled();
+  await recheck.press("Enter");
+  await expect(other.getByText("Human review · Needs work")).toBeVisible();
+  await bob.route(
+    "**/review",
+    async (route) => {
+      expect((await route.fetch()).ok()).toBe(true);
+      await route.abort();
+    },
+    { times: 1 },
+  );
+  await select.selectOption("pass");
+  await save.press("Enter");
+  await expect(bob.getByRole("alert")).toContainText("Review unconfirmed");
+  await bob.getByRole("button", { name: "Refresh queue" }).press("Enter");
+  await expect(check).toBeEnabled();
+  await check.press("Enter");
+  await expect(refresh).toBeEnabled();
+  await refresh.press("Enter");
+  for (const page of [alice, bob]) {
+    await expect(page.getByText("Human review · Pass")).toBeVisible();
+    await expect(
+      page.getByText("reschedule · error · inconclusive"),
+    ).toBeVisible();
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBe(360);
+  }
+} finally {
+  await browser.close();
+}

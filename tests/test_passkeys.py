@@ -13,7 +13,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 pytest.importorskip("webauthn")
-from agent_studio import passkeys, team, team_client, team_projects
+from agent_studio import passkeys, team, team_client, team_jobs, team_projects
 
 ORIGIN = "https://localhost:18788"
 USER = "00000000-0000-0000-0000-000000000001"
@@ -89,9 +89,9 @@ def test_team_passkey_lifecycle():
     assert Path(os.environ["PGSERVICEFILE"]) == lab / "services"
     studio = [str(Path(sys.executable).with_name("agent-studio")), "team"]
 
-    def invite(path, person=USER, expected=0):
+    def invite(path, person=USER, expected=0, label="alice"):
         result = subprocess.run(
-            [*studio, "invite", "north", person, "alice", "--output", lab / path],
+            [*studio, "invite", "north", person, label, "--output", lab / path],
             capture_output=True,
             check=False,
             text=True,
@@ -389,9 +389,99 @@ def test_team_passkey_lifecycle():
             )
         subprocess.run([*studio, "reset", "north", USER, "--revoke-all"], check=True)
         assert [e["event"] for e in history("north")] == ["reset", *[e["event"] for e in events]]
+        reviewer = USER[:-1] + "3"
+        with team.connect("agent-studio") as db:
+            db.execute("""
+                INSERT INTO studio.principals (org,id,kind)
+                  VALUES ('north','00000000-0000-0000-0000-000000000003','user');
+                INSERT INTO studio.grants VALUES
+                  ('north','00000000-0000-0000-0000-000000000001','tester','demo','dev'),
+                  ('north','00000000-0000-0000-0000-000000000003','reviewer','demo','dev');
+                INSERT INTO studio.summary_limits VALUES ('north','demo','dev',7,true);
+            """)
+        invite("tester")
+        invite("reviewer", reviewer, label="bob")
+        subprocess.run(
+            ["node", "web/tests/review-jobs.mjs", ORIGIN, lab / "tester", lab / "reviewer"],
+            check=True,
+            timeout=50,
+        )
+        verify_review_policy(team_projects.runtime_keys(keys), reviewer)
     finally:
         server.terminate()
         server.wait(timeout=10)
+
+
+def verify_review_policy(keys, reviewer):
+    import psycopg
+
+    for service in ("agent-studio-team", "agent-studio-worker"):
+        with pytest.raises(psycopg.errors.InsufficientPrivilege), team.connect(service) as db:
+            db.execute("SELECT * FROM studio.job_reviews")
+    with team.connect("agent-studio") as db:
+        [(job, author, revision, sealed)] = db.execute(
+            "SELECT job_id,reviewer,revision,outcome FROM studio.job_reviews"
+        ).fetchall()
+        assert str(author) == reviewer and revision == 2 and b"pass" not in sealed
+        sessions = dict(
+            db.execute("""
+            SELECT a.label,s.digest FROM studio.sessions s
+              JOIN studio.passkeys k USING (credential) JOIN studio.accounts a USING (handle)
+              WHERE org='north'
+        """).fetchall()
+        )
+
+    scope = ("north", "demo", "dev")
+
+    def request(change=None, who="bob", env=scope):
+        return team_jobs.request(
+            keys, sessions[who], False, env, job, "review" if change else "status", change or {}
+        )
+
+    original = request()
+    assert original["review"]["decision"] == "pass"
+    assert request(who="alice")["review"]["can_review"] is False
+    edit = {"decision": "cleared", "revision": 2, "evidence": original["review"]["evidence"]}
+    assert request(edit, "alice") is None
+    assert request(edit, env=("north", "demo", "prod")) is None
+    assert request(edit, env=("south", "demo", "dev")) is None
+    assert request({**edit, "evidence": "0" * 64}) is None
+    assert team_jobs.request(keys, bytes(32), True, scope, job, "review", edit) is None
+    with pytest.raises(ValueError):
+        request({**edit, "note": "private"})
+    assert request()["review"] == original["review"]
+    with team.connect("agent-studio") as db:
+        db.execute("UPDATE studio.summary_limits SET reviews=false WHERE org='north'")
+    assert "review" not in request() and request(edit) is None
+    with team.connect("agent-studio") as db:
+        db.execute("UPDATE studio.summary_limits SET reviews=true,days=0 WHERE org='north'")
+    hidden = request()
+    assert hidden["summary"] is None and "review" not in hidden and request(edit) is None
+    with team.connect("agent-studio") as db:
+        db.execute("UPDATE studio.summary_limits SET days=1 WHERE org='north'")
+        db.execute("UPDATE studio.grants SET role='viewer' WHERE principal=%s", (reviewer,))
+    assert request() is None and request(edit) is None
+    with team.connect("agent-studio") as db:
+        db.execute("UPDATE studio.grants SET role='reviewer' WHERE principal=%s", (reviewer,))
+    cleared = request(edit)
+    assert cleared["review"]["revision"] == 3 and cleared["review"]["decision"] == "cleared"
+    assert cleared["summary"] == original["summary"]
+    with team.connect("agent-studio") as db:
+        db.execute(
+            "UPDATE studio.jobs SET expires_at=now()-interval '1 second' WHERE id=%s", (job,)
+        )
+        db.execute(
+            "INSERT INTO studio.retention_policy(org,clear_expired_summaries) VALUES ('north',true)"
+        )
+    assert "review" not in request()
+    assert request({**edit, "revision": 3}) is None
+    with team.connect() as db:
+        db.execute("SELECT studio.prune_expired_summaries()")
+    with team.connect("agent-studio") as db:
+        assert db.execute("SELECT result FROM studio.jobs WHERE id=%s", (job,)).fetchone() == (
+            None,
+        )
+        assert not db.execute("SELECT FROM studio.job_reviews WHERE job_id=%s", (job,)).fetchall()
 
 
 async def verify_service_access(lab, studio, client):

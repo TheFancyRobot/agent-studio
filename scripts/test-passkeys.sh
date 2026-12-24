@@ -52,7 +52,8 @@ EOF
 done
 for file in team/001_access.sql team/002_passkeys.sql team/003_access_history.sql \
     team/004_project_versions.sql team/runtime.sql team/005_project_catalog.sql team/006_jobs.sql team/007_job_preview.sql \
-    team/008_request_retention.sql team/009_summary_retention.sql team/010_summary_limits.sql team/011_github_receipts.sql; do
+    team/008_request_retention.sql team/009_summary_retention.sql team/010_summary_limits.sql team/011_github_receipts.sql \
+    team/012_job_reviews.sql; do
     docker exec -i "$container" psql -Xq -v ON_ERROR_STOP=1 -v runtime=runtime -v worker=worker -v runner=runner -U provisioner -d postgres <"$file"
 done
 STUDIO_PASSKEY_LAB="$lab" .venv/bin/python -m pytest -q tests/test_passkeys.py tests/test_team_projects.py tests/test_team_checks.py

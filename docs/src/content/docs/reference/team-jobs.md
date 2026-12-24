@@ -170,6 +170,37 @@ Expect `2` with the seven-day example. With no organization policy there is no r
 
 Zero hides summaries immediately on subsequent reads, including the browser’s receipt lookup. A positive change leaves existing expiry dates intact. Removing the limit restores the organization setting and can reveal unexpired summaries again. Status, the selected test and queue metadata remain visible to authorized readers. If the deployment needs these restrictions, keep the service stopped during rollback to a schema without them.
 
+## Review a shared result
+
+This optional browser workflow lets two signed-in people review the same finished job. The decision applies only to that job and the results it shared. It leaves the worker’s grades, release gates and [local change reviews](/agent-studio/guides/changes/#record-an-optional-human-review) alone.
+
+### Enable one environment
+
+Start with the [queue](#prepare-the-queue), the seven-day organization policy and the [two-day sandbox limit](#limit-an-environments-summaries) above. Stop the team server and workers and back up the database. Run migration 012 once after 010 in `psql` as the schema owner. The independent GitHub receipt migration 011 is optional.
+
+```sql
+\set ON_ERROR_STOP on
+\set runtime studio_runtime
+\i team/012_job_reviews.sql
+UPDATE studio.summary_limits SET reviews=true
+ WHERE (org,project,environment)=('clinic','booking','sandbox');
+INSERT INTO studio.principals (org,id,kind)
+ VALUES ('clinic','00000000-0000-0000-0000-000000000004','user');
+INSERT INTO studio.grants VALUES
+ ('clinic','00000000-0000-0000-0000-000000000004','reviewer','booking','sandbox');
+```
+
+Expect one updated environment. No updated row means you still need an environment limit. Restart with the same project key and `--jobs`. [Invite the reviewer](/agent-studio/reference/passkeys/#invite-a-user) with the ID ending in `004` and label `bob`. Use separate browser profiles for Bob and Alice.
+
+### Check the decision
+
+1. In each profile, open **Details** for the sandbox and choose **Check status** on the same finished booking job. Compare the full job ID, target, version, revision and results. Initially expect **Human review · No decision**.
+2. As Bob, choose **Needs work** under **Review outcome** and select **Save review**. Saving replaces the current decision. Choose **Clear decision** to remove it. The latest revision and time remain visible.
+3. As Alice, choose **Check status** again. Expect **Human review · Needs work** beside the original results. The default tester can read this decision. Saving also requires `evaluation.grade`. The [reviewer role](/agent-studio/reference/team-access/) has both read permissions and can save. Service clients cannot read or write human decisions.
+4. If the result or decision changed, access changed or the response was lost, refresh the queue and check that same job ID before trying again. No automatic retry occurs. A human decision never starts another test.
+
+Reviews are off by default. Setting `reviews=false` hides decisions on later requests. A decision is also hidden whenever the summary is unavailable. Restoring the settings can reveal an unexpired decision. [Removing the summary](#remove-expired-summaries-manually) also removes the decision. Protect any backups and copies.
+
 ## Remove expired summaries manually
 
 An expired summary becomes unreadable through the server. To clear stored ciphertext, first check the affected rows as the schema owner. Confirm the organization and backup before running the update.
