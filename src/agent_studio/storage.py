@@ -445,6 +445,7 @@ def _verify(source, dest, files):
             "inference_keys",
             "integrations",
             "change_reviews",
+            "redacted_traces",
         }:
             raise ValueError("Unexpected history schema")
         query = f"SELECT rowid,* FROM {name} ORDER BY rowid"

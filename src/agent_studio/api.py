@@ -30,6 +30,7 @@ from .plugins import discover
 from .providers import KEY_ROLE, Account, AccountRef
 from .schema import Name, Schema, Text
 from .storage import set_keychain_prompt
+from .traces import TRACE_LIMIT, TraceId, read_trace
 from .verification import Incomplete
 from .workspace import LaunchRejected, Workspace
 
@@ -362,6 +363,38 @@ def create_app(root: Path, *, created_key=None):
     @app.get("/api/release-trends")
     async def release_trends():
         return w.release_trends()
+
+    async def trace_file(request):
+        data = bytearray()
+        async for chunk in request.stream():
+            if len(data) + len(chunk) > TRACE_LIMIT:
+                raise HTTPException(413, "Trace files must be 64 KiB or smaller.")
+            data.extend(chunk)
+        try:
+            return read_trace(data)
+        except (ValueError, RecursionError):
+            raise ValueError(
+                "Expected a version 1 workspace trace with redacted event fields."
+            ) from None
+
+    @app.post("/api/trace-files/preview")
+    async def preview_trace_file(request: Request):
+        return w.trace_import(await trace_file(request))
+
+    @app.put("/api/trace-files")
+    async def import_trace_file(
+        request: Request,
+        revision: Annotated[str, Query(pattern=r"^[a-f0-9]{64}$")],
+    ):
+        return w.trace_import(await trace_file(request), revision)
+
+    @app.get("/api/trace-files/{id}")
+    async def saved_trace_file(id: TraceId):
+        return w.saved_trace(id)
+
+    @app.get("/api/runs/{id}/trace-files/{attempt}")
+    async def run_trace_file(id: str, attempt: int):
+        return w.trace_report(id, attempt)
 
     @app.get("/api/changes")
     async def changes(offset: int = 0, search: str = ""):
