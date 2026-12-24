@@ -115,3 +115,24 @@ With the [local service running](/agent-studio/guides/automation/), try these co
 MCP exposes the same `changes` and `runs` arguments. REST uses `GET /api/changes?search=fix` and `GET /api/runs?change=fix-17`. Omit `change` for all runs. Send an empty value for untagged runs. URL-encode special characters such as `#` as `%23`.
 
 Both lists return up to 100 entries, newest first. Use **Next** or increment `offset` by 100 until you receive fewer than 100. If new runs start while paging, refresh from the first page. Use the returned run ID with `show` to read its evidence.
+
+
+## Record an optional human review
+
+Open a change reference in **Changes** and expand **Human review**. You can record **Pass**, **Needs work** or **Inconclusive**. Add an optional reviewer label, a short note and up to ten evidence run IDs from that change. The reviewer label is supplied by the person recording the outcome. Choose **Clear current outcome** to remove the current label. The previous decisions stay in local review history. A review can record work done outside Studio without a run link.
+
+Expand **Share review summary** to preview the exact text before copying. It includes the decision and time. Choose separately whether to include the note and whether to include the change reference, reviewer label and evidence run IDs. Run data and private transcript evidence remain in the workspace. If two clients update the same review, Studio asks the second client to load the latest outcome before applying its draft.
+
+Teams may skip this step. Human review outcomes are recorded separately from test verdicts, coverage counts and CI gates. Use `GET /api/change-review?change=REF` to read the current revision, then `POST /api/change-review` with `change`, `revision` and `decision` to record a local outcome. The matching CLI and MCP commands are `change_review` and `save_change_review`.
+
+## Compare release trends
+
+Start dataset plans with a change reference for each release. Open **Changes → Release trends** and expand a case group. Each row shows the original passed and failed attempts, the planned count, and any inconclusive attempts. **Unstable** means that the same setup recorded both a pass and a failure for that change. Use the run buttons to inspect the original result and its evidence. Rejudging preserves the trend.
+
+Groups have the same case revision, scenario template, target, saved environment and evaluation definition. A changed criterion or case revision appears in a separate group. Compare the counts when attempt totals differ. The view covers the latest 200 graded dataset runs with change references. It leaves the automated gate and any human release decision independent.
+
+## Open the optional review inbox
+
+Open **Changes → Review inbox** to find runs explicitly marked **Investigating** or **Confirmed** through Run triage. Search by owner, change reference or scenario. Open the run for its original evidence and triage notes, then use **Back to Review inbox** to return to the result. Updating the disposition to **Resolved** or **Expected** removes it from the inbox and preserves the notes in the run.
+
+Use the inbox only if it fits your process. Studio leaves untriaged runs in ordinary history and does not create review items automatically. The inbox uses local workspace access. Team evidence access and retention checks are separate milestones.

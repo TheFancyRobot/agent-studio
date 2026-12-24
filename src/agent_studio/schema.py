@@ -28,6 +28,7 @@ class Check(Schema):
     kind: Literal[
         "contains",
         "tool",
+        "forbidden_tool",
         "argument",
         "result",
         "judge",
@@ -45,8 +46,10 @@ class Check(Schema):
 
     @model_validator(mode="after")
     def validate_check(self):
-        if self.kind in {"tool", "argument", "result"} and not self.tool:
+        if self.kind in {"tool", "forbidden_tool", "argument", "result"} and not self.tool:
             raise ValueError("Choose a tool")
+        if self.kind == "forbidden_tool" and self.expect != "absent":
+            raise ValueError("Forbidden tool checks expect absent")
         if self.kind in {"argument", "result"} and not self.field:
             raise ValueError("Choose a field")
         if self.kind == "interruption" and self.expect != "reported":
@@ -75,6 +78,37 @@ Turns = Annotated[list[Text], Field(min_length=1, max_length=50)]
 Checks = Annotated[list[Check], Field(max_length=50), AfterValidator(unique_checks)]
 
 
+class CallerProfile(Schema):
+    behavior: Literal["correction", "brevity", "handoff"]
+    goal: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=7800)]
+    max_turns: int = Field(default=6, ge=1, le=50)
+
+    def instructions(self):
+        instruction = {
+            "correction": "If a detail is wrong, correct it once and retain the requested outcome.",
+            "brevity": "Reply in a short phrase or sentence and give only requested information.",
+            "handoff": "If a handoff is appropriate, request it once and keep the original request.",
+        }[self.behavior]
+        return self.goal + "\nCaller behavior: " + instruction
+
+
+class AcousticCondition(Schema):
+    fixture: Literal["quiet", "noise", "narrowband"]
+    version: Literal["pcm-v1"] = "pcm-v1"
+    seed: int = Field(default=0, ge=0, le=4294967295)
+
+    @model_validator(mode="after")
+    def check_seed(self):
+        if self.seed and self.fixture != "noise":
+            raise ValueError("Only the noise fixture takes a seed")
+        return self
+
+
+class PrefixMessage(Schema):
+    role: Literal["caller", "agent"]
+    text: Text
+
+
 class ScenarioDefinition(Schema):
     id: Name
     name: Text
@@ -84,8 +118,15 @@ class ScenarioDefinition(Schema):
     mocks: dict[Name, dict[str, JsonValue]] | None = Field(
         default=None, min_length=1, max_length=50, exclude_if=lambda value: value is None
     )
+    decision_prefix: list[PrefixMessage] | None = Field(
+        default=None, min_length=2, max_length=20, exclude_if=lambda value: value is None
+    )
     interrupt: Interruption | None = None
+    acoustics: AcousticCondition | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     persona: Text | None = None
+    caller_profile: Name | None = Field(default=None, exclude_if=lambda value: value is None)
     max_turns: int = Field(default=6, ge=1, le=50)
     repeats: int = Field(default=1, ge=1, le=20)
     threshold: float = Field(default=1.0, gt=0, le=1)
@@ -110,9 +151,27 @@ class ScenarioDefinition(Schema):
 class Scenario(ScenarioDefinition):
     turns: Turns
     checks: Checks
+    caller_profile_revision: str | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     @model_validator(mode="after")
     def interruption_in_script(self):
+        if self.decision_prefix and (
+            len(self.turns) != 1
+            or self.persona
+            or self.interrupt
+            or self.mocks is None
+            or len(self.decision_prefix) % 2
+            or any(
+                message.role != ("agent" if i % 2 else "caller")
+                for i, message in enumerate(self.decision_prefix)
+            )
+        ):
+            raise ValueError(
+                "A decision test needs alternating caller and agent prefix messages, "
+                "a single candidate turn, and mock tool responses."
+            )
         if self.interrupt and (
             self.interrupt.turn > len(self.turns)
             or (self.persona and self.interrupt.turn > self.max_turns)
@@ -128,6 +187,9 @@ class Project(Schema):
     project: Text
     fixtures: dict[Name, Turns] = {}
     rubrics: dict[Name, Annotated[Checks, Field(min_length=1)]] = {}
+    caller_profiles: dict[Name, CallerProfile] = Field(
+        default_factory=dict, max_length=50, exclude_if=lambda value: not value
+    )
     scenarios: list[ScenarioDefinition] = Field(max_length=100)
     suites: dict[Name, list[Name]] = {}
 
@@ -144,6 +206,17 @@ class Project(Schema):
                 if spec.checks not in self.rubrics:
                     raise ValueError(f"Unknown rubric {spec.checks} in {spec.id}")
                 data["checks"] = self.rubrics[spec.checks]
+            if spec.caller_profile:
+                if spec.persona:
+                    raise ValueError(f"Choose a caller profile or inline persona in {spec.id}")
+                profile = self.caller_profiles.get(spec.caller_profile)
+                if profile is None:
+                    raise ValueError(f"Unknown caller profile {spec.caller_profile} in {spec.id}")
+                data.update(
+                    persona=profile.instructions(),
+                    max_turns=profile.max_turns,
+                    caller_profile_revision=digest(profile.model_dump()),
+                )
             result[spec.id] = Scenario.model_validate(data)
         return result
 

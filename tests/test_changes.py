@@ -1,4 +1,5 @@
 import json
+import time
 
 import pytest
 from fastapi.testclient import TestClient
@@ -160,3 +161,130 @@ async def test_search_older_run_summaries(tmp_path):
         assert search("STRASSE", 100)[0]["id"] == oldest
         for term in ("previous", "sensitive", "private conversation", "release%"):
             assert search(term) == []
+
+
+def test_optional_change_review_is_independent_of_automated_results(tmp_path):
+    init(tmp_path, examples=True)
+    with TestClient(create_app(tmp_path), base_url="http://127.0.0.1") as client:
+        ref = {"change": REF}
+        review = "/api/change-review"
+        assert client.get(review, params=ref).json()["entries"] == []
+        ids = [
+            client.post(
+                "/api/runs",
+                json={"selection": "reschedule", "target": "demo", "change": reference},
+            ).json()["ids"][0]
+            for reference in [REF, REF + "-other"]
+        ]
+        gate = f"/api/runs/{ids[0]}/verification"
+        deadline = time.monotonic() + 10
+        while (before := client.get(gate).json())["pending"]:
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+        assert before["failed"] == 1
+        request = {
+            **ref,
+            "revision": 0,
+            "decision": "pass",
+            "reviewer": "Fixture reviewer",
+            "note": "Private rationale.",
+            "run_ids": [ids[0]],
+        }
+        assert client.post(review, json={**request, "run_ids": [ids[1]]}).status_code == 422
+        assert client.post(review, json={**request, "revision": 10**100}).status_code == 422
+        accepted = client.post(review, json=request).json()
+        assert accepted["revision"] == 1 and accepted["entries"][0]["run_ids"] == [ids[0]]
+        assert accepted["entries"][0]["reviewer"] == "Fixture reviewer"
+        assert client.post(review, json=request).json() == accepted
+        assert client.post(review, json={**request, "decision": "needs_work"}).status_code == 422
+        item = client.get("/api/changes", params={"search": REF}).json()["items"][-1]
+        assert item["review"] == "pass" and item["failed"] == 1
+        assert request["note"] not in str(item) and ids[0] not in str(item)
+        assert request["reviewer"] not in str(item)
+        assert client.get(gate).json() == before
+        assert (
+            client.post(
+                review,
+                json={
+                    **request,
+                    "revision": 1,
+                    "decision": "cleared",
+                    "note": "",
+                    "run_ids": [],
+                },
+            ).json()["revision"]
+            == 2
+        )
+        assert (
+            "review" not in client.get("/api/changes", params={"search": REF}).json()["items"][-1]
+        )
+        assert client.get(gate).json() == before
+
+
+async def test_open_preview_workspace_with_an_earlier_change_review_schema(tmp_path):
+    init(tmp_path)
+    original = Workspace(tmp_path)
+    try:
+        original.db.executescript("""
+            DROP TABLE change_reviews;
+            CREATE TABLE change_reviews (
+                reference TEXT NOT NULL, revision INTEGER NOT NULL, decision TEXT NOT NULL,
+                note TEXT NOT NULL, run_id TEXT NOT NULL, client TEXT NOT NULL, at TEXT NOT NULL,
+                PRIMARY KEY(reference, revision)
+            );
+        """)
+        with original.db:
+            original.db.executemany(
+                "INSERT INTO change_reviews VALUES (?,?,?,?,?,?,?)",
+                [
+                    (REF, 1, "accepted", "old", "1" * 32, "web", "2026-01-01"),
+                    (REF, 2, "changes_requested", "old again", "", "cli", "2026-01-02"),
+                ],
+            )
+    finally:
+        await original.stop()
+
+    upgraded = Workspace(tmp_path)
+    try:
+        state = upgraded.change_review(REF)
+        assert state["revision"] == 2
+        assert [(r["decision"], r["run_ids"], r["reviewer"]) for r in state["entries"]] == [
+            ("needs_work", [], ""),
+            ("pass", ["1" * 32], ""),
+        ]
+        assert (
+            upgraded.save_change_review(REF, 2, "inconclusive", "", [], "QA", "api")["revision"]
+            == 3
+        )
+    finally:
+        await upgraded.stop()
+
+
+async def test_review_inbox_filters_current_triage_before_pagination(tmp_path):
+    init(tmp_path)
+    w = Workspace(tmp_path)
+    try:
+        for n in range(105):
+            triage = (
+                [{"owner": "Booking QA", "disposition": "confirmed", "note": "private detail"}]
+                if n < 2
+                else []
+            )
+            if n == 1:
+                triage.append({"owner": "Booking QA", "disposition": "resolved"})
+            w.store(
+                {
+                    "id": f"{n:032x}",
+                    "scenario": {"id": "demo", "name": "Example"},
+                    "target": "local",
+                    "change": "release",
+                    "triage": triage,
+                }
+            )
+        [item] = w.history(inbox=True, search="booking qa")
+        assert item["id"] == "0" * 32 and item["disposition"] == "confirmed"
+        assert w.history(inbox=True, search="private detail") == []
+        assert w.history(inbox=True, offset=100) == []
+        assert item["id"] not in {row["id"] for row in w.history()}
+    finally:
+        await w.stop()
