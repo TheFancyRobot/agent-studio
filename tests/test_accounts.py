@@ -254,7 +254,7 @@ async def test_client_import_keeps_keys_out_of_tools(tmp_path, monkeypatch):
 
         monkeypatch.setattr(httpx, "request", request)
         async with Client(cli.mcp_server()) as session:
-            tools = await session.list_tools()
+            tools = (await session.list_tools()).tools
             remove = next(t for t in tools if t.name == "remove_account")
             assert remove.description == cli.remove_account.__doc__
             result = await session.call_tool("save_account", {"provider": "vapi", "name": "qa"})

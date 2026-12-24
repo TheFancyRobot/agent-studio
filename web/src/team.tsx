@@ -135,9 +135,11 @@ function TeamQueue({
   setPending,
   catalog,
   refreshCatalog,
+  unavailable,
 }: Scope & {
   catalog: Catalog;
   refreshCatalog: () => Promise<Catalog>;
+  unavailable: () => void;
 }) {
   const [queue, setQueue] = useState<Queue>();
   const [selection, setSelection] = useState("");
@@ -265,15 +267,16 @@ function TeamQueue({
     } catch (e) {
       if (e instanceof Error && ["denied", "unavailable"].includes(e.message)) {
         clearPending();
-        setReceipt(undefined);
+        unavailable();
+        return;
       }
       if (action === "status") setReceipt(undefined);
-      setQueue(undefined);
+      if (!request || confirmed) setQueue(undefined);
       setError(
         rejected
           ? "Test was not queued. Refresh the queue to load the current catalog."
           : request && !confirmed
-            ? "Submission unconfirmed. Refresh the queue before retrying."
+            ? "Submission unconfirmed. Check the request ID with your operator before retrying."
             : "Can’t confirm job status. Check your connection and refresh access.",
       );
     } finally {
@@ -299,11 +302,26 @@ function TeamQueue({
         </button>
       </div>
       {pending && queue?.can_start && !busy && (
-        <p>
-          Unconfirmed · Request ID{" "}
-          <code className="select-all">{pending.id}</code> ·{" "}
-          {pending.spec.selection} · v{pending.spec.version}
-        </p>
+        <div className="space-y-1 rounded-field bg-base-200 p-3">
+          <p>
+            {scope} · {pending.spec.selection} · v{pending.spec.version}
+          </p>
+          <p>
+            Unconfirmed · Request ID{" "}
+            <code className="select-all">{pending.id}</code>
+          </p>
+          <Copy
+            label="Copy unconfirmed receipt"
+            value={[
+              scope,
+              pending.spec.selection,
+              "v" + pending.spec.version,
+              "Submission unconfirmed",
+              pending.id,
+              "Check this ID with the operator before approving or retrying.",
+            ].join(" · ")}
+          />
+        </div>
       )}
       {queue?.can_start && (
         <form
@@ -538,14 +556,8 @@ function TeamQueue({
   );
 }
 
-function ProjectScope({
-  open,
-  ...props
-}: Pick<Scope, "path" | "send"> & { open: boolean; jobs: boolean }) {
-  const [pending, setPending] = useState<Pending>();
-  return open ? (
-    <ProjectDetails {...props} pending={pending} setPending={setPending} />
-  ) : null;
+function scopeKey(session: Session, project: string, env: string) {
+  return [session.context, session.label, session.org, project, env].join("/");
 }
 
 function ProjectDetails({
@@ -553,8 +565,21 @@ function ProjectDetails({
   jobs,
   send,
   pending,
-  setPending,
-}: Scope & { jobs: boolean }) {
+  requestKey,
+  setRequests,
+}: Omit<Scope, "setPending"> & {
+  jobs: boolean;
+  requestKey: string;
+  setRequests: React.Dispatch<
+    React.SetStateAction<Record<string, Pending | undefined>>
+  >;
+}) {
+  const setPending = useCallback(
+    (request?: Pending) => {
+      setRequests((previous) => ({ ...previous, [requestKey]: request }));
+    },
+    [requestKey, setRequests],
+  );
   const [data, setData] = useState<Catalog | null>();
   useEffect(() => {
     let active = true;
@@ -600,6 +625,7 @@ function ProjectDetails({
           pending={pending}
           setPending={setPending}
           catalog={data}
+          unavailable={() => setData(null)}
           refreshCatalog={async () => {
             const latest: Catalog = await send(path);
             setData(latest);
@@ -620,11 +646,17 @@ function Team() {
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const context = session?.context;
+  const [requests, setRequests] = useState<Record<string, Pending | undefined>>(
+    {},
+  );
+  const generation = useRef(0);
   const tabs = useRef<BroadcastChannel | null>(null);
   useEffect(() => {
     const channel = (tabs.current = new BroadcastChannel("studio-team"));
     channel.onmessage = () => {
+      generation.current++;
       setSession(undefined);
+      setRequests({});
       setExpanded("");
       setMessage("Sign-in changed in another tab. Check your session again.");
     };
@@ -632,13 +664,17 @@ function Team() {
   }, []);
   const send = useCallback(
     async (path: string, body?: unknown) => {
+      const started = generation.current;
       try {
         return await post(path, body, context);
       } catch (e) {
-        if (e instanceof Error && e.message === "denied") {
-          setSession((current) =>
-            current?.context === context ? undefined : current,
-          );
+        if (
+          started === generation.current &&
+          e instanceof Error &&
+          e.message === "denied"
+        ) {
+          setSession(undefined);
+          setRequests({});
         }
         throw e;
       }
@@ -655,7 +691,9 @@ function Team() {
     action: "refresh" | "login" | "register" | "logout",
     code?: string,
   ) {
+    const started = ++generation.current;
     setExpanded("");
+    if (action !== "refresh") setRequests({});
     setBusy(true);
     setError("");
     setMessage("");
@@ -663,12 +701,14 @@ function Team() {
     try {
       if (action === "logout") {
         await send("/sign-out");
+        if (started !== generation.current) return;
         tabs.current?.postMessage("changed");
         setSession(null);
         return;
       }
       if (action === "login" || action === "register") {
         const options = await post("/begin", { code });
+        if (started !== generation.current) return;
         const key =
           action === "register"
             ? await navigator.credentials.create({
@@ -679,10 +719,12 @@ function Team() {
                 publicKey:
                   PublicKeyCredential.parseRequestOptionsFromJSON(options),
               });
+        if (started !== generation.current) return;
         if (!key) throw new Error("cancelled");
         created = action === "register";
         if (action === "login") setSession(undefined);
         await post("/finish", key);
+        if (started !== generation.current) return;
         if (action === "login") tabs.current?.postMessage("changed");
         if (action === "register") {
           setInvite(false);
@@ -690,11 +732,25 @@ function Team() {
           return;
         }
       }
-      const current = await post("/session");
+      const current: Session | null = await post("/session");
+      if (started !== generation.current) return;
+      const allowed = new Set(
+        current?.catalog && current.jobs
+          ? current.scopes.map(([project, env]) =>
+              scopeKey(current, project, env),
+            )
+          : [],
+      );
+      setRequests((previous) =>
+        Object.fromEntries(
+          Object.entries(previous).filter(([key]) => allowed.has(key)),
+        ),
+      );
       setSession(current);
       if (!current && (action === "login" || (session && action === "refresh")))
         setMessage("Session ended. Sign in again.");
     } catch (e) {
+      if (started !== generation.current) return;
       if (action === "refresh" || action === "logout") setSession(undefined);
       if (action === "login" && e instanceof Error && e.message === "denied")
         setSession(null);
@@ -778,15 +834,11 @@ function Team() {
                       {session.scopes.map(([project, env]) => {
                         const path =
                           "/catalog/" + session.org + "/" + project + "/" + env;
+                        const key = scopeKey(session, project, env);
                         const open = expanded === path;
                         const label = project + " / " + env;
                         return (
-                          <li
-                            className="py-2"
-                            key={
-                              session.context + ":" + session.label + ":" + path
-                            }
-                          >
+                          <li className="py-2" key={key}>
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <span className="font-mono wrap-anywhere">
                                 {label}
@@ -803,9 +855,11 @@ function Team() {
                                 </button>
                               )}
                             </div>
-                            {session.catalog && (
-                              <ProjectScope
-                                open={open}
+                            {session.catalog && open && (
+                              <ProjectDetails
+                                pending={requests[key]}
+                                requestKey={key}
+                                setRequests={setRequests}
                                 send={send}
                                 path={path}
                                 jobs={session.jobs}

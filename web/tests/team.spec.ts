@@ -72,7 +72,14 @@ test("recover after cancelling a prompt or losing the enrollment reply", async (
   await expect(button(page, "Sign in with a passkey")).toBeEnabled();
 });
 
-for (const change of ["user", "start", "scope", "session", "new request"]) {
+for (const change of [
+  "user",
+  "start",
+  "scope",
+  "session",
+  "offline",
+  "new request",
+]) {
   test(
     "submit-only retry stays in scope until change of " + change,
     async ({ page }) => {
@@ -103,6 +110,29 @@ for (const change of ["user", "start", "scope", "session", "new request"]) {
         await expect(page.getByRole("alert")).toBeVisible();
         expect(attempts).toHaveLength(2);
         expect(attempts[1]).not.toBe(attempts[0]);
+        return;
+      }
+      if (change === "offline") {
+        await page
+          .context()
+          .grantPermissions(["clipboard-read", "clipboard-write"]);
+        await button(page, "Copy unconfirmed receipt").press("Enter");
+        await expect(page.getByText("Copied", { exact: true })).toBeVisible();
+        const copy = await page.evaluate(() => navigator.clipboard.readText());
+        expect(copy).toContain(
+          "north / demo / dev · sample · v7 · Submission unconfirmed · " +
+            attempts[0].split("/").at(-2),
+        );
+        expect(copy).toContain("before approving or retrying");
+        expect(copy).not.toContain(catalog.revision);
+        await page.route("**/session", (r) => r.abort(), { times: 1 });
+        await button(page, "Refresh access").click();
+        await expect(details).toHaveCount(0);
+        await button(page, "Retry").click();
+        await details.click();
+        await retry.click();
+        await expect(page.getByRole("alert")).toBeVisible();
+        expect(attempts).toEqual([attempts[0], attempts[0]]);
         return;
       }
       if (change === "user" || change === "session") {
@@ -139,7 +169,10 @@ for (const change of ["user", "start", "scope", "session", "new request"]) {
           { times: 1 },
         );
         await button(page, "Refresh queue").click();
-        await expect(button(page, "Refresh queue")).toBeEnabled();
+        if (change === "scope") {
+          await expect(page.getByText(/Project unavailable/)).toBeVisible();
+          await expect(page.getByText(catalog.revision)).toHaveCount(0);
+        } else await expect(button(page, "Refresh queue")).toBeEnabled();
         await details.click();
       }
       await details.click();
@@ -230,6 +263,12 @@ test("sign-out in another tab clears open details", async ({
   await page.goto("https://studio.test");
   await button(page, "Details for demo / dev").click();
   await expect(page.getByLabel("Scenario or suite")).toBeEnabled();
+  const refresh = Promise.withResolvers<void>();
+  await page.route("**/session", async (r) => {
+    await refresh.promise;
+    await r.fulfill({ json: session });
+  });
+  await button(page, "Refresh access").click();
   const other = await context.newPage();
   await other.route("https://studio.test/", (r) =>
     r.fulfill({ body: "<html/>", contentType: "text/html" }),
@@ -238,6 +277,9 @@ test("sign-out in another tab clears open details", async ({
   await other.evaluate(() =>
     new BroadcastChannel("studio-team").postMessage("changed"),
   );
-  await expect(button(page, "Retry")).toBeVisible();
+  await expect(page.getByText(/Sign-in changed/)).toBeVisible();
+  refresh.resolve();
+  await expect(button(page, "Retry")).toBeEnabled();
+  await expect(page.getByText(/alice@north/)).toHaveCount(0);
   await expect(page.getByLabel("Scenario or suite")).toHaveCount(0);
 });
