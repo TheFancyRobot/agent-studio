@@ -60,8 +60,8 @@ Use an isolated test destination with persistent request IDs and the fictional b
 
 1. Preview one member’s report. Verify that the receiver has no delivery yet. Save the request ID privately.
 2. Publish once. Expect **Delivery unconfirmed**. Check that the receiver stored the exact preview text once under that ID. A second attempt with the consumed token must fail without contacting the receiver.
-3. Restart Studio and the test receiver. Preview the other member of the same launch. With the same text, integration and destination label, expect the original request ID and a fresh token.
-4. Only in this disposable exercise, publish the second preview. Verify that the receiver acknowledges the duplicate and still stores one report. If the ID changed, stop and check the configuration.
+3. Restart Studio and the test receiver. Preview the other member of the same launch. With the same text, integration and destination label, expect the original request ID and a fresh token. If the ID changed, stop and check the configuration before sending anything.
+4. Only in this disposable exercise, publish the second preview. Verify that the receiver acknowledges the duplicate and still stores one report.
 
 A loopback HTTP receiver with a SQLite table keyed by request ID passed this exercise. Each destination must implement and verify its own duplicate handling.
 
