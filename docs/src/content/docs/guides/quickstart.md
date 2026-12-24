@@ -87,7 +87,7 @@ If a workspace refresh fails, Studio shows a warning and retries the read automa
 
 Use the fictional [booking example](#reproduce-and-fix-the-regression). Run **Reschedule an appointment** on **demo**. Listen for the failed verdict and check that focus lands on the run heading. In **Evaluation**, find the **Book the requested day** button with **Evidence #4** in its name. Activate it. Verify that you can identify **Evidence event 4**, read Thursday in the tool arguments and use **Back to check** to return to the same button.
 
-In the optional [team review](/agent-studio/reference/team-jobs/#review-a-shared-result), check that both readers can distinguish the **Human review** decision from the original execution and verdict. Only the reviewer in this exercise should find **Review outcome** and **Save review**. Record the browser and screen reader versions and any missed or repeated announcements. Keep personal evidence out of reports.
+In the optional [team review](/agent-studio/reference/team-jobs/#review-a-shared-result), open a reviewed job with **Check status**. Expect **Job finished** and the current **Human review** decision. Read the original execution and verdict separately. Save a decision, then check the same job from the second account. Neither step should automatically read the entire revision ID and every result. Only the reviewer in this exercise should find **Review outcome** and **Save review**. Record the browser and screen reader versions and any missed or repeated announcements. Keep personal evidence out of reports.
 
 ## Keep your evidence
 

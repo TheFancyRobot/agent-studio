@@ -53,6 +53,11 @@ async function results(page) {
   await expect(
     queue.getByText("reschedule · error · inconclusive"),
   ).toBeVisible();
+  const result = queue.getByRole("region", { name: "Job finished" });
+  await expect(result).toBeFocused();
+  await expect(result.getByRole("status")).toHaveText(
+    "Human review · No decision",
+  );
   return check;
 }
 
@@ -71,7 +76,11 @@ try {
   await select.selectOption("needs_work");
   const save = bob.getByRole("button", { name: "Save review" });
   await save.press("Enter");
-  await expect(bob.getByText("Human review · Needs work")).toBeVisible();
+  const updated = bob.getByRole("region", { name: "Job finished" });
+  await expect(updated).toBeFocused();
+  await expect(updated.getByRole("status")).toHaveText(
+    "Human review · Needs work",
+  );
   await other.getByLabel("Review outcome").selectOption("pass");
   await other.getByRole("button", { name: "Save review" }).press("Enter");
   await expect(other.getByRole("alert")).toContainText("Check status");

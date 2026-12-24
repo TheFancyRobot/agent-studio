@@ -122,7 +122,7 @@ function ReceiptDetails({
     .join(" · ");
   return (
     <>
-      <div className="space-y-1" role="status">
+      <div className="space-y-1" role={receipt.review ? undefined : "status"}>
         <p>{scope}</p>
         <p>
           {selection && selection + " · "}
@@ -523,6 +523,8 @@ function TeamQueue({
       {(error || receipt || review) && (
         <div
           ref={confirmation}
+          role={receipt?.review ? "region" : undefined}
+          aria-label={receipt?.review && `Job ${receipt.state}`}
           tabIndex={-1}
           className="space-y-2 rounded-field bg-base-200 p-3"
         >
