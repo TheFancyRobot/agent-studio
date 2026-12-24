@@ -41,6 +41,15 @@ class RetellCall(HostedCall):
         super().__init__(None, 48000)
         self.agent = agent
         self.key = key
+        self.agent_version = None
+
+    def deployment_check(self, reported):
+        if self.agent_version is None:
+            return None
+        observed = f"retell-v{self.agent_version}"
+        if reported and re.fullmatch(r"retell-v(?:0|[1-9][0-9]*)", reported):
+            return {"observed": observed, "matches": reported == observed}
+        return {"observed": observed}
 
     def account(self):
         return Hosted("retellai", "agent_id", self.agent, self.key.get_secret_value())
@@ -157,6 +166,7 @@ class RetellCall(HostedCall):
                 raise CallTransportError(
                     call_id, "Retell did not supply a supported secure relay.", self.provider
                 )
+            self.agent_version = record["agent_version"]
             self.socket_key = token
             self.socket_settings = {"type": "retell", "call_id": call_id, "relay": relay}
             return call_id

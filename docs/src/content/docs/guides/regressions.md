@@ -35,7 +35,9 @@ Coverage counts scenarios with directly comparable results (regressed, recovered
 
 **Project** shows the first eight characters of the saved `studio.yaml` revision. An edit anywhere in that file can change it, including a comment. Look under **Reported version** for the [agent commit, local edits and deployment label](/agent-studio/guides/changes/#record-the-agent-version) supplied at launch. Open the run for the full commit. These labels cannot prove what code was deployed.
 
-The file is plain JSON, even in an encrypted workspace. It contains scenario IDs, run IDs, target names, project fingerprints and reported agent versions (`provenance`). Store it privately. It omits change references, provider configuration, conversation content, tool calls and recordings.
+For [Retell web calls](/agent-studio/guides/retell/#check-the-agent-version), compare the **Provider version** on each attempt. In the export, `deployment_checks` lists observations in attempt order. A `null` entry means no version was available for that attempt. The field is absent when no attempt has an observation. Each entry includes `observed` and, only for a comparable label, `matches`. This information does not change scenario matching or grades.
+
+The file is plain JSON, even in an encrypted workspace. It contains scenario IDs, run IDs, target names, project fingerprints, reported agent versions (`provenance`) and any observed versions. Store it privately. It omits change references, provider configuration, conversation content, tool calls and recordings.
 
 ## Rejudge a saved suite
 

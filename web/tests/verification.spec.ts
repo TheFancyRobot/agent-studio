@@ -239,6 +239,8 @@ for (const theme of ["light", "dark"] as const) {
       Object.assign(report.rows[0].after, {
         planned: 3,
         attempts: ["pass", "fail"],
+        provenance: { deployment: "retell-v2" },
+        deployment_checks: [{ observed: "retell-v3", matches: false }, null],
       });
       const incomplete = report.rows[1];
       incomplete.status = "incomplete";
@@ -251,6 +253,16 @@ for (const theme of ["light", "dark"] as const) {
     });
     await input.press("Enter");
     await expect(dialog).toContainText("Mixed · 1 of 3 passed · 1 missing");
+    await expect(dialog).toContainText(
+      "Attempt 1 · Provider version · retell-v3",
+    );
+    await expect(dialog).toContainText("Differs from reported deployment");
+    await expect(dialog).toContainText(
+      "Attempt 2 · Provider version · Unavailable",
+    );
+    expect(
+      await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth),
+    ).toBeTruthy();
     await expect(
       dialog.getByRole("button", {
         name: "Open latest run for baseline confirm, demo-fixed",

@@ -225,6 +225,9 @@ class HostedCall(PcmCall):
     call_id: str | None = None
     hangup_warning = None
 
+    def deployment_check(self, reported):
+        return None
+
     async def check_speech(self):
         self.url = None
         # A local speech bridge may have stopped since the profile was saved.

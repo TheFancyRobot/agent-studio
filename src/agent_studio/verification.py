@@ -96,6 +96,7 @@ def launch_results(launch, get):
                 policy,
             ]
         )
+        deployments = [part.get("deployment_check") for part in run["attempts"]]
         entries[scenario] = (
             {
                 "id": id,
@@ -103,6 +104,7 @@ def launch_results(launch, get):
                 "outcome": result,
                 "project_revision": run["revision"],
                 "provenance": run.get("provenance"),
+                **({"deployment_checks": deployments} if any(deployments) else {}),
                 "planned": run["scenario"]["repeats"],
                 "attempts": [a["verdict"] for a in grade["attempts"]] if grade else None,
                 **(

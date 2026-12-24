@@ -5,7 +5,7 @@ import { TraceExport, TraceFiles } from "./TraceFiles";
 import { LaunchGrades } from "./LaunchGrades";
 import { Settings } from "./Settings";
 import { Regressions, type LaunchInvestigation } from "./Regressions";
-import { AgentVersion, VersionFields } from "./Provenance";
+import { AgentVersion, ObservedDeployment, VersionFields } from "./Provenance";
 import { VoiceTurn } from "./VoiceTurn";
 import type { Comparison } from "./types";
 import {
@@ -2980,6 +2980,9 @@ function App() {
                         <div className="mt-3 text-sm wrap-anywhere">
                           <span className="muted">{callProvider} call ID </span>
                           <code className="select-all">{part.call_id}</code>
+                          {part.deployment_check && (
+                            <ObservedDeployment check={part.deployment_check} />
+                          )}
                           {part.hangup_warning &&
                             part.hangup_warning !== run.error && (
                               <p role="alert" className="mt-2 text-error">

@@ -2017,6 +2017,9 @@ class Workspace:
                 async with asyncio.timeout(60):
                     if isinstance(session, HostedCall):
                         attempt["call_id"] = await session.create()
+                        reported = (run.get("provenance") or {}).get("deployment")
+                        if check := session.deployment_check(reported):
+                            attempt["deployment_check"] = check
                         self.store(run)
                     await session.start()
                     if isinstance(session, PcmCall):

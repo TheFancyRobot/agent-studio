@@ -105,10 +105,13 @@ test("Retell hangup warnings lead to the affected call for readback", async ({
   const run = await (await request.get(url)).json();
   run.target = "retell-voice.qa.0123456789abcdef01234567";
   run.mode = "audio";
+  run.provenance = { deployment: "retell-v2" };
   run.attempts[0].call_id = "call_previous";
+  run.attempts[0].deployment_check = { observed: "retell-v2", matches: true };
   run.attempts.push({
     events: [],
     call_id: "call_mock_retell",
+    deployment_check: { observed: "retell-v3", matches: false },
     execution: "cancelled",
   });
   run.execution = "cancelled";
@@ -133,8 +136,17 @@ test("Retell hangup warnings lead to the affected call for readback", async ({
   const attempts = page.getByRole("combobox", { name: "Attempt", exact: true });
   await expect(attempts).toHaveValue("1");
   await expect(page.getByText("call_mock_retell")).toBeVisible();
+  await expect(page.getByText("Deployment · retell-v2")).toBeVisible();
+  await expect(page.getByText("Provider version · retell-v3")).toBeVisible();
+  await expect(
+    page.getByText("Differs from reported deployment"),
+  ).toBeVisible();
   await attempts.selectOption("0");
   await expect(page.getByText("call_previous")).toBeVisible();
+  await expect(page.getByText("Matches reported deployment")).toBeVisible();
+  await expect(page.getByText("Differs from reported deployment")).toHaveCount(
+    0,
+  );
   await page
     .getByRole("button", { name: "Check hangup on attempt 2" })
     .press("Enter");

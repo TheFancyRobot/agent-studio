@@ -23,6 +23,10 @@ Each attempt can incur charges, invoke tools or trigger webhooks. Use an isolate
 
 For automation, [import the named account](/agent-studio/guides/accounts/#automate-setup) with `save_account retell qa --voice`. Read the complete `retell-voice.qa.…` key from `project.targets`. The server environment alias `retell.qa` continues to select chat. You can also [send a WAV file](/agent-studio/guides/automation/#send-a-wav-file) during an interactive run.
 
+## Check the agent version
+
+Find **Provider version** next to the call ID. Studio saves the version it read from Retell when it verified that specific web call, even if the audio exchange later fails. If you supplied a [deployment label](/agent-studio/guides/changes/#record-the-agent-version) such as `retell-v2`, check whether it matches. Investigate a difference before relying on a passing grade. Refreshing call details leaves this record unchanged. Earlier runs and calls that failed setup may have no version. Cancelling during verification can leave a receipt without a verified version. Refreshing that receipt never adds a deployment observation.
+
 ## Refresh call details
 
 If setup times out or you cancel while Studio checks a new ticket, the attempt keeps the returned call ID when it passes format checks. That ID alone does not confirm a connection. Before sending a stop request, Studio reads the call again and checks that the ID, web call type and selected agent match and the status is `registered` or `ongoing`.

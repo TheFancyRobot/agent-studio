@@ -182,6 +182,8 @@ export type VoiceTimingSample = {
   recognition_ms: number;
 };
 
+export type DeploymentCheck = { observed: string; matches?: boolean };
+
 type CallDetails = {
   checked: string;
   status: string;
@@ -209,6 +211,7 @@ export type Run = Omit<Summary, "scenario"> & {
     audio_chapters?: Record<number, number>;
     recording_error?: string;
     call_id?: string;
+    deployment_check?: DeploymentCheck;
     hangup_warning?: string;
     vapi?: CallDetails;
     retell?: CallDetails;

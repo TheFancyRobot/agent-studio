@@ -1,5 +1,5 @@
 import type { Ref } from "react";
-import type { Run } from "./types";
+import type { DeploymentCheck, Run } from "./types";
 
 export function VersionFields({ ref }: { ref: Ref<HTMLFormElement> }) {
   return (
@@ -12,8 +12,9 @@ export function VersionFields({ ref }: { ref: Ref<HTMLFormElement> }) {
         onSubmit={(e) => e.preventDefault()}
       >
         <p className="muted">
-          These labels apply to this launch and appear in exports. Studio cannot
-          verify them. Keep secrets out.
+          Labels appear in exports. Keep secrets out. For Retell voice, use a
+          label like retell-v2 to compare with the call version. Studio cannot
+          verify the source code.
         </p>
         <label className="field">
           Git commit
@@ -64,6 +65,28 @@ export function AgentVersion({
       )}
       {value.edits && <div>Local edits · {value.edits}</div>}
       {value.deployment && <div>Deployment · {value.deployment}</div>}
+    </div>
+  );
+}
+
+export function ObservedDeployment({
+  check,
+  attempt,
+}: {
+  check: DeploymentCheck | null;
+  attempt?: number;
+}) {
+  return (
+    <div className="wrap-anywhere">
+      {attempt && `Attempt ${attempt} · `}
+      Provider version · {check?.observed ?? "Unavailable"}
+      {check?.matches != null && (
+        <div className={check.matches ? "muted" : "font-semibold"}>
+          {check.matches
+            ? "Matches reported deployment"
+            : "Differs from reported deployment"}
+        </div>
+      )}
     </div>
   );
 }

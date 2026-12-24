@@ -90,6 +90,10 @@ async def test_retell_start_and_hangup(api, flow):
         }
     assert await call.create() == "call_demo"
     assert call.expect_greeting != flow
+    assert call.deployment_check("retell-v2") == {"observed": "retell-v2", "matches": True}
+    assert call.deployment_check("retell-v3") == {"observed": "retell-v2", "matches": False}
+    for label in (None, "staging", "retell-v02", "retell-v2-test"):
+        assert call.deployment_check(label) == {"observed": "retell-v2"}
     assert call.socket_key == "ephemeral-ticket" and call.socket_settings == SETTINGS
     assert "fixture-private" not in str(call.speech_env)
     await call.close()
@@ -125,6 +129,7 @@ async def test_retell_never_join_or_stop_mismatched_call(api, field, value):
     with pytest.raises(HostedTargetError, match="call logs"):
         await call.create()
     assert not call.socket_key
+    assert call.deployment_check("retell-v2") is None
     with pytest.raises(ValueError, match="original Retell"):
         await call.details("call_demo")
     with pytest.raises(HostedTargetError, match="hangup"):
@@ -285,6 +290,15 @@ async def test_retell_rejects_invalid_ticket_ids_before_cleanup(api, invalid):
     assert call.call_id is None and not call.socket_key
 
 
+async def test_retell_version_zero_is_comparable(api):
+    call, _, responses = api
+    responses["/get-agent/desk"]["version"] = 0
+    responses["/v2/get-call/call_demo"]["agent_version"] = 0
+    await call.create()
+    assert call.deployment_check("retell-v0") == {"observed": "retell-v0", "matches": True}
+    await call.close()
+
+
 async def test_retell_rejects_boolean_agent_and_engine_versions(api):
     call, requests, responses = api
     engine = responses["/get-retell-llm/fixture"]
@@ -298,6 +312,7 @@ async def test_retell_rejects_boolean_agent_and_engine_versions(api):
     with pytest.raises(CallTransportError):
         await call.create()
     assert not call.socket_key
+    assert call.deployment_check("retell-v1") is None
     await call.close()
 
 
@@ -400,7 +415,9 @@ async def test_retell_workspace_receipt_and_cleanup(api, tmp_path, monkeypatch, 
         )
         studio.activate(account, "now", [CatalogEntry(kind="voice_agent", id="desk", name="Desk")])
         (target,) = studio.accounts["retell.qa"]["targets"]
-        (rid,) = studio.launch("confirm", "", target, False, None)
+        (baseline,) = studio.launch("confirm", "", "demo-fixed", False, None)
+        await studio.jobs[baseline]
+        (rid,) = studio.launch("confirm", "", target, False, None, deployment="retell-v1")
         task = studio.jobs[rid]
         if outcome in ("cancelled", "verifying"):
             await asyncio.wait_for(connected.wait(), 3)
@@ -425,6 +442,19 @@ async def test_retell_workspace_receipt_and_cleanup(api, tmp_path, monkeypatch, 
             assert requests.count("/v2/get-call/call_demo") >= 2
         assert run["execution"] == expected
         assert run["attempts"][0]["execution"] == expected
+        check = (
+            None
+            if outcome in ("verifying", "timeout")
+            else {"observed": "retell-v2", "matches": False}
+        )
+        assert run["attempts"][0].get("deployment_check") == check
+        assert run["provenance"]["deployment"] == "retell-v1"
+        row = studio.regression_report(rid, baseline)["rows"][0]
+        if check:
+            assert row["after"]["deployment_checks"] == [check]
+        else:
+            assert "deployment_checks" not in row["after"]
+        assert "deployment_checks" not in row["before"]
         if refused:
             assert "confirm Retell hangup" in run["attempts"][0]["hangup_warning"]
             if outcome == "failed":
@@ -449,6 +479,7 @@ async def test_retell_workspace_receipt_and_cleanup(api, tmp_path, monkeypatch, 
         assert details["status"] == "ended" and details["cost_usd"] == 0.025
         saved = studio.snapshot(rid)
         assert "vapi" not in saved["attempts"][0] and saved["attempts"][0]["retell"] == details
+        assert saved["attempts"][0].get("deployment_check") == check
         assert run["grades"] == saved["grades"]
         assert all(
             v not in json.dumps(saved)
