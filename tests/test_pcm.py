@@ -80,6 +80,8 @@ async def test_pcm_rate_and_recording(rate, tmp_path, monkeypatch):
                 await asyncio.sleep(0.25)
                 await ws.send(json.dumps({"type": "transcript", "text": "incorrect"}))
                 await ws.send(b"xy" * (rate // 10))
+                await asyncio.sleep(0.05)
+                await ws.send(bytes(rate // 25))
                 break
 
     async def transcribe(audio):

@@ -2,9 +2,15 @@ import type { Run } from "./types";
 
 const stages = [
   ["caller_prepare_ms", "Prepare caller audio"],
-  ["caller_end_to_first_audio_ms", "Caller end to first reply packet"],
-  ["reply_packet_span_ms", "First to last reply packet"],
-  ["reply_end_to_recognition_ms", "Last reply packet to recognition start"],
+  [
+    "caller_end_to_first_audio_ms",
+    "Caller end to first non-silent reply packet",
+  ],
+  ["reply_packet_span_ms", "First to last non-silent reply packet"],
+  [
+    "reply_end_to_recognition_ms",
+    "Last non-silent reply packet to recognition start",
+  ],
   ["recognition_ms", "Recognize reply"],
 ] as const;
 
@@ -71,6 +77,7 @@ export function VoiceTiming({
                         </span>
                         <button
                           className="linkbtn block"
+                          aria-label={`Slowest reply for ${label}, event ${slowest.event}`}
                           onClick={() => jump(slowest.event)}
                         >
                           Slowest reply · event {slowest.event}

@@ -53,10 +53,12 @@ for (const theme of ["light", "dark"] as const) {
       .getByText("Voice timing · 2 of 2 replies measured", { exact: true })
       .press("Enter");
     await expect(
-      page.getByText("Caller end to first reply packet", { exact: true }),
+      page.getByText("Caller end to first non-silent reply packet", {
+        exact: true,
+      }),
     ).toBeVisible();
     const slowest = page
-      .getByRole("button", { name: /Slowest reply · event/ })
+      .getByRole("button", { name: /Slowest reply for/ })
       .first();
     const event = (await slowest.innerText()).split(" ").at(-1);
     await slowest.press("Enter");

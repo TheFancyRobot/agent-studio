@@ -160,9 +160,9 @@ By default, new workspaces keep saved calls in [encrypted history](/agent-studio
 Open **Voice timing** above the transcript in a saved voice attempt. Supported PCM targets record stages on the Studio audio worker’s monotonic clock. The view shows p50 and p95 using nearest rank, and the sample count for each stage. Choose **Slowest reply** to inspect its evidence event.
 
 - **Prepare caller audio** measures local preparation, including speech synthesis for scripted text or resampling for a supplied clip. Interrupted and deferred clips may lack this measurement.
-- **Caller end to first reply packet** starts after Studio sends the final input audio frame and ends at the first non-silent reply packet it observes. This includes any network delay and provider processing. Studio leaves the value unavailable when audio overlaps.
-- **First to last reply packet** measures arrival times. It may be zero for a single packet and can differ from the duration heard in playback.
-- **Last reply packet to recognition start** includes Studio’s reply-boundary wait and recognition input preparation. **Recognize reply** measures the recognition call itself.
+- **Caller end to first non-silent reply packet** starts after Studio sends the final caller clip frame and ends at the first non-silent reply packet it observes. This includes any network delay and provider processing. Studio leaves the value unavailable when audio overlaps.
+- **First to last non-silent reply packet** measures arrival times. It may be zero for a single packet and can differ from the duration heard in playback.
+- **Last non-silent reply packet to recognition start** includes Studio’s reply-boundary wait and recognition input preparation. **Recognize reply** measures the recognition call itself.
 
 The attempt’s `voice_timing` map in REST is keyed by saved reply event ID. It identifies `pcm-observed-v1` and `worker-monotonic`. Greetings and ambiguous audio do not supply samples. Earlier runs, Pipecat modes and other adapters without these checkpoints report unavailable. Compare only equivalent stages within the same mode and timing definition. The existing **Latency** check still uses its send-to-reply metric.
 
