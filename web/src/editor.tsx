@@ -206,12 +206,19 @@ function corrections(
       if (c.kind === "latency" && !/^\d{1,9}$/.test(c.expect.trim()))
         issues["expect-" + i] =
           label + " · Enter milliseconds as 1 to 9 digits.";
-      else if (c.kind !== "tool" && c.kind !== "interruption")
+      else if (
+        c.kind !== "tool" &&
+        c.kind !== "forbidden_tool" &&
+        c.kind !== "interruption"
+      )
         text("expect-" + i, label + " expectation", c.expect);
-      if (["tool", "argument", "result"].includes(c.kind)) {
+      if (["tool", "forbidden_tool", "argument", "result"].includes(c.kind)) {
         if (!validId.test(c.tool ?? ""))
           issues["tool-" + i] = label + " · Enter a tool ID.";
-        if (c.kind !== "tool" && !validId.test(c.field ?? ""))
+        if (
+          (c.kind === "argument" || c.kind === "result") &&
+          !validId.test(c.field ?? "")
+        )
           issues["field-" + i] = label + " · Enter a field ID.";
       }
     });
@@ -1341,9 +1348,12 @@ export function Editor({
                               expect:
                                 e.target.value === "interruption"
                                   ? "reported"
-                                  : c.kind === "interruption"
-                                    ? ""
-                                    : c.expect,
+                                  : e.target.value === "forbidden_tool"
+                                    ? "absent"
+                                    : c.kind === "interruption" ||
+                                        c.kind === "forbidden_tool"
+                                      ? ""
+                                      : c.expect,
                               tool: undefined,
                               field: undefined,
                             })
@@ -1352,6 +1362,7 @@ export function Editor({
                           {Object.entries({
                             contains: "Agent says",
                             tool: "Tool called",
+                            forbidden_tool: "Tool must be absent",
                             argument: "Tool argument",
                             result: "Tool result",
                             latency: "Reply within (ms)",
@@ -1386,7 +1397,9 @@ export function Editor({
                         />
                       </label>
                     </div>
-                    {["tool", "argument", "result"].includes(c.kind) && (
+                    {["tool", "forbidden_tool", "argument", "result"].includes(
+                      c.kind,
+                    ) && (
                       <div className="flex gap-2">
                         <label className="field">
                           Tool name
@@ -1404,7 +1417,7 @@ export function Editor({
                             }
                           />
                         </label>
-                        {c.kind !== "tool" && (
+                        {(c.kind === "argument" || c.kind === "result") && (
                           <label className="field">
                             Field
                             <input
@@ -1429,21 +1442,23 @@ export function Editor({
                           : "No evaluator configured. This check will be inconclusive."}
                       </p>
                     )}
-                    {c.kind !== "tool" && c.kind !== "interruption" && (
-                      <label className="field">
-                        {c.kind === "judge" || c.kind === "manual"
-                          ? "Grading instructions"
-                          : "Expected value"}
-                        <input
-                          className="input"
-                          {...field("expect-" + i)}
-                          value={c.expect}
-                          onChange={(e) =>
-                            update(i, { expect: e.target.value })
-                          }
-                        />
-                      </label>
-                    )}
+                    {c.kind !== "tool" &&
+                      c.kind !== "forbidden_tool" &&
+                      c.kind !== "interruption" && (
+                        <label className="field">
+                          {c.kind === "judge" || c.kind === "manual"
+                            ? "Grading instructions"
+                            : "Expected value"}
+                          <input
+                            className="input"
+                            {...field("expect-" + i)}
+                            value={c.expect}
+                            onChange={(e) =>
+                              update(i, { expect: e.target.value })
+                            }
+                          />
+                        </label>
+                      )}
                     <label className="mr-4">
                       <input
                         type="checkbox"

@@ -30,6 +30,11 @@ class Demo:
     async def close(self):
         pass
 
+    def decide(self, prefix, text):
+        if text.casefold().strip(" .!") in {"yes", "please do", "go ahead", "yes please"}:
+            text = prefix[-2].text
+        return self.turn(text)
+
     async def turn(self, text):
         await asyncio.sleep(0.25)
         if "move" in text.lower():
@@ -750,6 +755,7 @@ def adapters(saved=None):
             tool_policy="mock",
             mock_tools=("reschedule",),
             mock_factory=lambda mocks: Demo(mocks=mocks),
+            decision_prefix=True,
         ),
         "demo-fixed": Adapter(
             lambda: Demo(True),
@@ -758,6 +764,7 @@ def adapters(saved=None):
             tool_policy="mock",
             mock_tools=("reschedule",),
             mock_factory=lambda mocks: Demo(True, mocks),
+            decision_prefix=True,
         ),
     }
     if model := configured_model("TARGET"):

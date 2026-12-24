@@ -105,6 +105,34 @@ def test_case_formats_reject_unknown_fields_duplicate_ids_and_malformed_rows():
         assert parse_cases(data, fmt)[1]
 
 
+async def test_case_plan_rejects_a_decision_prefix_it_cannot_preview(tmp_path):
+    init(tmp_path, examples=True)
+    w = Workspace(tmp_path)
+    try:
+        install_template(w)
+        project = w.project()
+        scenario = project["definition"]["scenarios"][0]
+        scenario["turns"] = ["{{input.day}} morning, please."]
+        scenario["mocks"] = {"reschedule": {"saved": True, "day": "Friday"}}
+        scenario["decision_prefix"] = [
+            {"role": "caller", "text": "Friday please."},
+            {"role": "agent", "text": "Should I confirm Friday?"},
+        ]
+        w.save(project["revision"], None, project["definition"])
+        revision = commit(w, records(1))
+        selection = PlanSelection(
+            selection="reschedule",
+            dataset="bookings",
+            dataset_revision=revision,
+            targets=["demo-fixed"],
+        )
+        with pytest.raises(ValueError, match="decision prefixes"):
+            w.plan_preview(selection)
+        assert not w.jobs and not w.history()
+    finally:
+        await w.stop()
+
+
 async def test_case_launch_snapshots_safe_substitution_and_original_comparison(tmp_path):
     init(tmp_path, examples=True)
     w = Workspace(tmp_path)

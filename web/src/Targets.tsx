@@ -104,6 +104,8 @@ export function setupSummary(
         (scenario.acoustics.fixture === "noise"
           ? " · seed " + (scenario.acoustics.seed ?? 0)
           : ""),
+    scenario.decision_prefix &&
+      "Decision prefix · " + scenario.decision_prefix.length + " messages",
     checks.some((c) => c.kind === "judge") && "Judge " + recipient("judge"),
     checks.some((c) => c.kind === "evaluator") &&
       project.evaluator &&

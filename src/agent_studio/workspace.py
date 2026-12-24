@@ -185,6 +185,7 @@ def change_summary(before: Project, after: Project) -> list[str]:
                     changes.append(f"Changed {label} " + ", ".join(indexes))
         for field, label in (
             ("interrupt", "Interruption"),
+            ("decision_prefix", "Decision prefix"),
             ("repeats", "Attempts"),
             ("threshold", "Pass rate"),
             ("persona", "Caller persona"),
@@ -815,6 +816,7 @@ class Workspace:
                     "tools": a.tool_policy,
                     "mock_tools": list(a.mock_tools) if a.mock_factory else [],
                     **({"acoustic_fixtures": True} if a.acoustic_fixtures else {}),
+                    **({"decision_prefix": True} if a.supports_decisions else {}),
                     "mode": a.mode,
                     **self.target_labels.get(name, {}),
                     **({"launch_issue": issue} if (issue := self.target_issue(name)) else {}),
@@ -1246,6 +1248,10 @@ class Workspace:
                 raise ValueError(
                     "Use one scenario and one attempt at a time for an active SIP call."
                 )
+            if s.decision_prefix and (manual or record or not adapter.supports_decisions):
+                raise ValueError(
+                    "Decision tests require a scripted text target with mock prefix support."
+                )
             if s.mocks is not None:
                 if adapter.mock_factory is None:
                     raise ValueError(f"{name} does not support mock responses. No runs started.")
@@ -1341,11 +1347,16 @@ class Workspace:
         if count > 100:
             raise ValueError("Use at most 100 planned attempts.")
         if any(
-            s.persona or s.interrupt or any(c.kind in {"judge", "evaluator"} for c in s.checks)
+            s.persona
+            or s.interrupt
+            or getattr(s, "acoustics", None)
+            or getattr(s, "decision_prefix", None)
+            or any(c.kind in {"judge", "evaluator"} for c in s.checks)
             for s in scenarios
         ):
             raise ValueError(
-                "Local plans require scripted text and checks that do not call a model or plugin."
+                "Local plans require plain scripted text and checks that do not call a model "
+                "or plugin. Run acoustic conditions or decision prefixes from a compatible scenario."
             )
         scenarios = [s.model_copy(update={"repeats": requested.attempts}) for s in scenarios]
         groups = []
@@ -1811,6 +1822,8 @@ class Workspace:
 
     async def attempt(self, run, s):
         adapter = self.registry[run["target"]]
+        if s.decision_prefix and not adapter.supports_decisions:
+            raise ValueError("The target no longer supports mock decision prefixes.")
         if s.mocks is not None:
             if adapter.mock_factory is None or set(adapter.mock_tools) != s.mocks.keys():
                 raise ValueError("The target no longer supports these mock tools.")
@@ -1831,6 +1844,8 @@ class Workspace:
         events = attempt["events"]
         fd = audio = None
         try:
+            if s.decision_prefix and not callable(getattr(session, "decide", None)):
+                raise ValueError("The mock session cannot evaluate a decision prefix.")
             if run["target"] in self.speech and session.speech_env.get("STUDIO_STT_URL") == "apple":
                 await apple.recognize(self.apple_helper, session.speech_env["STUDIO_STT_MODEL"])
                 session.speech_env["STUDIO_APPLE_HELPER"] = self.apple_helper
@@ -1925,7 +1940,12 @@ class Workspace:
                     }
                 first_turn = turn
                 async with asyncio.timeout(220 if pair else 100) as timeout:
-                    async for event in session.turn(text):
+                    stream = (
+                        session.decide(deepcopy(s.decision_prefix), text)
+                        if s.decision_prefix
+                        else session.turn(text)
+                    )
+                    async for event in stream:
                         data = Event.model_validate(event).model_dump()
                         if (
                             (pair or live)

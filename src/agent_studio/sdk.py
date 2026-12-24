@@ -6,7 +6,7 @@ from typing import Annotated, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
 
-from .schema import Name, Schema, Text
+from .schema import Name, PrefixMessage, Schema, Text
 
 SDK_VERSION = 1
 MAX_EVENT_SIZE = 128000
@@ -26,6 +26,10 @@ class Session(Protocol):
     async def close(self) -> None: ...
 
 
+class DecisionSession(Session, Protocol):
+    def decide(self, prefix: list[PrefixMessage], text: str) -> AsyncIterator[Event]: ...
+
+
 @dataclass(frozen=True)
 class Adapter:
     factory: Callable[[], Session]
@@ -37,6 +41,17 @@ class Adapter:
     mock_tools: tuple[str, ...] = ()
     mock_factory: Callable[[dict[str, dict[str, JsonValue]]], Session] | None = None
     acoustic_fixtures: bool = field(default=False, repr=False)
+    decision_prefix: bool = False
+
+    @property
+    def supports_decisions(self):
+        return (
+            self.decision_prefix
+            and self.mode == "text"
+            and self.tool_policy == "mock"
+            and self.tools_visible
+            and self.mock_factory is not None
+        )
 
 
 @dataclass(frozen=True)

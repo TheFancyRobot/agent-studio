@@ -899,6 +899,26 @@ function setupChangedSince(previous: Project, next: Project) {
 
 type ReviewHistory = Investigation | LaunchInvestigation;
 
+function DecisionPrefix({
+  prefix,
+}: {
+  prefix: NonNullable<Scenario["decision_prefix"]>;
+}) {
+  return (
+    <details className="cardline p-3 mt-3 wrap-anywhere">
+      <summary>Decision context · {prefix.length} recorded messages</summary>
+      <ol className="space-y-2 mt-2">
+        {prefix.map((message, i) => (
+          <li key={i}>
+            <strong className="capitalize">{message.role}</strong> ·{" "}
+            {message.text}
+          </li>
+        ))}
+      </ol>
+    </details>
+  );
+}
+
 function App() {
   const [theme, setTheme] = useState(localStorage.theme ?? "System");
   const [home, setHome] = useState(localStorage.home ?? "Scenarios");
@@ -1630,6 +1650,15 @@ function App() {
   );
   const acousticIssue =
     s?.acoustics && (mode === "Interactive" || !adapter?.acoustic_fixtures);
+  const needsDecisionTarget = members.filter(
+    (m) =>
+      m.decision_prefix && !p.targets[suiteTarget || m.target]?.decision_prefix,
+  );
+  const decisionIssue =
+    s?.decision_prefix &&
+    (mode === "Interactive" ||
+      !adapter?.decision_prefix ||
+      setup.values.record);
   const batch = speechSetup(
     p,
     members.map((s) => p.targets[suiteTarget || s.target]),
@@ -1739,12 +1768,14 @@ function App() {
           suiteCaller ||
           suiteSip ||
           batch.missing ||
-          unsupportedAcoustics.length > 0
+          unsupportedAcoustics.length > 0 ||
+          needsDecisionTarget.length > 0
         : setupChanged ||
           attemptLimit ||
           sipLimit ||
           missingCaller ||
           acousticIssue ||
+          decisionIssue ||
           setup.missing)
     )
       return;
@@ -2385,6 +2416,7 @@ function App() {
                           sipLimit ||
                           missingCaller ||
                           !!acousticIssue ||
+                          !!decisionIssue ||
                           setup.missing ||
                           !!(
                             s.interrupt &&
@@ -2603,6 +2635,15 @@ function App() {
                               " · seed " + s.acoustics.seed}
                           </p>
                         ))}
+                      {decisionIssue && (
+                        <p role="alert" className="mt-3 text-error">
+                          Decision tests require a scripted text target with
+                          mock prefix support.
+                        </p>
+                      )}
+                      {s.decision_prefix && (
+                        <DecisionPrefix prefix={s.decision_prefix} />
+                      )}
                       {mode === "Interactive" ? (
                         <p className="muted mt-4">
                           {adapter?.speech?.tts
@@ -2737,6 +2778,9 @@ function App() {
                           {run.scenario.acoustics.fixture === "noise" &&
                             " · seed " + run.scenario.acoustics.seed}
                         </p>
+                      )}
+                      {run.scenario.decision_prefix && (
+                        <DecisionPrefix prefix={run.scenario.decision_prefix} />
                       )}
                       {run.error && (
                         <div
@@ -3241,12 +3285,18 @@ function App() {
                               ) : (
                                 <>
                                   {c.turn ? "Turn " + c.turn + " · " : ""}
-                                  {c.tool
-                                    ? c.tool +
-                                      (c.field ? "." + c.field + " = " : "")
-                                    : ""}
-                                  {c.kind !== "tool" && c.expect}
-                                  {c.kind === "latency" ? " ms" : ""}
+                                  {c.kind === "forbidden_tool" ? (
+                                    <>Must not call {c.tool}</>
+                                  ) : (
+                                    <>
+                                      {c.tool
+                                        ? c.tool +
+                                          (c.field ? "." + c.field + " = " : "")
+                                        : ""}
+                                      {c.kind !== "tool" && c.expect}
+                                      {c.kind === "latency" ? " ms" : ""}
+                                    </>
+                                  )}
                                 </>
                               )}
                             </div>
@@ -3822,6 +3872,15 @@ function App() {
                 .
               </p>
             )}
+            {needsDecisionTarget.length > 0 && (
+              <p role="alert">
+                Select a mock prefix target for{" "}
+                {needsDecisionTarget
+                  .map((scenario) => scenario.name)
+                  .join(", ")}
+                .
+              </p>
+            )}
             {batch.fields}
             <p className="muted">External targets may perform real actions.</p>
             <label className="field">
@@ -3846,6 +3905,7 @@ function App() {
                 suiteCaller ||
                 suiteSip ||
                 unsupportedAcoustics.length > 0 ||
+                needsDecisionTarget.length > 0 ||
                 needsCallerVoice.length > 0
               }
               onClick={() => launch(dialog.slice(6), true)}
