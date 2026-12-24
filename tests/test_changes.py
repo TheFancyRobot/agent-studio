@@ -190,6 +190,7 @@ def test_optional_change_review_is_independent_of_automated_results(tmp_path):
             "run_id": ids[0],
         }
         assert client.post(review, json={**request, "run_id": ids[1]}).status_code == 422
+        assert client.post(review, json={**request, "revision": 10**100}).status_code == 422
         accepted = client.post(review, json=request).json()
         assert accepted["revision"] == 1 and accepted["entries"][0]["run_id"] == ids[0]
         assert client.post(review, json=request).json() == accepted

@@ -70,21 +70,40 @@ for (const theme of ["light", "dark"] as const) {
       expect(
         await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth),
       ).toBe(true);
-      await dialog
-        .getByRole("button", { name: /Open evidence run/ })
-        .press("Enter");
+      await dialog.getByLabel("Run filter").selectOption("pass");
+      const evidence = dialog.getByRole("button", {
+        name: /Open evidence run/,
+      });
+      await evidence.press("Enter");
       await expect(page).toHaveURL(new RegExp(id + "$"));
       await page
         .getByRole("button", { name: "Back to Changes", exact: true })
         .press("Enter");
+      await expect(evidence).toBeFocused();
+      await expect(dialog.getByLabel("Run filter")).toHaveValue("pass");
+      await expect(dialog.getByText(/no longer on this page/)).toHaveCount(0);
+      await dialog
+        .getByLabel("Review note (optional)")
+        .fill("Draft after opening evidence");
       await expect(
-        dialog.getByText("Human review · Accepted", { exact: true }),
+        await request.post("/api/change-review", {
+          data: { change, revision: 2, decision: "changes_requested" },
+        }),
+      ).toBeOK();
+      await dialog
+        .getByRole("button", { name: "Refresh results" })
+        .press("Enter");
+      await expect(
+        dialog.getByText("Human review · Changes requested", { exact: true }),
       ).toBeVisible();
+      await expect(dialog.getByLabel("Review note (optional)")).toHaveValue(
+        "Draft after opening evidence",
+      );
       await dialog
         .getByRole("button", { name: "All changes", exact: true })
         .press("Enter");
       await expect(
-        row.getByText("Human review · Accepted", { exact: true }),
+        row.getByText("Human review · Changes requested", { exact: true }),
       ).toBeVisible();
     },
   );

@@ -42,6 +42,7 @@ export type Investigation = {
   selected?: string;
   metric: string;
   row: string;
+  reviewRevision?: number;
   scroll: number;
 };
 
@@ -79,6 +80,7 @@ export function Changes({
     if (!result || !pending.current) return;
     const snapshot = pending.current;
     pending.current = undefined;
+    if (snapshot.reviewRevision !== undefined) return;
     const dialog = summary.current?.closest("dialog");
     const row = dialog?.querySelector<HTMLButtonElement>(
       '[data-run="' + CSS.escape(snapshot.row) + '"]',
@@ -137,7 +139,7 @@ export function Changes({
   } else if (count && (allRuns || start || count === 100)) {
     message = `Showing ${runs ? "runs" : "changes"} ${start + 1}–${start + count}`;
   }
-  function openEvidence(id: string) {
+  function openEvidence(id: string, reviewRevision?: number) {
     open(id, {
       allRuns,
       search,
@@ -146,6 +148,7 @@ export function Changes({
       selected,
       metric,
       row: id,
+      reviewRevision,
       scroll: summary.current?.closest("dialog")?.scrollTop ?? 0,
     });
   }
@@ -176,6 +179,7 @@ export function Changes({
         ) : (
           <button
             ref={back}
+            data-change-back
             className="btn btn-sm btn-ghost"
             onClick={() => select(undefined)}
           >
@@ -217,7 +221,14 @@ export function Changes({
         </div>
       )}
       {selected && (
-        <ChangeReview key={selected} change={selected} open={openEvidence} />
+        <ChangeReview
+          key={selected}
+          change={selected}
+          refresh={refresh}
+          restoreRevision={restore?.reviewRevision}
+          restoreScroll={restore?.scroll}
+          open={openEvidence}
+        />
       )}
       {removed && (
         <p role="status">
