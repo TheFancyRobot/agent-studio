@@ -109,11 +109,15 @@ def job_request(origin, file, ca, organization, project, environment, action, jo
 def mcp_server(origin, file, ca):
     from mcp.server import MCPServer
     from mcp.server.mcpserver.exceptions import ToolError
+    from mcp.types import ToolAnnotations
 
+    read = ToolAnnotations(read_only_hint=True, destructive_hint=False)
+    adds = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=True)
+    removes = ToolAnnotations(read_only_hint=False, destructive_hint=True)
     validate_origin(origin)
     server = MCPServer("Agent Studio team")
 
-    @server.tool()
+    @server.tool(annotations=read)
     def check_access(organization: str, project: str, environment: str, permission: str) -> bool:
         """Check this service's current permission on a team environment. Does not authorize future requests."""
         try:
@@ -121,7 +125,7 @@ def mcp_server(origin, file, ca):
         except ValueError as exc:
             raise ToolError(str(exc)) from None
 
-    @server.tool()
+    @server.tool(annotations=read)
     def project_catalog(organization: str, project: str, environment: str) -> Catalog:
         """Get the latest published version, revision, scenario IDs and suite membership."""
         try:
@@ -145,12 +149,12 @@ def mcp_server(origin, file, ca):
         except ValueError as exc:
             raise ToolError(str(exc)) from None
 
-    @server.tool()
+    @server.tool(annotations=read)
     def recent_jobs(organization: str, project: str, environment: str) -> Queue:
         """List current queue permissions and up to 20 recent jobs."""
         return job_action("recent", organization, project, environment)
 
-    @server.tool()
+    @server.tool(annotations=adds)
     def submit_job(
         organization: str,
         project: str,
@@ -172,12 +176,12 @@ def mcp_server(origin, file, ca):
             revision=revision,
         )
 
-    @server.tool()
+    @server.tool(annotations=read)
     def job_status(organization: str, project: str, environment: str, job: str) -> Receipt:
         """Read current job status and any permitted outcome summary by job UUID."""
         return job_action("status", organization, project, environment, job)
 
-    @server.tool()
+    @server.tool(annotations=removes)
     def cancel_job(organization: str, project: str, environment: str, job: str) -> Cancellation:
         """Cancel a queued job by UUID. Only job readers receive the version."""
         return job_action("cancel", organization, project, environment, job)

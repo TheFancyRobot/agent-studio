@@ -252,6 +252,8 @@ export class ApiError extends Error {
     super(message);
   }
 }
+export const OFFLINE =
+  "Can’t reach Studio. Check that it’s still running, then start it again if needed.";
 export async function api<T>(
   url: string,
   body?: unknown,
@@ -259,17 +261,34 @@ export async function api<T>(
   plaintext = false,
   signal?: AbortSignal,
 ): Promise<T> {
-  const response = await fetch("/api/" + url, {
-    method,
-    signal,
-    body: body instanceof Blob ? body : body ? JSON.stringify(body) : undefined,
-    headers: {
-      "Content-Type": "application/json",
-      "X-Studio-Client": "web",
-      ...(plaintext ? { "X-Studio-Storage": "plaintext" } : {}),
-    },
-  });
-  const data = await response.json();
+  let response: Response;
+  let data;
+  try {
+    response = await fetch("/api/" + url, {
+      method,
+      signal,
+      body:
+        body instanceof Blob ? body : body ? JSON.stringify(body) : undefined,
+      headers: {
+        "Content-Type": "application/json",
+        "X-Studio-Client": "web",
+        ...(plaintext ? { "X-Studio-Storage": "plaintext" } : {}),
+      },
+    });
+  } catch (e) {
+    if (signal?.aborted) throw e;
+    throw new Error(OFFLINE);
+  }
+  try {
+    data = await response.json();
+  } catch (e) {
+    if (signal?.aborted) throw e;
+    // An unhandled server error is plain text. The request may still have taken effect.
+    throw new ApiError(
+      `Studio couldn’t complete this request (${response.status}). Check the current state before trying again.`,
+      response.status,
+    );
+  }
   if (!response.ok)
     throw new ApiError(
       typeof data.detail === "string"

@@ -122,7 +122,7 @@ The interrupting line keeps its own turn number. The transcript records `sent` w
 
 ## Evidence rules
 
-Quote numeric or boolean expectations. Every rule takes a string in `expect`.
+Quote numeric or boolean expectations. Every rule takes a string in `expect`. Write tool values as they appear in the transcript, such as `"true"`, `"null"` or `"3"`. Existing checks that use `"True"` or `"None"` still work.
 
 | Kind | Evaluation |
 | --- | --- |

@@ -54,6 +54,7 @@ import {
 import {
   api,
   ApiError,
+  OFFLINE,
   checkKinds,
   mocksSupported,
   type Project,
@@ -1299,7 +1300,8 @@ function App() {
       scenario(window.history.state?.scenario ?? "");
     }
   });
-  useEffect(() => {
+  // Listen before the first paint so an immediate navigation is not lost.
+  useLayoutEffect(() => {
     const back = () => restoreHistory();
     window.addEventListener("popstate", back);
     return () => window.removeEventListener("popstate", back);
@@ -1518,8 +1520,21 @@ function App() {
     if (check !== undefined && check >= 0) inspect(check);
     jumpTo("event-" + event);
   }, [run, link, edition, chosenAttempt]);
+  // Tabs and browser history need more than the product name.
+  const subject = id
+    ? run && run.scenario.name + " · Run " + id.slice(0, 8)
+    : (
+        project?.definition.scenarios.find((v) => v.id === selected) ??
+        project?.definition.scenarios[0]
+      )?.name;
+  useEffect(() => {
+    document.title = (subject ? subject + " · " : "") + "Agent Studio";
+  }, [subject]);
   const unavailableRun = id && !run && refreshError && (
     <div className="p-6 space-y-3">
+      <h1 ref={heading} tabIndex={-1}>
+        Run unavailable
+      </h1>
       <p role="alert">
         {refreshError === "Unknown run"
           ? "This run is unavailable in this workspace. Check the link and the workspace that created it."
@@ -1942,8 +1957,13 @@ function App() {
         <strong className="workspace-title tracking-tight">Agent Studio</strong>
         <div className="ml-auto flex items-center gap-1">
           <span className="muted hidden sm:flex items-center gap-2 mr-4">
-            <span className="size-2 bg-success rounded-full" />
-            Local workspace
+            <span
+              className={
+                "size-2 rounded-full " +
+                (refreshError === OFFLINE ? "bg-error" : "bg-success")
+              }
+            />
+            {refreshError === OFFLINE ? "Disconnected" : "Local workspace"}
           </span>
           <a
             className="btn btn-ghost btn-sm"
@@ -2275,6 +2295,9 @@ function App() {
             )
           ) : unavailable ? (
             <section className="p-6 space-y-3">
+              <h1 ref={heading} tabIndex={-1}>
+                Evidence unavailable
+              </h1>
               <p role="alert">
                 This evidence is unavailable. Check the grade, attempt and event
                 in the link.

@@ -1105,3 +1105,64 @@ def test_preview_can_repair_invalid_on_disk_yaml(client, tmp_path):
     assert (tmp_path / "studio.yaml").read_text() == invalid
     assert client.post("/api/project/preview", json=body | {"source": invalid}).status_code == 422
     assert client.put("/api/project", json=body).is_success
+
+
+def test_save_follows_a_linked_project_and_keeps_its_mode(tmp_path, monkeypatch):
+    root = tmp_path / "work"
+    init(root, examples=True)
+    linked = tmp_path / "shared" / "studio.yaml"
+    linked.parent.mkdir()
+    (root / "studio.yaml").rename(linked)
+    linked.chmod(0o664)
+    (root / "studio.yaml").symlink_to(linked)
+    w = Workspace(root)
+    try:
+        p = w.project()
+        source = p["source"] + "\n# reviewed\n"
+        saved = w.save(p["revision"], source, None)
+        assert (root / "studio.yaml").is_symlink() and linked.read_text() == source
+        assert linked.stat().st_mode & 0o777 == 0o664
+
+        def fail(*args):
+            raise OSError("disk")
+
+        monkeypatch.setattr("agent_studio.workspace.os.replace", fail)
+        with pytest.raises(OSError, match="disk"):
+            w.save(saved["revision"], source + "# lost\n", None)
+        assert linked.read_text() == source and list(linked.parent.iterdir()) == [linked]
+    finally:
+        w.resources.close()
+
+
+async def test_tools_tell_clients_which_actions_are_destructive():
+    from agent_studio.cli import ADDITIVE, EXTERNAL, READ_ONLY
+
+    assert READ_ONLY | ADDITIVE | EXTERNAL <= set(commands) and not READ_ONLY & ADDITIVE
+    hints = {t.name: t.annotations for t in await mcp_server().list_tools()}
+    for name in ("delete_recording", "remove_account", "publish_report", "save", "run"):
+        assert hints[name].destructive_hint and not hints[name].read_only_hint
+    assert hints["show"].read_only_hint and not hints["show"].destructive_hint
+    assert not hints["triage"].read_only_hint and not hints["triage"].destructive_hint
+
+
+@pytest.mark.parametrize(
+    "value,expect,outcome",
+    [
+        (True, "true", "pass"),
+        (True, "True", "pass"),
+        (True, "false", "fail"),
+        (None, "null", "pass"),
+        (3, "3", "pass"),
+        ({"a": 1}, '{"a": 1}', "pass"),
+        ({"a": 1}, "{'a': 1}", "pass"),
+        ("yes", "yes", "pass"),
+        ("yes", '"yes"', "fail"),
+    ],
+)
+async def test_tool_values_match_their_json_spelling(value, expect, outcome):
+    rule = Check(name="value", kind="argument", tool="book", field="ok", expect=expect)
+    event = {"id": 1, "turn": 1, "kind": "tool", "name": "book", "data": {"ok": value}}
+    result = await check(rule, {"execution": "completed", "events": [event]}, True, None)
+    assert result["outcome"] == outcome
+    if value is True and outcome == "fail":
+        assert result["reason"] == "Expected ok = false. Received true."

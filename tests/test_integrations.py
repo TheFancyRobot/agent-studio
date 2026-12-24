@@ -369,3 +369,30 @@ def test_restored_apple_recognition_can_be_replaced(tmp_path, monkeypatch):
         updated = client.get("/api/project").json()
         assert fixed.is_success and not updated["speech_issue"]
         assert len(updated["settings_issues"]) == 1 and "Wyoming" in updated["settings_issues"][0]
+
+
+def test_apple_setup_leaves_other_requests_responsive(tmp_path, monkeypatch):
+    from threading import Event, Thread
+
+    building, release = Event(), Event()
+
+    def build():
+        building.set()
+        assert release.wait(10)
+        return "helper", None
+
+    monkeypatch.setattr("agent_studio.workspace._apple_helper", build)
+    init(tmp_path, examples=True)
+    with server(tmp_path) as client:
+        saved = []
+        body = {"role": "stt", "provider": "apple"}
+        save = Thread(target=lambda: saved.append(client.post(SAVE, json=body)))
+        save.start()
+        try:
+            assert building.wait(5)
+            assert client.get("/api/runs").is_success and not saved
+        finally:
+            release.set()
+            save.join(10)
+        assert saved[0].is_success
+        assert not client.get("/api/project").json()["speech_issue"]
