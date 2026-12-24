@@ -63,7 +63,9 @@ Use **livekit-sip** for a phone leg your own test infrastructure already connect
 
 The SIP setting replaces the normal **livekit** target. Studio requires the configured SIP participant to be present with the matching call ID and `active` status. A status or call ID change ends the attempt. Ordinary room mode rejects SIP participants. A second launch can send more audio to a still-active call after the first run ends. Keep the local server restricted to trusted clients.
 
-LiveKit controls these attributes. A matching attribute is insufficient evidence of a particular phone number, answered destination, human or transfer. Verify those facts in carrier records. Local tests used synthetic SIP attributes and real WebRTC media. Direct dialing and live phone verification remain open.
+LiveKit controls these attributes. Check the phone number, answered destination and any transfer legs against carrier records. An answered call can reach voicemail. If the test requires a human answer, confirm participation with the designated tester through a separate trusted channel.
+
+Local tests on LiveKit Server 1.14.1 and the Python RTC SDK 1.4.0 used synthetic SIP participants and real WebRTC media. The worker received a complete reply and rejected a reply muted mid-sentence. The fixture used a local transcription stub. Setting the SIP attributes alone on a standard participant did not qualify it as a SIP participant. Direct dialing and live phone verification remain open.
 
 ## Check the carrier before joining
 
