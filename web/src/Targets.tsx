@@ -93,7 +93,19 @@ export function setupSummary(
         : target.tools + " tools",
     profile("tts", "Caller voice "),
     profile("stt", "Reply transcription "),
-    !manual && scenario.persona && "Caller " + recipient("caller"),
+    !manual &&
+      (scenario.persona || scenario.caller_profile) &&
+      "Caller " + recipient("caller"),
+    scenario.acoustics &&
+      "Caller audio " +
+        scenario.acoustics.fixture +
+        " · " +
+        (scenario.acoustics.version ?? "pcm-v1") +
+        (scenario.acoustics.fixture === "noise"
+          ? " · seed " + (scenario.acoustics.seed ?? 0)
+          : ""),
+    scenario.decision_prefix &&
+      "Decision prefix · " + scenario.decision_prefix.length + " messages",
     checks.some((c) => c.kind === "judge") && "Judge " + recipient("judge"),
     checks.some((c) => c.kind === "evaluator") &&
       project.evaluator &&

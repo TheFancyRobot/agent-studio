@@ -78,3 +78,67 @@ for (const theme of ["light", "dark"] as const) {
     }
   });
 }
+
+test("preview frozen context and inspect a single mocked decision", async ({
+  page,
+  request,
+}) => {
+  const read = async () => (await request.get("/api/project")).json();
+  const original = await read();
+  const spec = original.definition.scenarios[0];
+  spec.decision_prefix = [
+    { role: "caller", text: "Friday please." },
+    { role: "agent", text: "Should I confirm Friday?" },
+  ];
+  spec.turns = ["Yes please."];
+  spec.target = "demo-fixed";
+  spec.mocks = { reschedule: { saved: true, day: "Friday" } };
+  spec.checks = [
+    {
+      name: "Do not cancel",
+      kind: "forbidden_tool",
+      tool: "cancel",
+      expect: "absent",
+    },
+  ];
+  const count = async () =>
+    (await (await request.get("/api/runs")).json()).length;
+  const before = await count();
+  await expect(
+    await request.put("/api/project", {
+      data: { revision: original.revision, definition: original.definition },
+    }),
+  ).toBeOK();
+  try {
+    await page.emulateMedia({ colorScheme: "dark" });
+    await page.setViewportSize({ width: 320, height: 780 });
+    await page.goto("/");
+    const context = page.getByText("Decision context · 2 recorded messages");
+    await context.press("Enter");
+    await expect(page.getByText("Should I confirm Friday?")).toBeVisible();
+    expect(await count()).toBe(before);
+    await page
+      .getByRole("button", { name: "Run test", exact: true })
+      .press("Enter");
+    await expect(
+      page.getByRole("button", { name: "Run again", exact: true }),
+    ).toBeVisible();
+    expect(await count()).toBe(before + 1);
+    const id = new URL(page.url()).hash.slice(1);
+    const saved = await (await request.get("/api/runs/" + id)).json();
+    expect(saved.verdict).toBe("pass");
+    expect(
+      saved.attempts[0].events.filter(
+        (event: { kind: string }) => event.kind === "caller",
+      ),
+    ).toMatchObject([{ text: "Yes please.", turn: 1 }]);
+    await context.press("Enter");
+    await expect(page.getByText("Should I confirm Friday?")).toBeVisible();
+  } finally {
+    await expect(
+      await request.put("/api/project", {
+        data: { revision: (await read()).revision, source: original.source },
+      }),
+    ).toBeOK();
+  }
+});

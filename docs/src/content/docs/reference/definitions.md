@@ -76,7 +76,7 @@ scenarios:
   - {id: candidate, name: Candidate, target: demo-fixed, turns: status, checks: date}
 ```
 
-Each library has its own IDs using the scenario ID syntax. Fixtures contain 1–50 turns. Rubrics contain 1–50 checks with unique names. Targets, tool mocks, personas, interruptions, repetitions and thresholds stay on each scenario. Studio rejects missing names, invalid library entries and interruptions outside the resolved script. It never loads a file or URL from a reference.
+Each library has its own IDs using the scenario ID syntax. Fixtures contain 1–50 turns. Rubrics contain 1–50 checks with unique names. Targets, tool mocks, interruptions, repetitions and thresholds stay on each scenario. Set caller instructions inline or link a shared caller profile. Studio rejects missing names, invalid library entries and interruptions outside the resolved script. It never loads a file or URL from a reference.
 
 The API, CLI and MCP `project` command preserve IDs in `definition`. Use [preview and save](/agent-studio/guides/write-a-test/#preview-changes-before-saving) on the whole project, then run `agent-studio run compare --wait`. Run snapshots store expanded lists so you can inspect the exact turns and checks even after someone edits or removes an entry. The [visual editor](/agent-studio/guides/write-a-test/#reuse-caller-turns-and-checks) can create, link and detach entries.
 
@@ -87,6 +87,7 @@ Use unique, stable IDs of up to 80 letters, digits, hyphens, periods or undersco
 - **target** is the default agent ID. If the editor shows **Unavailable**, that ID is missing from this workspace. You can keep the saved ID for another workspace or select an enabled target before running here. Saved mock responses stay read-only in the form while the target is unavailable. Select a compatible target to edit them.
 - **turns** holds a fixture ID or 1–50 caller messages. Interactive mode replaces these with typed turns.
 - **persona** optionally gives instructions to a [caller model](/agent-studio/guides/connect/). Studio plays the scripted opening, then asks the caller for each next message until it returns `[END]` or reaches **max_turns** (default 6, maximum 50 including the opening). The model can end early. A long opening can consume the budget.
+- **caller_profile** references a project-level **caller_profiles** entry. Set its **goal**, **behavior** (correction, brevity or handoff) and **max_turns** (default 6, maximum 50 including the opening). The profile's turn limit applies to linked scenarios. A scenario with a profile cannot also set **persona**. Studio saves the resolved instructions and profile revision in each run snapshot.
 - **repeats** starts 1–20 independent attempts. **threshold** is the minimum passing fraction in (0, 1]. In the form, enter **Required pass rate (%)** as a percentage above 0 and up to 100. For example, entering `50.1` saves `threshold: 0.501` and requires both of two attempts to pass. Studio rounds the required count up. Two passes satisfy 0.66 across three attempts. A critical failure always fails the set. Missing critical evidence leaves it inconclusive unless a verified failure already decides it.
 - **checks** is a rubric ID or a list of up to 50 uniquely named rules. An empty list is unjudged. **turn** is one-based and optional. **required** defaults to true. An optional check cannot be critical.
 
@@ -127,6 +128,7 @@ Quote numeric or boolean expectations. Every rule takes a string in `expect`.
 | --- | --- |
 | contains | At least one scoped agent reply contains the text, ignoring case |
 | tool | The named tool was called. Use the tool name for both tool and expect |
+| forbidden_tool | Use `expect: absent`. An observed call fails. Absence passes only if the attempt completes with full tool visibility |
 | argument | Check the exact top-level field of all observed calls to tool |
 | result | Check a top-level field in recorded results for tool |
 | interruption | Use `expect: reported`. A send and a subsequent target report on the same turn pass. Missing confirmation is inconclusive |

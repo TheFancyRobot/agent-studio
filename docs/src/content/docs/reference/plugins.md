@@ -194,6 +194,9 @@ The entry point returns an `agent_studio.sdk.Adapter` with a version and a sessi
 
 Use `tool_policy="external"` whenever real side effects are possible. Use `tools_visible=True` only if every call is observable. Otherwise absent evidence may be scored incorrectly. Verify timeouts, incomplete events, repeated turns and cancellation against a controlled endpoint before enabling the plugin for live tests.
 
+A fully mocked text adapter can declare `decision_prefix=True` with `tool_policy="mock"`, `tools_visible=True` and a `mock_factory` that returns a `DecisionSession`. Its `decide(prefix, text)` method receives reviewed `PrefixMessage` values and one candidate string. Use the prefix as context and yield only candidate events. Yield the existing mock tool and result events when appropriate. A decision session must never dispatch live tools or replay the prefix to another service. A mock session that omits the decision method is closed before startup.
+
+
 ## Add an inference provider
 
 The example package also registers an echo model. After installing it, try the following with Studio stopped.
