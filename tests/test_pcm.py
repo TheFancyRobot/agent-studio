@@ -475,6 +475,9 @@ async def test_interrupted_deepgram_completion_does_not_end_new_reply(
 ):
     from unittest.mock import AsyncMock
 
+    silence_waiting = asyncio.Event()
+    force_close_race = tail == "marker" and gap == 0
+
     async def bot(ws):
         await ws.send('{"type":"Welcome"}')
         await ws.recv()
@@ -483,6 +486,8 @@ async def test_interrupted_deepgram_completion_does_not_end_new_reply(
             if packet == b"aa" * 320:
                 await ws.send(b"xx" * 320)
             if packet == b"bb" * 320:
+                if force_close_race:
+                    await silence_waiting.wait()
                 if tail == "delayed":
                     await asyncio.sleep(0.3)
                 if tail in ("audio", "delayed"):
@@ -504,6 +509,16 @@ async def test_interrupted_deepgram_completion_does_not_end_new_reply(
         url = f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}"
         session = pcm.PcmSocket(url, False, None, 16000, settings=agent[1])
         await session.start()
+        if force_close_race:
+            send_audio = session.send_audio
+
+            async def close_before_silence(packet):
+                if session.awaiting_old_end and not any(packet):
+                    silence_waiting.set()
+                    await session.socket.wait_closed()
+                await send_audio(packet)
+
+            monkeypatch.setattr(session, "send_audio", close_before_silence)
         try:
             async with asyncio.timeout(4):
                 pair = {"text": "Friday", "interrupt": "Monday", "after_ms": 0}

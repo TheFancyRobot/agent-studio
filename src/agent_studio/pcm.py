@@ -15,6 +15,7 @@ from uuid import uuid4
 from pipecat.audio.utils import create_file_resampler, is_silence, mix_channels, pcm_to_wav
 from pipecat.evals.client_transport import EvalClientRecorder
 from websockets.asyncio.client import connect
+from websockets.exceptions import ConnectionClosedOK
 
 from . import deepgram, elevenlabs
 from .providers import synthesize, transcribe
@@ -357,7 +358,12 @@ class PcmSocket:
             wake = deadline
             # Send trailing silence so the remote detector can close the caller turn.
             if not self.realtime and not self.started and now < silence_until:
-                await self.send_audio(bytes(self.frame))
+                try:
+                    await self.send_audio(bytes(self.frame))
+                except ConnectionClosedOK:
+                    # The close may reach the sender before the reader drains the final reply.
+                    await self.reader
+                    continue
                 wake = now + 0.02
             if self.started:
                 if self.overlap_until is not None:

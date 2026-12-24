@@ -57,3 +57,5 @@ acoustics:
 Select the local **websocket** target in **Scripted** mode. The setup and saved run show the fixture version and seed. Studio adds deterministic, bounded sample noise after synthesis and resampling. Use `quiet` for unchanged caller audio or `narrowband` for a simple voice-band filter. Only noise uses the seed. The same input PCM, rate and seed reproduce the changed samples. A synthesizer may produce different input audio across runs.
 
 This pilot works with the raw WebSocket adapter on a loopback host. Studio rejects interactive mode and other targets before starting the run. Change the fixture or remove `acoustics` in the YAML to return to ordinary caller audio. Scripted interruptions use the same fixture. Agent audio and checks remain independent.
+
+Studio retains a completed reply when a peer closes the socket while Studio is sending trailing silence. An incomplete reply still reports an execution error.
