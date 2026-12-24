@@ -58,4 +58,4 @@ Select the local **websocket** target in **Scripted** mode. The setup and saved 
 
 This pilot works with the raw WebSocket adapter on a loopback host. Studio rejects interactive mode and other targets before starting the run. Change the fixture or remove `acoustics` in the YAML to return to ordinary caller audio. Scripted interruptions use the same fixture. Agent audio and checks remain independent.
 
-Studio retains a completed reply when a peer closes the socket while Studio is sending trailing silence. An incomplete reply still reports an execution error.
+Studio retains a completed reply when a peer closes the socket while Studio is sending trailing silence. A close before speech or before a provider’s required completion marker still reports an execution error.
