@@ -145,7 +145,7 @@ The bot must support bidirectional audio and forward its synthesized output thro
 Use this when you need to hear a pronunciation, a pause or a discrepancy between the draft and what the bot said. Recording is off by default. Only record test conversations you have permission to retain.
 
 1. Select **pipecat-speech**, **websocket**, **deepgram**, **elevenlabs**, **livekit**, **openai-realtime** or a [Vapi voice target](/agent-studio/guides/vapi/) with [both speech profiles configured](/agent-studio/guides/speech-profiles/). For a suite, every target must support two-way audio.
-2. Enable **Save call audio** and start the test. **Run again** keeps the profile choices and resets recording to off.
+2. Enable **Save call audio** and start the test. **Set up rerun** keeps the profile choices and resets recording to off.
 3. After the attempt completes, choose an attempt if the test repeats. Use the player above **Transcript** to listen or seek. **Download WAV** saves a separate copy. The file mixes the caller’s sent audio and the audio the bot sent to Studio. It cannot confirm what reached a remote caller’s speaker.
 4. For Pipecat, compare **Generated reply** with **Agent · transcribed audio**. The transcript still determines the result. Rejudging uses existing events and never sends the WAV to a judge.
 
@@ -224,6 +224,6 @@ This repository includes a small Pipecat bot that emits deterministic LLM and fu
 .venv/bin/python examples/pipecat/booking.py
 ```
 
-Set `STUDIO_PIPECAT_URL=ws://127.0.0.1:19834/eval` when starting Studio. In **Reschedule an appointment** choose **pipecat**, run the test, check the Thursday argument and pin the result. Stop Studio. Start it again with the same directory and the URL ending in `/fixed`. Run the scenario again against **pipecat**. Expect a passing grade and a comparison showing the changed argument outcome.
+Set `STUDIO_PIPECAT_URL=ws://127.0.0.1:19834/eval` when starting Studio. In **Reschedule an appointment** choose **pipecat**, run the test, check the Thursday argument, then open **Triage, reports and baseline** and choose **Pin this run**. Stop Studio. Start it again with the same directory and the URL ending in `/fixed`. Run the scenario again against **pipecat**. Expect a passing grade and a comparison showing the changed argument outcome.
 
 Each Studio Pipecat session uses a separate Python process. This isolates the transport's signal handling from the server. Stop the bot and server with Ctrl+C in their respective terminals when done.

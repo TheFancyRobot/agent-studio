@@ -7,7 +7,7 @@ from uuid import UUID
 
 import httpx
 
-from .team_jobs import Queue, Receipt, Submission
+from .team_jobs import Cancellation, Queue, Receipt, Submission
 from .team_keys import _token
 from .team_projects import Catalog
 
@@ -64,7 +64,8 @@ def _request(
             if action == "recent":
                 return Queue.model_validate_json(response.content)
             if job is not None:
-                receipt = Receipt.model_validate_json(response.content)
+                model = Cancellation if action == "cancel" else Receipt
+                receipt = model.model_validate_json(response.content)
                 if receipt.id != job.hex:
                     raise ValueError("Wrong job")
                 return receipt
@@ -177,8 +178,8 @@ def mcp_server(origin, file, ca):
         return job_action("status", organization, project, environment, job)
 
     @server.tool()
-    def cancel_job(organization: str, project: str, environment: str, job: str) -> Receipt:
-        """Cancel a queued job by UUID before worker approval."""
+    def cancel_job(organization: str, project: str, environment: str, job: str) -> Cancellation:
+        """Cancel a queued job by UUID. Only job readers receive the version."""
         return job_action("cancel", organization, project, environment, job)
 
     return server

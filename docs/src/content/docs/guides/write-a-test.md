@@ -32,7 +32,7 @@ Keep the last two checks separate. A booking saved on Thursday and confirmed as 
 
 A **fixture** shares scripted caller turns. A **rubric** shares a set of checks. Use them independently or together. For example, compare two targets with the same question and grading criteria.
 
-1. In the sample project, open **Confirm an existing booking** and choose **Edit**. Under **Caller fixture**, choose **Create a shared fixture** and enter `status`. Under **Evaluation rubric**, choose **Create a shared rubric** and enter `date`. Preview and save.
+1. In the sample project, open **Confirm an existing booking** and choose **Edit**, then open **Advanced**. Under **Caller fixture**, choose **Create a shared fixture** and enter `status`. Under **Evaluation rubric**, choose **Create a shared rubric** and enter `date`. Preview and save.
 2. Choose **New scenario**. Give it a new name and ID. Select **demo-fixed**, then choose `status` and `date`. Review the linked text and checks. Preview the file to see the names in place of lists. Save and run the new scenario.
 3. To make a one-off exception, reopen the saved scenario and choose **Only this scenario**. Edit the local copy and preview before saving. While choosing between alternatives in an unsaved form, returning to this option restores the original local fields.
 
@@ -45,7 +45,7 @@ Keep shared content fictional. It lives in the same unencrypted file as other te
 When a removal affects checks or an interruption, review the changes before choosing **Apply removal**. This changes the form draft only. Cancel or press Escape to keep the original line.
 
 - For each local check on the removed line, choose another turn, **Any turn** or **Delete check**. Later scripted turns take their local checks with them. Checks beyond the original script keep their numbers for simulated or interactive calls.
-- A shared rubric keeps its turn numbers. Review which line each affected check would now evaluate and explicitly accept that change. To adjust the checks for just this test, cancel and select **Only this scenario** under **Evaluation rubric** first.
+- A shared rubric keeps its turn numbers. Review which line each affected check would now evaluate and explicitly accept that change. To adjust the checks for just this test, cancel and select **Only this scenario** under **Advanced → Evaluation rubric** first.
 - If the interrupting line disappears or becomes the first turn, choose a new interrupting turn or remove the interruption. A reassigned interruption keeps its delay.
 
 ## Preview changes before saving
@@ -70,7 +70,7 @@ If you can only hear the call, [choose a mode](/agent-studio/guides/choose-a-mod
 
 With the booking examples installed, open **Datasets and test plans → Launch plan** and expand **Booking walkthrough**. Choose **Prepare booking comparison** to select the rescheduling example with \`demo-fixed\` and \`demo\`. Preview the current caller turns, checks, mock targets and attempt count before starting. Studio makes two local mock attempts only after you select **Start**. An edited example can produce different results.
 
-When both runs finish, open **Open demo evidence**. The original demo books Thursday instead of Friday. Choose **Compare launches** to inspect the two original outcomes. The comparison can be exported or used alongside any release review process. If you leave before finishing, open **Resume booking walkthrough** in the same browser tab to find the saved receipt.
+When both runs finish, open **Open demo evidence**. The original demo books Thursday instead of Friday. Open **Triage, reports and baseline** and choose **Compare launches** to inspect the two original outcomes. The comparison can be exported or used alongside any release review process. If you leave before finishing, open **Resume booking walkthrough** in the same browser tab to find the saved receipt.
 
 ## Run a versioned set of cases
 
@@ -107,13 +107,13 @@ The dataset contains the fictional values you entered and an editable case ID ge
 
 ## Reuse a simulated caller profile
 
-Choose **Caller profile** in the scenario editor to reuse caller behavior across tests. Create a shared profile with a goal, a turn limit and one behavior: **Brevity**, **Correction**, or **Handoff**. The profile applies when the simulated caller continues after the scripted turns. The scenario still owns its expected replies and tool checks. A configured caller model is required for scripted execution with a profile.
+Open **Advanced** in the scenario editor and choose **Caller profile** to reuse caller behavior across tests. Create a shared profile with a goal, a turn limit and one behavior: **Brevity**, **Correction**, or **Handoff**. The profile applies when the simulated caller continues after the scripted turns. The scenario still owns its expected replies and tool checks. A configured caller model is required for scripted execution with a profile.
 
 The launch shows the resolved caller instructions and profile revision. Edit a shared profile in **Project YAML** under `caller_profiles` and preview the project change. The next run uses the updated revision. Existing runs keep their original resolved instructions, turn limit and profile revision.
 
 ## Create a test from a failed attempt
 
-Run **Reschedule an appointment** on **demo**. Select the failed attempt and grading version you want to reproduce, then choose **Create test from failure** under **Evaluation**. The button appears when the attempt has at least one failed check, including an optional check.
+Run **Reschedule an appointment** on **demo**. Select the failed attempt and grading version you want to reproduce, then choose **Create test from failure** below the checks in **Evaluation**. The button appears when the attempt has at least one failed check, including an optional check.
 
 1. Leave **Include recorded caller text** off for private calls. Choose **Create draft**. Expect a new scenario on **demo** with one blank field per caller turn and the two failed Friday checks. The passing check stays out.
 2. Enter a unique ID such as `friday-regression`, give the test a name and supply fictional turns. Use `Can I move my appointment?` followed by `Friday morning, please.` Check the expected values, turn numbers and any judge criteria. They come from the selected grading version and may contain private details.
