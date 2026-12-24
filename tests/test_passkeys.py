@@ -524,6 +524,17 @@ async def verify_jobs(agent, studio, flags, target, catalog, lab, client, auth):
     with team.connect("agent-studio") as db:
         db.execute("INSERT INTO studio.summary_policy VALUES ('north',7)")
         db.execute("INSERT INTO studio.workers VALUES ('worker','north','demo','dev')")
+        db.execute("""
+            INSERT INTO studio.summary_limits VALUES
+              ('north','demo','prod',0),('south','demo','dev',30),('north','demo','dev',14)
+        """)
+        assert db.execute("""
+            SELECT org,environment,days FROM studio.summary_windows
+              WHERE org IN ('north','south') ORDER BY org,environment
+        """).fetchall() == [("north", "dev", 7), ("north", "prod", 0)]
+    for service in ("agent-studio-team", "agent-studio-worker"):
+        with pytest.raises(psycopg.errors.InsufficientPrivilege), team.connect(service) as db:
+            db.execute("UPDATE studio.summary_limits SET days=3650")
     job = uuid4().hex
     spec = {"selection": "booking", "version": 1, "revision": catalog["revision"]}
     path = f"/v1/jobs/north/demo/dev/{job}/submit"
@@ -641,8 +652,24 @@ async def verify_jobs(agent, studio, flags, target, catalog, lab, client, auth):
             "SELECT spec,result FROM studio.jobs WHERE id=%s", (job,)
         ).fetchone()
         assert b"booking" not in spec_bytes + result_bytes and b"pass" not in result_bytes
-        # Simulate loss of the result transaction after local execution.
+        # A new environment limit hides completed results and blocks a late upload.
+        db.execute(
+            "UPDATE studio.summary_limits SET days=0 WHERE org='north' AND environment='dev'"
+        )
+    assert (await agent.call_tool("job_status", args)).structured_content.get("summary") is None
+    with team.connect("agent-studio") as db:
         db.execute("UPDATE studio.jobs SET state='running',result=NULL WHERE id=%s", (job,))
+    with team.connect("agent-studio-worker") as db:
+        assert db.execute("SELECT share FROM studio.claim_job(%s,true)", (job,)).fetchone() == (
+            False,
+        )
+        assert db.execute("SELECT studio.finish_job(%s,%s)", (job, result_bytes)).fetchone() == (
+            False,
+        )
+    with team.connect("agent-studio") as db:
+        db.execute(
+            "UPDATE studio.summary_limits SET days=2 WHERE org='north' AND environment='dev'"
+        )
     assert json.loads(await run(*work, "booking", "--recover")) == done
     with pytest.MonkeyPatch.context() as patch:
         patch.setenv("STUDIO_KEY_FILE", str(worker_key))
@@ -653,10 +680,17 @@ async def verify_jobs(agent, studio, flags, target, catalog, lab, client, auth):
             w.resources.close()
     with team.connect("agent-studio") as db:
         assert db.execute(
-            "SELECT expires_at>now()+interval '6 days' FROM studio.jobs WHERE id=%s", (job,)
+            """SELECT share_days=7 AND expires_at BETWEEN now()+interval '47 hours'
+               AND now()+interval '48 hours' FROM studio.jobs WHERE id=%s""",
+            (job,),
         ).fetchone() == (True,)
         db.execute("UPDATE studio.summary_policy SET days=0 WHERE org='north'")
     assert (await agent.call_tool("job_status", args)).structured_content.get("summary") is None
+    with team.connect("agent-studio") as db:
+        db.execute("UPDATE studio.summary_policy SET days=7 WHERE org='north'")
+        db.execute(
+            "UPDATE studio.summary_limits SET days=0 WHERE org='north' AND environment='dev'"
+        )
     private = uuid4().hex
     assert not (
         await agent.call_tool(
@@ -679,7 +713,7 @@ async def verify_jobs(agent, studio, flags, target, catalog, lab, client, auth):
         assert db.execute(
             "SELECT state,result,expires_at FROM studio.jobs WHERE id=%s", (private,)
         ).fetchone() == ("finished", None, None)
-        db.execute("UPDATE studio.summary_policy SET days=7 WHERE org='north'")
+        db.execute("DELETE FROM studio.summary_limits WHERE org='north' AND environment='dev'")
         db.execute("UPDATE studio.jobs SET state='running' WHERE id=%s", (private,))
         db.execute("UPDATE studio.jobs SET expires_at=now()-interval '1 hour' WHERE id=%s", (job,))
     await run(*private_run, "confirm", "--recover")

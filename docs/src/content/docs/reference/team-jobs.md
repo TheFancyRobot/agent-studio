@@ -148,6 +148,23 @@ INSERT INTO studio.summary_policy VALUES ('clinic', 7)
 
 Use zero to disable sharing. This immediately hides saved summaries on subsequent reads. Re-enabling can reveal unexpired summaries again. Changing the period only affects future publications. An already downloaded summary cannot be recalled. The worker can still inspect its local results. If policy changes during a job and the upload is refused, use recovery under the current policy.
 
+## Limit an environment’s summaries
+
+To narrow the organization’s window, stop team servers and workers, back up the queue and apply `team/010_summary_limits.sql` once as schema owner after migration 007. Migrations 008 and 009 are independent cleanup options. Check the policy before restarting. Existing organizations keep their settings until you add a limit.
+
+```sql
+INSERT INTO studio.summary_limits VALUES ('clinic','booking','sandbox',2)
+  ON CONFLICT (org,project,environment) DO UPDATE SET days=excluded.days;
+SELECT days FROM studio.summary_windows
+ WHERE (org,project,environment)=('clinic','booking','sandbox');
+```
+
+Expect `2` with the seven-day example. With no organization policy there is no row and no uploads. A limit between zero and 3,650 days can only shorten the organization’s window. The worker uses the shorter of the periods at pickup and publication. Recovery cannot turn a status-only pickup into an upload. If an upload is blocked while a test runs, follow [recovery](#recover-without-repeating-a-call).
+
+Zero hides summaries immediately on subsequent reads, including the browser’s receipt lookup. A positive change leaves existing expiry dates intact. Removing the limit restores the organization setting and can reveal unexpired summaries again. Status, the selected test and queue metadata remain visible to authorized readers. If the deployment needs these restrictions, keep the service stopped during rollback to a schema without them.
+
+## Remove expired summaries manually
+
 An expired summary becomes unreadable through the server. To clear stored ciphertext, first check the affected rows as the schema owner. Confirm the organization and backup before running the update.
 
 ```sql
