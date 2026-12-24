@@ -382,6 +382,9 @@ def test_apple_setup_leaves_other_requests_responsive(tmp_path, monkeypatch):
         return "helper", None
 
     monkeypatch.setattr("agent_studio.workspace._apple_helper", build)
+    monkeypatch.setenv("STUDIO_JUDGE_URL", "openai")
+    monkeypatch.setenv("STUDIO_JUDGE_MODEL", "test")
+    monkeypatch.setenv("STUDIO_JUDGE_KEY_SOURCE", "workspace")
     init(tmp_path, examples=True)
     with server(tmp_path) as client:
         saved = []
@@ -393,8 +396,8 @@ def test_apple_setup_leaves_other_requests_responsive(tmp_path, monkeypatch):
             assert client.get("/api/runs").is_success and not saved
             # Polling must not wait for the build. Changing a key must not discard it.
             assert "Preparing" in client.get("/api/project").json()["speech_issue"]
-            judge = {"role": "judge", "provider": "http://127.0.0.1:9/v1", "model": "test"}
-            assert client.post(SAVE, json=judge).is_success
+            key = {"role": "judge", "provider": "openai", "key": "fixture"}
+            assert client.post("/api/inference-keys", json=key).is_success
         finally:
             release.set()
             save.join(10)
