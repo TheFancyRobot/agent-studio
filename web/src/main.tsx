@@ -1270,14 +1270,17 @@ function App() {
       modal(
         "comparison" in investigation
           ? "comparison"
-          : investigation.allRuns
-            ? "history"
-            : "changes",
+          : investigation.inbox
+            ? "review-inbox"
+            : investigation.allRuns
+              ? "history"
+              : "changes",
       );
     } else if (
       dialog === "history" ||
       dialog === "changes" ||
-      dialog === "comparison"
+      dialog === "comparison" ||
+      dialog === "review-inbox"
     ) {
       modal("");
     }
@@ -2277,9 +2280,11 @@ function App() {
                         Back to{" "}
                         {"comparison" in backTo
                           ? "launch comparison"
-                          : backTo.allRuns
-                            ? "All runs"
-                            : "Changes"}
+                          : backTo.inbox
+                            ? "Review inbox"
+                            : backTo.allRuns
+                              ? "All runs"
+                              : "Changes"}
                       </button>
                     )}
                     {run ? <History /> : <FlaskConical />}
@@ -3590,9 +3595,17 @@ function App() {
           openSource={openCuratedSource}
         />
       )}
-      {(dialog === "changes" || dialog === "history") && (
+      {(dialog === "changes" ||
+        dialog === "history" ||
+        dialog === "review-inbox") && (
         <Modal
-          title={dialog === "history" ? "All runs" : "Changes"}
+          title={
+            dialog === "review-inbox"
+              ? "Review inbox"
+              : dialog === "history"
+                ? "All runs"
+                : "Changes"
+          }
           close={() => {
             modal("");
             setRestore(undefined);
@@ -3603,9 +3616,22 @@ function App() {
           }}
         >
           <Changes
-            key={window.history.state?.investigation}
+            key={dialog + ":" + (window.history.state?.investigation ?? "")}
             restore={
               restore && !("comparison" in restore) ? restore : undefined
+            }
+            inbox={dialog === "review-inbox"}
+            openInbox={
+              dialog === "changes"
+                ? () => {
+                    setRestore(undefined);
+                    window.history.replaceState(
+                      { ...window.history.state, investigation: undefined },
+                      "",
+                    );
+                    modal("review-inbox");
+                  }
+                : undefined
             }
             open={(id, investigation) =>
               selectRun(

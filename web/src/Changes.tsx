@@ -36,6 +36,7 @@ const metrics = [
 
 export type Investigation = {
   allRuns: boolean;
+  inbox?: boolean;
   search: string;
   offset: number;
   runOffset: number;
@@ -218,12 +219,16 @@ export function Changes({
   restore,
   open,
   historySearch,
+  inbox = false,
+  openInbox,
 }: {
   restore?: Investigation;
   open: (id: string, investigation: Investigation) => void;
   historySearch?: string;
+  inbox?: boolean;
+  openInbox?: () => void;
 }) {
-  const allRuns = historySearch !== undefined;
+  const allRuns = inbox || historySearch !== undefined;
   const [showTrends, toggleTrends] = useState(!!restore?.trends);
   const [search, setSearch] = useState(restore?.search ?? historySearch ?? "");
   const [offset, page] = useState(restore?.offset ?? 0);
@@ -245,6 +250,18 @@ export function Changes({
   const summary = useRef<HTMLParagraphElement>(null);
   const pending = useRef(restore);
   const [removed, setRemoved] = useState(false);
+  useEffect(() => {
+    if (!pending.current) return;
+    function cancelRestore() {
+      pending.current = undefined;
+    }
+    document.addEventListener("keydown", cancelRestore);
+    document.addEventListener("pointerdown", cancelRestore);
+    return () => {
+      document.removeEventListener("keydown", cancelRestore);
+      document.removeEventListener("pointerdown", cancelRestore);
+    };
+  }, []);
   useEffect(() => {
     if (!result || !pending.current || pending.current.trends) return;
     const snapshot = pending.current;
@@ -276,6 +293,7 @@ export function Changes({
     setError("");
     setResult(undefined);
     const params = new URLSearchParams({ offset: String(start) });
+    if (inbox) params.set("inbox", "true");
     if (selected === undefined) params.set("search", search);
     else {
       params.set("change", selected);
@@ -293,14 +311,16 @@ export function Changes({
     return () => {
       current = false;
     };
-  }, [start, search, selected, listing, refresh, metric, allRuns]);
+  }, [start, search, selected, listing, refresh, metric, allRuns, inbox]);
   const runs = Array.isArray(result) ? result : undefined;
   const coverage = Array.isArray(result) ? undefined : result;
   const count = runs?.length ?? coverage?.items.length;
   let message = "";
   if (!result && !error) message = "Loading…";
   else if (count === 0) {
-    if (allRuns && !offset) message = "No matching runs in this workspace.";
+    if (inbox && !offset) message = "No matching open triage items.";
+    else if (allRuns && !offset)
+      message = "No matching runs in this workspace.";
     else if (listing && !search && !offset)
       message =
         "Enter a change reference when you run a scenario or suite to group the results here.";
@@ -311,6 +331,7 @@ export function Changes({
   function openEvidence(id: string, reviewRevision?: number) {
     open(id, {
       allRuns,
+      inbox,
       search,
       offset,
       runOffset,
@@ -339,7 +360,13 @@ export function Changes({
               className="input input-sm flex-auto w-auto min-w-[min(100%,7rem)]"
               ref={input}
               defaultValue={search}
-              aria-label={allRuns ? "Search run history" : "Find a change"}
+              aria-label={
+                inbox
+                  ? "Search review inbox"
+                  : allRuns
+                    ? "Search run history"
+                    : "Find a change"
+              }
               placeholder={allRuns ? "Find a run…" : "Find a change…"}
               maxLength={200}
             />
@@ -394,10 +421,16 @@ export function Changes({
           )}
         </>
       )}
+      {openInbox && listing && !allRuns && (
+        <button className="btn btn-sm" onClick={openInbox}>
+          Review inbox
+        </button>
+      )}
       {allRuns && (
         <p className="muted">
-          Search all runs by ID, scenario, change, target, status, owner or
-          disposition. Results are shown 100 at a time.
+          {inbox
+            ? "Runs marked Investigating or Confirmed in this workspace. Search by owner, change or scenario."
+            : "Search all runs by ID, scenario, change, target, status, owner or disposition. Results are shown 100 at a time."}
         </p>
       )}
       {selected !== undefined && (

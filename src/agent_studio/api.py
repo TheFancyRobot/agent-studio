@@ -406,8 +406,9 @@ def create_app(root: Path, *, created_key=None):
         change: str | None = None,
         metric: Literal["pass", "fail", "inconclusive", "error", "cancelled"] | None = None,
         search: Annotated[str, Query(max_length=200)] = "",
+        inbox: bool = False,
     ):
-        return w.history(offset, change, metric, search)
+        return w.history(offset, change, metric, search, inbox=inbox)
 
     def client_name(request):
         actor = request.headers.get("x-studio-client")

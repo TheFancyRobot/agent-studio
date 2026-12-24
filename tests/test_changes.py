@@ -258,3 +258,33 @@ async def test_open_preview_workspace_with_an_earlier_change_review_schema(tmp_p
         )
     finally:
         await upgraded.stop()
+
+
+async def test_review_inbox_filters_current_triage_before_pagination(tmp_path):
+    init(tmp_path)
+    w = Workspace(tmp_path)
+    try:
+        for n in range(105):
+            triage = (
+                [{"owner": "Booking QA", "disposition": "confirmed", "note": "private detail"}]
+                if n < 2
+                else []
+            )
+            if n == 1:
+                triage.append({"owner": "Booking QA", "disposition": "resolved"})
+            w.store(
+                {
+                    "id": f"{n:032x}",
+                    "scenario": {"id": "demo", "name": "Example"},
+                    "target": "local",
+                    "change": "release",
+                    "triage": triage,
+                }
+            )
+        [item] = w.history(inbox=True, search="booking qa")
+        assert item["id"] == "0" * 32 and item["disposition"] == "confirmed"
+        assert w.history(inbox=True, search="private detail") == []
+        assert w.history(inbox=True, offset=100) == []
+        assert item["id"] not in {row["id"] for row in w.history()}
+    finally:
+        await w.stop()
