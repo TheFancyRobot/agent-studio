@@ -151,9 +151,17 @@ Only omitting the organization field selects local mode. A null or empty value i
 
 ### Check a fresh runner locally
 
-On a private test network, start two separate encrypted example workspaces with identical definitions. Use the fictional approval above with the organization field added. Set the same simulated GitHub context on both clients, including the run ID. Use only the local demo targets.
+Use a disposable database and the sample policy above. On a private test network, start two separate encrypted example workspaces with identical definitions. Use only the local demo targets. In each client’s private terminal, set `STUDIO_GITHUB_APPROVAL` to the sample JSON with `"organization": "clinic"` added. Configure the runner service file on each client.
 
-1. Run `github-check` from the first client. With the default organization policy, expect an exit code and no printed counts. Confirm two booking runs on the first server.
+Apply this fictional context only to the local command. Change the run ID and attempt number for the later steps.
+
+```sh
+env GITHUB_ACTIONS=true GITHUB_SERVER_URL=https://github.com \
+  GITHUB_REPOSITORY_ID=123456 GITHUB_SHA=0123456789abcdef0123456789abcdef01234567 \
+  GITHUB_RUN_ID=1 GITHUB_RUN_ATTEMPT=1 .venv/bin/agent-studio github-check
+```
+
+1. Run the command from the first client. With the default organization policy and `demo-fixed`, expect exit 0 and no printed counts. Confirm two booking runs on the first server.
 2. Stop that server. Retry from the second client with the same run ID and an increased `GITHUB_RUN_ATTEMPT`. Expect the same exit code and no new runs on the second server.
 3. Restart the first server. With a new run ID, try both clients at the same time. Only one server should receive a launch. A client arriving while the decision is pending exits 2. Retry it after the first finishes.
 
