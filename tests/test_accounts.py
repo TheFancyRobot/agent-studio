@@ -541,10 +541,11 @@ def test_vapi_catalog_filters_full_timestamp_windows(tmp_path, monkeypatch):
 def test_retell_voice_only_account_saves_without_chat_targets(tmp_path, monkeypatch):
     async def handle(self, request):
         assert request.url.path == "/v2/list-agents"
-        if "filter_criteria" in json.loads(request.content):
+        channel = json.loads(request.content)["filter_criteria"]["channel"]
+        if channel.get("type") != "string":
             return httpx.Response(400, json={"error_message": "channel requires type"})
-        voice = {"agent_id": "voice-only", "channel": "voice", "agent_name": "Private voice"}
-        return httpx.Response(200, json={"items": [voice], "has_more": False})
+        assert channel == {"type": "string", "op": "eq", "value": "chat"}
+        return httpx.Response(200, json={"items": [], "has_more": False})
 
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", handle)
     init(tmp_path)
@@ -560,9 +561,7 @@ def test_retell_voice_only_account_saves_without_chat_targets(tmp_path, monkeypa
         assert "retell.test has no active chat agents" in " ".join(
             project.json()["settings_issues"]
         )
-        assert all(
-            value not in project.text for value in ("Private voice", "voice-only", body["key"])
-        )
+        assert body["key"] not in project.text
 
 
 def test_retell_catalog_pages_and_migrates(tmp_path, monkeypatch):
@@ -570,7 +569,9 @@ def test_retell_catalog_pages_and_migrates(tmp_path, monkeypatch):
 
     async def handle(self, request):
         assert request.url.host == "api.retellai.com" and request.url.path == "/v2/list-agents"
-        assert request.method == "POST" and json.loads(request.content) == {}
+        assert request.method == "POST" and json.loads(request.content) == {
+            "filter_criteria": {"channel": {"type": "string", "op": "eq", "value": "chat"}}
+        }
         cursor = request.url.params.get("pagination_key")
         calls.append(cursor)
 

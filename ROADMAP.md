@@ -36,7 +36,7 @@ On 24 December 2026, the [`c17f2fe` candidate](https://github.com/TheFancyRobot/
 
 ## M3 and M6 · Retell account discovery
 
-[Verify and save](docs/src/content/docs/guides/accounts.md#troubleshooting) now reads the paginated Retell v2 agent list without a server-side channel filter. A live read-only check on 24 December 2026 reproduced HTTP 400 with the documented filter. The unfiltered request succeeded. A disposable encrypted workspace saved and reopened a voice-only account with zero chat targets and no runs. [Account tests](tests/test_accounts.py) cover mixed pages, suspended agents, refresh and restart. Live chat execution and cleanup still need an authorized chat agent.
+A live read-only Retell v2 check on 24 December 2026 reproduced HTTP 400 for a missing channel filter type. An unfiltered diagnostic request succeeded. [Verify and save](docs/src/content/docs/guides/accounts.md#troubleshooting) now uses the [SDK’s typed filter](https://github.com/RetellAI/retell-typescript-sdk/blob/main/src/resources/agent.ts#L7422-L7431) on every page. [Account tests](tests/test_accounts.py) cover zero chat targets, mixed pages, suspended agents, encrypted restart and refresh. Verify the typed filter live. Chat execution and cleanup need an authorized chat agent.
 
 ## Competitive audit follow-up
 
