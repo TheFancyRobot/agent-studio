@@ -89,3 +89,74 @@ for (const theme of ["light", "dark"] as const) {
     });
   });
 }
+
+test("Retell hangup warnings lead to the affected call for readback", async ({
+  page,
+  request,
+}) => {
+  await page.setViewportSize({ width: 360, height: 790 });
+  const { ids } = await (
+    await request.post("/api/runs", { data: { selection: "confirm" } })
+  ).json();
+  const url = "/api/runs/" + ids[0];
+  await expect
+    .poll(async () => (await (await request.get(url)).json()).busy)
+    .toBeFalsy();
+  const run = await (await request.get(url)).json();
+  run.target = "retell-voice.qa.0123456789abcdef01234567";
+  run.mode = "audio";
+  run.attempts[0].call_id = "call_previous";
+  run.attempts.push({
+    events: [],
+    call_id: "call_mock_retell",
+    execution: "cancelled",
+  });
+  run.execution = "cancelled";
+  run.verdict = "inconclusive";
+  run.grades = [];
+  run.attempts[1].hangup_warning =
+    "Could not confirm Retell hangup. Check the call before retrying.";
+  await page.route("**" + url, (r) => r.fulfill({ json: run }));
+  let refreshes = 0;
+  await page.route("**" + url + "/attempts/2/refresh-call", (r) => {
+    const data = {
+      status: "ended",
+      end_reason: "user_hangup",
+      checked: "2026-12-24T01:00:00Z",
+      cost_usd: 0.031,
+    };
+    run.attempts[1].retell = data;
+    refreshes++;
+    return r.fulfill({ json: data });
+  });
+  await page.goto("/#" + ids[0]);
+  const attempts = page.getByRole("combobox", { name: "Attempt", exact: true });
+  await expect(attempts).toHaveValue("1");
+  await expect(page.getByText("call_mock_retell")).toBeVisible();
+  await attempts.selectOption("0");
+  await expect(page.getByText("call_previous")).toBeVisible();
+  await page
+    .getByRole("button", { name: "Check hangup on attempt 2" })
+    .press("Enter");
+  await expect(attempts).toHaveValue("1");
+  await expect(page.getByText("Retell call ID")).toBeVisible();
+  await expect(
+    page.getByRole("alert").filter({ hasText: "confirm Retell hangup" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "View structured outputs" }),
+  ).toHaveCount(0);
+  await page
+    .getByRole("button", { name: "Refresh call details" })
+    .press("Enter");
+  const card = page.getByRole("region", { name: "Retell call details" });
+  await expect(card).toContainText("USD 0.031");
+  await expect(card).toContainText("user_hangup");
+  await expect(card).not.toContainText("Vapi");
+  expect(refreshes).toBe(1);
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBeTruthy();
+});

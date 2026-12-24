@@ -519,3 +519,82 @@ for (const colorScheme of ["dark", "light"] as const) {
     },
   );
 }
+
+for (const theme of ["light", "dark"] as const) {
+  test(
+    "opt into Retell voice with a saved key in " + theme,
+    async ({ page }) => {
+      await page.emulateMedia({ colorScheme: theme });
+      await page.setViewportSize({
+        width: theme === "light" ? 1100 : 360,
+        height: 800,
+      });
+      const { project } = await workspace(page);
+      const saved = {
+        ...account("qa"),
+        provider: "retell",
+        targets: [] as string[],
+        catalog_count: 0,
+      };
+      project.accounts = [saved];
+      let writes = 0;
+      await page.route("**/api/accounts", (r) => {
+        const body = r.request().postDataJSON();
+        expect(body).toEqual({
+          provider: "retell",
+          name: "qa",
+          key: "",
+          revision: saved.revision,
+          voice: true,
+        });
+        saved.voice = true;
+        saved.catalog_count = 1;
+        saved.targets = ["retell-voice.qa.0123456789abcdef01234567"];
+        project.targets[saved.targets[0]] = {
+          version: "fixture",
+          mode: "audio",
+          tools: "external",
+          mock_tools: [],
+          speech: {},
+          label: "Studio demo",
+          kind: "agent",
+          account: "retell.qa",
+        };
+        writes++;
+        return r.fulfill({ json: saved });
+      });
+      await settings(page);
+      await button(page, "Manage retell.qa").press("Enter");
+      const secret = page.getByLabel("Private API key");
+      await expect(secret).toHaveValue("");
+      await secret.press("Tab");
+      const check = page.getByRole("checkbox", {
+        name: /Enable voice calls.*agent tools/,
+      });
+      await expect(check).toBeFocused();
+      await expect(check).not.toBeChecked();
+      await check.press("Space");
+      expect(writes).toBe(0);
+      await expect(check).toBeChecked();
+      await expect(
+        page.getByRole("region", { name: "Provider accounts" }),
+      ).toContainText("without starting a session");
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth,
+        ),
+      ).toBeTruthy();
+      await page.screenshot({
+        path: "test-results/retell-opt-in-" + theme + ".png",
+      });
+      await button(page, "Verify and save").press("Enter");
+      await expect(
+        page.getByText(/No chat targets · Voice targets available/),
+      ).toBeVisible();
+      expect(writes).toBe(1);
+      await button(page, "Manage retell.qa").press("Enter");
+      await expect(check).toBeChecked();
+      await expect(secret).toHaveValue("");
+    },
+  );
+}

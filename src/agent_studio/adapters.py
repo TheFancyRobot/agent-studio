@@ -979,6 +979,28 @@ def voice_requirements(saved):
     return " ".join(actions)
 
 
+def add_retell_voice(registry, speech, labels, account, catalog, saved):
+    from .retell import RetellCall
+    from .schema import digest
+
+    profiles = voice_profiles(saved)
+    if not all(profiles.values()):
+        return
+    version("pipecat-ai")
+    rtc_version = version("aiortc")
+    for entry in catalog:
+        if entry.kind != "voice_agent":
+            continue
+        target = f"retell-voice.{account.name}.{digest([entry.id])[:24]}"
+        speech[target] = profiles
+        registry[target] = Adapter(
+            lambda agent=entry.id: RetellCall(agent, account.key),
+            f"Retell WebRTC · aiortc {rtc_version}",
+            mode="audio",
+        )
+        labels[target] = {"label": entry.name, "kind": "agent", "account": account.label}
+
+
 def add_voice(registry, speech, names, saved=None):
     if names:
         from .voice_worker import VapiCall

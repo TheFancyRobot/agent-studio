@@ -92,7 +92,8 @@ class PcmSocket:
         self.frame = rate * 2 // 50  # 20 ms of mono PCM16.
         self.key = key
         self.livekit = settings if settings and settings["type"] == "livekit" else None
-        self.settings = None if self.livekit else settings
+        self.retell = settings if settings and settings["type"] == "retell" else None
+        self.settings = None if self.livekit or self.retell else settings
         self.realtime = (
             Realtime(self) if settings and settings["type"] == "session.update" else None
         )
@@ -153,6 +154,11 @@ class PcmSocket:
                 self.livekit.get("carrier_attributes"),
             )
             await self.socket.start(self.url, self.key)
+        elif self.retell:
+            from .retell_audio import RetellAudio
+
+            self.socket = RetellAudio(self.retell["relay"])
+            await self.socket.start(self.retell["call_id"], self.key)
         else:
             await self.start_websocket()
         self.reader = asyncio.create_task(self.receive())
@@ -303,7 +309,7 @@ class PcmSocket:
             await self.send_audio(chunk)
             if self.recorder:
                 self.recorder.add_user(chunk, self.rate)
-            if offset + self.frame < len(pcm):
+            if not self.retell and offset + self.frame < len(pcm):
                 await asyncio.sleep(0.02)
         self.caller_end = time.monotonic()
         if self.realtime:
@@ -357,7 +363,7 @@ class PcmSocket:
                 raise TimeoutError("No complete spoken reply")
             wake = deadline
             # Send trailing silence so the remote detector can close the caller turn.
-            if not self.realtime and not self.started and now < silence_until:
+            if not self.realtime and not self.retell and not self.started and now < silence_until:
                 try:
                     await self.send_audio(bytes(self.frame))
                 except ConnectionClosedOK:

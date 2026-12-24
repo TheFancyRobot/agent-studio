@@ -7,7 +7,7 @@ sidebar:
 
 For model connections, see [Configure integrations](/agent-studio/guides/settings/).
 
-Save a test account once to reuse it across restarts. This works for Vapi assistant and squad targets and Retell chat. For temporary credentials, use [server environment profiles](/agent-studio/guides/connect/#use-separate-hosted-accounts).
+Save a test account once to reuse it across restarts. This works for Vapi assistants and squads, Retell chat and [Retell web calls](/agent-studio/guides/retell/). For temporary credentials, use [server environment profiles](/agent-studio/guides/connect/#use-separate-hosted-accounts).
 
 :::caution[Use a trusted workstation]
 Every local client with access to Studio can use configured targets and change accounts. Test runs can incur charges and trigger real tools. Choose isolated test agents. Keep private keys out of scenarios, command arguments, chat, terminal output and screenshots.
@@ -17,9 +17,9 @@ Every local client with access to Studio can use configured targets and change a
 
 1. [Start Studio](/agent-studio/guides/quickstart/). Open **Settings → Integrations → Provider accounts**. If the workspace uses plaintext history, [encrypt it first](/agent-studio/guides/encryption/#encrypt-an-existing-workspace).
 2. Select **Add account**. Choose the provider and a public profile name such as `qa`. Start with a lowercase letter and use up to 32 lowercase letters, digits or underscores. The name `default` is reserved. Use a different name for each environment.
-3. Enter the private API key. For [Vapi voice](/agent-studio/guides/vapi/), select **Enable voice calls**. Voice is off by default. You can finish speech setup after saving.
-4. Select **Verify and save**. Studio discovers the [Vapi assistants](https://docs.vapi.ai/api-reference/assistants/list), [Vapi squads](https://docs.vapi.ai/api-reference/squads/list) or [Retell chat agents](https://docs.retellai.com/api-references/list-chat-agents) the key can read. For Vapi, Studio takes the organization from the provider response when targets are listed. Discovery opens no chat or call.
-5. Choose **Back to workspace**. If you have no tests, choose **Create scenario** and [save one](/agent-studio/guides/write-a-test/). In **Test setup → Target**, pick an assistant, squad or chat agent by name under its account. Review the target's tools and whether you chose **Chat** or **Voice** before running.
+3. Enter the private API key. For [Vapi voice](/agent-studio/guides/vapi/) or [Retell voice](/agent-studio/guides/retell/), select **Enable voice calls**. Voice is off by default. You can finish speech setup after saving.
+4. Select **Verify and save**. Studio discovers the [Vapi assistants](https://docs.vapi.ai/api-reference/assistants/list), [Vapi squads](https://docs.vapi.ai/api-reference/squads/list) or [Retell agents](https://docs.retellai.com/api-references/list-agents) the key can read. For Vapi, Studio takes the organization from the provider response when targets are listed. Discovery opens no chat or call.
+5. Choose **Back to workspace**. If you have no tests, choose **Create scenario** and [save one](/agent-studio/guides/write-a-test/). In **Test setup → Target**, pick an assistant, squad or agent by name under its account. Review the target's tools and whether you chose **Chat** or **Voice** before running.
 
 **Catalog checked** shows when Studio last read the provider’s target list. Check chat and voice separately. If voice is unavailable, follow the account links to configure missing speech roles and review the warnings at the top of Settings. If the default voice setup is incomplete, follow the link for the missing key or review the local transcription prompt. You must approve installation separately. A saved configuration alone cannot confirm that a call will succeed.
 
@@ -61,13 +61,13 @@ For REST, use the loopback server with JSON. Build the request in memory from yo
 | Method and route | Input or result |
 | --- | --- |
 | GET /api/project | Read `encrypted`, `accounts` and `targets` with public display names. Uses the saved list |
-| POST /api/accounts | Send `provider` (`vapi` or `retell`), `name` and `key`. For Vapi, `voice` is optional. Include `revision` for replacement, and omit `key` to retain the saved key. Returns the public entry |
+| POST /api/accounts | Send `provider` (`vapi` or `retell`), `name` and `key`. Set `voice` to true to opt into web calls. Include `revision` for replacement, and omit `key` to retain the saved key. Returns the public entry |
 | POST /api/accounts/refresh | Send `provider`, `name` and `revision`. Rechecks the provider and returns the updated public entry |
 | POST /api/accounts/remove | Send only `provider`, `name` and `revision`. Expect `{"removed":true}` |
 
 ## Troubleshooting
 
-- **Retell saved with no targets** — Studio requests chat agents and keeps only active ones. A voice-only account can save successfully with zero targets. Confirm that the key can read an active chat agent, then choose **Refresh targets**. Studio checks the selected agent again before starting a chat.
+- **Retell saved with no targets** — Studio looks for active chat agents by default. For a voice-only account choose **Manage**, leave the key blank, select **Enable voice calls** and save. [Check Retell voice setup](/agent-studio/guides/retell/#enable-voice-calls) if you still see no targets.
 - **Could not list provider targets** — check that the private key can read the intended account. Older Studio versions sent a channel filter without the required type that Retell can reject even with a valid key. Update Studio and restart the server to load the fix. Adding a key in Settings on the updated server needs no restart.
 - **Server connection active · Saved copy inactive** — a profile in the server’s `STUDIO_VAPI_PROFILES` or `STUDIO_RETELL_PROFILES` takes precedence over the entire saved profile of the same provider and name. IDs and keys never mix between sources. Remove the server override and restart to use the saved account again. Removing the saved copy leaves the override active.
-- **Voice calls unavailable** — Studio saves the verified account and keeps its chat targets available. Check the warning at the top of Settings. Configure any missing [speech roles](/agent-studio/guides/settings/#connect-speech-and-an-agent) and watch the warning update after each save. If the voice extra is missing, install it and restart Studio. For a saved account, the checkbox controls voice. `STUDIO_VAPI_VOICE_PROFILES` applies to server environment profiles.
+- **Voice calls unavailable** — Studio saves the verified account and keeps its chat targets available. Check the warning at the top of Settings. Configure any missing [speech roles](/agent-studio/guides/settings/#connect-speech-and-an-agent) and watch the warning update after each save. Install any missing extras and restart Studio. Retell web calls require both `voice` and `retell`. For a saved account, the checkbox controls voice. `STUDIO_VAPI_VOICE_PROFILES` applies to server environment profiles.

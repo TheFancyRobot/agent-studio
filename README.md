@@ -18,7 +18,7 @@ Open [Agent Studio](http://127.0.0.1:8765/). New workspaces start empty. Choose 
 
 [Configure models, speech and provider accounts](docs/src/content/docs/guides/settings.md) from **Settings → Integrations**. For [local Wyoming transcription](docs/src/content/docs/guides/speech-profiles.md#start-faster-whisper-with-studio), save the address and review the optional Faster Whisper download. Keep the service on a trusted workstation. External agents can invoke live tools. Read the [connection guide](docs/src/content/docs/guides/connect.md) before enabling a provider. Keep local evidence, keys and private scenarios outside the repository.
 
-For a hosted example, [deploy the Juniper Pizza squad](docs/src/content/docs/guides/vapi-pizza.md) with your Vapi test profile and try the four included scenarios.
+For a hosted example, [deploy the Juniper Pizza squad](docs/src/content/docs/guides/vapi-pizza.md) with your Vapi test profile and try the four included scenarios. For an existing [Retell voice agent](docs/src/content/docs/guides/retell.md), start with `uv run --locked --extra voice --extra retell ags serve` and enable voice on its saved account.
 
 For the optional team preview, [test passkey sign-in](docs/src/content/docs/reference/passkeys.md) separately. Signing in lists accessible environments and optionally shows [published test catalogs](docs/src/content/docs/reference/team-projects.md). Use a [separate team worker](docs/src/content/docs/reference/team-jobs.md) to approve and execute queued tests. Keep the local workspace private.
 

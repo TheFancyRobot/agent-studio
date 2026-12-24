@@ -74,7 +74,7 @@ Save the [interruption scenario](/agent-studio/reference/definitions/#scripted-i
 
 ## Send a WAV file
 
-Configure [Pipecat audio](/agent-studio/guides/connect/#pipecat) or [Vapi voice](/agent-studio/guides/vapi/) first. For Vapi, replace `pipecat-audio` below with the voice target key from `project.targets`. Use a fictional caller clip in mono, 16 kHz, signed 16-bit PCM WAV, up to 30 seconds. The CLI reads the file locally. If the CLI rejects the header or sample format, export a fresh PCM WAV from the original recording. Keep it outside the repository.
+Configure [Pipecat audio](/agent-studio/guides/connect/#pipecat), [Vapi voice](/agent-studio/guides/vapi/) or [Retell voice](/agent-studio/guides/retell/) first. For hosted agents, replace `pipecat-audio` below with the voice target key from `project.targets`. Use a fictional caller clip in mono, 16 kHz, signed 16-bit PCM WAV, up to 30 seconds. The CLI reads the file locally. If the CLI rejects the header or sample format, export a fresh PCM WAV from the original recording. Keep it outside the repository.
 
 ```sh
 .venv/bin/agent-studio run confirm --target pipecat-audio --manual
@@ -90,7 +90,7 @@ For MCP call `audio_turn` with `id`, integer `turn` and `pcm`. For REST send the
 
 ### Interrupt with a WAV file
 
-During an interactive Pipecat audio or Vapi voice run, send a first turn and watch `show` or the event stream at `GET /api/runs/{id}/events` while the target responds. A snapshot may include the following temporary fields.
+During an interactive Pipecat audio, Vapi voice or Retell voice run, send a first turn and watch `show` or the event stream at `GET /api/runs/{id}/events` while the target responds. A snapshot may include the following temporary fields.
 
 ```json
 {"live":{"turn":2,"window":"f18a7d60d61841f38a99bb2d7a3bd8d9"}}
@@ -102,13 +102,13 @@ Use both values from the same current snapshot. A null or absent window means yo
 .venv/bin/agent-studio audio_turn RUN_ID 2 ../correction.wav --window WINDOW
 ```
 
-In REST or MCP, include `window` alongside `turn` and `pcm` using the format above. Only one clip can claim a speaking window. A successful response means the worker dispatched the audio. Vapi can confirm only the local send. On targets that report interruptions, look for `sent` and then `reported` on the new turn to confirm [acknowledgment](/agent-studio/guides/connect/#interrupt-a-speaking-agent).
+In REST or MCP, include `window` alongside `turn` and `pcm` using the format above. Only one clip can claim a speaking window. A successful response means the worker dispatched the audio. Vapi and Retell can confirm only the local send. On targets that report interruptions, look for `sent` and then `reported` on the new turn to confirm [acknowledgment](/agent-studio/guides/connect/#interrupt-a-speaking-agent).
 
 If the window closes, the turn changes or a second client sends first, expect a rejection. Refresh the snapshot. To send normally, wait for `audio_turn` and omit `window` in a new request. After a timeout, check the transcript before retrying to avoid repeating a tool action.
 
 ## Record a two-way test
 
-With [two-way Pipecat speech](/agent-studio/guides/connect/#review-call-audio) or [Vapi voice](/agent-studio/guides/vapi/) configured, enable recording for one launch. For Vapi, replace `pipecat-speech` below with the voice target key from `project.targets`. Use the returned run ID in place of `RUN_ID`.
+With [two-way Pipecat speech](/agent-studio/guides/connect/#review-call-audio), [Vapi voice](/agent-studio/guides/vapi/) or [Retell voice](/agent-studio/guides/retell/) configured, enable recording for one launch. For hosted agents, replace `pipecat-speech` below with the voice target key from `project.targets`. Use the returned run ID in place of `RUN_ID`.
 
 ```sh
 .venv/bin/agent-studio run confirm --target pipecat-speech --record --wait
@@ -201,7 +201,7 @@ Use JSON bodies and `Content-Type: application/json`, including `{}` for actions
 | POST /api/runs/{id}/turn | turn or end | text string, or null to end |
 | POST /api/runs/{id}/audio-turn | audio_turn | Turn and base64 PCM, plus the [speaking window](#interrupt-with-a-wav-file) to interrupt |
 | POST /api/runs/{id}/cancel | cancel | Empty object |
-| POST /api/runs/{id}/attempts/{attempt}/refresh-call | refresh_call | [Fetch Vapi call details](/agent-studio/guides/vapi/#refresh-call-details) without initiating a new call. Attempts start at 1 |
+| POST /api/runs/{id}/attempts/{attempt}/refresh-call | refresh_call | Fetch [Vapi](/agent-studio/guides/vapi/#refresh-call-details) or [Retell call details](/agent-studio/guides/retell/#refresh-call-details) without initiating a new call. Attempts start at 1 |
 | POST /api/runs/{id}/attempts/{attempt}/call-outputs | call_outputs | [Preview sensitive Vapi structured outputs](/agent-studio/guides/vapi/#preview-structured-outputs) without storing them. Attempts start at 1 |
 | POST /api/inference-keys | save_inference_key | [Import a model role or speech profile key](/agent-studio/guides/inference-keys/) |
 | POST /api/inference-keys/remove | remove_inference_key | Role, saved provider and revision |
@@ -219,7 +219,7 @@ Grades are numbered from 1. The default is the latest. Compare uses the pinned g
 
 If grading is cancelled, `grading_error` explains the interruption in both `runs` and `show`. A previous verdict still belongs to its last completed grade. Check `busy` and `grading_error` before treating it as a fresh result. A successful rejudge clears the warning.
 
-For Pipecat audio or Vapi voice, pass [speech profile names](/agent-studio/guides/speech-profiles/) as `tts` and, for two-way speech, `stt`.
+For Pipecat audio, Vapi voice or Retell voice, pass [speech profile names](/agent-studio/guides/speech-profiles/) as `tts` and, for two-way speech, `stt`.
 
 Use a new key for each intended launch. Reusing a key with the original parameters returns the same IDs, even after restart. Different parameters return a validation error. After losing a turn response, inspect history before resending. Only launches support idempotency keys. The recorded actor identifies the client interface and is self-reported.
 

@@ -21,6 +21,7 @@ from . import apple, transcription
 from .adapters import (
     PipecatResult,
     adapters,
+    add_retell_voice,
     add_voice,
     chat_adapter,
     configured_model,
@@ -48,7 +49,7 @@ from .verification import (
     voice_measurements,
     voice_timing_comparison,
 )
-from .voice_worker import PcmCall, VapiCall, VapiTransportError
+from .voice_worker import CallTransportError, HostedCall, PcmCall, VapiCall
 
 MAX_AUDIO_BYTES = 128 * 1024 * 1024
 ACCOUNT_CATALOG = TypeAdapter(list[CatalogEntry])
@@ -406,11 +407,22 @@ class Workspace:
         for label, account in self.accounts.items():
             if account["overridden"]:
                 continue
-            if not account["targets"]:
+            if "voice_count" in account:
+                if not account["voice_count"]:
+                    issues.append(
+                        f"{label} has no active voice agents. Check access and refresh targets."
+                    )
+                    continue
+                if not self.voice_issue and not any(t in self.speech for t in account["targets"]):
+                    issues.append(
+                        f"Voice calls unavailable for {label}. Install the retell extra and restart Studio."
+                    )
+                    continue
+            elif not account["targets"]:
                 if account["provider"] == "retell":
                     issues.append(
-                        f"{label} has no active chat agents. Retell voice agents are not supported. "
-                        "Check chat agent access and refresh targets."
+                        f"{label} has no active chat agents. Enable voice calls under Manage "
+                        "to find voice agents, or check chat access and refresh targets."
                     )
                 else:
                     issues.append(
@@ -576,7 +588,13 @@ class Workspace:
                 targets[target] = adapter
                 labels[target] = meta
         speech = {}
-        if account.voice and targets:
+        retell_voice = account.provider == "retell" and account.voice and not shadowed
+        if retell_voice:
+            try:
+                add_retell_voice(targets, speech, labels, account, catalog or (), self.active)
+            except (ValueError, PackageNotFoundError):
+                pass  # Keep chat available while the operator configures voice.
+        elif account.voice and targets:
             try:
                 profiles = {target.partition(".")[2] for target in targets}
                 add_voice(targets, speech, sorted(profiles), self.active)
@@ -625,6 +643,10 @@ class Workspace:
             "catalog_loaded": catalog is not None,
             "catalog_count": len(catalog or ()) if not shadowed else 0,
         }
+        if retell_voice:
+            self.accounts[label]["voice_count"] = sum(
+                entry.kind == "voice_agent" for entry in catalog or ()
+            )
         if not restoring:
             self._check_speech()
 
@@ -671,7 +693,12 @@ class Workspace:
         legacy = account.assistant_id or account.squad_id or account.agent_id
         if explicit and legacy:
             await account.verify()
-        if not explicit or not legacy or self.accounts.get(account.label, {}).get("catalog_loaded"):
+        if (
+            not explicit
+            or not legacy
+            or (account.provider == "retell" and account.voice)
+            or self.accounts.get(account.label, {}).get("catalog_loaded")
+        ):
             account, catalog = await account.discover()
         self.check_change(ref)
         self.activate(account.model_copy(update={"revision": uuid4().hex}), now(), catalog)
@@ -1889,12 +1916,15 @@ class Workspace:
         if (
             not part.get("call_id")
             or not adapter
-            or not target.startswith(("vapi-voice.", "vapi-squad-voice."))
+            or not target.startswith(("vapi-voice.", "vapi-squad-voice.", "retell-voice."))
         ):
-            raise ValueError("Select a saved Vapi voice call with its original target configured.")
+            raise ValueError("Select a saved voice call with its original target configured.")
         session = adapter.factory()
-        if not isinstance(session, VapiCall):
-            raise TypeError("The target must be a Vapi voice account.")
+        if not isinstance(session, HostedCall):
+            raise TypeError("The target must be a hosted voice account.")
+        if outputs_only and not isinstance(session, VapiCall):
+            raise ValueError("Structured output previews require a Vapi call.")
+        provider = session.provider.lower()
         fetch = session.outputs if outputs_only else session.details
         details = await fetch(part["call_id"])
         # Re-read after the network request to preserve grades and recording changes.
@@ -1904,14 +1934,14 @@ class Workspace:
             latest["busy"]
             or self.registry.get(target) is not adapter
             or current.get("call_id") != part["call_id"]
-            or current.get("vapi") != part.get("vapi")
+            or current.get(provider) != part.get(provider)
         ):
             raise ValueError("The run or account changed. Refresh and retry.")
         if outputs_only:
             return details
-        current["vapi"] = {**details, "checked": now()}
+        current[provider] = {**details, "checked": now()}
         self.store(latest)
-        return current["vapi"]
+        return current[provider]
 
     def recording(self, id, attempt, *, delete=False):
         run = self.get(id)
@@ -1985,7 +2015,7 @@ class Workspace:
                 session.live = True
             try:
                 async with asyncio.timeout(60):
-                    if isinstance(session, VapiCall):
+                    if isinstance(session, HostedCall):
                         attempt["call_id"] = await session.create()
                         self.store(run)
                     await session.start()
@@ -1995,17 +2025,19 @@ class Workspace:
                         elif session.greeting:
                             attempt["greeting"] = session.greeting
                         self.store(run)
-            except VapiTransportError as exc:
+            except CallTransportError as exc:
                 attempt["call_id"] = exc.call_id
                 raise
             except TimeoutError:
-                if not isinstance(session, VapiCall):
+                if not isinstance(session, HostedCall):
                     raise
                 if "call_id" in attempt:
-                    raise VapiTransportError(attempt["call_id"], "Audio setup timed out.") from None
+                    raise CallTransportError(
+                        attempt["call_id"], "Audio setup timed out.", session.provider
+                    ) from None
                 raise HostedTargetError(
-                    "Call setup timed out. Studio could not confirm whether Vapi created the "
-                    "call. Check Vapi call logs before retrying."
+                    f"Call setup timed out. Studio could not confirm whether {session.provider} created the "
+                    f"call. Check {session.provider} call logs before retrying."
                 ) from None
             if run["target"] in self.speech:
                 self.live[run["id"]] = session
@@ -2132,11 +2164,19 @@ class Workspace:
                             attempt["recording"] = "available"
                     elif os.fstat(fd).st_size > 44:
                         attempt["recording"] = "available"
+            except asyncio.CancelledError:
+                attempt["execution"] = "cancelled"
+                raise
             except Exception as exc:
                 attempt["cleanup_error"] = type(exc).__name__
                 if attempt["execution"] == "completed":
                     raise
             finally:
+                if isinstance(session, HostedCall):
+                    if session.call_id:
+                        attempt["call_id"] = session.call_id
+                    if session.hangup_warning:
+                        attempt["hangup_warning"] = session.hangup_warning
                 if fd is not None:
                     os.close(fd)
                 if attempt.get("recording") == "pending":

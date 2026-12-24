@@ -1577,12 +1577,15 @@ function App() {
   const adapter = Object.hasOwn(p.targets, name) ? p.targets[name] : undefined;
   const missingMocks = !mocksSupported(s?.mocks, adapter);
   const grade = run?.grades.at(edition);
-  // Execution stops at the first error. Show the corresponding call receipt.
+  // A cancelled run can also need attention if hangup was never confirmed.
   const failedAttempt =
-    run?.execution === "error"
-      ? run.attempts.findIndex((part) => part.execution === "error")
-      : -1;
+    run?.attempts.findIndex(
+      (part) =>
+        part.hangup_warning ||
+        (run.execution === "error" && part.execution === "error"),
+    ) ?? -1;
   const attempt = chosenAttempt ?? Math.max(0, failedAttempt);
+  const otherIssue = failedAttempt >= 0 && attempt !== failedAttempt;
   const threshold = grade?.policy.threshold ?? s?.threshold ?? 1;
   const gradePart = grade?.attempts[attempt];
   const checks = gradePart?.checks ?? s?.checks ?? [];
@@ -1625,6 +1628,10 @@ function App() {
   );
   const events = run?.attempts[attempt]?.events ?? [];
   const part = run?.attempts[attempt];
+  const callProvider = run?.target.startsWith("retell-voice.")
+    ? "Retell"
+    : "Vapi";
+  const callDetails = callProvider === "Retell" ? part?.retell : part?.vapi;
   const recordingPath = "recordings/" + (attempt + 1);
   const recordingUrl = run ? "/api/runs/" + run.id + "/" + recordingPath : "";
   const recordingFailed = !!recordingUrl && failedRecording === recordingUrl;
@@ -2876,17 +2883,20 @@ function App() {
                       {run.scenario.decision_prefix && (
                         <DecisionPrefix prefix={run.scenario.decision_prefix} />
                       )}
-                      {run.error && (
+                      {(run.error || otherIssue) && (
                         <div
                           role="alert"
                           className="mt-3 rounded-box bg-error/10 p-3 text-error"
                         >
-                          {failedAttempt >= 0 && attempt !== failedAttempt ? (
+                          {otherIssue ? (
                             <button
                               className="link"
                               onClick={() => changeAttempt(failedAttempt)}
                             >
-                              View error on attempt {failedAttempt + 1}
+                              {run.attempts[failedAttempt].hangup_warning
+                                ? "Check hangup"
+                                : "View error"}{" "}
+                              on attempt {failedAttempt + 1}
                             </button>
                           ) : run.error ===
                             "Unexpected Vapi transport. Check the Vapi dashboard." ? (
@@ -2968,8 +2978,14 @@ function App() {
                       )}
                       {part?.call_id && (
                         <div className="mt-3 text-sm wrap-anywhere">
-                          <span className="muted">Vapi call ID </span>
+                          <span className="muted">{callProvider} call ID </span>
                           <code className="select-all">{part.call_id}</code>
+                          {part.hangup_warning &&
+                            part.hangup_warning !== run.error && (
+                              <p role="alert" className="mt-2 text-error">
+                                {part.hangup_warning}
+                              </p>
+                            )}
                           {!run.busy && (
                             <div className="flex flex-wrap gap-2 items-center mt-2">
                               <button
@@ -2990,7 +3006,7 @@ function App() {
                               </span>
                             </div>
                           )}
-                          {!run.busy && (
+                          {!run.busy && callProvider === "Vapi" && (
                             <div className="flex flex-wrap gap-2 items-center mt-2">
                               <CallOutputs
                                 key={run.id + ":" + attempt}
@@ -3001,34 +3017,36 @@ function App() {
                               </span>
                             </div>
                           )}
-                          {part.vapi && (
+                          {callDetails && (
                             <section
-                              aria-label="Vapi call details"
+                              aria-label={callProvider + " call details"}
                               className="cardline mt-3 p-3 space-y-2"
                             >
                               <div className="flex flex-wrap justify-between gap-2">
-                                <strong>Vapi · {part.vapi.status}</strong>
+                                <strong>
+                                  {callProvider} · {callDetails.status}
+                                </strong>
                                 <span className="font-mono">
-                                  {part.vapi.cost_usd == null
+                                  {callDetails.cost_usd == null
                                     ? "Cost unavailable"
-                                    : "USD " + part.vapi.cost_usd}
+                                    : "USD " + callDetails.cost_usd}
                                 </span>
                               </div>
-                              {part.vapi.end_reason && (
-                                <p>End reason · {part.vapi.end_reason}</p>
+                              {callDetails.end_reason && (
+                                <p>End reason · {callDetails.end_reason}</p>
                               )}
                               {run.target.startsWith("vapi-squad-") && (
                                 <p>
                                   Assistant activity ·{" "}
-                                  {part.vapi.assistant_sequence
+                                  {callDetails.assistant_sequence
                                     ?.map((n) => "Assistant " + n)
                                     .join(" → ") ?? "Unavailable"}
                                 </p>
                               )}
                               <p className="muted">
                                 Checked{" "}
-                                {new Date(part.vapi.checked).toLocaleString()} ·
-                                Ungraded
+                                {new Date(callDetails.checked).toLocaleString()}{" "}
+                                · Ungraded
                               </p>
                             </section>
                           )}

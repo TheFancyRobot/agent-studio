@@ -315,7 +315,7 @@ def verification(id: str):
 
 
 def refresh_call(id: str, attempt: int = 1):
-    """Refresh Vapi status, cost and assistant activity on a finished attempt without starting a call."""
+    """Refresh Vapi or Retell status and cost on a finished attempt without starting a call."""
     return call("POST", path(id) + f"/attempts/{attempt}/refresh-call")
 
 

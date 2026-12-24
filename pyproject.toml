@@ -27,6 +27,11 @@ ags = "agent_studio.cli:ags"
 voice = [
     "pipecat-ai>=1.19.0,<1.20",
 ]
+retell = [
+    "aiortc>=1.18.0,<2",
+    "av>=19.1.0,<20; python_version >= '3.12'",
+    "av>=18.1.1,<19; python_version < '3.12'",
+]
 livekit = [
     "livekit>=1.4.0,<2",
 ]
