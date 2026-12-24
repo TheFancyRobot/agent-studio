@@ -1192,7 +1192,7 @@ function App() {
         >
           <PanelLeft />
         </button>
-        <img src="/assets/agent-studio.svg" width="32" height="32" alt="" />
+        <img src="/assets/switchback-teal.svg" width="32" height="32" alt="" />
         <strong className="text-[17px] tracking-tight whitespace-nowrap">
           Agent Studio
         </strong>
