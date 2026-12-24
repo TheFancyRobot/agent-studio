@@ -209,18 +209,67 @@ class PcmCall(VoiceProcess):
             await asyncio.gather(caller, disconnected, return_exceptions=True)
 
 
-class VapiTransportError(HostedTargetError):
+class CallTransportError(HostedTargetError):
     """The call identity is verified, but the audio endpoint cannot be used."""
 
-    def __init__(self, call_id, reason):
+    def __init__(self, call_id, reason, provider="Vapi"):
         self.call_id = call_id
         super().__init__(
-            f"Vapi created the call, but Studio could not start audio. {reason} "
+            f"{provider} created the call, but Studio could not start audio. {reason} "
             "Use Refresh call details before retrying."
         )
 
 
-class VapiCall(PcmCall):
+class HostedCall(PcmCall):
+    provider: str
+
+    async def check_speech(self):
+        self.url = None
+        # A local speech bridge may have stopped since the profile was saved.
+        # Check reachability before creating a billable call. Live callers can use a mic.
+        for role, label in (("STT", "Reply transcription"), ("TTS", "Caller voice")):
+            url = self.speech_env.get(f"STUDIO_{role}_URL", "")
+            if not url.startswith("wyoming://"):
+                continue
+            if urlsplit(url).port == studio_port():
+                raise HostedTargetError(
+                    f"{label} points to Studio. Choose a different Wyoming port in Settings. "
+                    f"No {self.provider} call was requested."
+                )
+            if self.live and role == "TTS":
+                continue
+            from .wyoming import exchange, recognizer_available
+
+            if role == "STT":
+                if not await recognizer_available(url):
+                    raise HostedTargetError(
+                        "Reply transcription requires a local Wyoming speech recognizer. "
+                        f"Start it or change the speech profile. No {self.provider} call was requested."
+                    )
+                continue
+
+            try:
+                async with asyncio.timeout(3), exchange(url):
+                    pass
+            except OSError:
+                raise HostedTargetError(
+                    f"{label} could not reach the local Wyoming service. "
+                    f"Start the service or change the speech profile. No {self.provider} call was requested."
+                ) from None
+
+    async def start(self):
+        try:
+            await super().start()
+        except ConnectionError:
+            raise HostedTargetError(
+                f"{self.provider} created the call, but the audio connection failed during startup. "
+                "Use Refresh call details before retrying."
+            ) from None
+
+
+class VapiCall(HostedCall):
+    provider = "Vapi"
+
     def __init__(self, factory):
         super().__init__(None, VAPI_RATE)
         self.factory = factory
@@ -331,38 +380,7 @@ class VapiCall(PcmCall):
         return result
 
     async def create(self):
-        self.url = None
-        # A local speech bridge may have stopped since the profile was saved.
-        # Check reachability before creating a billable call. Live callers can use a mic.
-        for role, label in (("STT", "Reply transcription"), ("TTS", "Caller voice")):
-            url = self.speech_env.get(f"STUDIO_{role}_URL", "")
-            if not url.startswith("wyoming://"):
-                continue
-            if urlsplit(url).port == studio_port():
-                raise HostedTargetError(
-                    f"{label} points to Studio. Choose a different Wyoming port in Settings. "
-                    "No Vapi call was requested."
-                )
-            if self.live and role == "TTS":
-                continue
-            from .wyoming import exchange, recognizer_available
-
-            if role == "STT":
-                if not await recognizer_available(url):
-                    raise HostedTargetError(
-                        "Reply transcription requires a local Wyoming speech recognizer. "
-                        "Start it or change the speech profile. No Vapi call was requested."
-                    )
-                continue
-
-            try:
-                async with asyncio.timeout(3), exchange(url):
-                    pass
-            except OSError:
-                raise HostedTargetError(
-                    f"{label} could not reach the local Wyoming service. "
-                    "Start the service or change the speech profile. No Vapi call was requested."
-                ) from None
+        await self.check_speech()
         account = self.factory()
         try:
             self.expect_greeting = await self.expects_greeting(account)
@@ -395,37 +413,28 @@ class VapiCall(PcmCall):
             raise HostedTargetError("Unexpected Vapi call identity. Check the Vapi dashboard.")
         channel = call.get("transport")
         if not isinstance(channel, dict):
-            raise VapiTransportError(call_id, "Vapi did not return WebSocket connection details.")
+            raise CallTransportError(call_id, "Vapi did not return WebSocket connection details.")
         if channel.get("provider") != transport["provider"]:
-            raise VapiTransportError(call_id, "The transport provider must be vapi.websocket.")
+            raise CallTransportError(call_id, "The transport provider must be vapi.websocket.")
         if channel.get("audioFormat", transport["audioFormat"]) != transport["audioFormat"]:
-            raise VapiTransportError(call_id, "The audio format must be raw 24 kHz PCM16.")
+            raise CallTransportError(call_id, "The audio format must be raw 24 kHz PCM16.")
         url = channel.get("websocketCallUrl")
         if not isinstance(url, str) or not url:
-            raise VapiTransportError(call_id, "The WebSocket address is missing or invalid.")
+            raise CallTransportError(call_id, "The WebSocket address is missing or invalid.")
         path = f"/{call_id}/transport"
         if not url.endswith(path):
-            raise VapiTransportError(call_id, "The WebSocket path does not match this call.")
+            raise CallTransportError(call_id, "The WebSocket path does not match this call.")
         if not re.fullmatch(
             r"wss://(?:api|phone-call-websocket\.(?:"
             r"aws-[a-z]{2}-[a-z]+-[0-9]+-backend-production[0-9]+"
             r"|vapi-prod-[0-9]+-backend-[0-9]+))\.vapi\.ai",
             url.removesuffix(path),
         ):
-            raise VapiTransportError(
+            raise CallTransportError(
                 call_id, "Studio rejected an unsupported WebSocket host or protocol."
             )
         self.url = url
         return call_id
-
-    async def start(self):
-        try:
-            await super().start()
-        except ConnectionError:
-            raise HostedTargetError(
-                "Vapi created the call, but the audio connection failed during startup. "
-                "Use Refresh call details before retrying."
-            ) from None
 
 
 async def main():

@@ -89,3 +89,52 @@ for (const theme of ["light", "dark"] as const) {
     });
   });
 }
+
+test("Retell call receipts only offer readback for the selected provider", async ({
+  page,
+  request,
+}) => {
+  await page.setViewportSize({ width: 360, height: 790 });
+  const { ids } = await (
+    await request.post("/api/runs", { data: { selection: "confirm" } })
+  ).json();
+  const url = "/api/runs/" + ids[0];
+  await expect
+    .poll(async () => (await (await request.get(url)).json()).busy)
+    .toBeFalsy();
+  const run = await (await request.get(url)).json();
+  run.target = "retell-voice.qa.0123456789abcdef01234567";
+  run.mode = "audio";
+  run.attempts[0].call_id = "call_mock_retell";
+  await page.route("**" + url, (r) => r.fulfill({ json: run }));
+  let refreshes = 0;
+  await page.route("**" + url + "/attempts/1/refresh-call", (r) => {
+    const data = {
+      status: "ended",
+      end_reason: "user_hangup",
+      checked: "2026-12-24T01:00:00Z",
+      cost_usd: 0.031,
+    };
+    run.attempts[0].retell = data;
+    refreshes++;
+    return r.fulfill({ json: data });
+  });
+  await page.goto("/#" + ids[0]);
+  await expect(page.getByText("Retell call ID")).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "View structured outputs" }),
+  ).toHaveCount(0);
+  await page
+    .getByRole("button", { name: "Refresh call details" })
+    .press("Enter");
+  const card = page.getByRole("region", { name: "Retell call details" });
+  await expect(card).toContainText("USD 0.031");
+  await expect(card).toContainText("user_hangup");
+  await expect(card).not.toContainText("Vapi");
+  expect(refreshes).toBe(1);
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBeTruthy();
+});

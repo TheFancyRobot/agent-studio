@@ -182,6 +182,14 @@ export type VoiceTimingSample = {
   recognition_ms: number;
 };
 
+type CallDetails = {
+  checked: string;
+  status: string;
+  cost_usd?: number;
+  end_reason?: string;
+  assistant_sequence?: number[];
+};
+
 export type Run = Omit<Summary, "scenario"> & {
   provenance?: {
     commit: string | null;
@@ -201,13 +209,8 @@ export type Run = Omit<Summary, "scenario"> & {
     audio_chapters?: Record<number, number>;
     recording_error?: string;
     call_id?: string;
-    vapi?: {
-      checked: string;
-      status: string;
-      cost_usd?: number;
-      end_reason?: string;
-      assistant_sequence?: number[];
-    };
+    vapi?: CallDetails;
+    retell?: CallDetails;
     greeting?: string;
     greeting_unavailable?: boolean;
     recording?: "pending" | "available" | "unavailable" | "deleted" | "missing";

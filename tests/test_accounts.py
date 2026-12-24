@@ -696,3 +696,82 @@ def test_replace_and_refresh_preserve_discovered_voice_selectors(tmp_path, monke
                 and run["mode"] == "audio"
                 and run["target_label"] == "Legacy assistant"
             )
+
+
+def test_retell_voice_is_opt_in_and_distinct_from_chat(tmp_path, monkeypatch):
+    pytest.importorskip("pipecat")
+    pytest.importorskip("aiortc")
+    calls = []
+
+    async def catalog(self, request):
+        assert request.url.host == "api.retellai.com"
+        assert request.url.path == "/v2/list-agents"
+        assert request.headers["authorization"] == "Bearer fake-retell-key"
+        channel = json.loads(request.content)["filter_criteria"]["channel"]
+        assert channel == {"type": "string", "op": "eq", "value": channel["value"]}
+        calls.append(channel["value"])
+        rows = [
+            {"agent_id": "desk", "agent_name": "Front desk", "channel": "chat"},
+            {"agent_id": "talk", "agent_name": "Front desk", "channel": "voice"},
+            {"agent_id": "disabled", "channel": "voice", "is_suspended": True},
+        ]
+        return httpx.Response(200, json={"has_more": False, "items": rows})
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", catalog)
+    monkeypatch.setenv("STUDIO_TTS_URL", "apple")
+    monkeypatch.setenv("STUDIO_STT_URL", "http://localhost:5050")
+    monkeypatch.setenv("STUDIO_STT_MODEL", "fixture")
+    init(tmp_path)
+    ref = {"provider": "retell", "name": "qa"}
+    with serve(tmp_path) as client:
+        saved = client.post("/api/accounts", json=dict(ref, key=RETELL["key"])).json()
+        (chat,) = saved["targets"]
+        assert chat.startswith("retell.qa.") and calls == ["chat"]
+        result = client.post(
+            "/api/accounts", json=dict(ref, key="", revision=saved["revision"], voice=True)
+        )
+        assert result.is_success, result.text
+        enabled = result.json()
+        assert enabled["catalog_count"] == 2 and calls == ["chat", "chat", "voice"]
+        (voice,) = set(enabled["targets"]) - {chat}
+        assert voice.startswith("retell-voice.qa.")
+    with serve(tmp_path) as client:
+        p = client.get("/api/project").json()
+        assert p["targets"][voice]["mode"] == "audio" and p["targets"][chat]["mode"] == "text"
+        assert p["targets"][voice]["label"] == "Front desk"
+        assert (
+            p["targets"][voice]["kind"] == "agent" and p["targets"][voice]["account"] == "retell.qa"
+        )
+        assert p["targets"][voice]["speech"]["tts"] and not p["settings_issues"]
+        assert RETELL["key"] not in json.dumps(p)
+        refreshed = client.post(
+            "/api/accounts/refresh", json=dict(ref, revision=enabled["revision"])
+        ).json()
+        assert set(refreshed["targets"]) == {chat, voice}
+        disabled = client.post(
+            "/api/accounts", json=dict(ref, revision=refreshed["revision"], voice=False)
+        ).json()
+        assert disabled["targets"] == [chat] and disabled["catalog_count"] == 1
+        assert voice not in client.get("/api/project").json()["targets"]
+        assert not client.get("/api/runs").json()
+    assert calls == ["chat", "chat", "voice", "chat", "voice", "chat"]
+
+
+def test_retell_voice_only_discovery_before_speech_setup(tmp_path, monkeypatch):
+    async def catalog(self, request):
+        assert request.url.path == "/v2/list-agents"
+        rows = [{"agent_id": "talk", "agent_name": "Demo", "channel": "voice"}]
+        return httpx.Response(200, json={"has_more": False, "items": rows})
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", catalog)
+    init(tmp_path)
+    with serve(tmp_path) as client:
+        result = client.post(
+            "/api/accounts",
+            json={"provider": "retell", "name": "qa", "key": RETELL["key"], "voice": True},
+        )
+        assert result.is_success, result.text
+        assert result.json()["catalog_count"] == 1 and not result.json()["targets"]
+        issues = " ".join(client.get("/api/project").json()["settings_issues"])
+        assert "Caller voice" in issues and "Reply transcription" in issues
+        assert "no targets" not in issues and "no active" not in issues

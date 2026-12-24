@@ -143,7 +143,7 @@ CATALOG_MAX_PAGES = 25
 
 
 class CatalogEntry(Schema):
-    kind: Literal["assistant", "squad", "agent"]
+    kind: Literal["assistant", "squad", "agent", "voice_agent"]
     id: str = Field(pattern=f"^{HOSTED_ID}$")
     name: str = Field(max_length=128)
 
@@ -200,7 +200,7 @@ async def _vapi_catalog(client, kind):
         raise HostedTargetError("The Vapi catalog exceeded the discovery limit.")
 
 
-async def _retell_catalog(client):
+async def _retell_catalog(client, channel):
     params = {"limit": CATALOG_PAGE_SIZE}
     seen = set()
     for _ in range(CATALOG_MAX_PAGES):
@@ -209,7 +209,7 @@ async def _retell_catalog(client):
             "POST",
             "/v2/list-agents",
             params=params,
-            json={"filter_criteria": {"channel": {"type": "string", "op": "eq", "value": "chat"}}},
+            json={"filter_criteria": {"channel": {"type": "string", "op": "eq", "value": channel}}},
         )
         if not isinstance(page, dict) or type(page.get("has_more")) is not bool:
             raise ValueError
@@ -217,7 +217,7 @@ async def _retell_catalog(client):
         if not isinstance(items, list) or len(items) > CATALOG_PAGE_SIZE:
             raise ValueError
         for row in items:
-            if row["channel"] == "chat" and not row.get("is_suspended", False):
+            if row["channel"] == channel and not row.get("is_suspended", False):
                 yield row
         if not page["has_more"]:
             return
@@ -306,8 +306,8 @@ class Account(AccountRef):
         if self.provider == "vapi":
             if self.agent_id or ((self.assistant_id or self.squad_id) and not self.org_id):
                 raise ValueError("Explicit Vapi target IDs require an organization.")
-        elif self.voice or self.org_id or self.assistant_id or self.squad_id:
-            raise ValueError("Expected a Retell chat account.")
+        elif self.org_id or self.assistant_id or self.squad_id:
+            raise ValueError("Expected a Retell account.")
         return self
 
     def targets(self):
@@ -327,6 +327,8 @@ class Account(AccountRef):
     def named_targets(self, catalog):
         targets = {}
         for entry in catalog:
+            if entry.kind == "voice_agent" and self.provider == "retell":
+                continue
             for name, kind, field in SPECS[self.provider.upper()]:
                 if kind.lower() == entry.kind:
                     break
@@ -362,12 +364,17 @@ class Account(AccountRef):
                     follow_redirects=False,
                 ) as client,
             ):
-                for kind in ("assistant", "squad") if self.provider == "vapi" else ("agent",):
+                kinds = ["assistant", "squad"]
+                if self.provider == "retell":
+                    kinds = ["agent", "voice_agent"] if self.voice else ["agent"]
+                for kind in kinds:
                     rows = (
-                        _retell_catalog(client) if kind == "agent" else _vapi_catalog(client, kind)
+                        _retell_catalog(client, "voice" if kind == "voice_agent" else "chat")
+                        if self.provider == "retell"
+                        else _vapi_catalog(client, kind)
                     )
                     async for row in rows:
-                        if kind == "agent":
+                        if self.provider == "retell":
                             id, label = row["agent_id"], row.get("agent_name")
                         else:
                             id, label = row["id"], row.get("name")
@@ -379,7 +386,7 @@ class Account(AccountRef):
                             org = actual
                         label = " ".join(label.split())[:128] if isinstance(label, str) else ""
                         if not label or not label.isprintable() or key in label:
-                            label = f"Unnamed {kind} · {digest(id)[:8]}"
+                            label = f"Unnamed {kind.removeprefix('voice_')} · {digest(id)[:8]}"
                         entry = CatalogEntry(kind=kind, id=id, name=label)
                         items[kind, id] = entry
         except HostedTargetError as exc:

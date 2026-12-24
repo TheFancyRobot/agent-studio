@@ -176,7 +176,11 @@ function Readiness({
       {account.voice && !voice && !missing.length && (
         <a
           className="link"
-          href="https://thefancyrobot.github.io/agent-studio/guides/vapi/#enable-a-test-account"
+          href={
+            account.provider === "retell"
+              ? "https://thefancyrobot.github.io/agent-studio/guides/retell/"
+              : "https://thefancyrobot.github.io/agent-studio/guides/vapi/#enable-a-test-account"
+          }
           target="_blank"
           rel="noreferrer"
         >
@@ -349,17 +353,17 @@ export function Accounts({
                         maxLength={4096}
                       />
                     </label>
-                    {provider === "vapi" && (
-                      <label className="flex gap-2 items-start">
-                        <input
-                          className="checkbox checkbox-sm"
-                          type="checkbox"
-                          name="voice"
-                          defaultChecked={selected?.voice}
-                        />
-                        Enable voice calls. Calls may incur charges.
-                      </label>
-                    )}
+                    <label className="flex gap-2 items-start">
+                      <input
+                        className="checkbox checkbox-sm"
+                        type="checkbox"
+                        name="voice"
+                        defaultChecked={selected?.voice}
+                      />
+                      {provider === "retell"
+                        ? "Enable voice calls. Web calls can incur charges and trigger agent tools."
+                        : "Enable voice calls. Calls may incur charges."}
+                    </label>
                   </div>
                   <p className="muted">
                     Studio finds the targets you can choose in Test setup
