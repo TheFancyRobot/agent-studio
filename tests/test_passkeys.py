@@ -724,6 +724,44 @@ async def verify_jobs(agent, studio, flags, target, catalog, lab, client, auth):
     assert (await agent.call_tool("job_status", args)).structured_content.get("summary") is None
     with team.connect("agent-studio") as db:
         db.execute("UPDATE studio.jobs SET expires_at=now()+interval '1 hour' WHERE id=%s", (job,))
+    # The provider takes the first turn and disconnects before replying.
+    requests = []
+
+    async def disconnect(reader, writer):
+        try:
+            headers = httpx.Headers(
+                line.split(b": ", 1)
+                for line in (await reader.readuntil(b"\r\n\r\n")).splitlines()[1:]
+                if line
+            )
+            requests.append(json.loads(await reader.readexactly(int(headers["content-length"]))))
+        finally:
+            writer.close()
+            await writer.wait_closed()
+
+    lost = {**args, "job": uuid4().hex}
+    assert not (
+        await agent.call_tool("submit_job", {**lost, **spec, "selection": "reschedule"})
+    ).is_error
+    approved = [*work[:2], lost["job"], *work[3:-2], "chat", "--selection", "reschedule"]
+    async with await asyncio.start_server(disconnect, "127.0.0.1", 0) as server:
+        port = server.sockets[0].getsockname()[1]
+        env.update(STUDIO_TARGET_URL=f"http://127.0.0.1:{port}/v1", STUDIO_TARGET_MODEL="fixture")
+        failure = json.loads(await run(*approved))
+        assert failure["state"] == "finished"
+        assert failure["summary"]["results"] == [
+            {"scenario": "reschedule", "execution": "error", "verdict": "inconclusive"}
+        ]
+        assert (await agent.call_tool("job_status", lost)).structured_content == failure
+        # Simulate loss of the last queue transaction after recording the failed turn.
+        with team.connect("agent-studio") as db:
+            db.execute(
+                "UPDATE studio.jobs SET state='running',result=NULL WHERE id=%s", (lost["job"],)
+            )
+        assert json.loads(await run(*approved, "--recover")) == failure
+        assert len(requests) == 1 and requests[0]["messages"][-1]["role"] == "user"
+    env.pop("STUDIO_TARGET_URL")
+    env.pop("STUDIO_TARGET_MODEL")
     with team.connect("agent-studio") as db:
         db.execute("""INSERT INTO studio.roles VALUES ('north','submitter','{project.read,run.start,run.cancel}');
             UPDATE studio.grants SET role='submitter' WHERE org='north' AND principal='00000000-0000-0000-0000-000000000002'""")
