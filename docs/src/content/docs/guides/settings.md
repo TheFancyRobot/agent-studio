@@ -7,7 +7,7 @@ sidebar:
 
 [Start Studio](/agent-studio/guides/quickstart/) and select **Settings → Integrations**. On a narrow screen, use the settings icon next to Docs. The storage indicator at the top opens **Security**. Make changes between runs. Select **Back to workspace** or press Escape to return.
 
-A warning at the top of Settings describes missing requirements for saved connections. Under **Integrations**, missing or inactive inference keys appear in the matching role instead. Studio checks them when you open Settings and after each change. Editing a draft leaves the warning unchanged. These local checks do not send keys, list models or start calls. For automation, `GET /api/project?settings=true` rechecks local dependencies and returns the messages in `settings_issues`.
+A warning at the top of Settings describes missing requirements for saved connections. When credential storage is enabled, missing or inactive inference keys appear in the matching role under **Integrations** instead. Studio checks them when you open Settings and after each change. Editing a draft leaves the warning unchanged. These local checks do not send keys, list models or start calls. For automation, `GET /api/project?settings=true` rechecks local dependencies and returns the messages in `settings_issues`.
 
 ## Try a local model
 

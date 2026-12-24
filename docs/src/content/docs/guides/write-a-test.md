@@ -70,7 +70,7 @@ If you can only hear the call, [choose a mode](/agent-studio/guides/choose-a-mod
 
 With the booking examples installed, open **Datasets and test plans → Launch plan** and expand **Booking walkthrough**. Choose **Prepare booking comparison** to select the rescheduling example with \`demo-fixed\` and \`demo\`. Preview the current caller turns, checks, mock targets and attempt count before starting. Studio makes two local mock attempts only after you select **Start**. An edited example can produce different results.
 
-When both runs finish, open **Open demo evidence**. The original demo books Thursday instead of Friday. Choose **Compare launches** to inspect the two original outcomes. The comparison can be exported or used alongside any release review process. If you leave before finishing, open **Resume booking walkthrough** in the same browser tab to find the saved receipt.
+When both runs finish, open **Open demo evidence**. The original demo books Thursday instead of Friday. Open **Triage, reports and baseline** and choose **Compare launches** to inspect the two original outcomes. The comparison can be exported or used alongside any release review process. If you leave before finishing, open **Resume booking walkthrough** in the same browser tab to find the saved receipt.
 
 ## Run a versioned set of cases
 

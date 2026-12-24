@@ -224,6 +224,6 @@ This repository includes a small Pipecat bot that emits deterministic LLM and fu
 .venv/bin/python examples/pipecat/booking.py
 ```
 
-Set `STUDIO_PIPECAT_URL=ws://127.0.0.1:19834/eval` when starting Studio. In **Reschedule an appointment** choose **pipecat**, run the test, check the Thursday argument and pin the result. Stop Studio. Start it again with the same directory and the URL ending in `/fixed`. Run the scenario again against **pipecat**. Expect a passing grade and a comparison showing the changed argument outcome.
+Set `STUDIO_PIPECAT_URL=ws://127.0.0.1:19834/eval` when starting Studio. In **Reschedule an appointment** choose **pipecat**, run the test, check the Thursday argument, then open **Triage, reports and baseline** and choose **Pin this run**. Stop Studio. Start it again with the same directory and the URL ending in `/fixed`. Run the scenario again against **pipecat**. Expect a passing grade and a comparison showing the changed argument outcome.
 
 Each Studio Pipecat session uses a separate Python process. This isolates the transport's signal handling from the server. Stop the bot and server with Ctrl+C in their respective terminals when done.

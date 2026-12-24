@@ -21,7 +21,7 @@ export STUDIO_TTS_ALTERNATE_VOICE=Albert
 ```
 
 1. Choose a scenario the bot can answer and select **pipecat-audio**. Check the target’s tools before launching. Use a test account with isolated handlers.
-2. Choose **default** under **Caller voice**. Run the test, inspect the reply and pin the run.
+2. Choose **default** under **Caller voice**. Run the test, inspect the reply, then open **Triage, reports and baseline** and choose **Pin this run**.
 3. Select **Set up rerun**, change **Caller voice** to **alternate** and run. Check the voice listed with the transcript. Comparing with the pin should show **Speech profiles differ**.
 4. Inspect the results for each turn. This mode evaluates generated reply text. To evaluate what the bot said aloud, use **pipecat-speech** with a transcription profile.
 

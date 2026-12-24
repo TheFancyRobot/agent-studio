@@ -12,7 +12,7 @@ A change reference groups related runs in this workspace. Use a stable label suc
 1. [Add the examples](/agent-studio/guides/quickstart/#try-the-examples) if needed. Select **Reschedule an appointment**, enter `fix-17` in **Change reference** and run against **demo**.
 2. Open **Triage, reports and baseline** and pin the failing run. Select **Set up rerun**, keep the same reference and choose **demo-fixed**. Run the test.
 3. Open **Changes** in the sidebar. Search for `fix-17`. In a fresh workspace, expect two judged runs, one failed and one passed. The failure remains visible after the fix.
-4. Select the reference to see its exact runs. Open the passing run and choose **Compare with pinned run** to inspect the changed tool arguments. Opening a specific run turns off **Follow**.
+4. Select the reference to see its exact runs. Open the passing run, then **Triage, reports and baseline**, and choose **Compare with pinned run** to inspect the changed tool arguments. Opening a specific run turns off **Follow**.
 
 Open a count such as **1 failed** to see just those runs. After opening a run, use **Back to Changes** or browser Back. Studio restores the search, page, filter and focused row in the same tab. If a run moved or no longer matches, adjust the filter or search again. **Back to All runs** works the same way in run history. This search context stays in memory and is lost on reload.
 
