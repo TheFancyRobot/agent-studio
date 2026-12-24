@@ -1131,6 +1131,7 @@ function App() {
       .map((check) => check.name);
     if (!checks?.length) return;
     const source = { run: run.id, ...saved, checks };
+    const id = "failure-" + crypto.randomUUID();
     setStagedFailures((current) =>
       current.some((row) => failureKey(row.source) === failureKey(source)) ||
       current.length >= 20
@@ -1140,13 +1141,7 @@ function App() {
             {
               source,
               selected: checks,
-              id:
-                "failure-" +
-                run.id.slice(0, 8) +
-                "-" +
-                saved.grade +
-                "-" +
-                saved.attempt,
+              id,
               inputKey: "request",
               input: "",
               expectedKey: "reply",

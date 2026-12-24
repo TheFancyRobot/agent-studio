@@ -97,7 +97,7 @@ Enter fictional values for the input and expected fields used by your scenario t
 
 Enter a dataset name and choose **Preview curated cases**. Remove duplicate intent and expected values, fix any case IDs already in use, and review the exact additions before saving. Saving appends the reviewed cases to a new immutable revision. If another editor has changed the destination since preview, review the new contents before retrying.
 
-The dataset contains the fictional values you entered. Source run IDs, grades, attempts, and check names are kept in local history. Open the saved revision’s **Private source evidence** to return to a cited attempt. The source lists the exact checks selected during curation. Saving a newer revision refreshes the revision list and keeps an explicitly selected historical revision open. Studio does not copy transcripts, audio, provider details, or tool payloads into the curated dataset.
+The dataset contains the fictional values you entered and an editable case ID generated independently of the source run. Source run IDs, grades, attempts, and check names are kept in local history. Open the saved revision’s **Private source evidence** to return to a cited attempt. The source lists the exact checks selected during curation. Saving a newer revision refreshes the revision list and keeps an explicitly selected historical revision open. Studio does not copy transcripts, audio, provider details, or tool payloads into the curated dataset.
 
 ## Create a test from a failed attempt
 

@@ -29,6 +29,8 @@ test("stage failures with fictional values and open private source evidence", as
     if (id === ids[0])
       await dialog.getByRole("button", { name: "Close" }).press("Enter");
   }
+  const portableId = await dialog.getByLabel("Case ID").nth(1).inputValue();
+  expect(portableId).not.toContain(ids[1].slice(0, 8));
   const input = dialog.getByLabel("Fictional caller input");
   const expected = dialog.getByLabel("Fictional expected value");
   for (let i = 0; i < 2; i++) {
@@ -64,7 +66,7 @@ test("stage failures with fictional values and open private source evidence", as
   await dialog.getByLabel("Saved dataset").selectOption("curated-bookings");
   await dialog.getByText("Private source evidence").press("Enter");
   await dialog
-    .getByRole("button", { name: new RegExp(ids[1].slice(0, 8)) })
+    .getByRole("button", { name: new RegExp(portableId) })
     .press("Enter");
   await expect(page).toHaveURL(new RegExp(ids[1] + "\\?grade=1&attempt=1"));
 });
@@ -118,11 +120,11 @@ test("a delayed curation save preserves failures staged after closing the dialog
     await expect(page).toHaveURL(new RegExp(ids[1] + "$"));
     await stage();
     await expect(panel.getByLabel("Case ID")).toHaveCount(2);
+    const newId = await panel.getByLabel("Case ID").last().inputValue();
+    expect(newId).not.toContain(ids[1].slice(0, 8));
     release();
     await expect(panel.getByLabel("Case ID")).toHaveCount(1);
-    await expect(panel.getByLabel("Case ID")).toHaveValue(
-      "failure-" + ids[1].slice(0, 8) + "-1-1",
-    );
+    await expect(panel.getByLabel("Case ID")).toHaveValue(newId);
   } finally {
     release();
   }
