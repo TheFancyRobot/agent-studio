@@ -37,7 +37,7 @@ Use a manual check when the answer requires a person to inspect saved evidence. 
 3. Choose **Pass**, select event **#2** and enter `The agent confirms Thursday at 10 AM.` Choose **Save judgment**. Expect version 2 to pass. Select version 1 to see the original inconclusive result.
 4. To correct a decision, select the latest grading version and choose **Revise judgment**. A pass or fail needs one supporting event from the selected attempt and, if specified, the check's turn. Choose **Inconclusive** and record why when evidence is insufficient. You may omit the event in this case.
 
-Saving one check keeps other open drafts on the same attempt. These drafts are temporary. Save them before switching attempts, viewing older grades or leaving the run.
+Switching attempts preserves each draft’s decision, reason and event in this tab. Saving one judgment keeps the others. If another grade arrives, review the latest evidence and discard the outdated draft before starting again. Save before leaving or reloading the run.
 
 Each decision appends a grading version using the same policy, other results and recorded attempts. It calls no agent or judge. Thresholds and critical checks still apply. Existing pins, original gate results and execution state stay unchanged. The displayed client identifies the submitting interface. It cannot verify a person's identity. Anyone with local access can submit a judgment.
 

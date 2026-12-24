@@ -52,8 +52,12 @@ test("preview, discard and send a microphone turn through Pipecat", async ({
   await button("Start session").click();
   await expect(button("Record")).toBeVisible({ timeout: 20000 });
   expect(await active()).toBeUndefined();
+  await page.getByLabel("Follow", { exact: true }).check();
   await button("Record").press("Enter");
   await expect(page.getByRole("timer")).toContainText("1 / 30 s");
+  await expect(button("Stop")).toBeFocused();
+  await request.post("/api/runs", { data: { selection: "confirm" } });
+  await expect(button("Resume Follow")).toBeDisabled();
   await expect(button("Stop")).toBeFocused();
   await page.screenshot({ path: "test-results/microphone.png" });
   await button("Stop").press("Space");
@@ -68,6 +72,7 @@ test("preview, discard and send a microphone turn through Pipecat", async ({
   await button("Discard").click();
   await expect(button("Record")).toBeFocused();
   expect(sends).toBe(0);
+  await expect(button("Resume Follow")).toBeEnabled();
 
   await page.emulateMedia({ colorScheme: "dark" });
   await page.setViewportSize({ width: 390, height: 844 });

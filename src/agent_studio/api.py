@@ -336,6 +336,10 @@ def create_app(root: Path, *, created_key=None):
     async def launch_status(key: Name):
         return {"ids": w.launch_ids(key)}
 
+    @app.get("/api/runs/{id}/baselines")
+    async def baselines(id: str):
+        return w.baselines(id)
+
     @app.get("/api/runs/{id}/regressions")
     async def regressions(id: str, baseline: str = ""):
         return w.regression_report(id, baseline)

@@ -51,6 +51,7 @@ type Preview = {
   text: string;
   reporter: Plugin | null;
   integration: Plugin | null;
+  destination?: string;
   token?: string;
   request_id?: string;
 };
@@ -117,22 +118,47 @@ export function LaunchReport({
           }}
         >
           <div className="space-y-3 p-5 wrap-anywhere">
-            {preview.reporter ? (
-              <>
-                <div aria-label="Studio merge gate" role="group">
-                  <GateSummary gate={preview.gate} />
-                </div>
+            <div aria-label="Studio merge gate" role="group">
+              <h3>Official decision</h3>
+              <GateSummary gate={preview.gate} />
+            </div>
+            {preview.integration && (
+              <section className="cardline p-3">
+                <h3>
+                  {preview.destination
+                    ? "Destination · " + preview.destination
+                    : "Destination unknown"}
+                </h3>
+                <p>
+                  Integration ·{" "}
+                  <strong>
+                    {preview.integration.plugin} {preview.integration.version}
+                  </strong>
+                </p>
+                <p className="muted text-sm">
+                  {preview.destination
+                    ? "The server operator supplied this label. Confirm the recipient before sending."
+                    : "Ask the server operator to confirm the recipient for this integration before publishing."}
+                </p>
+              </section>
+            )}
+            <div>
+              <h3>
+                {preview.integration ? "Exact outgoing text" : "Preview text"}
+              </h3>
+              {preview.reporter ? (
                 <p>
                   Reporter text · {preview.reporter.plugin}{" "}
                   {preview.reporter.version}
-                  <span className="block text-sm muted">
-                    Check this text against the original counts above.
+                  <span className="block text-sm text-warning">
+                    Reporter wording can differ from the official decision.
+                    Check the counts above before sharing.
                   </span>
                 </p>
-              </>
-            ) : (
-              <p>Original gate counts · Built-in report</p>
-            )}
+              ) : (
+                <p>Original gate counts · Built-in report</p>
+              )}
+            </div>
             <pre
               className="cardline p-3 text-sm"
               role="group"
@@ -142,12 +168,6 @@ export function LaunchReport({
             </pre>
             {preview.integration ? (
               <>
-                <p>
-                  Integration ·{" "}
-                  <strong>
-                    {preview.integration.plugin} {preview.integration.version}
-                  </strong>
-                </p>
                 <p className="muted text-sm">
                   Request ID · <code>{preview.request_id}</code>
                 </p>
@@ -160,9 +180,7 @@ export function LaunchReport({
                 ) : (
                   <>
                     <p>
-                      Publishing sends the report text to the integration
-                      configured on this server. Verify its destination before
-                      sending.
+                      Publishing sends the exact text above and its request ID.
                     </p>
                     <div className="flex flex-wrap justify-end gap-2">
                       <button

@@ -39,6 +39,13 @@ A milestone is complete when its dependencies, deliverables, acceptance tests an
 - **M3, M7** · [Contrast checks](web/tests/studio.spec.ts) cover destructive confirmations in both themes. [Account tests](web/tests/credentials.spec.ts) check that Remove loses its active color while the list is stale and regains it after refresh.
 - **Remaining verification** · Browser fixtures cover keyboard interaction, both themes and narrow screens. A local check verified Vapi target discovery and model listing on a configured inference server. Live account deletion, screen reader checks and participant validation remain open.
 
+## Phase 5 UX verification
+
+- **M4, M5** · [Review tests](web/tests/evidence.spec.ts) cover Follow during triage and preview, per-attempt manual and calibration drafts, stale grading, and opening a specific grade and citation after rejudging. [Changes](docs/src/content/docs/guides/changes.md) restores page, filter and row focus, with recovery for a missing row.
+- **M5, M9** · The booking fixture compares a pinned grade to a selected grade and reveals Thursday → Friday at event 4. [Launch comparison](docs/src/content/docs/guides/regressions.md) uses original outcomes, lists matching launches and keeps raw tool arguments out of the export.
+- **M10** · [Report tests](tests/test_reports.py) bind a preview to its integration and public label. [Browser fixtures](web/tests/reports.spec.ts) distinguish a blocked gate from conflicting reporter text, exercise Cancel and cover unconfirmed delivery.
+- **Remaining verification** · Check private routing and receipt with a real operator and destination. Validate the review tasks with participants, physical devices and spoken screen reader output. Fixture coverage leaves those milestone acceptance tests open.
+
 ## Phase 4 UX verification
 
 - **M5** · [Workspace navigation](docs/src/content/docs/guides/quickstart.md#navigate-recorded-evidence) reaches Edit from search in three keystrokes with 100 scenarios and 100 runs. [Browser tests](web/tests/workspace.spec.ts) cover focus, current rows, same-minute runs, contrast and Settings at 320 CSS pixels with enlarged text. [Stream tests](web/tests/workflow.spec.ts) exercise stale responses and updates to the selected run.

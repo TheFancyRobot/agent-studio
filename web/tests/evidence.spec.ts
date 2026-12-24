@@ -1,0 +1,352 @@
+import {
+  test,
+  expect,
+  type APIRequestContext,
+  type Page,
+} from "@playwright/test";
+
+const button = (page: Page, name: string) =>
+  page.getByRole("button", { name, exact: true });
+async function launch(
+  request: APIRequestContext,
+  selection = "confirm",
+  target = "demo",
+  change = "",
+) {
+  const { ids } = await (
+    await request.post("/api/runs", { data: { selection, target, change } })
+  ).json();
+  const path = "/api/runs/" + ids[0];
+  await expect
+    .poll(async () => (await (await request.get(path)).json()).busy)
+    .toBeFalsy();
+  return ids[0] as string;
+}
+
+test("an explicit link wins over the Follow startup preference", async ({
+  page,
+  request,
+}) => {
+  const id = await launch(request);
+  await launch(request);
+  await page.addInitScript(() => (localStorage.home = "Follow runs"));
+  await page.goto("/#" + id);
+  await expect(button(page, "Run again")).toBeVisible();
+  await expect(page.getByLabel("Follow", { exact: true })).not.toBeChecked();
+  await expect(page).toHaveURL("/#" + id);
+});
+
+test("Follow waits for triage and an explicit resumption", async ({
+  page,
+  request,
+}) => {
+  const id = await launch(request);
+  await page.goto("/#" + id);
+  await page.getByLabel("Follow", { exact: true }).check();
+  await button(page, "Add triage note").click();
+  const note = page.getByLabel("Triage note", { exact: true });
+  await note.fill("Keep this private");
+  const other = await launch(request);
+  const resume = button(page, "Resume Follow");
+  await expect(resume).toBeVisible();
+  await expect(page).toHaveURL("/#" + id);
+  await expect(note).toHaveValue("Keep this private");
+  await expect(note).toBeFocused();
+  await expect(resume).toBeDisabled();
+  await button(page, "Save note").click();
+  await resume.click();
+  await expect(page).toHaveURL("/#" + other);
+});
+
+test("an evidence link restores the historical grade, attempt and cited event", async ({
+  page,
+  request,
+  context,
+}) => {
+  await context.grantPermissions(["clipboard-write", "clipboard-read"]);
+  const id = await launch(request, "reschedule", "demo", "private ticket");
+  await request.post("/api/runs/" + id + "/rejudge", { data: {} });
+  await page.goto("/#" + id);
+  const version = page.getByLabel("Grading version");
+  await version.selectOption("0");
+  await page.getByRole("button", { name: /Book the requested day/ }).click();
+  await button(page, "Copy evidence link").click();
+  const url = await page.evaluate(() => navigator.clipboard.readText());
+  expect(url).toBe(
+    new URL("/#" + id + "?grade=1&attempt=1&event=4", page.url()).href,
+  );
+  await page.goto("/");
+  await page.goto(url);
+  await expect(version).toHaveValue("0");
+  await expect(page.locator("#event-4")).toBeFocused();
+  await page.reload();
+  await expect(version).toHaveValue("0");
+  await page.goto(url.replace("event=4", "event=999"));
+  await expect(page.getByRole("alert")).toContainText("unavailable");
+  await page.goto(url.replace("grade=1", "grade=99"));
+  await expect(page.getByRole("alert")).toContainText("unavailable");
+});
+
+test("two attempts keep distinct judgments and citations, and external grading marks them stale", async ({
+  page,
+  request,
+}) => {
+  const id = await launch(request);
+  const path = "/api/runs/" + id;
+  const run = await (await request.get(path)).json();
+  run.attempts.push(structuredClone(run.attempts[0]));
+  const grade = run.grades[0];
+  grade.attempts[0].checks[0].kind = "manual";
+  grade.attempts.push(structuredClone(grade.attempts[0]));
+  await page.route("**" + path, (r) => r.fulfill({ json: run }));
+  await page.goto("/#" + id);
+  const attempts = page.getByLabel("Attempt", { exact: true });
+  const reason = page.getByRole("textbox", { name: "Reason", exact: true });
+  const event = page.getByLabel("Supporting event");
+  for (const i of [0, 1]) {
+    await attempts.selectOption(String(i));
+    await page.getByText("Review manually", { exact: true }).click();
+    await reason.fill("Reason " + i);
+    await event.selectOption(String(i + 1));
+    await page
+      .getByRole("combobox", { name: "Decision", exact: true })
+      .selectOption("pass");
+  }
+  for (const i of [0, 1]) {
+    await attempts.selectOption(String(i));
+    await expect(reason).toHaveValue("Reason " + i);
+    await expect(event).toHaveValue(String(i + 1));
+  }
+  run.grades.push(structuredClone(grade));
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(page.getByText(/draft.*v1/i)).toBeVisible();
+  await expect(button(page, "Save judgment")).toBeDisabled();
+  await expect(reason).toHaveValue("Reason 1");
+  await expect(page.getByLabel("Grading version")).toHaveValue("0");
+  await button(page, "Discard draft").click();
+  await expect(button(page, "Save judgment")).toHaveCount(0);
+});
+
+test("Back and the return action restore a failed Changes page and focus", async ({
+  page,
+  request,
+}) => {
+  const id = await launch(request, "reschedule", "demo", "private-filter");
+  const row = (await (await request.get("/api/runs")).json())[0];
+  await page.route("**/api/runs?*", (r) => {
+    const q = new URL(r.request().url()).searchParams;
+    const rows =
+      q.get("metric") === "fail" && q.get("offset") === "100"
+        ? [row]
+        : Array.from({ length: 100 }, (_, i) => ({
+            ...row,
+            id: i.toString(16).padStart(32, "0"),
+          }));
+    return r.fulfill({ json: rows });
+  });
+  await page.goto("/");
+  await button(page, "Changes").click();
+  const input = page.getByLabel("Find a change");
+  await input.fill("private-filter");
+  await input.press("Enter");
+  await page
+    .getByRole("group", { name: "private-filter" })
+    .getByRole("button", { name: /failed/ })
+    .click();
+  await button(page, "Next").click();
+  const rowButton = page
+    .getByRole("dialog")
+    .getByRole("button", { name: new RegExp(id.slice(0, 8)) });
+  for (const browser of [true, false]) {
+    await rowButton.press("Enter");
+    await expect(page).toHaveURL("/#" + id);
+    if (browser) await page.goBack();
+    else await button(page, "Back to Changes").click();
+    await expect(rowButton).toBeFocused();
+    await expect(page.getByLabel("Run filter")).toHaveValue("fail");
+    await expect(page.getByText("Page 2", { exact: true })).toBeVisible();
+    expect(page.url()).not.toContain("private-filter");
+  }
+});
+
+test("pinned comparison reveals changed arguments on demand and opens each citation", async ({
+  page,
+  request,
+}) => {
+  const before = await launch(request, "reschedule");
+  await request.post("/api/runs/" + before + "/pin?grade=1", { data: {} });
+  await request.post("/api/runs/" + before + "/rejudge", { data: {} });
+  const after = await launch(request, "reschedule", "demo-fixed");
+  await page.setViewportSize({ width: 375, height: 760 });
+  await page.goto("/#" + after);
+  await button(page, "Compare with pinned run").click();
+  const comparison = page.getByRole("region", { name: "Baseline comparison" });
+  await expect(comparison.getByRole("heading").first()).toBeFocused();
+  await expect(comparison).toContainText(before.slice(0, 8) + " · v1");
+  await expect(comparison).not.toContainText("Thursday");
+  await comparison
+    .getByRole("button", { name: /Show changed arguments/ })
+    .first()
+    .click();
+  await expect(comparison).toContainText("Thursday");
+  await expect(comparison).toContainText("Friday");
+  await expect(comparison).not.toContainText("10:00");
+  await comparison.screenshot({ path: "test-results/changed-arguments.png" });
+  await comparison
+    .getByRole("link", { name: "Current event #4" })
+    .first()
+    .click();
+  await expect(page.locator("#event-4")).toBeFocused();
+  await comparison
+    .getByRole("link", { name: "Baseline event #4" })
+    .first()
+    .click();
+  await expect(page).toHaveURL(
+    new RegExp(before + "[?]grade=1&attempt=1&event=4"),
+  );
+  await expect(page.locator("#event-4")).toBeFocused();
+  await expect(page.locator("#event-4")).toContainText("Thursday");
+});
+
+test("select a distinct launch by reference, target and time without pasting an ID", async ({
+  page,
+  request,
+  context,
+}) => {
+  await context.grantPermissions(["clipboard-write", "clipboard-read"]);
+  const first = await launch(request, "booking", "demo-fixed", "change-7");
+  const second = await launch(request, "booking", "demo", "change-7");
+  const current = await launch(request, "booking", "demo", "change-7");
+  await page.goto("/#" + current);
+  await button(page, "Compare launches").click();
+  const picker = page.getByLabel("Recent launches");
+  await expect(picker).toContainText(first.slice(0, 8));
+  await expect(picker).toContainText(second.slice(0, 8));
+  await expect(picker).not.toContainText(current.slice(0, 8));
+  await expect(picker).toContainText("change-7");
+  await expect(picker).toContainText("demo-fixed");
+  await picker.selectOption(first);
+  await button(page, "Compare").click();
+  await expect(page.getByRole("dialog")).toContainText(
+    "Baseline " + first.slice(0, 8),
+  );
+  await button(page, "Copy baseline ID").click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(first);
+});
+
+test("an open preview survives Follow, and a missing evidence version has a recovery action", async ({
+  page,
+  request,
+}) => {
+  const id = await launch(request);
+  await page.goto("/#" + id);
+  await page.getByLabel("Follow", { exact: true }).check();
+  await button(page, "Preview report").click();
+  const other = await launch(request);
+  await expect(page.locator("nav")).toContainText(other.slice(0, 8));
+  await expect(page.getByRole("dialog")).toContainText("Preview only");
+  await page.keyboard.press("Escape");
+  await expect(button(page, "Resume Follow")).toBeEnabled();
+  await page.goto("/#" + id + "?grade=99&attempt=1");
+  await button(page, "Open latest result").click();
+  await expect(page).toHaveURL("/#" + id);
+  await expect(button(page, "Run again")).toBeVisible();
+});
+
+test("unsaved calibration stays with its own grade and attempt", async ({
+  page,
+  request,
+}) => {
+  const id = await launch(request);
+  const path = "/api/runs/" + id;
+  const run = await (await request.get(path)).json();
+  run.attempts.push(structuredClone(run.attempts[0]));
+  const grade = run.grades[0];
+  const check = grade.attempts[0].checks[0];
+  check.kind = "judge";
+  grade.attempts.push(structuredClone(grade.attempts[0]));
+  run.grades.push(structuredClone(grade));
+  run.calibration = run.grades.map(() => ({
+    total: 2,
+    labeled: 0,
+    rows: [1, 2].map((attempt) => ({
+      attempt,
+      check: check.name,
+      expected: "unset",
+    })),
+  }));
+  await page.route("**" + path, (r) => r.fulfill({ json: run }));
+  await page.goto("/#" + id);
+  const attempts = page.getByLabel("Attempt", { exact: true });
+  const input = page.getByRole("combobox", { name: /Reference outcome/ });
+  await input.selectOption("pass");
+  await attempts.selectOption("1");
+  await expect(input).toHaveValue("unset");
+  await input.selectOption("fail");
+  const grades = page.getByLabel("Grading version");
+  await grades.selectOption("0");
+  await expect(input).toHaveValue("unset");
+  await grades.selectOption("1");
+  await expect(input).toHaveValue("fail");
+  await attempts.selectOption("0");
+  await expect(input).toHaveValue("pass");
+  run.calibration[1].rows[0].expected = "fail";
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(page.getByRole("alert")).toContainText("Reference changed");
+  await expect(button(page, "Save reference")).toBeDisabled();
+  await button(page, "Discard draft").click();
+  await expect(input).toHaveValue("fail");
+});
+
+test("a missing result offers a visible recovery path", async ({
+  page,
+  request,
+}) => {
+  const id = await launch(request, "confirm", "demo", "removed-row");
+  let removed = false;
+  const row = (await (await request.get("/api/runs")).json())[0];
+  await page.route("**/api/runs?*", (r) =>
+    r.fulfill({ json: removed ? [] : [row] }),
+  );
+  await page.goto("/");
+  await page.getByLabel("Search workspace").fill("removed-row");
+  await button(page, "Search all runs").click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: /removed-row/ })
+    .click();
+  removed = true;
+  await page.goBack();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("no longer");
+  await expect(dialog.getByRole("searchbox")).toBeFocused();
+});
+
+test("historical review pauses Follow and keeps a manual copy fallback at enlarged text", async ({
+  page,
+  request,
+}) => {
+  const id = await launch(request);
+  await request.post("/api/runs/" + id + "/rejudge", { data: {} });
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.addInitScript(() =>
+    Object.defineProperty(navigator, "clipboard", { value: undefined }),
+  );
+  await page.goto("/#" + id + "?grade=1&attempt=1");
+  await page.getByLabel("Follow", { exact: true }).check();
+  const next = await launch(request);
+  const resume = button(page, "Resume Follow");
+  await expect(resume).toBeEnabled();
+  await expect(page.getByLabel("Grading version")).toHaveValue("0");
+  await page.setViewportSize({ width: 320, height: 740 });
+  await page.evaluate(() => (document.documentElement.style.fontSize = "200%"));
+  await button(page, "Copy evidence link").press("Enter");
+  const text = page.getByRole("textbox", { name: "Copy manually" });
+  await expect(text).toBeFocused();
+  await expect(text).toHaveValue(page.url());
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
+    320,
+  );
+  await resume.press("Enter");
+  await expect(page).toHaveURL("/#" + next);
+});

@@ -1184,6 +1184,19 @@ class Workspace:
             raise ValueError("Inconsistent launch membership.")
         return launch
 
+    def baselines(self, id):
+        launch = self._membership(id)
+        return _records(
+            self.db.execute(
+                """SELECT id, json_extract(body,'$.started') AS started,
+                    json_extract(body,'$.change') AS change, json_extract(body,'$.target') AS target
+                FROM runs WHERE json_extract(body,'$.launch.selection')=?
+                    AND id=json_extract(body,'$.launch.ids[0]') AND id != ?
+                ORDER BY rowid DESC LIMIT 100""",
+                (launch["selection"], launch["ids"][0]),
+            )
+        )
+
     def _comparison(self, id, baseline):
         launch = self._membership(id)
         first = launch["ids"][0]
@@ -1228,6 +1241,17 @@ class Workspace:
             raise ValueError("Missing evidence for this launch.")
         return report((row[0] for row in rows), launch["incomplete"])
 
+    def _report_destination(self):
+        # Only a public display label is allowed. Never inspect plugin configuration.
+        label = os.getenv("STUDIO_REPORT_DESTINATION_LABEL", "").strip()
+        if (
+            1 <= len(label) <= 64
+            and label.replace(" ", "").replace("-", "").isalpha()
+            and not re.search(r"\S{25}", label)
+        ):
+            return label
+        return None
+
     async def preview_report(self, id):
         gate = self.verification(id)
         if gate["pending"]:
@@ -1256,12 +1280,22 @@ class Workspace:
             "integration": self.integration.identity() if self.integration else None,
         }
         if self.integration:
+            destination = self._report_destination()
+            if destination:
+                preview["destination"] = destination
             # Bind the exact rendered text to a short-lived, single-use preview.
             request_id = digest([self._membership(id)["ids"], preview])
             token = uuid4().hex
             if len(self.report_previews) >= 100:
                 self.report_previews.pop(next(iter(self.report_previews)))
-            self.report_previews[token] = (id, time.monotonic() + 300, text, request_id)
+            self.report_previews[token] = (
+                id,
+                time.monotonic() + 300,
+                text,
+                request_id,
+                self.integration,
+                destination,
+            )
             preview.update(token=token, request_id=request_id)
         return preview
 
@@ -1269,7 +1303,9 @@ class Workspace:
         saved = self.report_previews.get(token)
         if not self.integration or not saved or saved[0] != id or time.monotonic() >= saved[1]:
             raise ValueError("Preview the report again before publishing.")
-        _, _, text, request_id = self.report_previews.pop(token)
+        _, _, text, request_id, integration, destination = self.report_previews.pop(token)
+        if self.integration is not integration or self._report_destination() != destination:
+            raise ValueError("Preview the report again. The destination changed.")
         if request_id in self.publishing:
             raise ValueError("This report is already being published.")
         self.publishing.add(request_id)
