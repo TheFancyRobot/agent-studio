@@ -589,10 +589,13 @@ function LaunchPlan({
       sessionStorage.removeItem("pendingBookingWalkthrough");
   }
   function confirmGuide(key: string) {
-    if (sessionStorage.getItem("pendingBookingWalkthrough") !== key) return;
-    sessionStorage.setItem("bookingWalkthrough", key);
-    setGuideKey(key);
-    forgetGuide(key);
+    if (sessionStorage.getItem("pendingBookingWalkthrough") === key) {
+      sessionStorage.setItem("bookingWalkthrough", key);
+    }
+    if (sessionStorage.getItem("bookingWalkthrough") === key) {
+      setGuideKey(key);
+      forgetGuide(key);
+    }
   }
   function plan(): Plan {
     return {

@@ -334,3 +334,57 @@ test("optionally follow the booking walkthrough and resume without running again
       .getByRole("status", { name: "Launch comparison summary" }),
   ).toContainText("1 regressed");
 });
+
+test("find a walkthrough confirmed after its launch dialog reopened", async ({
+  page,
+}) => {
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let key = "";
+  await page.route("**/api/launch-plans", async (route) => {
+    const response = await route.fetch();
+    key = route.request().postDataJSON().key;
+    await held;
+    await route.fulfill({ response });
+  });
+  await page.goto("/");
+  const open = page.getByRole("button", { name: "Datasets and test plans" });
+  const dialog = page.getByRole("dialog", { name: "Datasets and test plans" });
+  async function openWalkthrough() {
+    await open.click();
+    await dialog
+      .getByRole("button", { name: "Launch plan", exact: true })
+      .click();
+    await dialog.getByText("Booking walkthrough", { exact: true }).click();
+  }
+  try {
+    await openWalkthrough();
+    await dialog
+      .getByRole("button", { name: "Prepare booking comparison" })
+      .click();
+    await dialog.getByRole("button", { name: "Preview launch plan" }).click();
+    await dialog.getByRole("button", { name: "Start 2 attempts" }).click();
+    await expect.poll(() => key).not.toBe("");
+    await dialog.getByRole("button", { name: "Close" }).click();
+    await openWalkthrough();
+    const find = dialog.getByRole("button", {
+      name: "Find pending booking receipt",
+    });
+    await expect(find).toBeVisible();
+    release();
+    await expect
+      .poll(() =>
+        page.evaluate(() => sessionStorage.getItem("bookingWalkthrough")),
+      )
+      .toBe(key);
+    await find.click();
+    await expect(
+      dialog.getByRole("button", { name: "Open demo evidence" }),
+    ).toBeVisible();
+    await expect(find).toHaveCount(0);
+  } finally {
+    release();
+  }
+});
