@@ -28,6 +28,7 @@ class Check(Schema):
     kind: Literal[
         "contains",
         "tool",
+        "forbidden_tool",
         "argument",
         "result",
         "judge",
@@ -45,8 +46,10 @@ class Check(Schema):
 
     @model_validator(mode="after")
     def validate_check(self):
-        if self.kind in {"tool", "argument", "result"} and not self.tool:
+        if self.kind in {"tool", "forbidden_tool", "argument", "result"} and not self.tool:
             raise ValueError("Choose a tool")
+        if self.kind == "forbidden_tool" and self.expect != "absent":
+            raise ValueError("Forbidden tool checks expect absent")
         if self.kind in {"argument", "result"} and not self.field:
             raise ValueError("Choose a field")
         if self.kind == "interruption" and self.expect != "reported":
@@ -75,6 +78,11 @@ Turns = Annotated[list[Text], Field(min_length=1, max_length=50)]
 Checks = Annotated[list[Check], Field(max_length=50), AfterValidator(unique_checks)]
 
 
+class PrefixMessage(Schema):
+    role: Literal["caller", "agent"]
+    text: Text
+
+
 class ScenarioDefinition(Schema):
     id: Name
     name: Text
@@ -83,6 +91,9 @@ class ScenarioDefinition(Schema):
     checks: Checks | Name
     mocks: dict[Name, dict[str, JsonValue]] | None = Field(
         default=None, min_length=1, max_length=50, exclude_if=lambda value: value is None
+    )
+    decision_prefix: list[PrefixMessage] | None = Field(
+        default=None, min_length=2, max_length=20, exclude_if=lambda value: value is None
     )
     interrupt: Interruption | None = None
     persona: Text | None = None
@@ -113,6 +124,21 @@ class Scenario(ScenarioDefinition):
 
     @model_validator(mode="after")
     def interruption_in_script(self):
+        if self.decision_prefix and (
+            len(self.turns) != 1
+            or self.persona
+            or self.interrupt
+            or self.mocks is None
+            or len(self.decision_prefix) % 2
+            or any(
+                message.role != ("agent" if i % 2 else "caller")
+                for i, message in enumerate(self.decision_prefix)
+            )
+        ):
+            raise ValueError(
+                "A decision test needs alternating caller and agent prefix messages, "
+                "a single candidate turn, and mock tool responses."
+            )
         if self.interrupt and (
             self.interrupt.turn > len(self.turns)
             or (self.persona and self.interrupt.turn > self.max_turns)

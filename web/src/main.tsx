@@ -828,6 +828,26 @@ function setupChangedSince(previous: Project, next: Project) {
   );
 }
 
+function DecisionPrefix({
+  prefix,
+}: {
+  prefix: NonNullable<Scenario["decision_prefix"]>;
+}) {
+  return (
+    <details className="cardline p-3 mt-3 wrap-anywhere">
+      <summary>Decision context · {prefix.length} recorded messages</summary>
+      <ol className="space-y-2 mt-2">
+        {prefix.map((message, i) => (
+          <li key={i}>
+            <strong className="capitalize">{message.role}</strong> ·{" "}
+            {message.text}
+          </li>
+        ))}
+      </ol>
+    </details>
+  );
+}
+
 function App() {
   const [theme, setTheme] = useState(localStorage.theme ?? "System");
   const [home, setHome] = useState(localStorage.home ?? "Scenarios");
@@ -1460,6 +1480,15 @@ function App() {
     (m) =>
       m.interrupt && !p.targets[suiteTarget || m.target]?.speech?.tts?.length,
   );
+  const needsDecisionTarget = members.filter(
+    (m) =>
+      m.decision_prefix && !p.targets[suiteTarget || m.target]?.decision_prefix,
+  );
+  const decisionIssue =
+    s?.decision_prefix &&
+    (mode === "Interactive" ||
+      !adapter?.decision_prefix ||
+      setup.values.record);
   const batch = speechSetup(
     p,
     members.map((s) => p.targets[suiteTarget || s.target]),
@@ -1565,11 +1594,16 @@ function App() {
       pending ||
       loading ||
       (suite
-        ? suiteChanged || suiteCaller || suiteSip || batch.missing
+        ? suiteChanged ||
+          suiteCaller ||
+          suiteSip ||
+          batch.missing ||
+          needsDecisionTarget.length > 0
         : setupChanged ||
           attemptLimit ||
           sipLimit ||
           missingCaller ||
+          decisionIssue ||
           setup.missing)
     )
       return;
@@ -2189,6 +2223,7 @@ function App() {
                           attemptLimit ||
                           sipLimit ||
                           missingCaller ||
+                          !!decisionIssue ||
                           setup.missing ||
                           !!(
                             s.interrupt &&
@@ -2393,6 +2428,15 @@ function App() {
                               : "Text"}
                         </span>
                       </div>
+                      {decisionIssue && (
+                        <p role="alert" className="mt-3 text-error">
+                          Decision tests require a scripted text target with
+                          mock prefix support.
+                        </p>
+                      )}
+                      {s.decision_prefix && (
+                        <DecisionPrefix prefix={s.decision_prefix} />
+                      )}
                       {mode === "Interactive" ? (
                         <p className="muted mt-4">
                           {adapter?.speech?.tts
@@ -2481,6 +2525,9 @@ function App() {
                         )}
                         <small className="ml-auto">{date(run.started)}</small>
                       </div>
+                      {run.scenario.decision_prefix && (
+                        <DecisionPrefix prefix={run.scenario.decision_prefix} />
+                      )}
                       {run.error && (
                         <div
                           role="alert"
@@ -3456,6 +3503,15 @@ function App() {
                 {needsCallerVoice.map((m) => m.name).join(", ")}.
               </p>
             )}
+            {needsDecisionTarget.length > 0 && (
+              <p role="alert">
+                Select a mock prefix target for{" "}
+                {needsDecisionTarget
+                  .map((scenario) => scenario.name)
+                  .join(", ")}
+                .
+              </p>
+            )}
             {batch.fields}
             <p className="muted">External targets may perform real actions.</p>
             <label className="field">
@@ -3479,6 +3535,7 @@ function App() {
                 incompatible.length > 0 ||
                 suiteCaller ||
                 suiteSip ||
+                needsDecisionTarget.length > 0 ||
                 needsCallerVoice.length > 0
               }
               onClick={() => launch(dialog.slice(6), true)}

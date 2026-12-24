@@ -109,6 +109,12 @@ async def check(rule, attempt, tools_visible, judge, evaluator=None):
         return report("fail", f"Expected “{rule.expect}” in an agent reply.", replies)
     kind = "result" if rule.kind == "result" else "tool"
     calls = [e for e in events if e["kind"] == kind and e["name"] == rule.tool]
+    if rule.kind == "forbidden_tool":
+        if calls:
+            return report("fail", f"Observed forbidden tool {rule.tool}.", calls)
+        if tools_visible and attempt["execution"] == "completed":
+            return report("pass", f"No call to {rule.tool}.", replies)
+        return report("inconclusive", f"Cannot rule out a call to {rule.tool}.")
     if not calls:
         if tools_visible and kind == "tool" and attempt["execution"] == "completed":
             return report("fail", f"No call to {rule.tool}.", replies)

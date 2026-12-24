@@ -58,3 +58,26 @@ Read `project` in the CLI or MCP, or `GET /api/project`. Check `targets.<name>.m
 MCP `run` and `POST /api/runs` also accept `revision`. A mismatch rejects a new launch, including a suite. Reload the definition and review changes before retrying. The browser passes the revision automatically. Reusing the same idempotency key and parameters returns the original run IDs.
 
 If a target override cannot honor every mock, the entire launch is rejected. Select a compatible target or fix the tool names. A mock session failure during execution records an error. Studio never retries that attempt through the normal factory.
+
+## Test one decision with saved context
+
+Add a scenario to **Project YAML** with a reviewed `decision_prefix`, one candidate turn and explicit mock responses. The local `demo-fixed` fixture can use the prior request when the candidate gives a short confirmation.
+
+```yaml
+- id: confirm-one-decision
+  name: Confirm Friday
+  target: demo-fixed
+  decision_prefix:
+    - {role: caller, text: "Friday please."}
+    - {role: agent, text: "Should I confirm Friday?"}
+  turns: ["Yes please."]
+  mocks:
+    reschedule: {saved: true, day: Friday}
+  checks:
+    - {name: Correct decision, kind: argument, tool: reschedule, field: day, expect: Friday}
+    - {name: No cancellation, kind: forbidden_tool, tool: cancel, expect: absent}
+```
+
+Open **Decision context** to review the prefix before pressing **Run test**, or run `agent-studio run confirm-one-decision --wait`. Studio sends the prefix and one candidate to the selected mock adapter. The saved transcript and evaluations use only the candidate's events. Open the saved context separately to inspect what the adapter received. The forbidden tool check needs complete evidence from a target that reports calls.
+
+The prefix accepts 2–20 alternating caller and agent messages and ends with an agent message. Use fictional context. Studio rejects interactive mode or targets without mock prefix support before creating a run. Select a compatible target, or remove the prefix and run the ordinary scripted scenario.

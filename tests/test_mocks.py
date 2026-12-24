@@ -176,3 +176,76 @@ async def test_demo_confirms_the_saved_slot(fields, message):
     assert request.data == {"day": "Friday", "time": "10:00"}
     assert result.data == saved
     assert message in reply.text
+
+
+async def test_decision_prefix_grades_only_the_candidate_tool_calls(tmp_path):
+    init(tmp_path, examples=True)
+    w = Workspace(tmp_path)
+    try:
+        p = w.project()
+        spec = {
+            "id": "one-decision",
+            "name": "Confirm Friday",
+            "target": "demo-fixed",
+            "decision_prefix": [
+                {"role": "caller", "text": "Friday please."},
+                {"role": "agent", "text": "Should I confirm Friday?"},
+            ],
+            "turns": ["Yes please."],
+            "mocks": {"reschedule": {"saved": True, "day": "Friday"}},
+            "checks": [
+                {
+                    "name": "Correct day",
+                    "kind": "argument",
+                    "tool": "reschedule",
+                    "field": "day",
+                    "expect": "Friday",
+                },
+                {
+                    "name": "Do not cancel",
+                    "kind": "forbidden_tool",
+                    "tool": "cancel",
+                    "expect": "absent",
+                },
+            ],
+        }
+        p["definition"]["scenarios"].append(spec)
+        current = w.save(p["revision"], None, p["definition"])
+        assert current["targets"]["demo-fixed"]["decision_prefix"]
+        w.registry["other"] = w.registry["demo-fixed"].__class__(
+            lambda: pytest.fail("Unsupported target was dispatched"), "fixture"
+        )
+        for target, manual in [("other", False), ("demo-fixed", True)]:
+            with pytest.raises(ValueError, match="scripted text target"):
+                w.launch(spec["id"], "", target, manual, None)
+        assert not w.jobs
+        (id,) = w.launch(spec["id"], "", None, False, None)
+        await w.jobs[id]
+        run = w.get(id)
+        assert run["execution"] == "completed" and run["verdict"] == "pass"
+        assert run["scenario"]["decision_prefix"] == spec["decision_prefix"]
+        events = run["attempts"][0]["events"]
+        assert [(e["kind"], e["turn"]) for e in events] == [
+            ("caller", 1),
+            ("tool", 1),
+            ("result", 1),
+            ("agent", 1),
+        ]
+        assert events[0]["text"] == "Yes please."
+        assert events[1]["data"]["day"] == "Friday"
+        outcomes = run["grades"][0]["attempts"][0]["checks"]
+        assert [(c["outcome"], c["evidence"]) for c in outcomes] == [
+            ("pass", [events[1]["id"]]),
+            ("pass", [events[3]["id"]]),
+        ]
+
+        spec["checks"][1]["tool"] = "reschedule"
+        w.save(current["revision"], None, p["definition"])
+        w.rejudge(id)
+        await w.jobs[id]
+        updated = w.get(id)
+        assert updated["verdict"] == "fail"
+        assert updated["attempts"] == run["attempts"]
+        assert updated["grades"][1]["attempts"][0]["checks"][1]["evidence"] == [events[1]["id"]]
+    finally:
+        await w.stop()

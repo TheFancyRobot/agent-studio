@@ -15,6 +15,7 @@ export type Scenario = {
   turns: string[];
   mocks?: Record<string, Record<string, unknown>>;
   interrupt?: { turn: number; after_ms: number };
+  decision_prefix?: { role: "caller" | "agent"; text: string }[];
   checks: Check[];
   persona?: string;
   repeats?: number;
@@ -92,6 +93,7 @@ export type Project = {
       version: string;
       tools: string;
       mock_tools: string[];
+      decision_prefix?: boolean;
       launch_issue?: string;
       mode: string;
       speech: Partial<Record<SpeechRole, SpeechProfile[]>>;

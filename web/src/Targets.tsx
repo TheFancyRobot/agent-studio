@@ -93,6 +93,8 @@ export function setupSummary(
         : target.tools + " tools",
     profile("tts", "Caller voice "),
     profile("stt", "Reply transcription "),
+    scenario.decision_prefix &&
+      "Decision prefix · " + scenario.decision_prefix.length + " messages",
     !manual && scenario.persona && "Caller " + recipient("caller"),
     checks.some((c) => c.kind === "judge") && "Judge " + recipient("judge"),
     checks.some((c) => c.kind === "evaluator") &&
