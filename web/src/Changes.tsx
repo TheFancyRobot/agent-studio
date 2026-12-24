@@ -82,6 +82,18 @@ export function Changes({
   const pending = useRef(restore);
   const [removed, setRemoved] = useState(false);
   useEffect(() => {
+    if (!pending.current) return;
+    function cancelRestore() {
+      pending.current = undefined;
+    }
+    document.addEventListener("keydown", cancelRestore);
+    document.addEventListener("pointerdown", cancelRestore);
+    return () => {
+      document.removeEventListener("keydown", cancelRestore);
+      document.removeEventListener("pointerdown", cancelRestore);
+    };
+  }, []);
+  useEffect(() => {
     if (!result || !pending.current) return;
     const snapshot = pending.current;
     pending.current = undefined;

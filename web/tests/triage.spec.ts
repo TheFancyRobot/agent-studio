@@ -132,5 +132,28 @@ test("review open triage in the optional inbox", async ({ page, request }) => {
   await row.press("Enter");
   await button("Back to Review inbox").press("Enter");
   await expect(row).toBeFocused();
+  await row.press("Enter");
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/api/runs?*inbox=true*", async (route) => {
+    const response = await route.fetch();
+    await held;
+    await route.fulfill({ response });
+  });
+  try {
+    await button("Back to Review inbox").press("Enter");
+    await inbox.getByRole("searchbox").focus();
+    await page.keyboard.press("Tab");
+    const search = inbox.getByRole("button", { name: "Search", exact: true });
+    await expect(search).toBeFocused();
+    release();
+    await expect(row).toBeVisible();
+    await expect(search).toBeFocused();
+  } finally {
+    release();
+  }
+
   expect(await count()).toBe(before);
 });

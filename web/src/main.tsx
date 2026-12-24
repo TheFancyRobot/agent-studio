@@ -3215,11 +3215,20 @@ function App() {
           }}
         >
           <Changes
-            key={window.history.state?.investigation ?? dialog}
+            key={dialog + ":" + (window.history.state?.investigation ?? "")}
             restore={restore}
             inbox={dialog === "review-inbox"}
             openInbox={
-              dialog === "changes" ? () => modal("review-inbox") : undefined
+              dialog === "changes"
+                ? () => {
+                    setRestore(undefined);
+                    window.history.replaceState(
+                      { ...window.history.state, investigation: undefined },
+                      "",
+                    );
+                    modal("review-inbox");
+                  }
+                : undefined
             }
             open={selectRun}
             historySearch={dialog === "history" ? filter.trim() : undefined}
