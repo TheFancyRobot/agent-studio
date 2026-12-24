@@ -200,7 +200,10 @@ def test_corrupt_audio_page_blocks_open_and_preserves_files(root):
     database.write_bytes(damaged)
     with pytest.raises(ValueError, match="authentication failed"):
         Workspace(root)
-    assert database.read_bytes() == damaged
+    backup = root.parent / "backup"
+    with pytest.raises(ValueError, match="authentication failed"):
+        storage.rotate_key(root, backup)
+    assert database.read_bytes() == damaged and not backup.exists()
 
 
 def test_failed_key_sync_can_retry(tmp_path, monkeypatch):
@@ -735,5 +738,31 @@ def test_rotate_key_rollback_and_plaintext_refusal(root, monkeypatch):
     with pytest.raises(OSError, match="interrupted"):
         storage.rotate_key(root, backup)
     assert (folder / storage.HEADER).read_bytes() == header
+    with storage.storage(root) as (_, encrypted):
+        assert encrypted
+
+
+def test_rotate_key_reports_installed_copy_on_final_sync_error(root, monkeypatch):
+    before = root.parent / "original.key"
+    after = root.parent / "new.key"
+    backup = root.parent / "backup"
+    storage.keygen(before)
+    monkeypatch.setenv("STUDIO_KEY_FILE", str(before))
+    init(root)
+    sync = storage.sync_directory
+
+    def fail_after_install(path):
+        if path == root:
+            raise OSError("cannot sync")
+        sync(path)
+
+    monkeypatch.setattr(storage, "sync_directory", fail_after_install)
+    with pytest.raises(ValueError, match="installed.*verify both copies"):
+        storage.rotate_key(root, backup, after)
+    with storage.storage(backup) as (_, encrypted):
+        assert encrypted
+    with pytest.raises(ValueError, match="Cannot open"):
+        Workspace(root)
+    monkeypatch.setenv("STUDIO_KEY_FILE", str(after))
     with storage.storage(root) as (_, encrypted):
         assert encrypted

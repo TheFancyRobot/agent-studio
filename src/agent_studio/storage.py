@@ -581,7 +581,13 @@ def _migrate(root, backup, *, rotate, key_file):
                 except OSError:
                     (backup / ".agent-studio").rename(folder)
                     raise
-                sync_directory(root)
+                try:
+                    sync_directory(root)
+                except OSError:
+                    raise ValueError(
+                        "New encrypted history installed but directory sync failed. "
+                        "Preserve all keys and verify both copies before restarting."
+                    ) from None
                 _offer(folder, key[1], password)
             finally:
                 if stage.exists() and folder.exists():

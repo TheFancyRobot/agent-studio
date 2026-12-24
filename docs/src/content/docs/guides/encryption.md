@@ -147,6 +147,7 @@ To test recovery, restore the directory and definition into a separate workspace
 - **Missing recording** or **unexpected file** — restore the original WAVs first. Inspect unknown files, links and SQLite sidecars. Never discard a journal to force migration.
 - **Evidence authentication failed** — Studio stopped before serving damaged evidence. Preserve the files and recover from a known good backup.
 - **Cannot open history** — check the selected account and key file. Restore the matching header and database together. Preserve the damaged directory for recovery.
+- **New encrypted history installed but directory sync failed** — the replacement moved into place, but the filesystem did not confirm the change. Keep Studio stopped. Preserve both copies and all keys, check the storage device and verify each copy with its matching key and project definition before restarting. Avoid retrying rotation against an unknown copy.
 - **Interrupted migration** — stop all writers and preserve both directories. If the original `.agent-studio/` is still present, move `.agent-studio-staging/` to a safe location outside the project. If the original has moved, first restore the backup's entire `.agent-studio/` directory to its original name while Studio is stopped. Move staging aside, verify the original history and retry with a new backup name. Never initialize over a partial restore.
 
 ## Related controls
