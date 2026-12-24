@@ -96,6 +96,8 @@ Capture warnings from the team server’s standard error in a private, size-limi
 
 In the disposable exercise, submit an invalid invitation. Expect a single begin warning with no code, account, IP address, URL or cookie. A database outage produces HTTP 503. A wrong origin can be rejected before sign-in. Neither counts as a failed ceremony. A correctly formatted service key can still be unknown or expired. Its access denial is indistinguishable to the caller from missing permissions.
 
+To rehearse a local alert, configure a test collector to count only the exact begin message. In one minute, submit five fictional invalid invitations over HTTPS. Have the collector flag the third rejection once for that window. Expect five events and one alert. Keep [cleanup failures](/agent-studio/reference/team-access/#apply-a-retention-policy) in a separate counter. Verify that a successful ceremony and a wrong origin add nothing to the begin count. Choose thresholds and delivery separately for your installation.
+
 The warnings cannot identify a person. Do not collect raw requests for diagnosis. Check the server clock, TLS origin and invitation validity, then start a new ceremony. Limit the warning rate and storage in your log collector. The server provides no external alerts or lockouts.
 
 ## Recover a lost or exposed passkey

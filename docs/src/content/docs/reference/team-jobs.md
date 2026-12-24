@@ -119,6 +119,20 @@ This removes a pending local approval. It does not cancel the server job or stop
 
 Dispatch removes the approval before trying to start the job. It checks the server state, current grants, encrypted request, approved revision and local configuration again. An expired window, missing key, connection problem or mismatch can consume an approval without starting a run. Check the original job ID before scheduling again. Recover a running job using the procedure below. Never schedule a replacement simply because the worker disconnected.
 
+### Check the window before leaving a worker unattended
+
+Use separate jobs on `demo-fixed` in a disposable team and encrypted worker workspace. Give yourself enough time to check each approval before it starts. Use the worker’s clock and inspect the original IDs on the server after every dispatch.
+
+| Change before dispatch | Expected result |
+| --- | --- |
+| Run `unschedule`, then wait until the start | The local list omits the approval. The server still shows a queued job. |
+| Wait until after the deadline | The worker reports expiry and consumes the approval. The job stays queued. |
+| Cancel the job on the server | Dispatch cannot claim the cancelled job. |
+| Remove the submitter’s start permission | The server cancels the job when the worker tries to claim it. |
+| Edit the worker’s copy of the published YAML | The revision check stops the launch. Restore the reviewed copy before testing another job. |
+
+Expect zero new local runs in all five cases. Cancel any leftover queued jobs on the server. Then approve a fresh job and dispatch within the window. Check that only one suite ran and a second dispatch reports **No job due.** With [summary sharing](#limit-an-environments-summaries) disabled before pickup, only the worker has the result. After restoring a worker backup, inspect `team scheduled` and remove old approvals before enabling dispatch.
+
 ## Submit from a service
 
 Use a current [service credential](/agent-studio/reference/team-access/#rotate-a-service-key-with-the-cli) in the client terminal. Pause the rotation exercise after issuing the first key and before revoking it, or substitute another active key file below. Keep the origin and key file under operator control. Replace the version and revision with the current catalog values. Generate **one** new job UUID for each deliberately new test.
