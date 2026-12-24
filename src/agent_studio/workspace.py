@@ -1360,14 +1360,13 @@ class Workspace:
             "mode": "local mock text",
             "cases": [
                 {
-                    "id": case["id"],
+                    "id": cases[index]["id"] if cases else scenario.id,
+                    **({} if cases else {"name": scenario.name}),
                     "turns": scenario.turns,
                     "checks": [check.model_dump() for check in scenario.checks],
                 }
-                for case, scenario in zip(cases, scenarios)
-            ]
-            if cases
-            else [{"id": s.id, "name": s.name} for s in scenarios],
+                for index, scenario in enumerate(scenarios)
+            ],
         }
         preview["preview"] = digest([self.preview_session, requested.model_dump(), preview])
         return preview, groups, scenarios
