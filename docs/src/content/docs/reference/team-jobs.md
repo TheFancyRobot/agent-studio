@@ -116,6 +116,8 @@ revision=replace_with_catalog_revision
 
 Expect `accepted` on submission. Use status to learn the current state. To withdraw the job before approval, use `team cancel` with the same arguments as `team status`. Exit 2 means the operation could not be confirmed. Recheck the scope, permissions, publication and server configuration.
 
+A successful cancellation returns the job `id` and `state` of `cancelled`. The server includes `version` only when you have both `project.read` and `evidence.read` in that environment. This also applies when you repeat a cancellation. Update CLI and MCP clients before the server. Older clients require a version and can report an unconfirmed cancellation even when it succeeded. Retry with the updated client and the same job ID.
+
 For [team MCP](/agent-studio/reference/team-access/#check-a-service-over-https), pass `organization`, `project` and `environment` to every tool. For HTTPS use the same service bearer credentials, no cookies or Origin header, and POST JSON with `Content-Type: application/json` under `/v1/jobs/clinic/booking/sandbox/`.
 
 | MCP tool | Additional arguments | HTTPS suffix and body |
