@@ -47,6 +47,8 @@ Open a finished run and choose **Preview report** in Evaluation. Wait for every 
 
 By default there is no delivery option. A server operator can [enable a reporter or integration](/agent-studio/reference/plugins/#render-and-deliver-launch-reports). Review the exact text, the integration name and version, and the destination configured by the operator. A custom reporter can change or omit counts. Compare the reporter text with the original decision and counts above it. In the API, compare `text` against `gate`. Only the report text and request ID go to the integration.
 
+Check **Official decision** separately from **Exact outgoing text**. The destination label comes from the server operator. If you see **Destination unknown** or the label is unfamiliar, choose **Cancel** and confirm the recipient with the operator. A changed destination label or integration requires a fresh preview. Check for an earlier delivery first because a different label changes the request ID.
+
 - Close the preview to leave without sending. Choose **Publish report** only when you intend to share this text. An acknowledgement means the integration accepted the request. Check the destination to verify delivery.
 - If the preview expired, reopen it and check the text again. If a request timed out or the connection was lost, check for the request ID at the destination **before** trying again. Studio never retries automatically.
 

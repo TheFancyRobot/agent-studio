@@ -47,11 +47,11 @@ The `--examples` flag adds the same tests during initialization. Skip `init` whe
 1. Choose **Reschedule an appointment**. Leave **Target** set to **demo**. Run the test.
 2. Execution completes. The verdict is **Fail**. Select **Book the requested day**. Event 4 shows a request for Thursday despite the caller asking for Friday.
 3. Choose **Pin this run**. Select **Run again**, choose **demo-fixed**, add a change reference such as `fix-17` and choose **Run test**.
-4. Expect **Pass**. Compare with the pinned run. The caller turns and criteria stayed the same. The tool arguments changed.
+4. Expect **Pass**. Compare with the pinned run. The caller turns and criteria stayed the same. Under **Baseline comparison**, choose **Show changed arguments**. Expect `day` to change from Thursday to Friday. Use **Baseline event #4** and **Current event #4** to check each recorded call. Only open private arguments where it’s safe to read them. Studio compares a cited call when that tool occurs once in the same turn on each side. For repeated calls, open the individual event links.
 
 To try an unscripted conversation, choose **Interactive**. If the scenario has multiple attempts, **Edit attempts** takes you to the saved scenario setting. Changing it also affects scripted runs. Choose a single-attempt scenario to leave the original unchanged.
 
-Choose **Start session**. Type a caller message and choose **Send**. Scroll up to read earlier turns and use **Jump to latest reply** to catch up. Choose **End and evaluate** to grade the turns you sent. Studio asks before discarding unsent text. **Cancel run** stops the run after confirmation. Saved transcript events and recordings from completed attempts stay in history. Studio discards any pending recording and unsent microphone audio. A partial attempt may receive an inconclusive grade.
+Choose **Start session**. Type a caller message and choose **Send**. Scroll up to read earlier turns and use **Jump to latest reply** to catch up. Choose **End and evaluate** to grade the turns you sent. Studio asks before discarding unsent text. If a session ends elsewhere while you are typing, copy the unsent message if needed, then choose **Discard unsent message** to clear it and allow Follow to resume. **Cancel run** stops the run after confirmation. Saved transcript events and recordings from completed attempts stay in history. Studio discards any pending recording and unsent microphone audio. A partial attempt may receive an inconclusive grade.
 
 You can draft the next message as soon as the input returns. A late acknowledgment preserves newer text. If a send fails, check the transcript before resending. The demo only recognizes a few scheduling phrases. [Configure models and speech in Settings](/agent-studio/guides/settings/) or [connect a real agent](/agent-studio/guides/connect/) for natural conversation.
 
@@ -76,6 +76,8 @@ On small screens, open **Toggle navigation**. **Search workspace** filters scena
 To skip long lists, press Tab from the search field, then Enter on **Skip results**. Selecting a scenario or run also moves focus to its heading. Tab reaches the actions. Shift+Tab, then Enter on **Back to search**, returns to your query. Escape or **Close** in the navigation drawer returns to the toggle.
 
 Open a run and select a graded check with an evidence number. Press Enter to move keyboard focus to its first cited event. Studio highlights every citation for that check. Use **Back to check** on the first event to return to the judgment.
+
+To share that judgment, choose **Copy evidence link** beside the run ID. The link includes the run, grade and attempt numbers and the event number when there is a citation. If the browser blocks copying, copy the selected address manually. The recipient needs access to the same workspace. A saved link still opens the chosen grade after a rejudge. Check **Latest grade** or **Historical grade** in Evaluation. If the evidence is unavailable, check the link before choosing **Open latest result**. That grade may differ.
 
 Use **Add triage note** to start in the owner field. Tab through the disposition and note. Saving or cancelling returns focus to **Add triage note**. Press Escape in a report preview to return to **Preview report** when no publication is running.
 

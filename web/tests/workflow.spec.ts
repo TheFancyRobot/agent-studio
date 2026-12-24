@@ -241,6 +241,7 @@ test("phone composer follows five replies and protects the final unsent turn", a
   await b("End and evaluate").click();
   await b("Discard and evaluate").click();
   await expect(b("Run again")).toBeEnabled();
+  await expect(b("Discard unsent message")).toHaveCount(0);
 });
 test("a capacity retry preserves the key and an unknown selection ends retries", async ({
   page,

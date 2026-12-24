@@ -121,10 +121,12 @@ The operator selects one evaluator per workspace process. Scenario files can spe
 After [installing the example](#try-the-example), restart the server with either or both roles enabled.
 
 ```sh
-STUDIO_REPORTER_PLUGIN=echo STUDIO_INTEGRATION_PLUGIN=echo .venv/bin/agent-studio serve ../booking-lab
+STUDIO_REPORT_DESTINATION_LABEL="Echo memory" STUDIO_REPORTER_PLUGIN=echo STUDIO_INTEGRATION_PLUGIN=echo .venv/bin/agent-studio serve ../booking-lab
 ```
 
 Run the booking suite against **demo** and [preview its report](/agent-studio/guides/verification/#preview-and-publish-a-launch-report). Expect `Decision block. Passed 1. Failed 1. Incomplete 0.` Publishing to **echo** records the request in process memory only. It sends nothing over the network. Restart without these variables to restore JSON previews with delivery disabled.
+
+Set `STUDIO_REPORT_DESTINATION_LABEL` to a public recipient name. With delivery enabled, the preview includes this label as `destination`. Use up to 64 letters, spaces and hyphens, with at most 24 consecutive non-space characters. Missing or invalid labels show as unknown. Never put a secret, URL or customer detail in this field. It only describes the destination. Studio cannot see routing changes inside a plugin. Update the label and restart Studio when changing recipients.
 
 Register the appropriate no-argument factories and declare matching capabilities in the [manifest](#declare-a-backend-plugin). Each factory returns an SDK 1 object with a matching release version. Declare any network, file or credential access. Configure destinations and secrets outside test definitions.
 
@@ -136,7 +138,7 @@ lab = "studio_lab:LabIntegration"
 ```
 
 - **reporter** implements `async render(results)`. Expect a list containing one [gate summary](/agent-studio/guides/verification/#try-a-passing-and-a-failing-gate). Studio passes no raw events, recordings, change references, notes or credentials in this argument. Return nonblank plain text of at most 16,000 characters. Use line feeds for newlines. Tabs and ordinary right-to-left text are supported. Studio rejects terminal controls and explicit bidirectional formatting controls. Rendering must have no delivery side effects.
-- **integration** implements `async publish(report, request_id)`. Accept the exact preview string and return Python `None` on acceptance. Persistently deduplicate on the request ID at the destination. Identical previews for members of the same launch share the ID when plugin identities match. Changed text or plugin versions produce a different ID. Keep output deterministic and check for prior delivery before retrying.
+- **integration** implements `async publish(report, request_id)`. Accept the exact preview string and return Python `None` on acceptance. Persistently deduplicate on the request ID at the destination. Identical previews for members of the same launch share the ID when plugin identities match. Changed text, destination labels or plugin versions produce a different ID. Keep output deterministic and check for prior delivery before retrying.
 
 Studio applies a cooperative ten-second timeout per operation and suppresses plugin exception details. A failed render produces no token. Publication consumes the token before contacting the integration. Overlapping sends with the same ID are rejected within the process. A timeout can follow a successful delivery. Studio has no durable outbound queue or delivery ledger.
 

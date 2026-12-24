@@ -59,7 +59,8 @@ import {
   type Result,
 } from "./types";
 import { Triage } from "./Triage";
-import { Changes } from "./Changes";
+import { Baseline, Copy, readEvidence, evidenceHash } from "./Evidence";
+import { Changes, type Investigation } from "./Changes";
 import {
   TargetChoices,
   describeProfile,
@@ -78,18 +79,31 @@ const date = (s: string) =>
     hour: "numeric",
     minute: "2-digit",
   });
+type ReferenceDraft = { value: string; previous: string };
+type Judgment = {
+  grade: number;
+  outcome: string;
+  reason: string;
+  event: string;
+};
+
 function ReferenceOutcome({
+  draft,
+  edit,
   check,
   previous,
   disabled,
   onSave,
 }: {
   check: Result;
+  draft?: ReferenceDraft;
+  edit: (draft?: ReferenceDraft) => void;
   previous: string;
   disabled: boolean;
   onSave: (value: string) => void;
 }) {
-  const [value, setValue] = useState(previous);
+  const value = draft?.value ?? previous;
+  const stale = draft && draft.previous !== previous;
   return (
     <div className="mt-2 space-y-2">
       <p className="text-sm wrap-anywhere">
@@ -101,9 +115,15 @@ function ReferenceOutcome({
         <select
           aria-label={"Reference outcome for " + check.name}
           className="select select-sm w-full mt-1"
-          disabled={disabled}
+          disabled={disabled || stale}
           value={value}
-          onChange={(e) => setValue(e.target.value)}
+          onChange={(e) =>
+            edit(
+              e.target.value === previous
+                ? undefined
+                : { value: e.target.value, previous },
+            )
+          }
         >
           <option value="unset">Unlabeled</option>
           <option value="pass">Pass</option>
@@ -113,13 +133,20 @@ function ReferenceOutcome({
       </label>
       <div className="flex flex-wrap items-center gap-2">
         <button
-          disabled={disabled || value === previous}
+          disabled={disabled || stale || value === previous}
           className="btn btn-sm"
           onClick={() => onSave(value)}
         >
           Save reference
         </button>
-        {value !== previous ? (
+        {stale ? (
+          <p role="alert">
+            Reference changed.{" "}
+            <button className="linkbtn" onClick={() => edit()}>
+              Discard draft
+            </button>
+          </p>
+        ) : value !== previous ? (
           <span className="muted text-sm">Unsaved</span>
         ) : (
           previous !== "unset" && (
@@ -138,6 +165,10 @@ function ReferenceOutcome({
 }
 
 function ManualReview({
+  interrupted,
+  draft,
+  edit,
+  version,
   check,
   events,
   disabled,
@@ -145,17 +176,23 @@ function ManualReview({
 }: {
   check: Result;
   events: Item[];
+  interrupted: boolean;
+  draft?: Judgment;
+  edit: (draft?: Judgment) => void;
+  version: number;
   disabled: boolean;
-  onSave: (
-    outcome: string,
-    reason: string,
-    event: number,
-    accepted: () => void,
-  ) => void;
+  onSave: (outcome: string, reason: string, event: number) => void;
 }) {
-  const [outcome, choose] = useState("");
+  const current = draft ?? {
+    grade: version,
+    outcome: "",
+    event: "",
+    reason: "",
+  };
+  const { outcome, reason, event } = current;
+  const stale = current.grade !== version || interrupted;
   return (
-    <details className="mt-2 text-sm wrap-anywhere">
+    <details open={!!draft} className="mt-2 text-sm wrap-anywhere">
       <summary className="linkbtn cursor-pointer">
         {check.manual_client ? "Revise judgment" : "Review manually"}
       </summary>
@@ -163,20 +200,17 @@ function ManualReview({
         className="mt-2 space-y-2"
         onSubmit={(e) => {
           e.preventDefault();
-          const form = e.currentTarget;
-          const data = new FormData(form);
-          onSave(
-            outcome,
-            String(data.get("reason")).trim(),
-            Number(data.get("event")),
-            () => {
-              choose("");
-              form.reset();
-              form.closest("details")?.removeAttribute("open");
-            },
-          );
+          if (!disabled && !stale)
+            onSave(outcome, reason.trim(), Number(event));
         }}
       >
+        {stale && (
+          <p role="alert">
+            Draft from v{current.grade}.{" "}
+            {interrupted ? "Grading was interrupted." : "The grade changed."}{" "}
+            Review the latest evidence before starting again.
+          </p>
+        )}
         <p>
           {check.turn ? "Turn " + check.turn + " · " : ""}
           {check.expect}
@@ -184,11 +218,11 @@ function ManualReview({
         <label className="field">
           Decision
           <select
-            disabled={disabled}
+            disabled={disabled || stale}
             className="select select-sm"
             required
             value={outcome}
-            onChange={(e) => choose(e.target.value)}
+            onChange={(e) => edit({ ...current, outcome: e.target.value })}
           >
             <option value="">Choose a decision</option>
             <option value="pass">Pass</option>
@@ -199,9 +233,10 @@ function ManualReview({
         <label className="field">
           Supporting event
           <select
-            disabled={disabled}
+            disabled={disabled || stale}
             className="select select-sm min-w-0"
-            name="event"
+            value={event}
+            onChange={(e) => edit({ ...current, event: e.target.value })}
             required={outcome !== "inconclusive"}
           >
             <option value="">
@@ -219,9 +254,10 @@ function ManualReview({
         <label className="field">
           Reason
           <textarea
-            disabled={disabled}
+            disabled={disabled || stale}
             required
-            name="reason"
+            value={reason}
+            onChange={(e) => edit({ ...current, reason: e.target.value })}
             maxLength={8000}
             className="textarea"
             rows={2}
@@ -230,9 +266,23 @@ function ManualReview({
         <p className="muted">
           Adds a grading version. The original merge gate stays unchanged.
         </p>
-        <button className="btn btn-sm" type="submit" disabled={disabled}>
+        <button
+          className="btn btn-sm"
+          type="submit"
+          disabled={disabled || stale}
+        >
           Save judgment
         </button>
+        {draft && (
+          <button
+            type="button"
+            className="btn btn-sm btn-ghost"
+            disabled={disabled}
+            onClick={() => edit()}
+          >
+            Discard draft
+          </button>
+        )}
       </form>
     </details>
   );
@@ -622,7 +672,12 @@ function Verification({
       )}
       <div className="flex flex-wrap gap-x-4 gap-y-2">
         {(!gate || gate.pending > 0) && (
-          <button disabled={loading} className="linkbtn" onClick={check}>
+          <button
+            disabled={loading}
+            aria-busy={loading}
+            className="linkbtn"
+            onClick={check}
+          >
             {gate ? "Refresh verification" : "Check merge gate"}
           </button>
         )}
@@ -657,9 +712,10 @@ function Verification({
               compare(false);
               rejudge(baseline);
             }}
-            open={(member) => {
+            open={(member, original) => {
               compare(false);
-              open(member, 0);
+              if (original) location.hash = evidenceHash(member, 1, 1);
+              else open(member, 0);
             }}
           />
         </Modal>
@@ -788,7 +844,11 @@ function App() {
   const [selected, pick] = useState<string>(
     () => window.history.state?.scenario ?? "",
   );
-  const [id, open] = useState(location.hash.slice(1));
+  const [link, setLink] = useState(readEvidence);
+  const [id, open] = useState(link.id);
+  const pendingEvent = useRef(link.event);
+  const investigations = useRef(new Map<string, Investigation>());
+  const [restore, setRestore] = useState<Investigation>();
   const [run, view] = useState<Run>();
   // A stream event can finish the run before history refreshes.
   function display(snapshot?: Run, rows?: Summary[]) {
@@ -832,6 +892,8 @@ function App() {
   const [template, setTemplate] = useState<{
     draft: Scenario;
     generation: number;
+    hash: string;
+    state: unknown;
   }>();
   const [error, fail] = useState("");
   const [refreshError, refreshFailed] = useState("");
@@ -849,18 +911,53 @@ function App() {
   const [refreshingTargets, setRefreshingTargets] = useState(false);
   const [targetStatus, setTargetStatus] = useState("");
   const attemptedCatalogs = useRef(new Set<string>());
-  const [chosenAttempt, selectAttempt] = useState<number>();
-  const [edition, selectEdition] = useState(-1);
+  const [chosenAttempt, selectAttempt] = useState(
+    link.attempt ? link.attempt - 1 : undefined,
+  );
+  const [edition, selectEdition] = useState(link.grade ? link.grade - 1 : -1);
+  const [judgments, setJudgments] = useState<
+    Record<string, Judgment | undefined>
+  >({});
+  const [references, setReferences] = useState<
+    Record<string, ReferenceDraft | undefined>
+  >({});
+  const [triaging, setTriaging] = useState(false);
   const [selectedCheck, inspect] = useState<number>();
-  const [baseline, compare] = useState<Comparison>();
+  const [baseline, compare] = useState<{ diff: Comparison; previous: Run }>();
   const [mode, modeSet] = useState("Scripted");
-  const [follow, setFollow] = useState(false);
-  const first = useRef(true);
+  const [follow, setFollow] = useState<boolean | "paused">(false);
+  const editing =
+    loading ||
+    capturing ||
+    !!message.text ||
+    triaging ||
+    Object.values(judgments).some(Boolean) ||
+    Object.values(references).some(Boolean);
+  function resumeFollow() {
+    setFollow(true);
+    if (history.length) show(history[0].id);
+  }
+  const advance = useEffectEvent((next: string, latest?: number) => {
+    if (follow !== true || next === id) return;
+    if (
+      editing ||
+      (edition >= 0 && edition + 1 !== latest) ||
+      reading ||
+      document.querySelector(
+        "dialog[open]:not(:has(> .sidebar)), main [aria-busy=true]",
+      )
+    )
+      setFollow("paused");
+    else show(next);
+  });
+  const first = useRef(!link.id);
   const serial = useRef(0);
   const runUpdates = useRef(0);
   const projectRequests = useRef(0);
   const appliedProject = useRef(0);
   const navigation = useRef(0);
+  // A draft belongs to one evidence view, even between grades of the same run.
+  const draftView = useRef(0);
   function closeNavigation() {
     modal((current) => (current === "navigation" ? "" : current));
   }
@@ -884,33 +981,55 @@ function App() {
       ticket,
     );
   }
+  function savedJudgment(key: string, version: number) {
+    // A manual save adds exactly one grade and changes only the submitted check.
+    setJudgments((existing) => {
+      const next = { ...existing };
+      delete next[key];
+      for (const [k, v] of Object.entries(next))
+        if (v?.grade === version) next[k] = { ...v, grade: version + 1 };
+      return next;
+    });
+  }
   function reset() {
-    inspect(undefined);
-    selectAttempt(undefined);
-    selectEdition(-1);
     compare(undefined);
     write({ text: "" });
     focusReply.current = false;
     confirm(undefined);
     readEarlier(false);
   }
-  function show(value: string, scenarioId = "") {
+  function show(
+    value: string,
+    scenarioId = "",
+    destination?: ReturnType<typeof readEvidence>,
+    returnTo?: string,
+  ) {
     if (
-      location.hash.slice(1) !== value ||
-      (!value && (window.history.state?.scenario ?? "") !== scenarioId)
+      !destination &&
+      (returnTo ||
+        location.hash.slice(1) !== value ||
+        (!value && (window.history.state?.scenario ?? "") !== scenarioId))
     )
       window.history.pushState(
-        value ? null : { scenario: scenarioId },
+        value ? (returnTo ? { returnTo } : null) : { scenario: scenarioId },
         "",
         value ? "#" + value : location.pathname,
       );
+    draftView.current++;
     if (value !== id || (!value && scenarioId !== selected)) {
       navigation.current++;
       open(value);
+      setJudgments({});
+      setReferences({});
       accept([]);
       view(undefined);
     }
-    reset();
+    if (value !== id || !destination) reset();
+    setLink(destination ?? { id: value });
+    pendingEvent.current = destination?.event;
+    selectAttempt(destination?.attempt ? destination.attempt - 1 : undefined);
+    selectEdition(destination?.grade ? destination.grade - 1 : -1);
+    inspect(undefined);
     fail("");
     if (narrow.matches) window.scrollTo(0, 0);
   }
@@ -948,11 +1067,21 @@ function App() {
       modal("navigation");
     } else searchInput.current?.focus();
   }
-  function selectRun(key: string) {
+  function selectRun(key: string, investigation?: Investigation) {
+    let returnTo;
+    if (investigation) {
+      returnTo = crypto.randomUUID();
+      investigations.current.set(returnTo, investigation);
+      window.history.replaceState(
+        { ...window.history.state, investigation: returnTo },
+        "",
+      );
+    }
+    setRestore(undefined);
     focusDestination.current = "task";
     modal("");
     setFollow(false);
-    show(key);
+    show(key, "", undefined, returnTo);
   }
   function selectScenario(key: string) {
     focusDestination.current = "task";
@@ -984,16 +1113,22 @@ function App() {
           : "Discard your unsaved draft and leave this run?",
       )
     ) {
-      window.history.pushState(null, "", "#" + id);
+      window.history.pushState(template?.state, "", template?.hash ?? "#" + id);
       return;
     }
     if (dialog === "failure" || dialog === "draft") {
       setTemplate(undefined);
       modal("");
     }
+    const state = window.history.state;
+    const investigation = investigations.current.get(state?.investigation);
+    setRestore(investigation);
+    if (investigation) modal(investigation.allRuns ? "history" : "changes");
+    else if (dialog === "history" || dialog === "changes") modal("");
     if (location.hash) {
       setFollow(false);
-      show(location.hash.slice(1));
+      const destination = readEvidence();
+      show(destination.id, "", destination);
     } else {
       scenario(window.history.state?.scenario ?? "");
     }
@@ -1044,9 +1179,9 @@ function App() {
         if (first.current) {
           first.current = false;
           if (!id && rows.length && home === "Latest run") show(rows[0].id);
-          if (home === "Follow runs") setFollow(true);
+          if (!id && home === "Follow runs") setFollow(true);
         }
-        if (follow && rows.length && id !== rows[0].id) show(rows[0].id);
+        if (rows.length) advance(rows[0].id, current?.grades.length);
         const idle =
           current &&
           !current.busy &&
@@ -1204,20 +1339,40 @@ function App() {
     loading,
     run?.live?.turn,
   ]);
+  useLayoutEffect(() => {
+    if (!run || !pendingEvent.current || document.querySelector("dialog[open]"))
+      return;
+    const event = pendingEvent.current;
+    pendingEvent.current = undefined;
+    const check = run.grades
+      .at(edition)
+      ?.attempts[chosenAttempt ?? 0]?.checks.findIndex((c) =>
+        c.evidence.includes(event),
+      );
+    if (check !== undefined && check >= 0) inspect(check);
+    jumpTo("event-" + event);
+  }, [run, link, edition, chosenAttempt]);
+  const unavailableRun = id && !run && refreshError && (
+    <div className="p-6 space-y-3">
+      <p role="alert">
+        {refreshError === "Unknown run"
+          ? "This run is unavailable in this workspace. Check the link and the workspace that created it."
+          : "Could not open this run. Retrying… " + refreshError}
+      </p>
+      <button className="btn" onClick={() => show("")}>
+        Open project
+      </button>
+    </div>
+  );
   if (!project)
     return (
-      <div className="p-8">
-        <span role="status">
+      unavailableRun || (
+        <div className="p-8" role="status">
           {refreshError
             ? "Could not open workspace. Retrying… " + refreshError
             : "Opening workspace…"}
-        </span>
-        {refreshError && id && (
-          <button className="btn ml-3" onClick={() => show("")}>
-            Open project
-          </button>
-        )}
-      </div>
+        </div>
+      )
     );
   const p = project;
   const providerAccounts = p.credentials_enabled
@@ -1257,6 +1412,31 @@ function App() {
       : gradePart?.checks.find((c) => c.outcome === "fail");
   const pin = s && p.pins[s.id];
   const version = edition === -1 ? (run?.grades.length ?? 0) : edition + 1;
+  const unavailable =
+    run &&
+    (link.invalid ||
+      (link.grade !== undefined &&
+        (!gradePart ||
+          !part ||
+          (link.event && !events.some((e) => e.id === link.event)))));
+  const hash = evidenceHash(
+    run?.id ?? id,
+    version,
+    attempt + 1,
+    link.event ?? focus?.evidence[0],
+  );
+  function selectEvidence(grade: number, index: number, event?: number) {
+    selectEdition(grade - 1);
+    const hash = evidenceHash(id, grade, index + 1, event);
+    window.history.replaceState(window.history.state, "", hash);
+    setLink(readEvidence());
+  }
+  function changeAttempt(index: number) {
+    selectAttempt(index);
+    if (grade) selectEvidence(version, index);
+    inspect(undefined);
+  }
+  const backTo = investigations.current.get(window.history.state?.returnTo);
   const calibration = run?.calibration?.[version - 1];
   const suggestion = history.find(
     (r) =>
@@ -1442,6 +1622,7 @@ function App() {
         if (generation === navigation.current) rejected?.();
         throw error;
       }
+      if (generation !== navigation.current) return;
       accepted?.();
       const before = runUpdates.current;
       const updated = await api<Run>("runs/" + id);
@@ -1450,6 +1631,8 @@ function App() {
         // A later grade cannot change the suite’s original launch results.
         if (acceptedIds.length === 1) accept([]);
         selectEdition(-1);
+        window.history.replaceState(window.history.state, "", "#" + id);
+        setLink({ id });
         inspect(undefined);
       }
       if (before === runUpdates.current) {
@@ -1640,8 +1823,13 @@ function App() {
                 <input
                   className="toggle toggle-xs toggle-primary"
                   type="checkbox"
-                  checked={follow}
-                  onChange={(e) => setFollow(e.target.checked)}
+                  checked={follow === true}
+                  disabled={follow === "paused" && editing}
+                  onChange={(e) =>
+                    follow === "paused"
+                      ? resumeFollow()
+                      : setFollow(e.target.checked)
+                  }
                 />
                 Follow
               </label>
@@ -1728,6 +1916,21 @@ function App() {
               ""
             )}
           </div>
+          {follow === "paused" && (
+            <div className="p-2 bg-info/10 flex items-center gap-2 flex-wrap">
+              <span role="status">
+                New run available. Follow paused.
+                {editing && " Finish editing to resume."}
+              </span>
+              <button
+                className="btn btn-sm"
+                disabled={editing || !history.length}
+                onClick={resumeFollow}
+              >
+                Resume Follow
+              </button>
+            </div>
+          )}
           {pending && (
             <section className="p-3 space-y-2 wrap-anywhere bg-warning/10">
               <p role="alert">
@@ -1783,7 +1986,7 @@ function App() {
               </div>
             </section>
           )}
-          {refreshError && (
+          {refreshError && !unavailableRun && (
             <div role="status" className="p-3 bg-warning/10 wrap-anywhere">
               Refresh failed. Results may be out of date. Retrying…{" "}
               {refreshError}
@@ -1795,9 +1998,21 @@ function App() {
             </div>
           )}
           {id && !run ? (
-            <p tabIndex={-1} id="opening-run" className="p-6">
-              Opening run…
-            </p>
+            unavailableRun || (
+              <p tabIndex={-1} id="opening-run" className="p-6">
+                Opening run…
+              </p>
+            )
+          ) : unavailable ? (
+            <section className="p-6 space-y-3">
+              <p role="alert">
+                This evidence is unavailable. Check the grade, attempt and event
+                in the link.
+              </p>
+              <button className="btn" onClick={() => show(id)}>
+                Open latest result
+              </button>
+            </section>
           ) : !s ? (
             <section className="pane flex-1">
               <div className="scenario-start max-w-lg mx-auto my-[clamp(1rem,12vh,9rem)]">
@@ -1841,12 +2056,27 @@ function App() {
               <div className="px-5 lg:px-8 py-5 border-b border-base-300 flex flex-wrap items-center justify-between gap-4">
                 <div className="min-w-0 wrap-anywhere">
                   <div className="muted flex flex-wrap items-center gap-2 mb-2">
+                    {backTo && (
+                      <button
+                        className="linkbtn"
+                        onClick={() => window.history.back()}
+                      >
+                        Back to {backTo.allRuns ? "All runs" : "Changes"}
+                      </button>
+                    )}
                     {run ? <History /> : <FlaskConical />}
                     {run ? "Run history" : "Scenarios"}
                     <ChevronRight />
                     <span className="font-mono">
                       {run ? id.slice(0, 8) : s.id}
                     </span>
+                    {run && gradePart && part && (
+                      <Copy
+                        key={hash}
+                        label="Copy evidence link"
+                        value={location.origin + location.pathname + hash}
+                      />
+                    )}
                   </div>
                   <button className="skip" onClick={backToSearch}>
                     Back to search
@@ -2259,10 +2489,7 @@ function App() {
                           {failedAttempt >= 0 && attempt !== failedAttempt ? (
                             <button
                               className="link"
-                              onClick={() => {
-                                selectAttempt(failedAttempt);
-                                inspect(undefined);
-                              }}
+                              onClick={() => changeAttempt(failedAttempt)}
                             >
                               View error on attempt {failedAttempt + 1}
                             </button>
@@ -2326,10 +2553,7 @@ function App() {
                           className="select select-sm mt-3"
                           aria-label="Attempt"
                           value={attempt}
-                          onChange={(e) => {
-                            selectAttempt(+e.target.value);
-                            inspect(undefined);
-                          }}
+                          onChange={(e) => changeAttempt(+e.target.value)}
                         >
                           {run.attempts.map((a, i) => (
                             <option key={i} value={i}>
@@ -2502,6 +2726,27 @@ function App() {
                           )}
                         </div>
                       </div>
+                      {!run.busy && message.text && (
+                        <div className="space-y-2 mt-3">
+                          <p>
+                            The session ended before you sent this message. Copy
+                            it before leaving this run.
+                          </p>
+                          <input
+                            className="input w-full"
+                            aria-label="Unsent message"
+                            readOnly
+                            value={message.text}
+                            onFocus={(e) => e.target.select()}
+                          />
+                          <button
+                            className="btn btn-sm"
+                            onClick={() => write({ text: "" })}
+                          >
+                            Discard unsent message
+                          </button>
+                        </div>
+                      )}
                       {run.busy && (
                         <div
                           ref={composer}
@@ -2608,13 +2853,21 @@ function App() {
                       {checks.length} check{checks.length === 1 ? "" : "s"}
                     </small>
                   </div>
+                  {run && grade && (
+                    <p className="muted mb-2">
+                      v{version} ·{" "}
+                      {version === run.grades.length
+                        ? "Latest grade"
+                        : "Historical grade"}
+                    </p>
+                  )}
                   {run && run.grades.length > 1 && (
                     <select
                       aria-label="Grading version"
                       className="select select-sm w-full mb-3"
                       value={edition === -1 ? run.grades.length - 1 : edition}
                       onChange={(e) => {
-                        selectEdition(+e.target.value);
+                        selectEvidence(+e.target.value + 1, attempt);
                         inspect(undefined);
                       }}
                     >
@@ -2654,6 +2907,8 @@ function App() {
                   <div className="space-y-3">
                     {checks.map((c, i) => {
                       const r = "outcome" in c ? (c as Result) : undefined;
+                      const key = JSON.stringify([attempt, c.name]);
+                      const refKey = version + key;
                       const reference =
                         c.kind === "judge" &&
                         calibration?.rows.find(
@@ -2671,6 +2926,8 @@ function App() {
                             }
                             onClick={() => {
                               inspect(i);
+                              if (r)
+                                selectEvidence(version, attempt, r.evidence[0]);
                               if (r?.evidence.length)
                                 jumpTo("event-" + r.evidence[0]);
                             }}
@@ -2722,14 +2979,27 @@ function App() {
                           </button>
                           {run &&
                             r?.kind === "manual" &&
-                            version === run.grades.length &&
-                            !run.grading_error && (
+                            ((version === run.grades.length &&
+                              !run.grading_error) ||
+                              judgments[key]?.grade === version) && (
                               <ManualReview
-                                key={JSON.stringify([run.id, attempt, r])}
+                                key={key}
+                                version={run.grades.length}
+                                draft={judgments[key]}
+                                edit={(draft) => {
+                                  if (draft && edition < 0)
+                                    selectEvidence(
+                                      version,
+                                      attempt,
+                                      link.event,
+                                    );
+                                  setJudgments({ ...judgments, [key]: draft });
+                                }}
                                 check={r}
                                 events={events}
                                 disabled={loading || run.busy}
-                                onSave={(outcome, reason, event, accepted) =>
+                                interrupted={!!run.grading_error}
+                                onSave={(outcome, reason, event) =>
                                   request(
                                     "manual-grade",
                                     {
@@ -2740,31 +3010,42 @@ function App() {
                                       reason,
                                       event,
                                     },
-                                    accepted,
+                                    () => savedJudgment(key, version),
                                   )
                                 }
                               />
                             )}
                           {reference && run && r && (
                             <ReferenceOutcome
-                              key={JSON.stringify([
-                                run.id,
-                                version,
-                                attempt,
-                                c.name,
-                                reference.expected,
-                              ])}
+                              key={refKey}
+                              draft={references[refKey]}
+                              edit={(draft) => {
+                                if (draft && edition < 0)
+                                  selectEvidence(version, attempt, link.event);
+                                setReferences({
+                                  ...references,
+                                  [refKey]: draft,
+                                });
+                              }}
                               check={r}
                               previous={reference.expected}
                               disabled={loading || run.busy}
                               onSave={(expected) =>
-                                request("calibration", {
-                                  grade: version,
-                                  attempt: attempt + 1,
-                                  check: c.name,
-                                  expected,
-                                  previous: reference.expected,
-                                })
+                                request(
+                                  "calibration",
+                                  {
+                                    grade: version,
+                                    attempt: attempt + 1,
+                                    check: c.name,
+                                    expected,
+                                    previous: reference.expected,
+                                  },
+                                  () =>
+                                    setReferences((existing) => ({
+                                      ...existing,
+                                      [refKey]: undefined,
+                                    })),
+                                )
                               }
                             />
                           )}
@@ -2806,6 +3087,7 @@ function App() {
                   {run && (
                     <Triage
                       key={"triage-" + run.id}
+                      onEditing={setTriaging}
                       run={run}
                       version={version}
                       loading={loading}
@@ -2847,53 +3129,36 @@ function App() {
                                         ? ""
                                         : "&baseline=" + suggestion?.id),
                                   );
+                                  const previous = await api<Run>(
+                                    "runs/" + diff.baseline,
+                                  );
                                   if (generation === navigation.current)
-                                    compare(diff);
+                                    compare({ diff, previous });
                                 })
                               }
                             >
                               Compare with {pin ? "pinned" : "suggested"} run
                             </button>
                           )}
-                          {baseline && baseline.version === version && (
-                            <div className="cardline p-3">
-                              <p>
-                                {baseline.target} ·{" "}
-                                {baseline.baseline.slice(0, 8)} · v
-                                {baseline.baseline_version}
-                              </p>
-                              <p>
-                                {baseline.before} → {grade.verdict}
-                              </p>
-                              {baseline.same_tools === false && (
-                                <p className="text-warning">
-                                  Tool policies or mock responses differ
-                                </p>
-                              )}
-                              {baseline.same_speech === false && (
-                                <p className="text-warning">
-                                  Speech profiles differ
-                                </p>
-                              )}
-                              {!baseline.same_policy && (
-                                <p className="text-warning">
-                                  Grading policies differ
-                                </p>
-                              )}
-                              {!baseline.same_definition && (
-                                <p className="text-warning">
-                                  Definitions differ
-                                </p>
-                              )}
-                              {baseline.checks
-                                .filter((c) => c.attempt === attempt + 1)
-                                .map((c) => (
-                                  <p className="muted mt-2" key={c.name}>
-                                    {c.name} · {c.before ?? "—"} →{" "}
-                                    {c.after ?? "—"}
-                                  </p>
-                                ))}
-                            </div>
+                          {baseline && baseline.diff.version === version && (
+                            <Baseline
+                              key={[
+                                baseline.previous.id,
+                                baseline.diff.baseline_version,
+                              ].join(":")}
+                              {...baseline}
+                              onCurrent={(event, check) => {
+                                selectEvidence(version, attempt, event);
+                                inspect(
+                                  gradePart?.checks.findIndex(
+                                    (c) => c.name === check,
+                                  ),
+                                );
+                                jumpTo("event-" + event);
+                              }}
+                              run={run}
+                              attempt={attempt}
+                            />
                           )}
                           <button
                             className="btn btn-sm w-full"
@@ -2915,9 +3180,18 @@ function App() {
       {(dialog === "changes" || dialog === "history") && (
         <Modal
           title={dialog === "history" ? "All runs" : "Changes"}
-          close={() => modal("")}
+          close={() => {
+            modal("");
+            setRestore(undefined);
+            window.history.replaceState(
+              { ...window.history.state, investigation: undefined },
+              "",
+            );
+          }}
         >
           <Changes
+            key={window.history.state?.investigation}
+            restore={restore}
             open={selectRun}
             historySearch={dialog === "history" ? filter.trim() : undefined}
           />
@@ -2965,13 +3239,18 @@ function App() {
           attempt={attempt + 1}
           close={() => modal("")}
           create={async (include, source) => {
-            const generation = navigation.current;
+            const generation = draftView.current;
             const draft = await api<Scenario>(
               "runs/" + run.id + "/failure-draft",
               { ...source, include_caller: include },
             );
-            if (generation !== navigation.current) return;
-            setTemplate({ draft, generation });
+            if (generation !== draftView.current) return;
+            setTemplate({
+              draft,
+              generation,
+              hash: location.hash,
+              state: window.history.state,
+            });
             modal("draft");
           }}
         />
@@ -3018,10 +3297,14 @@ function App() {
                 disabled={loading}
                 onClick={() => {
                   confirm(undefined);
+                  const discard = () =>
+                    write((draft) =>
+                      draft === message ? { text: "" } : draft,
+                    );
                   if (confirmStop === "cancel") {
                     if (capturing) resetClip((v) => v + 1);
-                    request("cancel");
-                  } else request("turn", { text: null });
+                    request("cancel", {}, discard);
+                  } else request("turn", { text: null }, discard);
                 }}
               >
                 {confirmStop === "cancel"
@@ -3047,7 +3330,7 @@ function App() {
           saved={(v, key) => {
             if (
               dialog === "draft" &&
-              template?.generation !== navigation.current
+              template?.generation !== draftView.current
             )
               return;
             setTemplate(undefined);

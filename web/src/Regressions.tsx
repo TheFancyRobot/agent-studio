@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
-import { api, type Run } from "./types";
+import { Copy } from "./Evidence";
+import { api, type Run, type Summary } from "./types";
 import { AgentVersion } from "./Provenance";
 
+type Choice = Pick<Summary, "id" | "started" | "target" | "change">;
 type Member = {
   id: string;
   target: string;
@@ -52,9 +54,26 @@ export function Regressions({
   preview,
 }: {
   id: string;
-  open: (id: string) => void;
+  open: (id: string, original: boolean) => void;
   preview: (baseline: string) => void;
 }) {
+  const [choices, setChoices] = useState<Choice[]>();
+  const [unavailable, setUnavailable] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    api<Choice[]>(
+      "runs/" + id + "/baselines",
+      undefined,
+      "GET",
+      false,
+      controller.signal,
+    )
+      .then(setChoices)
+      .catch(() => {
+        if (!controller.signal.aborted) setUnavailable(true);
+      });
+    return () => controller.abort();
+  }, [id]);
   const [query, setQuery] = useState({ baseline: "" });
   const [baseline, setBaseline] = useState("");
   const changed = baseline.trim() !== query.baseline;
@@ -88,7 +107,29 @@ export function Regressions({
           setQuery({ baseline: baseline.trim() });
         }}
       >
-        <label className="field min-w-0 flex-1 basis-60">
+        {choices?.length ? (
+          <label className="field min-w-0 basis-full! grid-cols-1">
+            Recent launches
+            <select
+              className="select w-full"
+              value={choices.some((c) => c.id === baseline) ? baseline : ""}
+              onChange={(e) => setBaseline(e.target.value)}
+            >
+              <option value="">Previous launch or paste an ID</option>
+              {choices.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.id.slice(0, 8)} · {new Date(c.started).toLocaleString()} ·{" "}
+                  {c.change || "Untagged"} · {c.target}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : unavailable ? (
+          <p className="muted">
+            Couldn’t load recent launches. Paste a run ID below.
+          </p>
+        ) : null}
+        <label className="field min-w-0 basis-60! grid-cols-1">
           Baseline run ID (optional)
           <input
             className="input w-full"
@@ -97,7 +138,7 @@ export function Regressions({
             onChange={(e) => setBaseline(e.target.value)}
             placeholder="Previous launch"
             pattern="[a-f0-9]{32}"
-            title="Enter the 32-character ID after # in a run URL"
+            title="Enter the 32-character ID after # and before any ? in a run URL"
           />
         </label>
         <button className="btn" disabled={!changed && !report && !error}>
@@ -123,6 +164,12 @@ export function Regressions({
                 {report.coverage.total} comparable
               </span>
             </p>
+            <Copy
+              key={report.baseline}
+              value={report.baseline}
+              label="Copy baseline ID"
+            />
+            <Copy value={report.current} label="Copy current ID" />
             <button
               className="btn btn-sm"
               onClick={() => preview(report.baseline)}
@@ -141,57 +188,79 @@ export function Regressions({
               revisions in plain text.
             </p>
           </div>
-          <ol className="space-y-2">
-            {report.rows.map((row) => (
-              <li className="cardline p-3" key={row.scenario}>
-                <div className="flex flex-wrap justify-between gap-1">
-                  <strong>{row.scenario}</strong>
-                  <strong
-                    className={
-                      "capitalize " +
-                      (row.status === "regressed"
-                        ? "fail"
-                        : row.status === "recovered"
-                          ? "pass"
-                          : "muted")
-                    }
-                  >
-                    {row.status.replace("_", " ")}
-                  </strong>
-                </div>
-                <div className="grid grid-cols-2 gap-2 mt-2">
-                  {(
-                    [
-                      ["Baseline", row.before],
-                      ["Current", row.after],
-                    ] as const
-                  ).map(([label, member]) => (
-                    <div key={label} className="min-w-0">
-                      <div className="muted">{label}</div>
-                      {member ? (
-                        <>
-                          <button
-                            className="linkbtn text-left"
-                            aria-label={`${label} for ${row.scenario}, ${member.target}, ${member.outcome}`}
-                            onClick={() => open(member.id)}
+          {[false, true].map((unmatched) => {
+            const rows = report.rows.filter(
+              (row) => (!row.before || !row.after) === unmatched,
+            );
+            return (
+              rows.length > 0 && (
+                <section key={String(unmatched)} className="space-y-2">
+                  <h3>
+                    {unmatched
+                      ? "Unmatched scenarios"
+                      : "Scenarios in both launches"}
+                  </h3>
+                  <ol className="space-y-2">
+                    {rows.map((row) => (
+                      <li className="cardline p-3" key={row.scenario}>
+                        <div className="flex flex-wrap justify-between gap-1">
+                          <strong>{row.scenario}</strong>
+                          <strong
+                            className={
+                              "capitalize " +
+                              (row.status === "regressed"
+                                ? "fail"
+                                : row.status === "recovered"
+                                  ? "pass"
+                                  : "muted")
+                            }
                           >
-                            {member.target} · {member.outcome}
-                          </button>
-                          {attempts(member)}
-                          <AgentVersion value={member.provenance} short />
-                          <div className="muted">
-                            Project {member.project_revision.slice(0, 8)}
-                          </div>
-                        </>
-                      ) : (
-                        "Absent"
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </li>
-            ))}
-          </ol>
+                            {row.status.replace("_", " ")}
+                          </strong>
+                        </div>
+                        <div className="grid grid-cols-2 gap-2 mt-2">
+                          {(
+                            [
+                              ["Baseline", row.before],
+                              ["Current", row.after],
+                            ] as const
+                          ).map(([label, member]) => (
+                            <div key={label} className="min-w-0">
+                              <div className="muted">{label}</div>
+                              {member ? (
+                                <>
+                                  <button
+                                    className="linkbtn text-left"
+                                    aria-label={`${label} for ${row.scenario}, ${member.target}, ${member.outcome}`}
+                                    onClick={() =>
+                                      open(member.id, !!member.attempts?.length)
+                                    }
+                                  >
+                                    {member.target} · {member.outcome}
+                                  </button>
+                                  {attempts(member)}
+                                  <AgentVersion
+                                    value={member.provenance}
+                                    short
+                                  />
+                                  <div className="muted">
+                                    Project{" "}
+                                    {member.project_revision.slice(0, 8)}
+                                  </div>
+                                </>
+                              ) : (
+                                "Absent"
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      </li>
+                    ))}
+                  </ol>
+                </section>
+              )
+            );
+          })}
           <p className="muted">
             Select a result to open its evidence. Changes to the scenario,
             speech, caller, tools or grading policy can prevent a direct

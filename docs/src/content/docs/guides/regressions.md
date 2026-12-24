@@ -21,6 +21,8 @@ The second command exits with a failure as intended. Open either run from **cand
 - **reschedule** passed on `demo-fixed` and failed on `demo`. Select the current result to inspect the incorrect day in the reschedule tool call. Open the baseline to see the correct argument.
 - **confirm** passed in both launches. Unchanged can also mean that both results failed.
 
+To compare another pair, pick **Recent launches** by short ID, time, change and first target. Studio lists up to 100 other launches of the same selection. You can also paste a full baseline run ID. Choose **Compare**, then use **Copy baseline ID** or **Copy current ID** to reuse the 32-character ID. An empty baseline uses the preceding launch. **Unmatched scenarios** appear separately. A pinned comparison uses the pinned grade and the selected current grade.
+
 A launch includes every run created by one request. The report matches members by scenario ID, regardless of order. It shows original outcomes even after [rejudging](/agent-studio/guides/calibration/). Opening a result selects the first available grading version. Verify that grading completed during the original launch before treating that version as original evidence. If grading failed before saving a result, the first grade can come from a later rejudge. The report still shows the original incomplete outcome.
 
 ## Export a comparison

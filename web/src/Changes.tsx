@@ -32,19 +32,32 @@ const metrics = [
   ["cancelled", "cancelled", "Cancelled"],
 ] as const;
 
+export type Investigation = {
+  allRuns: boolean;
+  search: string;
+  offset: number;
+  runOffset: number;
+  selected?: string;
+  metric: string;
+  row: string;
+  scroll: number;
+};
+
 export function Changes({
+  restore,
   open,
   historySearch,
 }: {
-  open: (id: string) => void;
+  restore?: Investigation;
+  open: (id: string, investigation: Investigation) => void;
   historySearch?: string;
 }) {
   const allRuns = historySearch !== undefined;
-  const [search, setSearch] = useState(historySearch ?? "");
-  const [offset, page] = useState(0);
-  const [selected, select] = useState<string>();
-  const [runOffset, runPage] = useState(0);
-  const [metric, filter] = useState("");
+  const [search, setSearch] = useState(restore?.search ?? historySearch ?? "");
+  const [offset, page] = useState(restore?.offset ?? 0);
+  const [selected, select] = useState(restore?.selected);
+  const [runOffset, runPage] = useState(restore?.runOffset ?? 0);
+  const [metric, filter] = useState(restore?.metric ?? "");
   function show(change: string, value = "") {
     runPage(0);
     filter(value);
@@ -58,6 +71,25 @@ export function Changes({
   const listing = selected === undefined;
   const start = listing ? offset : runOffset;
   const summary = useRef<HTMLParagraphElement>(null);
+  const pending = useRef(restore);
+  const [removed, setRemoved] = useState(false);
+  useEffect(() => {
+    if (!result || !pending.current) return;
+    const snapshot = pending.current;
+    pending.current = undefined;
+    const dialog = summary.current?.closest("dialog");
+    const row = dialog?.querySelector<HTMLButtonElement>(
+      '[data-run="' + CSS.escape(snapshot.row) + '"]',
+    );
+    if (dialog && row) {
+      dialog.scrollTop = snapshot.scroll;
+      row.focus({ preventScroll: true });
+      row.scrollIntoView({ block: "nearest" });
+    } else {
+      setRemoved(true);
+      (listing ? input : back).current?.focus();
+    }
+  }, [result, listing]);
   function move(offset: number) {
     (listing ? page : runPage)(offset);
     summary.current?.focus();
@@ -67,6 +99,7 @@ export function Changes({
   }, [listing]);
   useEffect(() => {
     let current = true;
+    setRemoved(false);
     setError("");
     setResult(undefined);
     const params = new URLSearchParams({ offset: String(start) });
@@ -169,6 +202,12 @@ export function Changes({
           </label>
         </div>
       )}
+      {removed && (
+        <p role="status">
+          That run is no longer on this page. Refresh or adjust the filter to
+          find it.
+        </p>
+      )}
       {error && (
         <p role="alert" className="text-error">
           {error}
@@ -270,7 +309,23 @@ export function Changes({
           </div>
         ))}
         {runs?.map((r) => (
-          <button key={r.id} className="row" onClick={() => open(r.id)}>
+          <button
+            key={r.id}
+            data-run={r.id}
+            className="row"
+            onClick={(e) =>
+              open(r.id, {
+                allRuns,
+                search,
+                offset,
+                runOffset,
+                selected,
+                metric,
+                row: r.id,
+                scroll: e.currentTarget.closest("dialog")?.scrollTop ?? 0,
+              })
+            }
+          >
             <span className="grow min-w-0">
               <strong>{r.name}</strong>{" "}
               <code title={r.id}>{r.id.slice(0, 8)}</code>

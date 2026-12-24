@@ -53,8 +53,8 @@ async def test_render_only_counts_and_bind_exact_preview(launch):
     publish.assert_awaited_once_with("نتيجة 1\nLine 2", preview["request_id"])
     with pytest.raises(ValueError, match="Preview"):
         await w.publish_report(first, preview["token"])
-    _, _, text, key = w.report_previews[retry["token"]]
-    w.report_previews[retry["token"]] = (second, 0, text, key)
+    saved = w.report_previews[retry["token"]]
+    w.report_previews[retry["token"]] = (second, 0, *saved[2:])
     with pytest.raises(ValueError, match="Preview"):
         await w.publish_report(second, retry["token"])
     assert publish.await_count == 1
@@ -111,3 +111,42 @@ async def test_invalid_or_failed_reporter_never_authorizes_publication(launch):
         assert "private" not in str(err.value)
     assert not w.report_previews
     w.integration.invoke.assert_not_awaited()
+
+
+async def test_destination_label_binds_report_without_disclosing_config(launch, monkeypatch):
+    w, first, _ = launch
+    publish = AsyncMock(return_value=None)
+    w.integration = RolePlugin("sink", "integration", "2", publish)
+    monkeypatch.setenv("STUDIO_REPORT_DESTINATION_LABEL", "Release review")
+    original = await w.preview_report(first)
+    assert original["destination"] == "Release review"
+    monkeypatch.setenv("STUDIO_REPORT_DESTINATION_LABEL", "Quality review")
+    with pytest.raises(ValueError, match="Preview"):
+        await w.publish_report(first, original["token"])
+    publish.assert_not_awaited()
+    changed = await w.preview_report(first)
+    assert changed["request_id"] != original["request_id"]
+    w.integration = RolePlugin("other", "integration", "2", publish)
+    with pytest.raises(ValueError, match="Preview"):
+        await w.publish_report(first, changed["token"])
+    publish.assert_not_awaited()
+    monkeypatch.setenv(
+        "STUDIO_REPORT_DESTINATION_LABEL", "https://private.example/secret?key=token"
+    )
+    unknown = await w.preview_report(first)
+    assert not unknown.get("destination") and "private.example" not in json.dumps(unknown)
+    monkeypatch.setenv("STUDIO_REPORT_DESTINATION_LABEL", "sk_test_0123456789")
+    assert "destination" not in await w.preview_report(first)
+
+
+async def test_baseline_choices_list_one_row_per_matching_launch(launch):
+    w, first, second = launch
+    w.launch("confirm", "", None, False, None)
+    current = w.launch("booking", "another", "demo-fixed", False, None)
+    await asyncio.gather(*w.jobs.values())
+    choices = w.baselines(current[1])
+    assert [row["id"] for row in choices] == [first]
+    assert choices[0]["change"] == "private-ref"
+    assert choices[0]["target"] == "demo"
+    assert w.baselines(second)[0]["id"] == current[0]
+    assert set(choices[0]) == {"id", "change", "target", "started"}

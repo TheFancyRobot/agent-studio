@@ -14,6 +14,8 @@ A change reference groups related runs in this workspace. Use a stable label suc
 3. Open **Changes** in the sidebar. Search for `fix-17`. In a fresh workspace, expect two judged runs, one failed and one passed. The failure remains visible after the fix.
 4. Select the reference to see its exact runs. Open the passing run and choose **Compare with pinned run** to inspect the changed tool arguments. Opening a specific run turns off **Follow**.
 
+Open a count such as **1 failed** to see just those runs. After opening a run, use **Back to Changes** or browser Back. Studio restores the search, page, filter and focused row in the same tab. If a run moved or no longer matches, adjust the filter or search again. **Back to All runs** works the same way in run history. This search context stays in memory and is lost on reload.
+
 A suite applies its reference to each scenario run. Each run counts once, even with repeated attempts or multiple grading versions. Search is case-sensitive and literal. It can find both `fix-17` and `fix-170`. Selecting a row matches only that reference, ignoring surrounding whitespace. Use **Untagged runs** to inspect missing or whitespace-only references.
 
 To find regressions between two suites with the same selection, [compare their original launches](/agent-studio/guides/regressions/).
