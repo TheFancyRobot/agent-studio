@@ -54,6 +54,17 @@ Check **Official decision** separately from **Exact outgoing text**. The destina
 
 From a terminal run `.venv/bin/agent-studio preview_report RUN_ID`. When an integration is enabled the response includes a request ID and single-use token. To send a reviewed report use `.venv/bin/agent-studio publish_report RUN_ID TOKEN` with the same run ID. Keep the token private and out of CI logs. It expires after five minutes, on server restart, or when displaced by 100 newer previews. See the [automation reference](/agent-studio/guides/automation/#rest-reference) for REST and MCP.
 
+### Rehearse a lost acknowledgement
+
+Use an isolated test destination with persistent request IDs and the fictional booking suite. Keep the default JSON report. For this exercise the receiver must be able to close the connection after storing the first request and before replying.
+
+1. Preview one member’s report. Verify that the receiver has no delivery yet. Save the request ID privately.
+2. Publish once. Expect **Delivery unconfirmed**. Check that the receiver stored the exact preview text once under that ID. A second attempt with the consumed token must fail without contacting the receiver.
+3. Restart Studio and the test receiver. Preview the other member of the same launch. With the same text, integration and destination label, expect the original request ID and a fresh token.
+4. Only in this disposable exercise, publish the second preview. Verify that the receiver acknowledges the duplicate and still stores one report. If the ID changed, stop and check the configuration.
+
+A loopback HTTP receiver with a SQLite table keyed by request ID passed this exercise. Each destination must implement and verify its own duplicate handling.
+
 ## Configure incomplete evidence
 
 Set `STUDIO_GATE_POLICY` on the **server** before starting the project. The default blocks incomplete evidence. For example, to allow a warning only for an exploratory suite named `discovery`, start a new server like this.
