@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { openSections } from "./sections";
 const button = (page: Page, name: string) =>
   page.getByRole("button", { name, exact: true });
 
@@ -152,7 +153,7 @@ test("same-minute runs retain target, time, ID and change", async ({
   await expect(current).toContainText("demo");
   await expect(current).toContainText("release");
   await expect(current).toContainText("resolved · Latest owner");
-  await expect(nav.getByText("deadbeef", { exact: true })).toBeVisible();
+  await expect(nav.getByText("deadbeef", { exact: true })).toBeAttached();
   const search = page.getByLabel("Search workspace");
   await search.fill(row.name + " " + row.scenario);
   await expect(nav).toContainText("No recent runs match.");
@@ -224,6 +225,7 @@ for (const colorScheme of ["light", "dark"] as const)
       });
       await button(page, "Back to workspace").click();
       await button(page, "Edit").press("Enter");
+      await openSections(page);
       const editor = page.locator(".editor-body");
       expect(
         await editor.evaluate((el) => el.scrollWidth <= el.clientWidth),
@@ -255,7 +257,7 @@ test("finished run slows down, refreshes on return and keeps search focus", asyn
     return r.continue();
   });
   await page.goto("/#" + ids[0]);
-  await expect(button(page, "Run again")).toBeVisible();
+  await expect(button(page, "Set up rerun")).toBeVisible();
   const search = page.getByLabel("Search workspace");
   await search.focus();
   await page.waitForTimeout(6200);

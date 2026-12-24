@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { openSections } from "./sections";
 
 for (const colorScheme of ["light", "dark"] as const)
   test(
@@ -16,6 +17,7 @@ for (const colorScheme of ["light", "dark"] as const)
         if (colorScheme === "dark") await btn("Toggle navigation").click();
         await btn("Confirm an existing booking").click();
         await btn("Edit").click();
+        await openSections(page);
         await page.getByLabel("Rule").selectOption("evaluator");
         const warning = page.getByText(
           "No evaluator configured. This check will be inconclusive.",

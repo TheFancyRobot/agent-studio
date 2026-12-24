@@ -698,7 +698,32 @@ async def verify_jobs(agent, studio, flags, target, catalog, lab, client, auth):
     assert (await agent.call_tool("job_status", args)).is_error
     other = {**args, "job": uuid4().hex}
     assert not (await agent.call_tool("submit_job", {**other, **spec})).is_error
-    assert (await agent.call_tool("cancel_job", other)).structured_content["state"] == "cancelled"
+    # A successful cancellation and its retries must not reveal a version to a non-reader.
+    cancelled = {"id": other["job"], "state": "cancelled"}
+    cancel_path = f"/v1/jobs/north/demo/dev/{other['job']}/cancel"
+    client.headers.pop("Origin")
+    assert client.post(cancel_path, json={}, headers=auth).json() == cancelled
+    client.headers["Origin"] = ORIGIN
+    assert (await agent.call_tool("cancel_job", other)).structured_content == cancelled
+    assert (
+        json.loads(await run("team", "cancel", "north", "demo", "dev", other["job"], *flags))
+        == cancelled
+    )
+    with team.connect("agent-studio") as db:
+        db.execute(
+            "UPDATE studio.roles SET permissions='{run.cancel,evidence.read}' "
+            "WHERE org='north' AND role='submitter'"
+        )
+    assert (await agent.call_tool("cancel_job", other)).structured_content == cancelled
+    with team.connect("agent-studio") as db:
+        db.execute(
+            "UPDATE studio.roles SET permissions='{project.read,run.start,run.cancel,evidence.read}' "
+            "WHERE org='north' AND role='submitter'"
+        )
+    assert (await agent.call_tool("cancel_job", other)).structured_content == {
+        **cancelled,
+        "version": 1,
+    }
     pending = uuid4().hex
     assert not (await agent.call_tool("submit_job", {**args, **spec, "job": pending})).is_error
     return pending

@@ -14,7 +14,7 @@ Only the demo targets and [local plugins that explicitly support mocks](/agent-s
 ## Simulate an unavailable time
 
 1. In a workspace with [example scenarios](/agent-studio/guides/quickstart/#try-the-examples), open **Reschedule an appointment** and select **Edit**. Use **demo-fixed** as the default target.
-2. Enable **Mock tool responses**. Replace the **Responses (JSON)** value with the following object.
+2. Open **Advanced** and enable **Mock tool responses**. Replace the **Responses (JSON)** value with the following object.
 
 ```json
 {

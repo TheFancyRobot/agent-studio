@@ -21,8 +21,8 @@ export STUDIO_TTS_ALTERNATE_VOICE=Albert
 ```
 
 1. Choose a scenario the bot can answer and select **pipecat-audio**. Check the target’s tools before launching. Use a test account with isolated handlers.
-2. Choose **default** under **Caller voice**. Run the test, inspect the reply and pin the run.
-3. Select **Run again**, change **Caller voice** to **alternate** and run. Check the voice listed with the transcript. Comparing with the pin should show **Speech profiles differ**.
+2. Choose **default** under **Caller voice**. Run the test, inspect the reply, then open **Triage, reports and baseline** and choose **Pin this run**.
+3. Select **Set up rerun**, change **Caller voice** to **alternate** and run. Check the voice listed with the transcript. Comparing with the pin should show **Speech profiles differ**.
 4. Inspect the results for each turn. This mode evaluates generated reply text. To evaluate what the bot said aloud, use **pipecat-speech** with a transcription profile.
 
 ## Transcribe replies on a Mac
@@ -234,7 +234,7 @@ The MCP `run` tool and `POST /api/runs` take the same names. For example, send `
 ## Defaults and recovery
 
 - Existing `STUDIO_TTS_URL` and `STUDIO_STT_URL` configurations keep the name **default** for their respective roles. Otherwise the first name in each comma-separated list is used. Names start with a lowercase letter and contain up to 32 lowercase letters, digits or underscores. Use uppercase in environment variable names. The name `default` is reserved.
-- Restart Studio when adding or removing profiles. You can switch between configured profiles on each launch without restarting. **Run again** restores the recorded names. If one is unavailable, choose a replacement. **Rejudge** uses recorded evidence and sends no new speech.
+- Restart Studio when adding or removing profiles. You can switch between configured profiles on each launch without restarting. **Set up rerun** restores the recorded names. If one is unavailable, choose a replacement. **Rejudge** uses recorded evidence and sends no new speech.
 - A suite override must work for every target in the suite. Mixed suites show shared controls and list individual defaults for the other roles. An invalid selection rejects the whole launch before any calls start.
 - If the target is missing, check that the bot URL and synthesis are configured. Two-way audio also needs recognition. If the run fails, check the service URLs, installed voices, model IDs and keys. The list shows configured profiles and does not probe provider availability.
 
