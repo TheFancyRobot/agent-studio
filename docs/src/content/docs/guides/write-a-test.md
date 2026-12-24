@@ -66,6 +66,12 @@ Make the test target submit Thursday. Save the request, result and final reply a
 
 If you can only hear the call, [choose a mode](/agent-studio/guides/choose-a-mode/) that exposes tool events or expect an [inconclusive check](/agent-studio/reference/verdicts/).
 
+## Walk through a local booking check
+
+With the booking examples installed, open **Datasets and test plans → Launch plan** and expand **Booking walkthrough**. Choose **Prepare booking comparison** to select the rescheduling example with \`demo-fixed\` and \`demo\`. Preview the current caller turns, checks, mock targets and attempt count before starting. Studio makes two local mock attempts only after you select **Start**. An edited example can produce different results.
+
+When both runs finish, open **Open demo evidence**. The original demo books Thursday instead of Friday. Choose **Compare launches** to inspect the two original outcomes. The comparison can be exported or used alongside any release review process. If you leave before finishing, open **Resume booking walkthrough** in the same browser tab to find the saved receipt.
+
 ## Run a versioned set of cases
 
 Use a case dataset to compare one scenario template against the two built-in booking agents. The example below uses fictional data and mock tools.
@@ -88,6 +94,22 @@ Use up to 100 rows and 500,000 characters per import. In JSONL, write one object
 Datasets use the history database and follow that workspace’s storage mode. The resolved case and its revision are saved with the run. A dataset edit preserves prior runs. **Rejudge** uses the saved case scenario. **Plan another test** starts a new preview with the recorded dataset revision and the current version of its template, if it still exists. Comparison exports include case IDs and revision references. They omit case input and expected values.
 
 Plans currently use the built-in mock text targets, a maximum of 100 total attempts, and deterministic checks. They exclude simulated callers, audio and external graders. **Cancel queued runs** leaves the active run and completed evidence available. If a start response is lost, use **Retry same request** or **Find receipt** with the same request key. The [automation reference](/agent-studio/guides/automation/#case-datasets-and-launch-plans) covers CLI, REST and MCP.
+
+## Curate a saved failure into a case
+
+After a run completes, open a graded attempt with a failed check. Choose **Create test from failure**, then **Stage dataset case**. You can stage up to 20 attempts from different runs in one browser tab. Return via **Datasets and test plans → Curate failures**. Staging and saving issue no target calls.
+
+Enter fictional values for the input and expected fields used by your scenario template. For example, a template with `{{input.day}}` and `{{expect.day}}` uses the field name `day` for both values. Select the saved failed checks that explain why the case matters. These checks remain evidence references. The template defines how the new case is graded.
+
+Enter a dataset name and choose **Preview curated cases**. Remove duplicate intent and expected values, fix any case IDs already in use, and review the exact additions before saving. Saving appends the reviewed cases to a new immutable revision. If another editor has changed the destination since preview, review the new contents before retrying.
+
+The dataset contains the fictional values you entered and an editable case ID generated independently of the source run. Source run IDs, grades, attempts, and check names are kept in local history. Open the saved revision’s **Private source evidence** to return to a cited attempt. The source lists the exact checks selected during curation. Saving a newer revision refreshes the revision list and keeps an explicitly selected historical revision open. Studio does not copy transcripts, audio, provider details, or tool payloads into the curated dataset.
+
+## Reuse a simulated caller profile
+
+Choose **Caller profile** in the scenario editor to reuse caller behavior across tests. Create a shared profile with a goal, a turn limit and one behavior: **Brevity**, **Correction**, or **Handoff**. The profile applies when the simulated caller continues after the scripted turns. The scenario still owns its expected replies and tool checks. A configured caller model is required for scripted execution with a profile.
+
+The launch shows the resolved caller instructions and profile revision. Edit a shared profile in **Project YAML** under `caller_profiles` and preview the project change. The next run uses the updated revision. Existing runs keep their original resolved instructions, turn limit and profile revision.
 
 ## Create a test from a failed attempt
 

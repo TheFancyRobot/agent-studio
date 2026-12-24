@@ -43,6 +43,8 @@ from .verification import (
     regressions,
     release_trends,
     report,
+    voice_measurements,
+    voice_timing_comparison,
 )
 from .voice_worker import PcmCall, VapiCall, VapiTransportError
 
@@ -184,23 +186,33 @@ def change_summary(before: Project, after: Project) -> list[str]:
                     changes.append(f"Changed {label} " + ", ".join(indexes))
         for field, label in (
             ("interrupt", "Interruption"),
+            ("decision_prefix", "Decision prefix"),
             ("repeats", "Attempts"),
             ("threshold", "Pass rate"),
             ("persona", "Caller persona"),
+            ("caller_profile", "Caller profile"),
+            ("acoustics", "Acoustic condition"),
             ("max_turns", "Turn limit"),
         ):
             if getattr(previous, field) != getattr(spec, field):
                 changes.append(f"{label} changed")
+        if (
+            spec.caller_profile
+            and previous.caller_profile == spec.caller_profile
+            and before.resolved[spec.id].caller_profile_revision
+            != after.resolved[spec.id].caller_profile_revision
+        ):
+            changes.append(f"New revision of caller profile {spec.caller_profile}")
         if digest(previous.mocks) != digest(spec.mocks):
             changes.append("Mock responses changed")
         if changes:
             rows.append(spec.id + " · " + " · ".join(changes))
     rows.extend(f"{name} · Removed scenario" for name in old)
-    for group in ("fixtures", "rubrics", "suites"):
+    for group in ("fixtures", "rubrics", "caller_profiles", "suites"):
         a, b = getattr(before, group), getattr(after, group)
         changed = sorted(k for k in a.keys() | b.keys() if a.get(k) != b.get(k))
         if changed:
-            rows.append(f"Changed {group} · " + ", ".join(changed))
+            rows.append(f"Changed {group.replace('_', ' ')} · " + ", ".join(changed))
     if before.project != after.project:
         rows.append("Project name changed")
     if (
@@ -488,6 +500,12 @@ class Workspace:
             lambda term, *fields: any(term in (v or "").upper() for v in fields),
         )
         self.db.executescript("""
+        CREATE TABLE IF NOT EXISTS change_reviews(
+            reference TEXT NOT NULL, revision INTEGER NOT NULL, decision TEXT NOT NULL,
+            note TEXT NOT NULL, run_ids TEXT NOT NULL, reviewer TEXT NOT NULL,
+            client TEXT NOT NULL, at TEXT NOT NULL,
+            PRIMARY KEY(reference, revision)
+        );
         CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY, body TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS pins(scenario TEXT PRIMARY KEY, id TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS requests(key TEXT PRIMARY KEY, fingerprint TEXT, ids TEXT);
@@ -501,6 +519,20 @@ class Workspace:
                 self.db.execute(
                     "UPDATE pins SET grade=(SELECT json_array_length(body,'$.grades') FROM runs WHERE runs.id=pins.id)"
                 )
+
+        if "run_id" in {row[1] for row in self.db.execute("PRAGMA table_info(change_reviews)")}:
+            with self.db:
+                self.db.execute("BEGIN IMMEDIATE")
+                self.db.execute("ALTER TABLE change_reviews RENAME COLUMN run_id TO run_ids")
+                self.db.execute(
+                    "ALTER TABLE change_reviews ADD COLUMN reviewer TEXT NOT NULL DEFAULT ''"
+                )
+                self.db.execute("""
+                    UPDATE change_reviews SET
+                        run_ids=CASE WHEN run_ids='' THEN '[]' ELSE json_array(run_ids) END,
+                        decision=CASE decision WHEN 'accepted' THEN 'pass'
+                            WHEN 'changes_requested' THEN 'needs_work' ELSE decision END
+                """)
 
     def activate(self, account, checked, catalog=None, *, restoring=False):
         label = account.label
@@ -746,6 +778,16 @@ class Workspace:
 
     def project(self):
         source = self.path.read_text()
+        project = parse(source)
+        resolved_callers = {
+            id: {
+                "persona": scenario.persona,
+                "max_turns": scenario.max_turns,
+                "caller_profile_revision": scenario.caller_profile_revision,
+            }
+            for id, scenario in project.resolved.items()
+            if scenario.caller_profile
+        }
         return {
             "encrypted": self.encrypted,
             "unlock_mode": unlock_mode(self.directory),
@@ -767,12 +809,15 @@ class Workspace:
             "source": source,
             "revision": digest(source),
             "rejudge_revision": self.rejudge_revision(source),
-            "definition": parse(source).model_dump(exclude_none=True),
+            "definition": project.model_dump(exclude_none=True),
+            **({"resolved_callers": resolved_callers} if resolved_callers else {}),
             "targets": {
                 name: {
                     "version": a.version,
                     "tools": a.tool_policy,
                     "mock_tools": list(a.mock_tools) if a.mock_factory else [],
+                    **({"acoustic_fixtures": True} if a.acoustic_fixtures else {}),
+                    **({"decision_prefix": True} if a.supports_decisions else {}),
                     "mode": a.mode,
                     **self.target_labels.get(name, {}),
                     **({"launch_issue": issue} if (issue := self.target_issue(name)) else {}),
@@ -913,7 +958,9 @@ class Workspace:
                 count(*) FILTER (WHERE grade='inconclusive') AS inconclusive,
                 count(*) FILTER (WHERE execution='error') AS errors,
                 count(*) FILTER (WHERE execution='cancelled') AS cancelled,
-                json_group_array(DISTINCT actor) AS actors
+                json_group_array(DISTINCT actor) AS actors,
+                (SELECT decision FROM change_reviews WHERE reference=summary.ref
+                 ORDER BY revision DESC LIMIT 1) AS review
             FROM summary WHERE ref != '' AND instr(ref, ?)
             GROUP BY ref ORDER BY max(seq) DESC LIMIT 100 OFFSET ?
             """,
@@ -922,6 +969,8 @@ class Workspace:
         items = _records(rows)
         for item in items:
             item["actors"] = sorted(json.loads(item["actors"]))
+            if item["review"] in (None, "cleared"):
+                item.pop("review")
             item["judged"] = item["passed"] + item["failed"] + item["inconclusive"]
         return {
             "total": total,
@@ -930,6 +979,52 @@ class Workspace:
             "actors": json.loads(actors),
             "items": items,
         }
+
+    def change_review(self, change):
+        reference = change.strip()
+        if not reference:
+            raise ValueError("Enter a change reference.")
+        entries = _records(
+            self.db.execute(
+                """SELECT revision, decision, note, run_ids, reviewer, client, at FROM change_reviews
+            WHERE reference=? ORDER BY revision DESC LIMIT 30""",
+                (reference,),
+            )
+        )
+        for entry in entries:
+            entry["run_ids"] = json.loads(entry["run_ids"])
+        return {
+            "change": reference,
+            "revision": entries[0]["revision"] if entries else 0,
+            "entries": entries,
+        }
+
+    def save_change_review(self, change, revision, decision, note, run_ids, reviewer, actor):
+        reference = change.strip()
+        if len(set(run_ids)) != len(run_ids):
+            raise ValueError("Choose distinct evidence runs.")
+        receipt = decision, note, json.dumps(run_ids), reviewer.strip(), actor
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            state = self.change_review(reference)
+            if state["revision"] != revision:
+                saved = self.db.execute(
+                    """SELECT decision,note,run_ids,reviewer,client FROM change_reviews
+                    WHERE reference=? AND revision=?""",
+                    (reference, revision + 1),
+                ).fetchone()
+                if saved == receipt:
+                    return state
+                raise ValueError("The review changed. Load the latest review before saving.")
+            if any(self.get(id).get("change", "").strip() != reference for id in run_ids):
+                raise ValueError("Choose an evidence run for this change reference.")
+            self.db.execute(
+                """INSERT INTO change_reviews
+                (reference,revision,decision,note,run_ids,reviewer,client,at)
+                VALUES (?,?,?,?,?,?,?,?)""",
+                (reference, revision + 1, *receipt, now()),
+            )
+        return self.change_review(reference)
 
     def release_trends(self):
         limit = 200
@@ -1199,6 +1294,10 @@ class Workspace:
                 raise ValueError(
                     "Use one scenario and one attempt at a time for an active SIP call."
                 )
+            if s.decision_prefix and (manual or record or not adapter.supports_decisions):
+                raise ValueError(
+                    "Decision tests require a scripted text target with mock prefix support."
+                )
             if s.mocks is not None:
                 if adapter.mock_factory is None:
                     raise ValueError(f"{name} does not support mock responses. No runs started.")
@@ -1207,6 +1306,10 @@ class Workspace:
                         f"Provide exactly these mock responses for {name}: {', '.join(adapter.mock_tools)}"
                     )
             profiles = self.speech.get(name, {})
+            if s.acoustics and (manual or not adapter.acoustic_fixtures):
+                raise ValueError(
+                    "Acoustic conditions require a scripted local raw WebSocket target."
+                )
             if s.interrupt and not manual and "tts" not in profiles:
                 raise ValueError(
                     "Scripted interruptions require an audio target with caller synthesis"
@@ -1298,7 +1401,8 @@ class Workspace:
             for s in scenarios
         ):
             raise ValueError(
-                "Local plans require scripted text and checks that do not call a model or plugin."
+                "Local plans require plain scripted text and checks that do not call a model "
+                "or plugin. Run acoustic conditions or decision prefixes from a compatible scenario."
             )
         scenarios = [s.model_copy(update={"repeats": requested.attempts}) for s in scenarios]
         groups = []
@@ -1338,14 +1442,13 @@ class Workspace:
             "mode": "local mock text",
             "cases": [
                 {
-                    "id": case["id"],
+                    "id": cases[index]["id"] if cases else scenario.id,
+                    **({} if cases else {"name": scenario.name}),
                     "turns": scenario.turns,
                     "checks": [check.model_dump() for check in scenario.checks],
                 }
-                for case, scenario in zip(cases, scenarios)
-            ]
-            if cases
-            else [{"id": s.id, "name": s.name} for s in scenarios],
+                for index, scenario in enumerate(scenarios)
+            ],
         }
         preview["preview"] = digest([self.preview_session, requested.model_dump(), preview])
         return preview, groups, scenarios
@@ -1477,7 +1580,16 @@ class Workspace:
 
     def regression_report(self, id, baseline=""):
         previous, launch = self._comparison(id, baseline)
-        rows = regressions(launch_results(previous, self.get), launch_results(launch, self.get))
+        measurements = {}
+
+        def get(run_id):
+            run = self.get(run_id)
+            if captured := voice_measurements(run):
+                measurements[run_id] = captured
+            return run
+
+        rows = regressions(launch_results(previous, get), launch_results(launch, get))
+        voice_timing = voice_timing_comparison(rows, measurements)
         return {
             "selection": launch["selection"],
             "baseline": previous["ids"][0],
@@ -1489,6 +1601,7 @@ class Workspace:
                 "total": len(rows),
             },
             "rows": rows,
+            **({"voice_timing": voice_timing} if voice_timing is not None else {}),
         }
 
     def verification(self, id):
@@ -1755,6 +1868,8 @@ class Workspace:
 
     async def attempt(self, run, s):
         adapter = self.registry[run["target"]]
+        if s.decision_prefix and not adapter.supports_decisions:
+            raise ValueError("The target no longer supports mock decision prefixes.")
         if s.mocks is not None:
             if adapter.mock_factory is None or set(adapter.mock_tools) != s.mocks.keys():
                 raise ValueError("The target no longer supports these mock tools.")
@@ -1766,11 +1881,17 @@ class Workspace:
             if profile.key_role:
                 profile = self.key_models[profile.key_role]
             session.speech_env.update(profile.environment(role))
+        if s.acoustics:
+            if not adapter.acoustic_fixtures or not isinstance(session, PcmCall):
+                raise ValueError("The target no longer supports acoustic conditions.")
+            session.acoustics = s.acoustics.model_dump()
         attempt = {"execution": "running", "events": []}
         run["attempts"].append(attempt)
         events = attempt["events"]
         fd = audio = None
         try:
+            if s.decision_prefix and not callable(getattr(session, "decide", None)):
+                raise ValueError("The mock session cannot evaluate a decision prefix.")
             if run["target"] in self.speech and session.speech_env.get("STUDIO_STT_URL") == "apple":
                 await apple.recognize(self.apple_helper, session.speech_env["STUDIO_STT_MODEL"])
                 session.speech_env["STUDIO_APPLE_HELPER"] = self.apple_helper
@@ -1865,7 +1986,12 @@ class Workspace:
                     }
                 first_turn = turn
                 async with asyncio.timeout(220 if pair else 100) as timeout:
-                    async for event in session.turn(text):
+                    stream = (
+                        session.decide(deepcopy(s.decision_prefix), text)
+                        if s.decision_prefix
+                        else session.turn(text)
+                    )
+                    async for event in stream:
                         data = Event.model_validate(event).model_dump()
                         if (
                             (pair or live)
@@ -1889,6 +2015,13 @@ class Workspace:
                             raise ValueError("Event limit reached")
                         if event.kind == "agent":
                             received = True
+                            if isinstance(session, PcmCall):
+                                evidence_id = str(len(events) + 1)
+                                if timing := data["data"].pop("voice_timing", None):
+                                    attempt.setdefault("voice_timing", {})[evidence_id] = timing
+                                offset = data["data"].pop("recording_offset_ms", None)
+                                if offset is not None:
+                                    attempt.setdefault("audio_chapters", {})[evidence_id] = offset
                             data["latency_ms"] = round((time.monotonic() - start) * 1000)
                         events.append(dict(id=len(events) + 1, turn=event_turn, at=now(), **data))
                         self.store(run)
@@ -2082,8 +2215,7 @@ class Workspace:
         self._queue_grades(runs, scenarios)
         return {"ids": [row["id"] for row in rows]}
 
-    def failure_draft(self, id, grade, attempt, include_caller=False):
-        run = self.get(id)
+    def _failed_checks(self, run, grade, attempt):
         if not 1 <= grade <= len(run["grades"]):
             raise ValueError("Choose an available grading version")
         edition = run["grades"][grade - 1]
@@ -2097,6 +2229,24 @@ class Workspace:
         ]
         if not checks:
             raise ValueError("Choose an attempt with failed checks")
+        return checks
+
+    def valid_case_source(self, source):
+        try:
+            run = self.get(source.run)
+            if run["busy"] or run["execution"] != "completed":
+                return False
+            checks = self._failed_checks(run, source.grade, source.attempt)
+        except ValueError:
+            return False
+        requested = set(source.checks)
+        return len(requested) == len(source.checks) and requested <= {
+            rule["name"] for rule in checks
+        }
+
+    def failure_draft(self, id, grade, attempt, include_caller=False):
+        run = self.get(id)
+        checks = self._failed_checks(run, grade, attempt)
         turns = []
         for event in run["attempts"][attempt - 1]["events"]:
             if event["kind"] == "caller":

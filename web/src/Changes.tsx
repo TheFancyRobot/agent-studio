@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ChevronRight, RefreshCw } from "lucide-react";
 import { api, type Summary } from "./types";
 import { recordedTarget } from "./Targets";
+import { ChangeReview, decisions, type ReviewDecision } from "./ChangeReview";
 
 type Coverage = {
   total: number;
@@ -21,6 +22,7 @@ type Coverage = {
     cancelled: number;
     actors: string[];
     latest: string;
+    review?: Exclude<ReviewDecision, "cleared">;
   }[];
 };
 
@@ -40,6 +42,7 @@ export type Investigation = {
   selected?: string;
   metric: string;
   row: string;
+  reviewRevision?: number;
   scroll: number;
   trends?: string;
   trendOriginal?: boolean;
@@ -246,6 +249,7 @@ export function Changes({
     if (!result || !pending.current || pending.current.trends) return;
     const snapshot = pending.current;
     pending.current = undefined;
+    if (snapshot.reviewRevision !== undefined) return;
     const dialog = summary.current?.closest("dialog");
     const row = dialog?.querySelector<HTMLButtonElement>(
       '[data-run="' + CSS.escape(snapshot.row) + '"]',
@@ -304,6 +308,19 @@ export function Changes({
   } else if (count && (allRuns || start || count === 100)) {
     message = `Showing ${runs ? "runs" : "changes"} ${start + 1}–${start + count}`;
   }
+  function openEvidence(id: string, reviewRevision?: number) {
+    open(id, {
+      allRuns,
+      search,
+      offset,
+      runOffset,
+      selected,
+      metric,
+      row: id,
+      reviewRevision,
+      scroll: summary.current?.closest("dialog")?.scrollTop ?? 0,
+    });
+  }
   return (
     <section className="p-[min(4vw,1rem)] space-y-3">
       <div className="flex flex-wrap gap-2 items-center">
@@ -331,6 +348,7 @@ export function Changes({
         ) : (
           <button
             ref={back}
+            data-change-back
             className="btn btn-sm btn-ghost"
             onClick={() => select(undefined)}
           >
@@ -402,6 +420,17 @@ export function Changes({
           </label>
         </div>
       )}
+      {selected && (
+        <ChangeReview
+          key={selected}
+          change={selected}
+          refresh={refresh}
+          restoreRevision={restore?.reviewRevision}
+          restoreScroll={restore?.scroll}
+          restoreRun={restore?.row}
+          open={openEvidence}
+        />
+      )}
       {removed && (
         <p role="status">
           That run is no longer on this page. Refresh or adjust the filter to
@@ -471,6 +500,11 @@ export function Changes({
             <button className="row" onClick={() => show(c.change)}>
               <span className="min-w-0 grow">
                 <strong>{c.change}</strong>
+                {c.review && (
+                  <span className="block">
+                    Human review · {decisions[c.review]}
+                  </span>
+                )}
                 <span className="block muted">
                   {new Date(c.latest).toLocaleString()} · {c.actors.join(", ")}{" "}
                   · Targets {c.targets} · Scenarios {c.scenarios}
@@ -513,18 +547,7 @@ export function Changes({
             key={r.id}
             data-run={r.id}
             className="row"
-            onClick={(e) =>
-              open(r.id, {
-                allRuns,
-                search,
-                offset,
-                runOffset,
-                selected,
-                metric,
-                row: r.id,
-                scroll: e.currentTarget.closest("dialog")?.scrollTop ?? 0,
-              })
-            }
+            onClick={() => openEvidence(r.id)}
           >
             <span className="grow min-w-0">
               <strong>{r.name}</strong>{" "}

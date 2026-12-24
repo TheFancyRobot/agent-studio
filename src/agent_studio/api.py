@@ -15,7 +15,15 @@ from pydantic import Field, SecretStr, ValidationError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import transcription
-from .cases import CaseRevision, DatasetCommit, DatasetImport, PlanSelection, PlanStart
+from .cases import (
+    CaseRevision,
+    Curation,
+    CurationCommit,
+    DatasetCommit,
+    DatasetImport,
+    PlanSelection,
+    PlanStart,
+)
 from .integrations import Integration, IntegrationConnection, IntegrationRef
 from .model_catalog import list_models
 from .plugins import discover
@@ -89,6 +97,17 @@ class Triage(Schema):
     disposition: Literal["investigating", "confirmed", "expected", "resolved"]
     owner: str = Field(default="", max_length=80)
     note: Text
+
+
+class ChangeReview(Schema):
+    change: str = Field(min_length=1, max_length=200)
+    revision: int = Field(ge=0, le=2**53 - 2)
+    decision: Literal["pass", "needs_work", "inconclusive", "cleared"]
+    note: str = Field(default="", max_length=2000)
+    reviewer: str = Field(default="", max_length=80)
+    run_ids: list[Annotated[str, Field(pattern=r"^[a-f0-9]{32}$")]] = Field(
+        default_factory=list, max_length=10
+    )
 
 
 class Calibration(Schema):
@@ -234,6 +253,18 @@ def create_app(root: Path, *, created_key=None):
     async def dataset_commit(name: Name, body: DatasetCommit):
         return w.datasets.commit(name, body)
 
+    @app.post("/api/datasets/{name}/curation/preview")
+    async def curation_preview(name: Name, body: Curation):
+        return w.datasets.curate_preview(name, body, w.valid_case_source)[0]
+
+    @app.post("/api/datasets/{name}/curation")
+    async def curation_commit(name: Name, body: CurationCommit):
+        return w.datasets.curate_commit(name, body, w.valid_case_source)
+
+    @app.get("/api/datasets/{name}/sources")
+    async def case_sources(name: Name, revision: CaseRevision):
+        return w.datasets.sources(name, revision)
+
     async def account_body(request, model, *, stores_credentials=False):
         # FastAPI's default validation responses can echo a rejected key or request.
         if (
@@ -348,6 +379,14 @@ def create_app(root: Path, *, created_key=None):
     def client_name(request):
         actor = request.headers.get("x-studio-client")
         return actor if actor in {"web", "cli", "mcp"} else "api"
+
+    @app.get("/api/change-review")
+    async def change_review(change: Annotated[str, Query(min_length=1, max_length=200)]):
+        return w.change_review(change)
+
+    @app.post("/api/change-review")
+    async def save_change_review(body: ChangeReview, request: Request):
+        return w.save_change_review(**body.model_dump(), actor=client_name(request))
 
     @app.post("/api/runs", status_code=202)
     async def launch(body: Launch, request: Request):

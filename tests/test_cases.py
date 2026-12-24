@@ -1,5 +1,6 @@
 import asyncio
 import json
+import time
 
 import pytest
 from fastapi.testclient import TestClient
@@ -102,6 +103,34 @@ def test_case_formats_reject_unknown_fields_duplicate_ids_and_malformed_rows():
         ("id,api_key\na,hidden", "csv"),
     ]:
         assert parse_cases(data, fmt)[1]
+
+
+async def test_case_plan_rejects_a_decision_prefix_it_cannot_preview(tmp_path):
+    init(tmp_path, examples=True)
+    w = Workspace(tmp_path)
+    try:
+        install_template(w)
+        project = w.project()
+        scenario = project["definition"]["scenarios"][0]
+        scenario["turns"] = ["{{input.day}} morning, please."]
+        scenario["mocks"] = {"reschedule": {"saved": True, "day": "Friday"}}
+        scenario["decision_prefix"] = [
+            {"role": "caller", "text": "Friday please."},
+            {"role": "agent", "text": "Should I confirm Friday?"},
+        ]
+        w.save(project["revision"], None, project["definition"])
+        revision = commit(w, records(1))
+        selection = PlanSelection(
+            selection="reschedule",
+            dataset="bookings",
+            dataset_revision=revision,
+            targets=["demo-fixed"],
+        )
+        with pytest.raises(ValueError, match="decision prefixes"):
+            w.plan_preview(selection)
+        assert not w.jobs and not w.history()
+    finally:
+        await w.stop()
 
 
 async def test_case_launch_snapshots_safe_substitution_and_original_comparison(tmp_path):
@@ -232,6 +261,78 @@ async def test_encrypt_preserves_case_history_and_plan_receipt(tmp_path):
         assert not w.jobs
     finally:
         await w.stop()
+
+
+def test_curate_five_failures_saves_only_reviewed_fictional_cases(tmp_path):
+    init(tmp_path, examples=True)
+    with TestClient(create_app(tmp_path), base_url="http://127.0.0.1") as client:
+        launches = [
+            client.post("/api/runs", json={"selection": "reschedule", "target": "demo"}).json()[
+                "ids"
+            ][0]
+            for _ in range(5)
+        ]
+        deadline = time.monotonic() + 10
+        while True:
+            evidence = [client.get(f"/api/runs/{id}").json() for id in launches]
+            if all(not run["busy"] for run in evidence):
+                break
+            assert time.monotonic() < deadline
+            time.sleep(0.02)
+        rows = []
+        for i, run in enumerate(evidence):
+            grade = run["grades"][0]["attempts"][0]
+            failed = next(check["name"] for check in grade["checks"] if check["outcome"] == "fail")
+            rows.append(
+                {
+                    "case": {
+                        "id": f"example-{i}",
+                        "inputs": {"request": f"Fictional booking {min(i, 3)}."},
+                        "expected": {"reply": "Friday"},
+                    },
+                    "source": {"run": run["id"], "grade": 1, "attempt": 1, "checks": [failed]},
+                }
+            )
+        rows[0]["case"]["inputs"]["request"] += " private-token"
+        path = "/api/datasets/failures"
+        body = {"rows": rows}
+        review = client.post(path + "/curation/preview", json=body).json()
+        assert review["preview"] is None
+        assert review["errors"] == [
+            {"line": 5, "message": "This intent and expectation already exist."}
+        ]
+        assert client.get("/api/datasets").json() == []
+
+        rows.pop()
+        rows[0]["case"]["inputs"]["request"] = "Fictional booking 0."
+        review = client.post(path + "/curation/preview", json=body).json()
+        assert review["errors"] == []
+        assert "private-token" not in json.dumps(review)
+        assert all(id not in json.dumps(review) for id in launches)
+        bad = {**body, "preview": review["preview"], "rows": rows[:3]}
+        assert client.post(path + "/curation", json=bad).status_code == 422
+        saved = client.post(path + "/curation", json={**body, "preview": review["preview"]})
+        assert saved.status_code == 200
+        revision = saved.json()["revision"]
+        assert saved.json()["cases"] == review["cases"]
+        assert all(id not in saved.text for id in launches)
+        assert len(client.get("/api/runs").json()) == 5
+        sources = client.get(path + "/sources", params={"revision": revision}).json()
+        assert sources["example-0"] == rows[0]["source"]
+        assert len(sources) == 4
+
+        updated = saved.json()["cases"]
+        updated[1]["inputs"]["request"] = "Reused ID with a different purpose."
+        updated.pop(2)
+        replacement = {"format": "jsonl", "source": source(updated), "previous": revision}
+        new = client.post(path + "/preview", json=replacement).json()["revision"]
+        assert client.put(path, json={**replacement, "revision": new}).status_code == 200
+        inherited = client.get(path + "/sources", params={"revision": new}).json()
+        assert set(inherited) == {"example-0", "example-3"}
+        retry = client.post(path + "/curation", json={**body, "preview": review["preview"]})
+        assert retry.json()["revision"] == revision
+        assert client.get(path).json()["revisions"] == [new, revision]
+        assert "private-token" not in (tmp_path / "studio.yaml").read_text()
 
 
 async def test_release_trends_keep_original_counts_and_separate_definition_changes(tmp_path):
