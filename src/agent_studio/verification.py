@@ -3,6 +3,7 @@
 import json
 import re
 from collections import Counter
+from math import ceil
 from typing import Literal
 
 from pydantic import Field
@@ -134,6 +135,68 @@ def regressions(before, after):
             status = "regressed" if new["outcome"] == "failed" else "recovered"
         rows.append({"scenario": scenario, "status": status, "before": old, "after": new})
     return rows
+
+
+VOICE_TIMING_DEFINITION = "pcm-observed-v1"
+VOICE_TIMING_CLOCK = "worker-monotonic"
+VOICE_TIMING_STAGES = (
+    "caller_prepare_ms",
+    "caller_end_to_first_audio_ms",
+    "reply_packet_span_ms",
+    "reply_end_to_recognition_ms",
+    "recognition_ms",
+)
+
+
+def voice_timing_comparison(rows, runs):
+    modes = {}
+    any_voice = any(run.get("mode") in {"audio", "telephony"} for run in runs.values())
+    if not any_voice:
+        return None
+    for row in rows:
+        if row["status"] not in {"regressed", "recovered", "unchanged"}:
+            continue
+        before, after = (runs[row[side]["id"]] for side in ("before", "after"))
+        mode = before.get("mode")
+        if mode not in {"audio", "telephony"} or after.get("mode") != mode:
+            continue
+        sides = modes.setdefault(mode, ([], []))
+        for run, side in zip((before, after), sides, strict=True):
+            for attempt in run["attempts"]:
+                measured = attempt.get("voice_timing", {})
+                for event in attempt["events"]:
+                    if event["kind"] == "agent":
+                        side.append(measured.get(str(event["id"]), {}))
+
+    def summarize(replies):
+        stages = {}
+        for key in VOICE_TIMING_STAGES:
+            values = sorted(
+                sample[key]
+                for sample in replies
+                if sample.get("definition") == VOICE_TIMING_DEFINITION
+                and sample.get("clock") == VOICE_TIMING_CLOCK
+                and type(sample.get(key)) is int
+                and sample[key] >= 0
+            )
+            n = len(values)
+            stages[key] = {
+                "count": n,
+                "p50": values[ceil(n * 0.5) - 1] if n else None,
+                "p95": values[ceil(n * 0.95) - 1] if n else None,
+            }
+        return {"replies": len(replies), "stages": stages}
+
+    return [
+        {
+            "mode": mode,
+            "definition": VOICE_TIMING_DEFINITION,
+            "clock": VOICE_TIMING_CLOCK,
+            "baseline": summarize(baseline),
+            "current": summarize(current),
+        }
+        for mode, (baseline, current) in sorted(modes.items())
+    ]
 
 
 def github_link(change):

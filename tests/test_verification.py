@@ -458,3 +458,50 @@ async def test_regressions_distinguish_effective_setup(tmp_path):
         assert status() == "setup_changed"
     finally:
         await w.stop()
+
+
+def test_voice_timing_percentiles_exclude_missing_incompatible_and_changed_results():
+    from agent_studio.verification import voice_timing_comparison
+
+    def recorded(mode, observations):
+        return {
+            "mode": mode,
+            "attempts": [
+                {
+                    "events": [{"id": i, "kind": "agent"} for i in range(len(observations))],
+                    "voice_timing": {str(i): sample for i, sample in enumerate(observations)},
+                }
+            ],
+        }
+
+    def row(before, after, status="unchanged"):
+        return {"status": status, "before": {"id": before}, "after": {"id": after}}
+
+    def sample(ms, version="pcm-observed-v1"):
+        return {
+            "definition": version,
+            "clock": "worker-monotonic",
+            "recognition_ms": ms,
+        }
+
+    runs = {
+        "old": recorded("audio", [sample(40), {}, sample(999, "future"), sample(90)]),
+        "new": recorded("audio", [sample(25), {}, sample(80), sample(125)]),
+        "changed": recorded("audio", [sample(1000)]),
+        "phone": recorded("telephony", [sample(1000)]),
+    }
+    assert voice_timing_comparison([], {"text": {"mode": "text"}}) is None
+    assert voice_timing_comparison([row("old", "phone")], runs) == []
+    [audio] = voice_timing_comparison(
+        [row("old", "new"), row("old", "changed", "setup_changed")],
+        runs,
+    )
+    assert audio["mode"] == "audio"
+    assert audio["baseline"]["replies"] == audio["current"]["replies"] == 4
+    assert audio["baseline"]["stages"]["recognition_ms"] == {"p50": 40, "p95": 90, "count": 2}
+    assert audio["current"]["stages"]["recognition_ms"] == {"p50": 80, "p95": 125, "count": 3}
+    assert audio["baseline"]["stages"]["caller_prepare_ms"] == {
+        "p50": None,
+        "p95": None,
+        "count": 0,
+    }

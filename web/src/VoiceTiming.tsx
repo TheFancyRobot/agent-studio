@@ -96,3 +96,69 @@ export function VoiceTiming({
     </details>
   );
 }
+
+type StageSummary = { count: number; p50: number | null; p95: number | null };
+type TimingSummary = {
+  replies: number;
+  stages: Record<(typeof stages)[number][0], StageSummary>;
+};
+
+export type VoiceTimingCohort = {
+  mode: string;
+  definition: string;
+  clock: string;
+  baseline: TimingSummary;
+  current: TimingSummary;
+};
+
+export function ComparedVoiceTiming({
+  cohorts,
+}: {
+  cohorts: VoiceTimingCohort[];
+}) {
+  return (
+    <details className="cardline p-3 space-y-2">
+      <summary className="cursor-pointer font-semibold">
+        Compare voice timing
+      </summary>
+      {cohorts.length ? (
+        cohorts.map((cohort) => (
+          <section
+            key={cohort.mode}
+            aria-label={cohort.mode + " timing"}
+            className="space-y-2"
+          >
+            <p className="muted">
+              {cohort.mode} · {cohort.definition} · Studio worker
+            </p>
+            <dl className="space-y-2">
+              {stages.map(([stage, label]) => (
+                <div key={stage} className="border-t border-base-300 pt-2">
+                  <dt>{label}</dt>
+                  <dd className="grid sm:grid-cols-2 gap-1">
+                    {(["baseline", "current"] as const).map((side) => {
+                      const stats = cohort[side].stages[stage];
+                      return (
+                        <span key={side} className="muted tabular-nums">
+                          {side === "baseline" ? "Baseline" : "Current"} ·{" "}
+                          {stats.count > 0 && (
+                            <>
+                              p50 {stats.p50} ms · p95 {stats.p95} ms ·{" "}
+                            </>
+                          )}
+                          {stats.count} of {cohort[side].replies} measured
+                        </span>
+                      );
+                    })}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+        ))
+      ) : (
+        <p className="muted">These launches have no comparable voice setup.</p>
+      )}
+    </details>
+  );
+}

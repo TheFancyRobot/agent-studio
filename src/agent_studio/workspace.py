@@ -34,7 +34,15 @@ from .providers import Account, CatalogEntry, HostedTargetError, profile_names
 from .schema import Project, digest, parse
 from .sdk import MAX_EVENT_SIZE, Event
 from .storage import keychain_prompt, locked, staged_history, storage, sync_directory, unlock_mode
-from .verification import GatePolicy, github_link, launch_results, outcome, regressions, report
+from .verification import (
+    GatePolicy,
+    github_link,
+    launch_results,
+    outcome,
+    regressions,
+    report,
+    voice_timing_comparison,
+)
 from .voice_worker import PcmCall, VapiCall, VapiTransportError
 
 MAX_AUDIO_BYTES = 128 * 1024 * 1024
@@ -1216,7 +1224,15 @@ class Workspace:
 
     def regression_report(self, id, baseline=""):
         previous, launch = self._comparison(id, baseline)
-        rows = regressions(launch_results(previous, self.get), launch_results(launch, self.get))
+        runs = {}
+
+        def get(run_id):
+            run = self.get(run_id)
+            runs[run_id] = run
+            return run
+
+        rows = regressions(launch_results(previous, get), launch_results(launch, get))
+        voice_timing = voice_timing_comparison(rows, runs)
         return {
             "selection": launch["selection"],
             "baseline": previous["ids"][0],
@@ -1228,6 +1244,7 @@ class Workspace:
                 "total": len(rows),
             },
             "rows": rows,
+            **({"voice_timing": voice_timing} if voice_timing is not None else {}),
         }
 
     def verification(self, id):

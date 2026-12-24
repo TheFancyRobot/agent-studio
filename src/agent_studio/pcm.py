@@ -15,6 +15,7 @@ from . import deepgram, elevenlabs
 from .providers import synthesize, transcribe
 from .realtime import Realtime
 from .sdk import Event
+from .verification import VOICE_TIMING_CLOCK, VOICE_TIMING_DEFINITION
 
 QUIET = 0.8
 
@@ -357,8 +358,8 @@ class PcmSocket:
                         data = {"source": "audio"}
                         if not greeting and caller_end is not None:
                             data["voice_timing"] = {
-                                "definition": "pcm-observed-v1",
-                                "clock": "worker-monotonic",
+                                "definition": VOICE_TIMING_DEFINITION,
+                                "clock": VOICE_TIMING_CLOCK,
                                 "caller_prepare_ms": caller_prepare_ms,
                                 "caller_end_to_first_audio_ms": (
                                     round((first - caller_end) * 1000)

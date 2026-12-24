@@ -67,7 +67,7 @@ A milestone is complete when its dependencies, deliverables, acceptance tests an
 
 ## M2 · Observed voice timing
 
-- **M2, M5, M6, M9 · CA-04.** [Observed voice timing](docs/src/content/docs/guides/connect.md#inspect-observed-voice-timing) records separate caller, reply packet and recognition stages in PCM targets. The attempt view reports percentile counts and links to the slowest reply. [Loopback tests](tests/test_pcm.py) inject independent reply and recognition delays, and [browser tests](web/tests/websocket.spec.ts) verify a timed reply and its evidence. Provider spans, Pipecat timing and deployed validation remain open.
+- **M2, M5, M6, M9 · CA-04.** [Observed voice timing](docs/src/content/docs/guides/connect.md#inspect-observed-voice-timing) records separate caller, reply packet and recognition stages in PCM targets. Attempt evidence links to the slowest reply, and launch comparisons report percentile counts for compatible modes and setups. [Loopback tests](tests/test_pcm.py) inject independent reply and recognition delays, and [browser tests](web/tests/websocket.spec.ts) verify a timed reply and its evidence. Provider spans, Pipecat timing and deployed validation remain open.
 
 ## M7 · Optional passphrase storage
 

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Copy } from "./Evidence";
 import { api, type Run, type Summary } from "./types";
 import { AgentVersion } from "./Provenance";
+import { ComparedVoiceTiming, type VoiceTimingCohort } from "./VoiceTiming";
 
 type Choice = Pick<Summary, "id" | "started" | "target" | "change">;
 type Member = {
@@ -17,6 +18,7 @@ type Report = {
   baseline: string;
   current: string;
   coverage: { comparable: number; total: number };
+  voice_timing?: VoiceTimingCohort[];
   rows: {
     scenario: string;
     status: string;
@@ -98,6 +100,9 @@ export function Regressions({
         Compare the original results of two launches. Rejudging and pinned
         grades do not change this report.
       </p>
+      {report?.voice_timing && !changed && (
+        <ComparedVoiceTiming cohorts={report.voice_timing} />
+      )}
       <form
         className="flex flex-wrap items-end gap-2"
         onSubmit={(e) => {
