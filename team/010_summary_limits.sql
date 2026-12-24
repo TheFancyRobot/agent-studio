@@ -46,10 +46,11 @@ RETURNS TABLE (org text,project text,environment text,version bigint,spec bytea,
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
     task studio.jobs;
+    current_days integer;
 BEGIN
     SELECT j.* INTO task FROM studio.jobs j JOIN studio.workers w USING (org,project,environment)
         WHERE j.id=job AND w.login=session_user FOR UPDATE OF j;
-    IF NOT FOUND THEN RETURN; END IF;
+    IF NOT FOUND OR recover IS NULL THEN RETURN; END IF;
     IF recover THEN
         IF task.state <> 'running' OR task.worker <> session_user THEN RETURN; END IF;
     ELSE
@@ -63,14 +64,16 @@ BEGIN
             UPDATE studio.jobs SET state='cancelled' WHERE id=job;
             RETURN;
         END IF;
-        -- Recovery cannot authorize broader sharing than the original pickup.
-        task.share_days := COALESCE((SELECT p.days FROM studio.summary_windows p
-            WHERE (p.org,p.project,p.environment)=(task.org,task.project,task.environment)),0);
-        UPDATE studio.jobs SET state='running', worker=session_user, share_days=task.share_days WHERE id=job;
+    END IF;
+    -- Use the same window for the pickup receipt and the stored limit.
+    current_days := COALESCE((SELECT p.days FROM studio.summary_windows p
+        WHERE (p.org,p.project,p.environment)=(task.org,task.project,task.environment)),0);
+    IF NOT recover THEN
+        task.share_days := current_days;
+        UPDATE studio.jobs SET state='running', worker=session_user, share_days=current_days WHERE id=job;
     END IF;
     RETURN QUERY SELECT task.org::text,task.project::text,task.environment::text,task.version,task.spec,
-        task.share_days>0 AND EXISTS (SELECT FROM studio.summary_windows p
-            WHERE (p.org,p.project,p.environment)=(task.org,task.project,task.environment) AND p.days>0);
+        task.share_days>0 AND current_days>0;
 END $$;
 
 CREATE OR REPLACE FUNCTION studio.finish_job(job uuid, summary bytea)

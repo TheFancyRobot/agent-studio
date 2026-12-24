@@ -33,6 +33,7 @@ Start with the [published booking catalog](/agent-studio/reference/team-projects
 \set worker studio_worker
 \i team/006_jobs.sql
 \i team/007_job_preview.sql
+\i team/010_summary_limits.sql
 INSERT INTO studio.summary_policy VALUES ('clinic', 7);
 INSERT INTO studio.workers VALUES ('studio_worker', 'clinic', 'booking', 'sandbox');
 INSERT INTO studio.grants VALUES
@@ -40,7 +41,9 @@ INSERT INTO studio.grants VALUES
   ('clinic', '00000000-0000-0000-0000-000000000001', 'tester', 'booking', 'sandbox');
 ```
 
-**Existing queue** — If you have already applied 006, stop the team server. As the schema owner, run `\set runtime studio_runtime` with your runtime role and then `\i team/007_job_preview.sql` on its own line. Confirm the transaction committed. This adds a read-only browser lookup under the existing project and evidence permissions. Without 007 you can check status, but readers cannot confirm cancellation from a preview. The earlier server ignores the new function if you roll back.
+**Existing queue** — If you have applied 006 alone, stop the server and workers and back up the database. As the schema owner, run `\set runtime studio_runtime` with your runtime role and then `\i team/007_job_preview.sql` on its own line. Confirm the transaction committed. This adds a read-only browser lookup under the existing project and evidence permissions. Without 007 you can check status, but readers cannot confirm cancellation from a preview. The earlier server ignores the new function if you roll back.
+
+Apply `team/010_summary_limits.sql` once after 007, even if you only use organization policies. It makes the worker’s pickup decision agree with the stored sharing limit if a policy changes during pickup. Recovery and upload check current policy again. Keep workers stopped during migration. Verify the [effective window](#limit-an-environments-summaries) before restarting. The separate cleanup migrations 008 and 009 are optional.
 
 This lab opts in to sharing summaries for seven days. Omit the summary policy row for status only. The two grants cover Alice and the service account in the permission exercise. Enable the service before testing it. Each worker database login handles one environment. The worker needs a private PostgreSQL service file with an `[agent-studio-worker]` entry for this login. Never put provisioning credentials in the worker or server files.
 
@@ -154,7 +157,7 @@ Use zero to disable sharing. This immediately hides saved summaries on subsequen
 
 ## Limit an environment’s summaries
 
-To narrow the organization’s window, stop team servers and workers, back up the queue and apply `team/010_summary_limits.sql` once as schema owner after migration 007. Migrations 008 and 009 are independent cleanup options. Check the policy before restarting. Existing organizations keep their settings until you add a limit.
+After [applying migration 010](#prepare-the-queue), the schema owner can narrow the organization’s window. Existing organizations keep their settings until you add a limit.
 
 ```sql
 INSERT INTO studio.summary_limits VALUES ('clinic','booking','sandbox',2)

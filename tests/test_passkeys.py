@@ -584,6 +584,28 @@ async def verify_jobs(agent, studio, flags, target, catalog, lab, client, auth):
         *flags,
     ]
     assert json.loads(await run(*submit))["state"] == "accepted"
+    # Change policy between the pickup write and return. Roll the exercise back.
+    with team.connect("agent-studio") as db:
+        db.execute("""
+            INSERT INTO studio.workers VALUES (session_user,'north','demo','dev');
+            CREATE FUNCTION pg_temp.pause_sharing() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+                UPDATE studio.summary_policy SET days=0 WHERE org=NEW.org;
+                RETURN NEW;
+            END $$;
+            CREATE TRIGGER pause_sharing AFTER UPDATE OF state ON studio.jobs
+              FOR EACH ROW EXECUTE FUNCTION pg_temp.pause_sharing();
+        """)
+        claim = "SELECT share FROM studio.claim_job(%s,%s)"
+        assert db.execute(claim, (job, False)).fetchone() == (True,)
+        assert db.execute("SELECT share_days FROM studio.jobs WHERE id=%s", (job,)).fetchone() == (
+            7,
+        )
+        assert db.execute(claim, (job, True)).fetchone() == (False,)
+        assert db.execute("SELECT studio.finish_job(%s,%s)", (job, bytes(29))).fetchone() == (
+            False,
+        )
+        db.rollback()
     args = {**target, "job": job}
     repeat = await agent.call_tool("submit_job", {**args, **spec})
     assert not repeat.is_error and repeat.structured_content["state"] == "accepted"
