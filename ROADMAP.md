@@ -52,6 +52,10 @@ A milestone is complete when its dependencies, deliverables, acceptance tests an
 - **M10** · [Report tests](tests/test_reports.py) bind a preview to its integration and public label. [Browser fixtures](web/tests/reports.spec.ts) distinguish a blocked gate from conflicting reporter text, exercise Cancel and cover unconfirmed delivery.
 - **Remaining verification** · Check private routing and receipt with a real operator and destination. Validate the review tasks with participants, physical devices and spoken screen reader output. Fixture coverage leaves those milestone acceptance tests open.
 
+## M5 · Optional human review
+
+[Change outcomes](docs/src/content/docs/guides/changes.md#record-an-optional-human-review) cover the first CA-10 and CA-11 slice. A local reviewer can record an outcome, cite a run in that change, retain history and copy a summary. [Workspace tests](tests/test_changes.py) and [browser tests](web/tests/change-review.spec.ts) cover conflicts and check that an accepted change leaves the automated gate result intact. Sharing and evidence access across team accounts, guided walkthroughs and reviewer assignment remain open. Each workflow is opt-in.
+
 ## Phase 4 UX verification
 
 - **M5** · [Workspace navigation](docs/src/content/docs/guides/quickstart.md#navigate-recorded-evidence) reaches Edit from search in three keystrokes with 100 scenarios and 100 runs. [Browser tests](web/tests/workspace.spec.ts) cover focus, current rows, same-minute runs, contrast and Settings at 320 CSS pixels with enlarged text. [Stream tests](web/tests/workflow.spec.ts) exercise stale responses and updates to the selected run.
@@ -64,10 +68,6 @@ A milestone is complete when its dependencies, deliverables, acceptance tests an
 - **M1, M5, M6** · [Launch checks](web/tests/workflow.spec.ts) exercise attempt limits, target retention, unavailable speech and simulated callers, reduced motion and whole-suite announcements with mixed results. [Speech checks](tests/test_integrations.py) distinguish native Apple recognition from a hosted profile with the same display label. [Automation](docs/src/content/docs/guides/automation.md) distinguishes an unknown selection from queue capacity in REST, CLI and MCP.
 - **M2, M5** · [Conversation tests](web/tests/workflow.spec.ts) follow five turns at phone width, preserve scrollback, guard unsent text and verify the warning and loss of pending audio on cancellation using a loopback call. [Microphone tests](web/tests/microphone.spec.ts) use synthetic audio for permission errors, cancellation and missed interruption windows. [Execution tests](web/tests/studio.spec.ts) check cancellation and the grade independently.
 - **Remaining verification** · Real microphones, provider calls, physical phones, spoken screen reader output and participant testing remain open for these workflows. These checks do not complete the remaining milestone acceptance tests.
-
-## M5 · Optional human review
-
-[Change outcomes](docs/src/content/docs/guides/changes.md#record-an-optional-human-review) cover the first CA-10 and CA-11 slice. A local reviewer can record an outcome, cite a run in that change, retain history and copy a summary. [Workspace tests](tests/test_changes.py) and [browser tests](web/tests/change-review.spec.ts) cover conflicts and check that an accepted change leaves the automated gate result intact. Sharing and evidence access across team accounts, guided walkthroughs and reviewer assignment remain open. Each workflow is opt-in.
 
 ## M7 · Optional passphrase storage
 

@@ -436,12 +436,12 @@ def _verify(source, dest, files):
             "runs",
             "pins",
             "requests",
-            "change_reviews",
             "plaintext_consent",
             "accounts",
             "account_catalogs",
             "inference_keys",
             "integrations",
+            "change_reviews",
         }:
             raise ValueError("Unexpected history schema")
         query = f"SELECT rowid,* FROM {name} ORDER BY rowid"

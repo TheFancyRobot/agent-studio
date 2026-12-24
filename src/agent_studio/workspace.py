@@ -478,14 +478,14 @@ class Workspace:
             lambda term, *fields: any(term in (v or "").upper() for v in fields),
         )
         self.db.executescript("""
-        CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY, body TEXT NOT NULL);
-        CREATE TABLE IF NOT EXISTS pins(scenario TEXT PRIMARY KEY, id TEXT NOT NULL);
-        CREATE TABLE IF NOT EXISTS requests(key TEXT PRIMARY KEY, fingerprint TEXT, ids TEXT);
         CREATE TABLE IF NOT EXISTS change_reviews(
             reference TEXT NOT NULL, revision INTEGER NOT NULL, decision TEXT NOT NULL,
             note TEXT NOT NULL, run_id TEXT NOT NULL, client TEXT NOT NULL, at TEXT NOT NULL,
             PRIMARY KEY(reference, revision)
         );
+        CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY, body TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS pins(scenario TEXT PRIMARY KEY, id TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS requests(key TEXT PRIMARY KEY, fingerprint TEXT, ids TEXT);
         """)
         if "grade" not in {row[1] for row in self.db.execute("PRAGMA table_info(pins)")}:
             with self.db:
