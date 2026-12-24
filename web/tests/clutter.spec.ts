@@ -76,6 +76,16 @@ test("restoring a comparison keeps the section's saved choice", async ({
   // Toggle events arrive after the section opens.
   await page.waitForTimeout(200);
   expect(await stored()).toBe("false");
+  await page.keyboard.press("Escape");
+  const nav = page.getByRole("navigation");
+  await nav
+    .getByRole("button", { name: "Confirm an existing booking", exact: true })
+    .click();
+  await expect(actions).toHaveCount(0);
+  await page.locator(".run-row").first().click();
+  await expect(actions).toBeVisible();
+  await page.waitForTimeout(200);
+  expect(await stored()).toBe("false");
 });
 
 test("the sidebar lists ten runs and opens the rest on request", async ({

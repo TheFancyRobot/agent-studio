@@ -3478,8 +3478,8 @@ function App() {
                       className="border-t border-base-300 mt-5 pt-4"
                       open={showActions}
                       onToggle={(e) => {
-                        // A restored comparison opens this without a choice.
-                        if (dialog !== "comparison")
+                        // Mounting or restoring it open is not a choice.
+                        if (e.currentTarget.open !== showActions)
                           localStorage.runActions = e.currentTarget.open;
                         setShowActions(e.currentTarget.open);
                       }}
