@@ -1,3 +1,4 @@
+import { VoiceTiming } from "./VoiceTiming";
 import { CallOutputs } from "./CallOutputs";
 import { LaunchReport, GateSummary, type Gate } from "./LaunchReport";
 import { LaunchGrades } from "./LaunchGrades";
@@ -7,11 +8,13 @@ import { AgentVersion, VersionFields } from "./Provenance";
 import { VoiceTurn } from "./VoiceTurn";
 import type { Comparison } from "./types";
 import {
+  useCallback,
   useLayoutEffect,
   useState,
   useEffect,
   useEffectEvent,
   useRef,
+  type Ref,
 } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -359,14 +362,25 @@ function jumpTo(id: string) {
   element?.scrollIntoView({ block: "center" });
 }
 
+function chapterTime(ms: number) {
+  const tenths = Math.round(ms / 100);
+  const minutes = Math.floor(tenths / 600);
+  const seconds = String(Math.floor(tenths / 10) % 60).padStart(2, "0");
+  return minutes + ":" + seconds + "." + (tenths % 10);
+}
+
 function Entry({
   item,
   active,
   fromCheck,
+  audioOffset,
+  seekAudio,
 }: {
   item: Omit<Item, "id"> & { id?: number };
   active: boolean;
   fromCheck?: number;
+  audioOffset?: number;
+  seekAudio?: (offset: number) => void;
 }) {
   const { kind, text, id, name, data, latency_ms } = item;
   const Icon =
@@ -433,6 +447,14 @@ function Entry({
           </details>
         )}
         {text && <p className="whitespace-pre-wrap">{text}</p>}
+        {audioOffset !== undefined && seekAudio && (
+          <button
+            className="linkbtn mt-2 mr-3"
+            onClick={() => seekAudio(audioOffset)}
+          >
+            Seek to reply {id} · {chapterTime(audioOffset)}
+          </button>
+        )}
         {fromCheck !== undefined && (
           <button
             className="linkbtn mt-2"
@@ -588,12 +610,21 @@ function Recording({
   url,
   disabled,
   remove,
+  player,
+  chapters,
+  seek,
+  failed,
+  onError,
 }: {
   url: string;
   disabled: boolean;
   remove: () => void;
+  player: Ref<HTMLAudioElement>;
+  chapters?: Record<number, number>;
+  seek: (offset: number) => void;
+  failed: boolean;
+  onError: () => void;
 }) {
-  const [failed, setFailed] = useState(false);
   return (
     <section aria-label="Call recording" className="mt-4">
       <div className="flex items-center flex-wrap gap-2 mb-2">
@@ -617,13 +648,28 @@ function Recording({
         </button>
       </div>
       <audio
+        ref={player}
         controls
         preload="metadata"
         className="w-full h-10"
         src={url}
         aria-label="Caller and agent audio"
-        onError={() => setFailed(true)}
+        onError={onError}
       />
+      {!failed && chapters && (
+        <details className="mt-2">
+          <summary className="cursor-pointer">Recording chapters</summary>
+          <ol className="flex flex-wrap gap-2 mt-2">
+            {Object.entries(chapters).map(([id, offset]) => (
+              <li key={id}>
+                <button className="btn btn-sm" onClick={() => seek(offset)}>
+                  Reply {id} · {chapterTime(offset)}
+                </button>
+              </li>
+            ))}
+          </ol>
+        </details>
+      )}
       {failed && (
         <p role="alert">
           Couldn’t load the recording. Check the local file and reload.
@@ -928,6 +974,14 @@ function App() {
   const [clipVersion, resetClip] = useState(0);
   const heading = useRef<HTMLHeadingElement>(null);
   const scrollback = useRef<HTMLDivElement>(null);
+  const audioPlayer = useRef<HTMLAudioElement>(null);
+  const [failedRecording, setFailedRecording] = useState("");
+  const [seekStatus, setSeekStatus] = useState({ url: "", text: "" });
+  const attachAudioPlayer = useCallback((player: HTMLAudioElement | null) => {
+    audioPlayer.current = player;
+    if (player) setSeekStatus({ url: "", text: "" });
+  }, []);
+
   const composer = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const focusReply = useRef(false);
@@ -1131,6 +1185,7 @@ function App() {
       .map((check) => check.name);
     if (!checks?.length) return;
     const source = { run: run.id, ...saved, checks };
+    const id = "failure-" + crypto.randomUUID();
     setStagedFailures((current) =>
       current.some((row) => failureKey(row.source) === failureKey(source)) ||
       current.length >= 20
@@ -1140,13 +1195,7 @@ function App() {
             {
               source,
               selected: checks,
-              id:
-                "failure-" +
-                run.id.slice(0, 8) +
-                "-" +
-                saved.grade +
-                "-" +
-                saved.attempt,
+              id,
               inputKey: "request",
               input: "",
               expectedKey: "reply",
@@ -1492,10 +1541,38 @@ function App() {
   const events = run?.attempts[attempt]?.events ?? [];
   const part = run?.attempts[attempt];
   const recordingPath = "recordings/" + (attempt + 1);
+  const recordingUrl = run ? "/api/runs/" + run.id + "/" + recordingPath : "";
+  const recordingFailed = !!recordingUrl && failedRecording === recordingUrl;
+  const chapters =
+    part?.recording === "available" && !recordingFailed
+      ? part.audio_chapters
+      : undefined;
   const focus =
     selectedCheck !== undefined
       ? gradePart?.checks[selectedCheck]
       : gradePart?.checks.find((c) => c.outcome === "fail");
+  const citedAudio = focus?.evidence.find(
+    (event) => chapters?.[event] !== undefined,
+  );
+  function seekAudio(offset: number) {
+    const player = audioPlayer.current;
+    if (!player) return;
+    if (player.error) {
+      setFailedRecording(recordingUrl);
+      return;
+    }
+    const seek = () => {
+      if (player !== audioPlayer.current || !Number.isFinite(player.duration))
+        return;
+      player.currentTime = Math.min(offset / 1000, player.duration);
+      setSeekStatus({
+        url: recordingUrl,
+        text: "Audio positioned at " + chapterTime(player.currentTime * 1000),
+      });
+    };
+    if (player.readyState >= 1) seek();
+    else player.addEventListener("loadedmetadata", seek, { once: true });
+  }
   const pin = s && p.pins[s.id];
   const version = edition === -1 ? (run?.grades.length ?? 0) : edition + 1;
   const unavailable =
@@ -2753,16 +2830,37 @@ function App() {
                           <p className="mt-1 text-base-content">
                             {focus.reason}
                           </p>
+                          {citedAudio !== undefined && chapters && (
+                            <button
+                              className="linkbtn mt-2"
+                              onClick={() => seekAudio(chapters[citedAudio])}
+                            >
+                              Seek to cited reply {citedAudio} ·{" "}
+                              {chapterTime(chapters[citedAudio])}
+                            </button>
+                          )}
                         </div>
                       )}
                       {part?.recording === "available" && (
                         <Recording
                           key={run.id + recordingPath}
-                          url={"/api/runs/" + run.id + "/" + recordingPath}
+                          url={recordingUrl}
+                          player={attachAudioPlayer}
+                          chapters={chapters}
+                          seek={seekAudio}
+                          failed={recordingFailed}
+                          onError={() => setFailedRecording(recordingUrl)}
                           disabled={loading || run.busy}
                           remove={() => request(recordingPath + "/delete")}
                         />
                       )}
+                      {!recordingFailed &&
+                        seekStatus.url === recordingUrl &&
+                        part?.recording === "available" && (
+                          <p role="status" className="muted">
+                            {seekStatus.text}
+                          </p>
+                        )}
                       {part?.recording === "deleted" && (
                         <p className="muted mt-4">Call audio deleted.</p>
                       )}
@@ -2782,6 +2880,12 @@ function App() {
                           {part.recording_error ??
                             "No recording saved for this attempt."}
                         </p>
+                      )}
+                      {part && run.mode !== "text" && (
+                        <VoiceTiming
+                          attempt={part}
+                          jump={(event) => jumpTo("event-" + event)}
+                        />
                       )}
                       <h2 className="mt-6">Transcript</h2>
                       {attempt === failedAttempt && !events.length && (
@@ -2814,6 +2918,8 @@ function App() {
                               key={e.id}
                               item={e}
                               active={!!focus?.evidence.includes(e.id)}
+                              audioOffset={chapters?.[e.id]}
+                              seekAudio={seekAudio}
                               fromCheck={
                                 focus?.evidence[0] === e.id
                                   ? selectedCheck

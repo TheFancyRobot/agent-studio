@@ -99,6 +99,17 @@ class Triage(Schema):
     note: Text
 
 
+class ChangeReview(Schema):
+    change: str = Field(min_length=1, max_length=200)
+    revision: int = Field(ge=0, le=2**53 - 2)
+    decision: Literal["pass", "needs_work", "inconclusive", "cleared"]
+    note: str = Field(default="", max_length=2000)
+    reviewer: str = Field(default="", max_length=80)
+    run_ids: list[Annotated[str, Field(pattern=r"^[a-f0-9]{32}$")]] = Field(
+        default_factory=list, max_length=10
+    )
+
+
 class Calibration(Schema):
     grade: int = Field(ge=1)
     attempt: int = Field(ge=1)
@@ -364,6 +375,14 @@ def create_app(root: Path, *, created_key=None):
     def client_name(request):
         actor = request.headers.get("x-studio-client")
         return actor if actor in {"web", "cli", "mcp"} else "api"
+
+    @app.get("/api/change-review")
+    async def change_review(change: Annotated[str, Query(min_length=1, max_length=200)]):
+        return w.change_review(change)
+
+    @app.post("/api/change-review")
+    async def save_change_review(body: ChangeReview, request: Request):
+        return w.save_change_review(**body.model_dump(), actor=client_name(request))
 
     @app.post("/api/runs", status_code=202)
     async def launch(body: Launch, request: Request):

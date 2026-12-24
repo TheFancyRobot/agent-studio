@@ -35,7 +35,16 @@ from .providers import Account, CatalogEntry, HostedTargetError, profile_names
 from .schema import Project, Scenario, digest, parse
 from .sdk import MAX_EVENT_SIZE, Event
 from .storage import keychain_prompt, locked, staged_history, storage, sync_directory, unlock_mode
-from .verification import GatePolicy, github_link, launch_results, outcome, regressions, report
+from .verification import (
+    GatePolicy,
+    github_link,
+    launch_results,
+    outcome,
+    regressions,
+    report,
+    voice_measurements,
+    voice_timing_comparison,
+)
 from .voice_worker import PcmCall, VapiCall, VapiTransportError
 
 MAX_AUDIO_BYTES = 128 * 1024 * 1024
@@ -480,6 +489,12 @@ class Workspace:
             lambda term, *fields: any(term in (v or "").upper() for v in fields),
         )
         self.db.executescript("""
+        CREATE TABLE IF NOT EXISTS change_reviews(
+            reference TEXT NOT NULL, revision INTEGER NOT NULL, decision TEXT NOT NULL,
+            note TEXT NOT NULL, run_ids TEXT NOT NULL, reviewer TEXT NOT NULL,
+            client TEXT NOT NULL, at TEXT NOT NULL,
+            PRIMARY KEY(reference, revision)
+        );
         CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY, body TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS pins(scenario TEXT PRIMARY KEY, id TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS requests(key TEXT PRIMARY KEY, fingerprint TEXT, ids TEXT);
@@ -493,6 +508,20 @@ class Workspace:
                 self.db.execute(
                     "UPDATE pins SET grade=(SELECT json_array_length(body,'$.grades') FROM runs WHERE runs.id=pins.id)"
                 )
+
+        if "run_id" in {row[1] for row in self.db.execute("PRAGMA table_info(change_reviews)")}:
+            with self.db:
+                self.db.execute("BEGIN IMMEDIATE")
+                self.db.execute("ALTER TABLE change_reviews RENAME COLUMN run_id TO run_ids")
+                self.db.execute(
+                    "ALTER TABLE change_reviews ADD COLUMN reviewer TEXT NOT NULL DEFAULT ''"
+                )
+                self.db.execute("""
+                    UPDATE change_reviews SET
+                        run_ids=CASE WHEN run_ids='' THEN '[]' ELSE json_array(run_ids) END,
+                        decision=CASE decision WHEN 'accepted' THEN 'pass'
+                            WHEN 'changes_requested' THEN 'needs_work' ELSE decision END
+                """)
 
     def activate(self, account, checked, catalog=None, *, restoring=False):
         label = account.label
@@ -905,7 +934,9 @@ class Workspace:
                 count(*) FILTER (WHERE grade='inconclusive') AS inconclusive,
                 count(*) FILTER (WHERE execution='error') AS errors,
                 count(*) FILTER (WHERE execution='cancelled') AS cancelled,
-                json_group_array(DISTINCT actor) AS actors
+                json_group_array(DISTINCT actor) AS actors,
+                (SELECT decision FROM change_reviews WHERE reference=summary.ref
+                 ORDER BY revision DESC LIMIT 1) AS review
             FROM summary WHERE ref != '' AND instr(ref, ?)
             GROUP BY ref ORDER BY max(seq) DESC LIMIT 100 OFFSET ?
             """,
@@ -914,6 +945,8 @@ class Workspace:
         items = _records(rows)
         for item in items:
             item["actors"] = sorted(json.loads(item["actors"]))
+            if item["review"] in (None, "cleared"):
+                item.pop("review")
             item["judged"] = item["passed"] + item["failed"] + item["inconclusive"]
         return {
             "total": total,
@@ -922,6 +955,52 @@ class Workspace:
             "actors": json.loads(actors),
             "items": items,
         }
+
+    def change_review(self, change):
+        reference = change.strip()
+        if not reference:
+            raise ValueError("Enter a change reference.")
+        entries = _records(
+            self.db.execute(
+                """SELECT revision, decision, note, run_ids, reviewer, client, at FROM change_reviews
+            WHERE reference=? ORDER BY revision DESC LIMIT 30""",
+                (reference,),
+            )
+        )
+        for entry in entries:
+            entry["run_ids"] = json.loads(entry["run_ids"])
+        return {
+            "change": reference,
+            "revision": entries[0]["revision"] if entries else 0,
+            "entries": entries,
+        }
+
+    def save_change_review(self, change, revision, decision, note, run_ids, reviewer, actor):
+        reference = change.strip()
+        if len(set(run_ids)) != len(run_ids):
+            raise ValueError("Choose distinct evidence runs.")
+        receipt = decision, note, json.dumps(run_ids), reviewer.strip(), actor
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            state = self.change_review(reference)
+            if state["revision"] != revision:
+                saved = self.db.execute(
+                    """SELECT decision,note,run_ids,reviewer,client FROM change_reviews
+                    WHERE reference=? AND revision=?""",
+                    (reference, revision + 1),
+                ).fetchone()
+                if saved == receipt:
+                    return state
+                raise ValueError("The review changed. Load the latest review before saving.")
+            if any(self.get(id).get("change", "").strip() != reference for id in run_ids):
+                raise ValueError("Choose an evidence run for this change reference.")
+            self.db.execute(
+                """INSERT INTO change_reviews
+                (reference,revision,decision,note,run_ids,reviewer,client,at)
+                VALUES (?,?,?,?,?,?,?,?)""",
+                (reference, revision + 1, *receipt, now()),
+            )
+        return self.change_review(reference)
 
     def history(self, offset=0, change=None, metric=None, search=""):
         return _records(
@@ -1419,7 +1498,16 @@ class Workspace:
 
     def regression_report(self, id, baseline=""):
         previous, launch = self._comparison(id, baseline)
-        rows = regressions(launch_results(previous, self.get), launch_results(launch, self.get))
+        measurements = {}
+
+        def get(run_id):
+            run = self.get(run_id)
+            if captured := voice_measurements(run):
+                measurements[run_id] = captured
+            return run
+
+        rows = regressions(launch_results(previous, get), launch_results(launch, get))
+        voice_timing = voice_timing_comparison(rows, measurements)
         return {
             "selection": launch["selection"],
             "baseline": previous["ids"][0],
@@ -1431,6 +1519,7 @@ class Workspace:
                 "total": len(rows),
             },
             "rows": rows,
+            **({"voice_timing": voice_timing} if voice_timing is not None else {}),
         }
 
     def verification(self, id):
@@ -1831,6 +1920,13 @@ class Workspace:
                             raise ValueError("Event limit reached")
                         if event.kind == "agent":
                             received = True
+                            if isinstance(session, PcmCall):
+                                evidence_id = str(len(events) + 1)
+                                if timing := data["data"].pop("voice_timing", None):
+                                    attempt.setdefault("voice_timing", {})[evidence_id] = timing
+                                offset = data["data"].pop("recording_offset_ms", None)
+                                if offset is not None:
+                                    attempt.setdefault("audio_chapters", {})[evidence_id] = offset
                             data["latency_ms"] = round((time.monotonic() - start) * 1000)
                         events.append(dict(id=len(events) + 1, turn=event_turn, at=now(), **data))
                         self.store(run)

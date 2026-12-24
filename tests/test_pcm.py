@@ -67,8 +67,13 @@ def test_endpoints_and_keys_are_isolated(monkeypatch):
     assert not vapi.socket_key and vapi.rate == VAPI_RATE == 24000
 
 
-@pytest.mark.parametrize("rate", [8000, 16000, 24000, 48000])
-async def test_pcm_rate_and_recording(rate, tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    ("rate", "chapters"),
+    [(8000, True), (16000, True), (24000, True), (48000, True), (16000, False)],
+)
+async def test_pcm_rate_and_recording(rate, chapters, tmp_path, monkeypatch):
+    if not chapters:
+        monkeypatch.setattr(pcm, "version", lambda _: "1.20.0")
     data = base64.b64encode(b"ab" * 1600).decode()
     sent = []
 
@@ -77,14 +82,18 @@ async def test_pcm_rate_and_recording(rate, tmp_path, monkeypatch):
             if any(packet):
                 sent.append(len(packet))
             elif sent:
+                await asyncio.sleep(0.25)
                 await ws.send(json.dumps({"type": "transcript", "text": "incorrect"}))
                 await ws.send(b"xy" * (rate // 10))
+                await asyncio.sleep(0.05)
+                await ws.send(bytes(rate // 25))
                 break
 
     async def transcribe(audio):
         with wave.open(BytesIO(audio), "rb") as wav:
             assert wav.getframerate() == rate and wav.getnchannels() == 1
             assert wav.readframes(1) == b"xy"
+        await asyncio.sleep(0.12)
         return "Friday"
 
     monkeypatch.setattr(pcm, "transcribe", transcribe)
@@ -98,10 +107,38 @@ async def test_pcm_rate_and_recording(rate, tmp_path, monkeypatch):
         finally:
             await session.close()
     assert len(events) == 1 and events[0].text == "Friday"
+    timing = events[0].data["voice_timing"]
+    assert timing["definition"] == "pcm-observed-v1" and timing["clock"] == "worker-monotonic"
+    assert 250 <= timing["caller_end_to_first_audio_ms"] <= 600
+    assert 120 <= timing["recognition_ms"] <= 370
+    assert timing["reply_packet_span_ms"] == 0
     assert sent == [rate * 2 // 50] * 5
+    offset = events[0].data.get("recording_offset_ms")
     with wave.open(path, "rb") as wav:
         assert wav.getframerate() == rate
         assert wav.getsampwidth() == 2 and wav.getnframes() > 0
+        pcm_bytes = wav.readframes(wav.getnframes())
+        frame = pcm_bytes.index(b"xy" * 16) // 2
+        if chapters:
+            assert abs(offset - frame * 1000 / rate) <= 40
+        else:
+            assert offset is None
+
+
+async def test_recording_chapter_uses_the_recorders_timestamp_at_gap_boundary(
+    tmp_path, monkeypatch
+):
+    path = tmp_path / "gap.wav"
+    session = pcm.PcmSocket("ws://127.0.0.1", False, str(path), 16000)
+    timestamps = iter((1.0, 1.22001))
+    with monkeypatch.context() as patch:
+        patch.setattr(pcm.time, "monotonic", lambda: next(timestamps))
+        assert session.record_bot(b"ab" * 320) == 0
+        chapter = session.record_bot(b"cd" * 320)
+    assert await session.recorder.write(str(path))
+    with wave.open(str(path), "rb") as wav:
+        actual = wav.readframes(wav.getnframes()).index(b"cd" * 16) // 2
+    assert chapter == round(actual * 1000 / 16000) == 220
 
 
 def test_missing_voice_extra(monkeypatch):

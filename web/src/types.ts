@@ -150,6 +150,16 @@ export type Grade = {
   attempts: { checks: Result[]; verdict: string }[];
   verdict: string;
 };
+export type VoiceTimingSample = {
+  definition: string;
+  clock: string;
+  caller_prepare_ms: number | null;
+  caller_end_to_first_audio_ms: number | null;
+  reply_packet_span_ms: number;
+  reply_end_to_recognition_ms: number;
+  recognition_ms: number;
+};
+
 export type Run = Omit<Summary, "scenario"> & {
   provenance?: {
     commit: string | null;
@@ -165,6 +175,8 @@ export type Run = Omit<Summary, "scenario"> & {
   attempts: {
     execution: string;
     events: Item[];
+    voice_timing?: Record<number, VoiceTimingSample>;
+    audio_chapters?: Record<number, number>;
     recording_error?: string;
     call_id?: string;
     vapi?: {

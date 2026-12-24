@@ -166,6 +166,27 @@ def runs(offset: int = 0, change: str | None = None, metric: str | None = None):
     return call("GET", "runs?" + str(query))
 
 
+def change_review(change: str):
+    """Read optional local review outcomes and notes for a change reference."""
+    return call("GET", "change-review?" + str(httpx.QueryParams(change=change)))
+
+
+def save_change_review(
+    change: str, revision: int, decision: str, note: str = "", reviewer: str = "", run_ids: str = ""
+):
+    """Record pass, needs_work, inconclusive or cleared. Supply comma-separated evidence run IDs."""
+    return call(
+        "POST",
+        "change-review",
+        change=change,
+        revision=revision,
+        decision=decision,
+        note=note,
+        reviewer=reviewer,
+        run_ids=[value.strip() for value in run_ids.split(",")] if run_ids else [],
+    )
+
+
 def run(
     selection: str,
     target: str | None = None,
@@ -455,6 +476,8 @@ commands = [
     dataset_preview,
     dataset_commit,
     changes,
+    change_review,
+    save_change_review,
     runs,
     run,
     launch_plan_preview,

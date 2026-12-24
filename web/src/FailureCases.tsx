@@ -33,7 +33,7 @@ export function FailureCases({
   datasets: DatasetSummary[];
   staged: StagedFailure[];
   change: Dispatch<SetStateAction<StagedFailure[]>>;
-  saved: (dataset: Dataset) => void;
+  saved: (dataset: Dataset) => Promise<void> | void;
   open: (source: FailureSource) => void;
 }) {
   const [name, setName] = useState("");
@@ -71,7 +71,7 @@ export function FailureCases({
           previous,
           preview: preview.preview,
         });
-        saved(result);
+        await saved(result);
         change((current) => current.filter((row) => !staged.includes(row)));
         setPreview(undefined);
         fail("Saved " + rows.length + " cases to " + result.name + ".");
