@@ -33,6 +33,8 @@ A milestone is complete when its dependencies, deliverables, acceptance tests an
 - **M4, M5, M7 · CA-05.** [Local failure curation](docs/src/content/docs/guides/write-a-test.md#curate-a-saved-failure-into-a-case) stages completed attempts, checks duplicates and appends explicitly reviewed fictional values to a dataset revision. Source evidence lives separately in workspace history. [Workspace tests](tests/test_cases.py) check a batch of five failures, duplicate exclusion, source privacy and no additional target calls. Suite destinations and external evidence intake remain open.
 - **Next work.** Add measured voice stages (CA-04) before broadening the workload.
 
+- **M4, M5 · CA-11.** The [optional booking walkthrough](docs/src/content/docs/guides/write-a-test.md#walk-through-a-local-booking-check) prepares two local mock targets, shows the current evidence setup, and resumes an accepted receipt. [Browser tests](web/tests/case-plans.spec.ts) check that preparation and resumption start no runs and that a reviewer reaches the original comparison. Participant qualification remains open.
+
 ## Phase 1 UX verification
 
 - **M2, M6** · [Wyoming transcription](docs/src/content/docs/guides/speech-profiles.md#start-faster-whisper-with-studio) requires [explicit setup approval](web/tests/settings.spec.ts) for downloads. [Lifecycle tests](tests/test_transcription.py) cover listener reuse and shutdown. Fresh base installs on macOS 26.5 Apple Silicon (Python 3.14.10, uv 0.11.8) and Debian 13.8 arm64 in Docker (Python 3.14.11, uv 0.14.0) transcribed synthetic English speech after approved downloads and again after restart. Linux also passed offline restart and missing-file recovery. Verify other architectures and accuracy on representative audio separately.

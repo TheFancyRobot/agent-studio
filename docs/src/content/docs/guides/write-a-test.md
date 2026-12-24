@@ -66,6 +66,12 @@ Make the test target submit Thursday. Save the request, result and final reply a
 
 If you can only hear the call, [choose a mode](/agent-studio/guides/choose-a-mode/) that exposes tool events or expect an [inconclusive check](/agent-studio/reference/verdicts/).
 
+## Walk through a local booking check
+
+With the booking examples installed, open **Datasets and test plans → Launch plan** and expand **Booking walkthrough**. Choose **Prepare booking comparison** to select the rescheduling example with \`demo-fixed\` and \`demo\`. Preview the current caller turns, checks, mock targets and attempt count before starting. Studio makes two local mock attempts only after you select **Start**. An edited example can produce different results.
+
+When both runs finish, open **Open demo evidence**. The original demo books Thursday instead of Friday. Choose **Compare launches** to inspect the two original outcomes. The comparison can be exported or used alongside any release review process. If you leave before finishing, open **Resume booking walkthrough** in the same browser tab to find the saved receipt.
+
 ## Run a versioned set of cases
 
 Use a case dataset to compare one scenario template against the two built-in booking agents. The example below uses fictional data and mock tools.

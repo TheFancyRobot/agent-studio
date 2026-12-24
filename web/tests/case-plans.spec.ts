@@ -234,3 +234,74 @@ test("a response from a closed plan preserves the next plan recovery key", async
     releaseFirst();
   }
 });
+
+test("optionally follow the booking walkthrough and resume without running again", async ({
+  page,
+  request,
+}) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.setViewportSize({ width: 320, height: 780 });
+  await page.goto("/");
+  const dialog = page.getByRole("dialog", { name: "Datasets and test plans" });
+  async function openGuide() {
+    await page
+      .getByRole("button", { name: "Toggle navigation" })
+      .press("Enter");
+    await page
+      .getByRole("button", { name: "Datasets and test plans" })
+      .press("Enter");
+    await dialog
+      .getByRole("button", { name: "Launch plan", exact: true })
+      .press("Enter");
+    await dialog
+      .getByText("Booking walkthrough", { exact: true })
+      .press("Enter");
+  }
+  const count = async () =>
+    (await (await request.get("/api/runs")).json()).length;
+  const before = await count();
+  await openGuide();
+  await dialog
+    .getByRole("button", { name: "Prepare booking comparison" })
+    .press("Enter");
+  await dialog
+    .getByLabel("Change reference (optional)")
+    .fill("walkthrough-fixture");
+  await dialog
+    .getByRole("button", { name: "Preview launch plan" })
+    .press("Enter");
+  const preview = dialog.getByRole("region", { name: "Launch plan preview" });
+  await expect(preview).toContainText("2 planned attempts · local mock text");
+  await preview.getByText("Inspect resolved cases").press("Enter");
+  await expect(
+    preview.getByText(/Friday/, { exact: false }).first(),
+  ).toBeVisible();
+  expect(await count()).toBe(before);
+  await preview
+    .getByRole("button", { name: "Start 2 attempts" })
+    .press("Enter");
+  const receipt = dialog.getByRole("region", { name: "Launch receipt" });
+  await expect(receipt.getByRole("status")).toContainText(
+    "2 of 2 runs finished",
+  );
+  await page.reload();
+  await openGuide();
+  await dialog
+    .getByRole("button", { name: "Resume booking walkthrough" })
+    .press("Enter");
+  await expect(receipt.getByRole("status")).toContainText(
+    "2 of 2 runs finished",
+  );
+  expect(await count()).toBe(before + 2);
+  await dialog
+    .getByRole("button", { name: "Open demo evidence" })
+    .press("Enter");
+  await page
+    .getByRole("button", { name: "Compare launches", exact: true })
+    .press("Enter");
+  await expect(
+    page
+      .getByRole("dialog", { name: /Compare launches/ })
+      .getByRole("status", { name: "Launch comparison summary" }),
+  ).toContainText("1 regressed");
+});

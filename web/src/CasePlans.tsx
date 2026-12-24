@@ -526,6 +526,10 @@ function LaunchPlan({
   const [lookup, setLookup] = useState(
     () => sessionStorage.getItem("lastLaunchPlan") ?? "",
   );
+  const [guideArmed, armGuide] = useState(false);
+  const [guideKey, setGuideKey] = useState(
+    () => sessionStorage.getItem("bookingWalkthrough") ?? "",
+  );
   const [busy, setBusy] = useState(!!initialReplay);
   const [error, fail] = useState("");
   useEffect(() => {
@@ -571,9 +575,15 @@ function LaunchPlan({
   const pending = useRef<{ selection: Plan; preview: string; key: string }>(
     undefined,
   );
-  function clearPreview() {
+  function clearPreview(keepGuide = false) {
     setPreview(undefined);
+    if (!keepGuide) armGuide(false);
     fail("");
+  }
+  function forgetGuide(key: string) {
+    setGuideKey((current) => (current === key ? "" : current));
+    if (sessionStorage.getItem("bookingWalkthrough") === key)
+      sessionStorage.removeItem("bookingWalkthrough");
   }
   function plan(): Plan {
     return {
@@ -585,7 +595,10 @@ function LaunchPlan({
       change,
     };
   }
-  async function submit(action: "preview" | "start" | "lookup" | "cancel") {
+  async function submit(
+    action: "preview" | "start" | "lookup" | "cancel",
+    receiptKey?: string,
+  ) {
     setBusy(true);
     fail("");
     try {
@@ -602,13 +615,18 @@ function LaunchPlan({
         pending.current = request;
         recover(request.key);
         sessionStorage.setItem("lastLaunchPlan", request.key);
+        if (guideArmed) {
+          sessionStorage.setItem("bookingWalkthrough", request.key);
+          setGuideKey(request.key);
+        }
         setLookup(request.key);
         setReceipt(await api<Receipt>("launch-plans", request));
         pending.current = undefined;
         resolveRecovery(request.key);
         setPreview(undefined);
       } else {
-        const key = action === "cancel" ? receipt?.key : lookup.trim();
+        const key =
+          action === "cancel" ? receipt?.key : (receiptKey ?? lookup.trim());
         if (!key) return;
         const path = "launch-plans/" + encodeURIComponent(key);
         if (action === "cancel") await api(path + "/cancel", {});
@@ -627,6 +645,7 @@ function LaunchPlan({
         pending.current
       ) {
         resolveRecovery(pending.current.key);
+        forgetGuide(pending.current.key);
         pending.current = undefined;
         setPreview(undefined);
       }
@@ -686,12 +705,85 @@ function LaunchPlan({
     }
   }
   const disabled = busy || !!uncertain;
+  const example = project.definition.scenarios.find(
+    (item) => item.id === "reschedule",
+  );
+  const guideReceipt = receipt?.key === guideKey ? receipt : undefined;
+  const exampleRun = guideReceipt?.launches.find(
+    (group) => group.target === "demo",
+  )?.ids[0];
+  const readGuideRun =
+    exampleRun && guideReceipt?.runs.find((run) => run.id === exampleRun);
+  function prepareGuide() {
+    clearPreview();
+    armGuide(true);
+    setDataset(undefined);
+    setVersions(undefined);
+    setSelection("reschedule");
+    setTargets(["demo-fixed", "demo"]);
+    setAttempts(1);
+    setReceipt(undefined);
+  }
   return (
     <div className="space-y-4">
       <p>
         Compare scripted cases across the built-in mock targets. Preview the
         cases, target versions and attempt count before starting.
       </p>
+      {(example || guideKey) && (
+        <details className="cardline p-3 space-y-2">
+          <summary className="cursor-pointer font-semibold">
+            Booking walkthrough
+          </summary>
+          <p>Compare two local mock agents on the booking example.</p>
+          <ol className="list-decimal pl-5 space-y-1">
+            <li>
+              Prepare the booking setup and preview the caller turns, checks and
+              targets.
+            </li>
+            <li>
+              Start after checking the preview. The included example expects
+              Friday and the demo agent books Thursday.
+            </li>
+            <li>
+              Open the demo result and choose Compare launches. Inspect the two
+              original outcomes and export the comparison if you want to share
+              it.
+            </li>
+          </ol>
+          <div className="flex flex-wrap gap-2">
+            {example && (
+              <button
+                className="btn btn-sm"
+                disabled={disabled}
+                onClick={prepareGuide}
+              >
+                Prepare booking comparison
+              </button>
+            )}
+            {guideKey && !guideReceipt && (
+              <button
+                className="btn btn-sm"
+                disabled={busy}
+                onClick={() => {
+                  setLookup(guideKey);
+                  void submit("lookup", guideKey);
+                }}
+              >
+                Resume booking walkthrough
+              </button>
+            )}
+            {readGuideRun && !readGuideRun.busy && (
+              <button
+                className="btn btn-sm"
+                onClick={() => openRun(readGuideRun.id)}
+              >
+                Open demo evidence
+              </button>
+            )}
+          </div>
+        </details>
+      )}
       <form
         className="space-y-3"
         onSubmit={(e) => {
@@ -813,7 +905,7 @@ function LaunchPlan({
               value={change}
               onChange={(e) => {
                 setChange(e.target.value);
-                clearPreview();
+                clearPreview(true);
               }}
             />
           </label>
@@ -925,6 +1017,7 @@ function LaunchPlan({
               ) {
                 pending.current = undefined;
                 resolveRecovery(uncertain);
+                forgetGuide(uncertain);
                 clearPreview();
               }
             }}
