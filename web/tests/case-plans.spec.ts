@@ -284,6 +284,16 @@ test("inspect one trend and return to its original evidence link", async ({
     )
     .toBe(false);
 
+  await expect(
+    await request.post("/api/runs/" + id + "/rejudge", { data: {} }),
+  ).toBeOK();
+  await expect
+    .poll(
+      async () =>
+        (await (await request.get("/api/runs/" + id)).json()).grades.length,
+    )
+    .toBe(2);
+
   await page.emulateMedia({ colorScheme: "dark" });
   await page.setViewportSize({ width: 320, height: 780 });
   await page.goto("/");
@@ -297,13 +307,37 @@ test("inspect one trend and return to its original evidence link", async ({
   const cohort = trends.getByText(/trend-fixture · trend-fixture · demo-fixed/);
   await cohort.press("Enter");
   await expect(
-    trends.getByText(/1 of 1 judged attempts passed · 1 planned/),
+    trends.getByText(/1 of 1 decisive attempts passed · 1 planned/),
   ).toBeVisible();
   const evidence = trends.getByRole("button", { name: new RegExp(id) });
   await evidence.press("Enter");
-  await expect(page).toHaveURL(new RegExp(id + "$"));
+  await expect(page).toHaveURL(new RegExp(id + "[?]grade=1&attempt=1$"));
   await page
     .getByRole("button", { name: "Back to changes", exact: false })
     .press("Enter");
   await expect(evidence).toBeFocused();
+  await evidence.press("Enter");
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/api/release-trends", async (route) => {
+    const result = await route.fetch();
+    await held;
+    await route.fulfill({ response: result });
+  });
+  try {
+    await page
+      .getByRole("button", { name: "Back to changes", exact: false })
+      .press("Enter");
+    await dialog.getByRole("searchbox", { name: "Find a change" }).focus();
+    await page.keyboard.press("Tab");
+    const search = dialog.getByRole("button", { name: "Search", exact: true });
+    await expect(search).toBeFocused();
+    release();
+    await expect(evidence).toBeVisible();
+    await expect(search).toBeFocused();
+  } finally {
+    release();
+  }
 });

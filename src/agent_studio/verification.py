@@ -144,10 +144,8 @@ def regressions(before, after):
 def release_trends(runs):
     cohorts = {}
     for run in runs:
-        case = run["case"]
-        grade = run["grade"]
         scenario = run["scenario"]
-        policy = grade["policy"]
+        policy = run["policy"]
         if not any(check["kind"] == "judge" for check in policy["checks"]):
             policy = {key: value for key, value in policy.items() if key not in {"judge", "prompt"}}
         criterion = digest(
@@ -162,10 +160,10 @@ def release_trends(runs):
             ]
         )
         key = {
-            "dataset": case["dataset"],
-            "revision": case["revision"],
-            "case": case["id"],
-            "template": case["template"],
+            "dataset": run["dataset"],
+            "revision": run["revision"],
+            "case": run["case_id"],
+            "template": run["template"],
             "target": run["target"],
             "environment": run["environment"],
             "mode": run["mode"],
@@ -189,9 +187,9 @@ def release_trends(runs):
         )
         release["runs"].append(run["id"])
         release["planned"] += scenario["repeats"]
-        for attempt in grade["attempts"]:
+        for verdict in run["verdicts"]:
             bucket = {"pass": "passed", "fail": "failed", "inconclusive": "inconclusive"}.get(
-                attempt["verdict"]
+                verdict
             )
             if bucket:
                 release[bucket] += 1

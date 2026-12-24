@@ -945,8 +945,13 @@ class Workspace:
                 json_extract(body,'$.caller') AS caller,
                 json_extract(body,'$.tool_policy') AS tools,
                 json_extract(body,'$.scenario') AS scenario,
-                json_extract(body,'$.case') AS "case",
-                json_extract(body,'$.grades[0]') AS grade
+                json_extract(body,'$.case.id') AS case_id,
+                json_extract(body,'$.case.dataset') AS dataset,
+                json_extract(body,'$.case.revision') AS revision,
+                json_extract(body,'$.case.template') AS template,
+                json_extract(body,'$.grades[0].policy') AS policy,
+                (SELECT json_group_array(json_extract(value,'$.verdict'))
+                    FROM json_each(body,'$.grades[0].attempts')) AS verdicts
             FROM runs
             WHERE json_extract(body,'$.case.id') IS NOT NULL
                 AND json_extract(body,'$.original_graded') = 1
@@ -955,11 +960,21 @@ class Workspace:
             """,
             (limit + 1,),
         )
-        runs = _records(rows)
-        for run in runs[:limit]:
-            for field in ("scenario", "case", "grade", "speech", "caller"):
-                run[field] = json.loads(run[field]) if run[field] else None
-        return {"cohorts": release_trends(runs[:limit]), "truncated": len(runs) > limit}
+        names = [column[0] for column in rows.description]
+        truncated = False
+
+        def summaries():
+            nonlocal truncated
+            for index, row in enumerate(rows):
+                if index == limit:
+                    truncated = True
+                    break
+                run = dict(zip(names, row, strict=True))
+                for field in ("scenario", "policy", "verdicts", "speech", "caller"):
+                    run[field] = json.loads(run[field]) if run[field] else None
+                yield run
+
+        return {"cohorts": release_trends(summaries()), "truncated": truncated}
 
     def history(self, offset=0, change=None, metric=None, search=""):
         return _records(

@@ -103,6 +103,18 @@ function ReleaseTrends({
     return () => controller.abort();
   }, [refresh]);
   useEffect(() => {
+    if (!focus.current) return;
+    function cancelRestore() {
+      focus.current = undefined;
+    }
+    document.addEventListener("keydown", cancelRestore);
+    document.addEventListener("pointerdown", cancelRestore);
+    return () => {
+      document.removeEventListener("keydown", cancelRestore);
+      document.removeEventListener("pointerdown", cancelRestore);
+    };
+  }, []);
+  useEffect(() => {
     if (!report || !focus.current) return;
     const pending = focus.current;
     focus.current = undefined;
@@ -163,7 +175,7 @@ function ReleaseTrends({
               >
                 <p className="font-semibold">{release.change}</p>
                 <p className="muted">
-                  {release.passed} of {release.passed + release.failed} judged
+                  {release.passed} of {release.passed + release.failed} decisive
                   attempts passed · {release.planned} planned
                   {release.inconclusive > 0 &&
                     " · " + release.inconclusive + " inconclusive"}
