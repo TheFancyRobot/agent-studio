@@ -261,7 +261,20 @@ async def test_gateway_sends_pcm_and_only_a_session_token(monkeypatch):
     assert calls == ["POST", "DELETE"]
 
 
-@pytest.mark.parametrize("invalid", ["ephemeral-ticket", "fixture-private", "../bad", None, []])
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        "ephemeral-ticket",
+        "call_ephemeral-ticket",
+        "temporary-password",
+        "call_temporary-password",
+        "temporary-user",
+        "fixture-private",
+        "../bad",
+        None,
+        [],
+    ],
+)
 async def test_retell_rejects_invalid_ticket_ids_before_cleanup(api, invalid):
     call, requests, responses = api
     responses["/v3/create-web-call"]["call_id"] = invalid
@@ -494,7 +507,12 @@ async def test_retell_hangup_reconciles_a_delayed_gateway_receipt(api):
 
 
 @pytest.mark.parametrize(
-    "reply", [httpx.Response(401, text="private"), httpx.Response(200, content=b"broken")]
+    "reply",
+    [
+        httpx.Response(401, text="private"),
+        httpx.Response(200, content=b"broken"),
+        httpx.Response(200, json=[]),
+    ],
 )
 async def test_retell_no_automatic_retry_after_create_failure(api, reply):
     call, requests, responses = api

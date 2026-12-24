@@ -84,12 +84,14 @@ class RetellCall(HostedCall):
         self.expect_greeting = config["start_speaker"] == "agent"
         return version
 
-    def valid_id(self, call_id):
-        return (
-            isinstance(call_id, str)
-            and re.fullmatch(HOSTED_ID, call_id) is not None
-            and self.key.get_secret_value() not in call_id
-        )
+    def valid_id(self, call_id, token=None, servers=None):
+        if not isinstance(call_id, str) or not re.fullmatch(HOSTED_ID, call_id):
+            return False
+        credentials = [self.key.get_secret_value(), token]
+        for item in servers if isinstance(servers, list) else ():
+            if isinstance(item, dict):
+                credentials.extend((item.get("username"), item.get("credential")))
+        return not any(isinstance(v, str) and v and v in call_id for v in credentials)
 
     async def record(self, account, call_id):
         if not self.valid_id(call_id):
@@ -114,16 +116,18 @@ class RetellCall(HostedCall):
                 ) as response:
                     response.raise_for_status()
                     call = await bounded_json(response, 65536)
-                    call_id = call.get("call_id") if isinstance(call, dict) else None
-                    token = call.get("access_token") if isinstance(call, dict) else None
+                    if not isinstance(call, dict):
+                        raise TypeError
+                    call_id, token = call.get("call_id"), call.get("access_token")
                     # Teardown needs the ticket ID even if verification is cancelled.
-                    self.call_id = call_id if self.valid_id(call_id) and call_id != token else None
+                    valid = self.valid_id(call_id, token, call.get("ice_servers"))
+                    self.call_id = call_id if valid else None
             except httpx.HTTPStatusError as exc:
                 raise HostedTargetError(
                     f"Retell returned HTTP {exc.response.status_code} during web call creation. "
                     "Check Retell call logs before retrying."
                 ) from None
-            except (httpx.RequestError, ValueError, RecursionError):
+            except (httpx.RequestError, ValueError, TypeError, RecursionError):
                 raise HostedTargetError(
                     "Studio could not confirm whether Retell created the web call. Check Retell call logs before retrying."
                 ) from None
