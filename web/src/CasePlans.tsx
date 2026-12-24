@@ -95,6 +95,7 @@ export function CasePlans({
         : "Datasets",
   );
   const [datasets, setDatasets] = useState<DatasetSummary[]>([]);
+  const [curated, setCurated] = useState<Dataset>();
   const [error, fail] = useState("");
   useEffect(() => {
     const controller = new AbortController();
@@ -123,6 +124,21 @@ export function CasePlans({
       ].sort((a, b) => a.name.localeCompare(b.name)),
     );
   }
+  async function saveCurated(dataset: Dataset) {
+    try {
+      const latest =
+        dataset.revision === dataset.revisions[0]
+          ? dataset
+          : await api<Dataset>("datasets/" + encodeURIComponent(dataset.name));
+      saveDataset(latest);
+      setCurated(latest);
+    } catch (e) {
+      fail(
+        "The curated revision was saved. Reopen the dataset to refresh: " +
+          (e as Error).message,
+      );
+    }
+  }
   return (
     <Modal title="Datasets and test plans" close={close}>
       <div className="p-5 space-y-4 wrap-anywhere">
@@ -136,6 +152,7 @@ export function CasePlans({
           <DatasetLibrary
             summaries={datasets}
             canSave={saveDataset}
+            curated={curated}
             openSource={openSource}
           />
         </div>
@@ -151,7 +168,7 @@ export function CasePlans({
           <FailureCases
             datasets={datasets}
             staged={staged}
-            saved={saveDataset}
+            saved={saveCurated}
             change={stage}
             open={openSource}
           />
@@ -164,10 +181,12 @@ export function CasePlans({
 function DatasetLibrary({
   summaries,
   canSave,
+  curated,
   openSource,
 }: {
   summaries: DatasetSummary[];
   canSave: (value: Dataset) => void;
+  curated?: Dataset;
   openSource: (source: FailureSource) => void;
 }) {
   const [name, setName] = useState("");
@@ -175,6 +194,19 @@ function DatasetLibrary({
   const [source, setSource] = useState("");
   const [saved, setSaved] = useState<Dataset>();
   const [sources, setSources] = useState<Record<string, FailureSource>>({});
+  useEffect(() => {
+    if (!curated) return;
+    setSaved((current) => {
+      if (
+        current?.name !== curated.name ||
+        !curated.revisions.includes(current.revisions[0])
+      )
+        return current;
+      return current.revision === current.revisions[0]
+        ? curated
+        : { ...current, revisions: curated.revisions };
+    });
+  }, [curated]);
   const savedName = saved?.name;
   const savedRevision = saved?.revision;
   useEffect(() => {
@@ -315,6 +347,9 @@ function DatasetLibrary({
                     >
                       {id} · grade v{source.grade}, attempt {source.attempt}
                     </button>
+                    <p className="muted">
+                      Cited checks · {source.checks.join(", ")}
+                    </p>
                   </li>
                 ))}
               </ul>

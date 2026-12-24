@@ -127,3 +127,72 @@ test("a delayed curation save preserves failures staged after closing the dialog
     release();
   }
 });
+
+test("refresh a curated library and keep a historical revision selected", async ({
+  page,
+  request,
+}) => {
+  const path = "/api/datasets/curation-refresh";
+  async function revision(day: string, previous?: string) {
+    const data = {
+      format: "jsonl",
+      source: JSON.stringify({
+        id: "base",
+        inputs: { input: day },
+        expected: { expected: day },
+        tags: [],
+      }),
+      previous,
+    };
+    const draft = await request.post(path + "/preview", { data });
+    await expect(draft).toBeOK();
+    const revision = (await draft.json()).revision;
+    await expect(
+      await request.put(path, { data: { ...data, revision } }),
+    ).toBeOK();
+    return revision;
+  }
+  const first = await revision("First");
+  const second = await revision("Second", first);
+  const launch = await request.post("/api/runs", {
+    data: { selection: "reschedule", target: "demo" },
+  });
+  await expect(launch).toBeOK();
+  await page.goto("/#" + (await launch.json()).ids[0]);
+  await page.getByRole("button", { name: "Create test from failure" }).click();
+  await page.getByRole("button", { name: "Stage dataset case" }).click();
+  const dialog = page.getByRole("dialog", { name: "Datasets and test plans" });
+  const tab = (name: string) =>
+    dialog.getByRole("button", { name, exact: true });
+  await tab("Datasets").press("Enter");
+  await dialog.getByLabel("Saved dataset").selectOption("curation-refresh");
+  const picker = dialog.getByLabel("Inspect revision");
+  await expect(picker).toHaveValue(second);
+  await picker.selectOption(first);
+  await expect(picker).toHaveValue(first);
+  await tab("Curate failures").press("Enter");
+  await dialog
+    .getByLabel("Fictional caller input")
+    .fill("Move a fictional booking");
+  await dialog.getByLabel("Fictional expected value").fill("Friday");
+  await dialog.getByLabel("Destination dataset").fill("curation-refresh");
+  await dialog.getByLabel("Book the requested day").uncheck();
+  await tab("Preview curated cases").press("Enter");
+  await tab("Save curated revision").press("Enter");
+  await expect(dialog.getByRole("status")).toContainText("Saved 1 cases");
+  const third = (await (await request.get(path)).json()).revision;
+  await tab("Datasets").press("Enter");
+  await expect(picker).toHaveValue(first);
+  await expect(picker.locator("option").first()).toHaveText(
+    third.slice(0, 8) + " · Latest",
+  );
+  await picker.selectOption(third);
+  const evidence = dialog.getByText("Private source evidence");
+  await evidence.press("Enter");
+  await expect(
+    dialog.getByText("Cited checks · Confirm the requested day"),
+  ).toBeVisible();
+  await expect(
+    dialog.getByText(/Cited checks.*Book the requested day/),
+  ).toHaveCount(0);
+});
