@@ -387,7 +387,15 @@ class Workspace:
             if account["overridden"]:
                 continue
             if not account["targets"]:
-                issues.append(f"{label} has no targets. Check provider access and refresh targets.")
+                if account["provider"] == "retell":
+                    issues.append(
+                        f"{label} has no active chat agents. Retell voice agents are not supported. "
+                        "Check chat agent access and refresh targets."
+                    )
+                else:
+                    issues.append(
+                        f"{label} has no targets. Check provider access and refresh targets."
+                    )
             if account["voice"] and (
                 self.voice_issue
                 or (account["targets"] and not any(t in self.speech for t in account["targets"]))

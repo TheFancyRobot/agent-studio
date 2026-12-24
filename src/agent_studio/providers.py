@@ -209,7 +209,7 @@ async def _retell_catalog(client):
             "POST",
             "/v2/list-agents",
             params=params,
-            json={"filter_criteria": {"channel": {"op": "eq", "value": "chat"}}},
+            json={"filter_criteria": {"channel": {"type": "string", "op": "eq", "value": "chat"}}},
         )
         if not isinstance(page, dict) or type(page.get("has_more")) is not bool:
             raise ValueError
