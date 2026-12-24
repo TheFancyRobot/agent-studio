@@ -262,7 +262,7 @@ async def test_decision_mock_receives_a_fresh_prefix_and_requires_a_method(tmp_p
             seen.append("start")
 
         async def close(self):
-            pass
+            seen.append("close")
 
     class Probe(Basic):
         async def decide(self, prefix, text):
@@ -299,11 +299,11 @@ async def test_decision_mock_receives_a_fresh_prefix_and_requires_a_method(tmp_p
         w.save(p["revision"], None, p["definition"])
         (id,) = w.launch(spec["id"], "", None, False, None)
         await w.jobs[id]
-        assert seen == ["start", "Original"] * 2
+        assert seen == ["start", "Original", "close"] * 2
         assert w.get(id)["scenario"]["decision_prefix"] == spec["decision_prefix"]
         (id,) = w.launch(spec["id"], "", "invalid", False, None)
         await w.jobs[id]
-        assert seen == ["start", "Original"] * 2
+        assert seen == ["start", "Original", "close"] * 2 + ["close"]
         assert w.get(id)["execution"] == "error"
     finally:
         await w.stop()

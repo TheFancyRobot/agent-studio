@@ -1508,8 +1508,6 @@ class Workspace:
             session = adapter.mock_factory(deepcopy(s.mocks))
         else:
             session = adapter.factory()
-        if s.decision_prefix and not callable(getattr(session, "decide", None)):
-            raise ValueError("The mock session cannot evaluate a decision prefix.")
         for role, identity in run["speech"].items():
             profile = self.speech[run["target"]][role][identity["name"]]
             if profile.key_role:
@@ -1520,6 +1518,8 @@ class Workspace:
         events = attempt["events"]
         fd = audio = None
         try:
+            if s.decision_prefix and not callable(getattr(session, "decide", None)):
+                raise ValueError("The mock session cannot evaluate a decision prefix.")
             if run["target"] in self.speech and session.speech_env.get("STUDIO_STT_URL") == "apple":
                 await apple.recognize(self.apple_helper, session.speech_env["STUDIO_STT_MODEL"])
                 session.speech_env["STUDIO_APPLE_HELPER"] = self.apple_helper
