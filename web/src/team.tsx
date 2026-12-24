@@ -645,7 +645,9 @@ function Team() {
   const [invite, setInvite] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
-  const context = session?.context;
+  // Keep a verified sign-out bound to the last account through a connection loss.
+  // null requires rechecking after an account change. undefined allows initial recovery.
+  const [context, setContext] = useState<string | null>();
   const [requests, setRequests] = useState<Record<string, Pending | undefined>>(
     {},
   );
@@ -655,6 +657,7 @@ function Team() {
     const channel = (tabs.current = new BroadcastChannel("studio-team"));
     channel.onmessage = () => {
       generation.current++;
+      setContext(null);
       setSession(undefined);
       setRequests({});
       setExpanded("");
@@ -666,13 +669,14 @@ function Team() {
     async (path: string, body?: unknown) => {
       const started = generation.current;
       try {
-        return await post(path, body, context);
+        return await post(path, body, context ?? undefined);
       } catch (e) {
         if (
           started === generation.current &&
           e instanceof Error &&
           e.message === "denied"
         ) {
+          setContext(null);
           setSession(undefined);
           setRequests({});
         }
@@ -700,9 +704,11 @@ function Team() {
     let created = false;
     try {
       if (action === "logout") {
+        if (context === null) return;
         await send("/sign-out");
         if (started !== generation.current) return;
         tabs.current?.postMessage("changed");
+        setContext(undefined);
         setSession(null);
         return;
       }
@@ -746,6 +752,7 @@ function Team() {
           Object.entries(previous).filter(([key]) => allowed.has(key)),
         ),
       );
+      setContext(current?.context);
       setSession(current);
       if (!current && (action === "login" || (session && action === "refresh")))
         setMessage("Session ended. Sign in again.");
@@ -753,6 +760,7 @@ function Team() {
       if (started !== generation.current) return;
       if (action === "logout" || action === "refresh") {
         setSession(undefined);
+        if (action === "logout") setContext(null);
         setError(
           action === "logout"
             ? "Sign-out unconfirmed. Choose Retry to check the current session before signing out again."
@@ -894,7 +902,7 @@ function Team() {
                 </button>
                 <button
                   className="btn btn-ghost"
-                  disabled={busy}
+                  disabled={busy || context === null}
                   onClick={() => act("logout")}
                 >
                   Sign out

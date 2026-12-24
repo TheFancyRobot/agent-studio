@@ -280,6 +280,7 @@ test("sign-out in another tab clears open details", async ({
   await expect(page.getByText(/Sign-in changed/)).toBeVisible();
   refresh.resolve();
   await expect(button(page, "Retry")).toBeEnabled();
+  await expect(button(page, "Sign out")).toBeDisabled();
   await expect(page.getByText(/alice@north/)).toHaveCount(0);
   await expect(page.getByLabel("Scenario or suite")).toHaveCount(0);
 });
@@ -294,7 +295,38 @@ test("an expired cookie during sign-out offers a session check", async ({
   await button(page, "Sign out").press("Enter");
   await expect(page.getByRole("alert")).toContainText("Sign-out unconfirmed");
   await expect(page.getByRole("alert")).toContainText("Retry");
+  await expect(button(page, "Sign out")).toBeDisabled();
   await expect(page.getByText("alice@north")).toHaveCount(0);
   await button(page, "Retry").press("Enter");
   await expect(button(page, "Sign in with a passkey")).toBeEnabled();
+});
+
+test("retry verifies the replacement account before enabling sign-out", async ({
+  page,
+}) => {
+  const sent: string[] = [];
+  await page.route("**/sign-out", (route) => {
+    sent.push(route.request().headers()["x-studio-context"]);
+    return route.fulfill({ status: sent.length === 1 ? 401 : 200, json: true });
+  });
+  await page.goto("https://studio.test");
+  const logout = button(page, "Sign out");
+  await expect(page.getByText("alice@north")).toBeVisible();
+  await page.route("**/session", (route) => route.abort(), { times: 1 });
+  await button(page, "Refresh access").click();
+  await expect(button(page, "Retry")).toBeVisible();
+  await page.route("**/session", (route) =>
+    route.fulfill({
+      json: { ...session, label: "bob", context: "replacement" },
+    }),
+  );
+  await logout.click();
+  await expect(button(page, "Retry")).toBeEnabled();
+  await expect(logout).toBeDisabled();
+  await button(page, "Retry").click();
+  await expect(page.getByText("bob@north")).toBeVisible();
+  expect(sent).toEqual(["first"]);
+  await logout.click();
+  await expect(button(page, "Sign in with a passkey")).toBeEnabled();
+  expect(sent).toEqual(["first", "replacement"]);
 });
