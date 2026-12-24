@@ -19,6 +19,10 @@ Restore into a new database with matching role names and start the old build in 
 
 Keep the original worker workspace if you reapply the migration and need to recover job evidence. In the rehearsal, explicitly resubmitting the same job ID, scope and catalog revision to that worker reused both saved run IDs without invoking the target again. A restored database or a new worker workspace cannot establish whether a post-backup provider call ran.
 
+For a queue already on 006, record the counts and IDs of queued and completed jobs before upgrading. Restore the backup into a separate test database with matching roles. Apply 007 and the selected optional migrations there first. Check that a queued job stays queued, a finished result decrypts, and retrying both submissions preserves the IDs. Confirm an unauthorized environment still denies access. Recheck your sharing and cleanup policy before enabling workers. A backup can contain summaries that have since expired or been deleted.
+
+In a PostgreSQL 19.0 exercise with fictional data, applying 007 through 010 preserved one queued job, one encrypted result, an existing test session and two saved worker runs. Both the 006 and 010 dumps restored into fresh databases. Restoring 006 and reapplying the migrations preserved the same data. An environment limit of zero hid the saved result on the upgraded schema.
+
 ## Prepare the queue
 
 Start with the [published booking catalog](/agent-studio/reference/team-projects/#show-the-published-catalog) and a separate database login named `studio_worker` without privileged memberships. Use different identities for provisioning, the HTTPS server and the worker. Stop the server. Run this once in `psql` as the schema owner from the repository root.
