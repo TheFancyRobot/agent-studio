@@ -80,7 +80,9 @@ def test_shared_workflow_receipts(tmp_path, monkeypatch, capsys):
             "target": "demo-fixed",
             "report": "counts",
         }
-        assert check(1, 2, organization="other") is None
+        for invalid in (None, "", "other"):
+            assert check(1, 2, organization=invalid) is None
+        assert not cli.runs()
 
         def unavailable(*args):
             raise psycopg.OperationalError("private database access")

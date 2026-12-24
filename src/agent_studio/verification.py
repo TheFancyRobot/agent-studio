@@ -6,7 +6,7 @@ from collections import Counter
 from math import ceil
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, field_validator
 
 from .schema import Name, Schema, digest
 
@@ -27,6 +27,14 @@ class GitHubApproval(Schema):
     target: Name
     incomplete: Incomplete = "block"
     report: Literal["status", "counts"] = "status"
+
+    @field_validator("organization")
+    @classmethod
+    def explicit_organization(cls, value):
+        # Only a missing field selects local mode. A template can supply null by mistake.
+        if value is None:
+            raise ValueError("Set a team organization or omit the field for local checks.")
+        return value
 
 
 class GateResult(Schema):
