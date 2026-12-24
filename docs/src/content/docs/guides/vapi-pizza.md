@@ -46,13 +46,13 @@ The other tests change a garden pizza before cancelling, ask about pickup ticket
 
 Use **Track a pickup** to ask the same question and grade the same answer locally and on the deployed squad. The local example uses Pipecat text and needs no provider credentials. The optional voice step can incur charges.
 
-1. Load the four scenarios into a disposable workspace as described above. From the checkout with the voice extra installed, start the example in its own terminal.
+1. Load the four scenarios into a disposable workspace as described above. Wait for any runs to finish, then stop Studio to release the workspace lock. From the checkout with the voice extra installed, start the example in its own terminal.
 
    ```sh
    .venv/bin/python examples/pipecat/booking.py
    ```
 
-2. Start Studio with the following settings in another terminal. Replace `../pizza-lab` with that workspace. Enable tool results only for a trusted test agent. These results become part of saved evidence.
+2. Restart Studio in a second terminal with your existing voice profile settings and the two Pipecat settings below. Replace `../pizza-lab` with that workspace. Enable tool results only for a trusted test agent. These results become part of saved evidence.
 
    ```sh
    STUDIO_PIPECAT_URL=ws://127.0.0.1:19834/tickets STUDIO_PIPECAT_RESULTS=1 .venv/bin/agent-studio serve ../pizza-lab
