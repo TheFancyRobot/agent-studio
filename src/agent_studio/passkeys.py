@@ -1,9 +1,12 @@
 """One-process WebAuthn ceremonies and PostgreSQL-backed team sessions."""
 
+import asyncio
 import hashlib
+import logging
 import re
 import secrets
 import time
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from uuid import UUID
 
@@ -36,6 +39,8 @@ from . import team_jobs, team_projects
 from .team import connect, digest
 from .team_client import validate_origin
 
+logger = logging.getLogger(__name__)
+RETENTION_INTERVAL = 60
 FLOW_LIMIT = 512
 SESSION = "__Host-studio-team"
 FLOW = "__Host-studio-flow"
@@ -136,13 +141,42 @@ def finish(body, challenge, invitation, rp, origin, old_session):
         raise denied() from None
 
 
-def create_app(origin, project_keys=(), jobs=False):
+def prune_expired(jobs):
+    actions = [("request", "SELECT studio.prune_expired_requests()")]
+    if jobs:
+        actions.append(("summary", "SELECT studio.prune_expired_summaries()"))
+    for name, query in actions:
+        try:
+            with connect() as db:
+                db.execute(query)
+        except psycopg.Error:
+            logger.warning("Team %s cleanup failed. Check database access and migrations.", name)
+
+
+async def run_retention(jobs, stopped):
+    while not stopped.is_set():
+        await run_in_threadpool(prune_expired, jobs)
+        with suppress(TimeoutError):
+            await asyncio.wait_for(stopped.wait(), RETENTION_INTERVAL)
+
+
+def create_app(origin, project_keys=(), jobs=False, retention=False):
     keys = team_projects.runtime_keys(project_keys)
     if jobs and not keys:
         raise ValueError("Enable a project catalog before enabling the team queue.")
     url = validate_origin(origin)
     rp = url.hostname
-    app = FastAPI(openapi_url=None)
+
+    @asynccontextmanager
+    async def lifespan(app):
+        async with asyncio.TaskGroup() as tasks:
+            stopped = asyncio.Event()
+            if retention:
+                tasks.create_task(run_retention(jobs, stopped))
+            yield
+            stopped.set()
+
+    app = FastAPI(openapi_url=None, lifespan=lifespan)
     static = Path(__file__).with_name("static")
     pending = {}
 
@@ -163,6 +197,10 @@ def create_app(origin, project_keys=(), jobs=False):
         ):
             return Response(status_code=401)
         response = await call_next(request)
+        if response.status_code in (401, 413):
+            stage = {"/begin": "begin", "/finish": "finish"}.get(request.scope["path"])
+            if stage:
+                logger.warning("Team sign-in rejected at %s.", stage)
         response.headers["Cache-Control"] = "no-store"
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
@@ -187,6 +225,7 @@ def create_app(origin, project_keys=(), jobs=False):
             authorization[0] if len(authorization) == 1 else "",
         )
         if "cookie" in headers or "origin" in headers or not match:
+            logger.warning("Team service credential headers rejected.")
             raise HTTPException(
                 401, "Use a Studio service key.", headers={"WWW-Authenticate": "Bearer"}
             )

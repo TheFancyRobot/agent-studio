@@ -727,3 +727,138 @@ async def verify_jobs(agent, studio, flags, target, catalog, lab, client, auth):
     pending = uuid4().hex
     assert not (await agent.call_tool("submit_job", {**args, **spec, "job": pending})).is_error
     return pending
+
+
+def test_rejected_sign_ins_have_fixed_diagnostics(caplog, monkeypatch):
+    client = TestClient(passkeys.create_app(ORIGIN), base_url=ORIGIN, headers={"Origin": ORIGIN})
+    assert client.post("/begin", json={"code": "secret-invite"}).status_code == 401
+    assert client.post("/begin", json={"code": "x" * 65536}).status_code == 413
+    assert client.post("/begin", json={}).status_code == 200
+    assert client.post("/finish?code=private", json={"id": "secret-id"}).status_code == 401
+    assert (
+        client.get(
+            "/v1/access/private/demo/dev/run.start",
+            headers={"Authorization": "Bearer secret-token"},
+        ).status_code
+        == 401
+    )
+
+    def unavailable(code):
+        raise passkeys.psycopg.OperationalError("private database diagnostic")
+
+    monkeypatch.setattr(passkeys, "registration", unavailable)
+    assert client.post("/begin", json={"code": "ignored"}).status_code == 503
+    assert [r.getMessage() for r in caplog.records if r.name == passkeys.__name__] == [
+        "Team sign-in rejected at begin.",
+        "Team sign-in rejected at begin.",
+        "Team sign-in rejected at finish.",
+        "Team service credential headers rejected.",
+    ]
+    assert "secret" not in caplog.text and "private" not in caplog.text
+
+
+def test_team_retention_opt_in_and_retry(caplog, monkeypatch):
+    import threading
+
+    retried = threading.Event()
+    calls = []
+
+    def unavailable():
+        calls.append(True)
+        if len(calls) > 1:
+            retried.set()
+        raise passkeys.psycopg.OperationalError("private database diagnostic")
+
+    monkeypatch.setattr(passkeys, "connect", unavailable)
+    monkeypatch.setattr(passkeys, "RETENTION_INTERVAL", 0.01)
+    with TestClient(passkeys.create_app(ORIGIN)):
+        assert not retried.wait(0.05)
+    assert not calls
+    with TestClient(passkeys.create_app(ORIGIN, retention=True)):
+        assert retried.wait(2)
+    count = len(calls)
+    time.sleep(0.05)
+    assert len(calls) == count
+    assert "Team request cleanup failed" in caplog.text
+    assert "private" not in caplog.text
+
+
+@pytest.mark.skipif(not os.getenv("STUDIO_PASSKEY_LAB"), reason="Use scripts/test-passkeys.sh")
+def test_retention_boundaries():
+    import psycopg
+
+    assert Path(os.environ["PGSERVICEFILE"]) == Path(os.environ["STUDIO_PASSKEY_LAB"]) / "services"
+    with team.connect("agent-studio") as db:
+        db.execute("""
+        SELECT studio.create_organization('archive');
+        SELECT studio.create_organization('keep');
+        INSERT INTO studio.retention_policy(org,request_days) VALUES ('archive',7);
+        INSERT INTO studio.access_history (occurred_at,relation,operation,replacement)
+          SELECT now() - interval '8 days','requests','allowed','{"org":"archive"}'
+          FROM generate_series(1,1001);
+        INSERT INTO studio.access_history (occurred_at,relation,operation,replacement) VALUES
+          (now(),'requests','denied','{"org":"archive"}'),
+          (now() - interval '9 days','sessions','signed_in','{"org":"archive"}'),
+          (now() - interval '9 days','requests','denied','{"org":"keep"}');
+        INSERT INTO studio.projects VALUES ('archive','demo'),('keep','demo');
+        INSERT INTO studio.environments VALUES ('archive','demo','dev'),('keep','demo','dev');
+        INSERT INTO studio.project_versions(org,project,environment,version,nonce,ciphertext)
+          SELECT org,project,environment,1,repeat('n',12)::bytea,repeat('c',17)::bytea
+          FROM studio.environments WHERE org IN ('archive','keep');
+        INSERT INTO studio.principals(org,kind) VALUES ('archive','service'),('keep','service');
+        INSERT INTO studio.jobs(id,org,project,environment,version,principal,spec,state,result,expires_at)
+          SELECT gen_random_uuid(),org,'demo','dev',1,id,repeat('s',29)::bytea,'finished',
+                 repeat('c',29)::bytea,now()+delta
+          FROM studio.principals CROSS JOIN (VALUES (interval '-1 day'),(interval '1 day')) t(delta)
+          WHERE org IN ('archive','keep');
+        """)
+        for days in (0, 3651):
+            with pytest.raises(psycopg.errors.CheckViolation), db.transaction():
+                db.execute("UPDATE studio.retention_policy SET request_days=%s", (days,))
+    with team.connect() as runtime:
+        for query in (
+            "SELECT * FROM studio.retention_policy",
+            "UPDATE studio.retention_policy SET request_days=1",
+            "DELETE FROM studio.access_history",
+            "UPDATE studio.jobs SET result=NULL",
+        ):
+            with pytest.raises(psycopg.errors.InsufficientPrivilege), runtime.transaction():
+                runtime.execute(query)
+    with team.connect("agent-studio-worker") as worker:
+        for function in ("prune_expired_requests", "prune_expired_summaries"):
+            with pytest.raises(psycopg.errors.InsufficientPrivilege), worker.transaction():
+                worker.execute(f"SELECT studio.{function}()")
+
+    def old_requests():
+        return db.execute("""
+          SELECT count(*) FROM studio.access_history WHERE relation='requests'
+          AND operation='allowed' AND replacement->>'org'='archive'
+        """).fetchone()[0]
+
+    with team.connect("agent-studio") as db:
+        passkeys.prune_expired(jobs=True)
+        assert old_requests() == 1
+        assert db.execute(
+            "SELECT count(result) FROM studio.jobs WHERE org='archive'"
+        ).fetchone() == (2,)
+        db.execute(
+            "UPDATE studio.retention_policy SET clear_expired_summaries=true WHERE org='archive'"
+        )
+        passkeys.prune_expired(jobs=True)  # Skip a policy being edited.
+        assert old_requests() == 1
+        db.commit()
+        passkeys.prune_expired(jobs=False)
+        assert old_requests() == 0
+        assert db.execute(
+            "SELECT count(result) FROM studio.jobs WHERE org='archive'"
+        ).fetchone() == (2,)
+        passkeys.prune_expired(jobs=True)
+        passkeys.prune_expired(jobs=True)
+        assert db.execute("""
+          SELECT org,count(*),count(result),count(result) FILTER (WHERE expires_at>now()),count(spec)
+          FROM studio.jobs WHERE org IN ('archive','keep') GROUP BY org ORDER BY org
+        """).fetchall() == [("archive", 2, 1, 1, 2), ("keep", 2, 2, 1, 2)]
+        assert db.execute("""
+          SELECT operation FROM studio.access_history WHERE relation IN ('sessions','requests')
+            AND replacement->>'org' IN ('archive','keep') ORDER BY id
+        """).fetchall() == [("denied",), ("signed_in",), ("denied",)]

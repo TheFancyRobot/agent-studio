@@ -17,7 +17,7 @@ npm run build --prefix web
 ./scripts/test-passkeys.sh
 ```
 
-Expect **6 passed**. The script uses a disposable PostgreSQL 19 cluster with a random loopback port and Chromium with a virtual authenticator. It tests enrollment, invalid signatures, sign-in, sign-out, access changes, revocation and account recovery. Only this test context accepts the temporary certificate. No system certificate or personal passkey is installed. If startup fails, check Docker and port 18788, rebuild the web app and retry. A skipped test does not confirm browser support.
+Expect **9 passed**. The script uses a disposable PostgreSQL 19 cluster with a random loopback port and Chromium with a virtual authenticator. It tests enrollment, invalid signatures, sign-in, sign-out, access changes, revocation, account recovery, fixed rejection messages and opt-in cleanup. Only this test context accepts the temporary certificate. No system certificate or personal passkey is installed. If startup fails, check Docker and port 18788, rebuild the web app and retry. A skipped test does not confirm browser support.
 
 ## Prepare a test team
 
@@ -85,6 +85,18 @@ Expect JSON containing up to 100 events in descending database ID order. After t
 - An empty list can mean no matching events. Check the migration, organization and internal ID. A database error exits with code 2. Check operator privileges and connection settings.
 
 Failed sign-ins and rolled-back changes have no entry. Inspect [request decisions](/agent-studio/reference/team-access/#inspect-request-decisions) separately. The command limits output only. The database retains history until the operator removes it. Keep history private and protect backups.
+
+## Monitor rejected sign-ins
+
+Capture warnings from the team server’s standard error in a private, size-limited log. Count these fixed messages by time window. Check for an increase after a certificate change or a spike in retries. Keep request logging off.
+
+- `Team sign-in rejected at begin.` covers a malformed request or an invalid or expired invitation.
+- `Team sign-in rejected at finish.` covers an invalid, missing, reused or expired ceremony or a rejected passkey response.
+- `Team service credential headers rejected.` covers missing, malformed or conflicting service authentication headers.
+
+In the disposable exercise, submit an invalid invitation. Expect a single begin warning with no code, account, IP address, URL or cookie. A database outage produces HTTP 503. A wrong origin can be rejected before sign-in. Neither counts as a failed ceremony. A correctly formatted service key can still be unknown or expired. Its access denial is indistinguishable to the caller from missing permissions.
+
+The warnings cannot identify a person. Do not collect raw requests for diagnosis. Check the server clock, TLS origin and invitation validity, then start a new ceremony. Limit the warning rate and storage in your log collector. The server provides no external alerts or lockouts.
 
 ## Recover a lost or exposed passkey
 

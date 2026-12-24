@@ -7,7 +7,7 @@ This optional loopback preview lets a team member or a service queue a published
 
 ## Try the automated exercise
 
-Run the [passkey lab](/agent-studio/reference/passkeys/#try-it-without-a-personal-passkey) in a checkout with Docker. The six tests include a CLI submission, a retry through MCP, a worker running the two booking scenarios and a browser reading the outcomes. The lab also tests a lost response, cancellation and a revoked key. Run `.venv/bin/python -m pytest -q tests/test_team_jobs.py` to check recovery before dispatch and rejection of results for the wrong scope.
+Run the [passkey lab](/agent-studio/reference/passkeys/#try-it-without-a-personal-passkey) in a checkout with Docker. The tests include a CLI submission, a retry through MCP, a worker running the two booking scenarios and a browser reading the outcomes. The lab also tests a lost response, cancellation and a revoked key. Run `.venv/bin/python -m pytest -q tests/test_team_jobs.py` to check recovery before dispatch and rejection of results for the wrong scope.
 
 A separate rehearsal created a virtual passkey and encrypted catalog with the #57 catalog-only build on a disposable PostgreSQL 19 cluster. Applying migration 006 and starting the #60 build preserved the catalog, the existing browser session, sign-in and service access restrictions. The same user then queued a fictional booking suite that the scoped worker completed. This verifies the tested migration path with fictional data.
 
@@ -157,7 +157,26 @@ UPDATE studio.jobs SET result=NULL
  WHERE org='clinic' AND result IS NOT NULL AND expires_at<=now();
 ```
 
-This leaves job IDs, selections and status in place for safe retries. It does not remove local worker history or backups. There is no background cleanup task.
+This leaves job IDs, selections and status in place for safe retries. It does not remove local worker history or backups.
+
+## Clear expired summaries
+
+To opt into automatic cleanup, first apply [migration 008](/agent-studio/reference/team-access/#apply-a-retention-policy). After migration 007, run the following once as the schema owner with the server’s actual login.
+
+```sql
+\set ON_ERROR_STOP on
+\set runtime studio_runtime
+\i team/009_summary_retention.sql
+```
+
+Review the expired row count above and verify the backup. The following policy permits permanent deletion of expired summary ciphertext for the example organization. It leaves the request history setting alone.
+
+```sql
+INSERT INTO studio.retention_policy (org, clear_expired_summaries) VALUES ('clinic', true)
+  ON CONFLICT (org) DO UPDATE SET clear_expired_summaries=true;
+```
+
+Start the team server with both `--jobs` and `--retention`. The server clears up to 1,000 expired summaries per pass, in a separate transaction from request cleanup. The runtime can also invoke the function directly. Repeat the count to verify progress. For `Team summary cleanup failed`, check migration 009, role grants and database availability. The next pass retries. Set `clear_expired_summaries=false` to disable future clearing. Switching off sharing alone leaves unexpired ciphertext in place.
 
 ## Recover without repeating a call
 
