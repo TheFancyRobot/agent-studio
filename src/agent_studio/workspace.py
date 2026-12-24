@@ -1290,7 +1290,11 @@ class Workspace:
         if count > 100:
             raise ValueError("Use at most 100 planned attempts.")
         if any(
-            s.persona or s.interrupt or any(c.kind in {"judge", "evaluator"} for c in s.checks)
+            s.persona
+            or s.interrupt
+            or getattr(s, "acoustics", None)
+            or getattr(s, "decision_prefix", None)
+            or any(c.kind in {"judge", "evaluator"} for c in s.checks)
             for s in scenarios
         ):
             raise ValueError(

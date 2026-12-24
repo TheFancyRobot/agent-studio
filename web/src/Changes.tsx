@@ -42,11 +42,12 @@ export type Investigation = {
   row: string;
   scroll: number;
   trends?: string;
+  trendOriginal?: boolean;
 };
 
 type TrendRelease = {
   change: string;
-  runs: string[];
+  runs: { id: string; has_attempts: boolean }[];
   planned: number;
   passed: number;
   failed: number;
@@ -73,7 +74,7 @@ function ReleaseTrends({
   refresh,
 }: {
   restore?: Investigation;
-  open: (id: string, cohort: string, scroll: number) => void;
+  open: (id: string, cohort: string, scroll: number, original: boolean) => void;
   refresh: number;
 }) {
   const [report, setReport] = useState<{
@@ -182,7 +183,7 @@ function ReleaseTrends({
                   {release.unstable && " · Unstable"}
                 </p>
                 <div className="flex flex-wrap gap-2">
-                  {release.runs.map((id) => (
+                  {release.runs.map(({ id, has_attempts }) => (
                     <button
                       key={id}
                       className="btn btn-sm btn-ghost"
@@ -193,6 +194,7 @@ function ReleaseTrends({
                           id,
                           cohort.id,
                           event.currentTarget.closest("dialog")?.scrollTop ?? 0,
+                          has_attempts,
                         )
                       }
                     >
@@ -356,7 +358,7 @@ export function Changes({
             <ReleaseTrends
               refresh={refresh}
               restore={restore?.trends ? restore : undefined}
-              open={(id, trends, scroll) =>
+              open={(id, trends, scroll, trendOriginal) =>
                 open(id, {
                   allRuns,
                   search,
@@ -367,6 +369,7 @@ export function Changes({
                   row: id,
                   scroll,
                   trends,
+                  trendOriginal,
                 })
               }
             />

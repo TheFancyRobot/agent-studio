@@ -185,7 +185,7 @@ def release_trends(runs):
                 "inconclusive": 0,
             },
         )
-        release["runs"].append(run["id"])
+        release["runs"].append({"id": run["id"], "has_attempts": bool(run["verdicts"])})
         release["planned"] += scenario["repeats"]
         for verdict in run["verdicts"]:
             bucket = {"pass": "passed", "fail": "failed", "inconclusive": "inconclusive"}.get(

@@ -3305,7 +3305,7 @@ function App() {
               selectRun(
                 id,
                 investigation,
-                investigation.trends
+                investigation.trendOriginal
                   ? {
                       id,
                       grade: 1,

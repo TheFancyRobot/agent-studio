@@ -279,10 +279,23 @@ async def test_release_trends_keep_original_counts_and_separate_definition_chang
         assert third["unstable"] and (third["passed"], third["failed"]) == (1, 1)
         assert second["planned"] == 3 and second["passed"] == 3
         assert first["planned"] == 2 and first["passed"] == 2
-        assert all(entry["runs"] == [history[entry["change"]]] for entry in fixed[-1]["releases"])
+        assert all(
+            entry["runs"] == [{"id": history[entry["change"]], "has_attempts": True}]
+            for entry in fixed[-1]["releases"]
+        )
         assert "inputs" not in json.dumps(report) and "Friday" not in json.dumps(report)
         w.rejudge(history["release-3"])
         await asyncio.gather(*w.jobs.values())
         assert w.release_trends() == report
+        empty = w.get(history["release-1"])
+        empty["id"] = "a" * 32
+        empty["change"] = "cancelled-before-attempt"
+        empty["attempts"] = []
+        empty["grades"][0]["attempts"] = []
+        w.store(empty)
+        cancelled = w.release_trends()["cohorts"][0]["releases"][0]
+        assert cancelled["planned"] == 2 and cancelled["passed"] == cancelled["failed"] == 0
+        assert cancelled["runs"] == [{"id": empty["id"], "has_attempts": False}]
+
     finally:
         await w.stop()
