@@ -270,3 +270,97 @@ test("a delayed dataset summary keeps a newly curated revision", async ({
     release();
   }
 });
+
+test("a late curation receipt keeps a newer imported summary", async ({
+  page,
+  request,
+}) => {
+  const datasetPath = "/api/datasets/newer-import";
+  const initial = {
+    format: "jsonl",
+    source: JSON.stringify({
+      id: "original",
+      inputs: { request: "Ask for the current booking" },
+      expected: { reply: "Thursday" },
+    }),
+    previous: "",
+  };
+  const initialPreview = await request.post(datasetPath + "/preview", {
+    data: initial,
+  });
+  await expect(initialPreview).toBeOK();
+  const initialRevision = (await initialPreview.json()).revision;
+  await expect(
+    await request.put(datasetPath, {
+      data: { ...initial, revision: initialRevision },
+    }),
+  ).toBeOK();
+  const run = await request.post("/api/runs", {
+    data: { selection: "reschedule", target: "demo" },
+  });
+  await expect(run).toBeOK();
+  let release!: () => void;
+  const paused = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let committed = false;
+  await page.route("**/api/datasets/newer-import/curation", async (route) => {
+    const response = await route.fetch();
+    await expect(response).toBeOK();
+    committed = true;
+    await paused;
+    await route.fulfill({ response });
+  });
+  try {
+    await page.goto("/#" + (await run.json()).ids[0]);
+    await page
+      .getByRole("button", { name: "Create test from failure" })
+      .click();
+    await page.getByRole("button", { name: "Stage dataset case" }).click();
+    const dialog = page.getByRole("dialog", {
+      name: "Datasets and test plans",
+    });
+    const button = (name: string) =>
+      dialog.getByRole("button", { name, exact: true });
+    await dialog.getByLabel("Fictional caller input").fill("Move a booking");
+    await dialog.getByLabel("Fictional expected value").fill("Friday");
+    await dialog.getByLabel("Destination dataset").fill("newer-import");
+    await button("Preview curated cases").press("Enter");
+    await button("Save curated revision").press("Enter");
+    await expect.poll(() => committed).toBe(true);
+
+    await button("Datasets").press("Enter");
+    await dialog.getByLabel("Saved dataset").selectOption("newer-import");
+    await expect(dialog.getByText("Inspect 2 cases")).toBeVisible();
+    const saved = await (await request.get(datasetPath)).json();
+    const source = [
+      ...saved.cases,
+      {
+        id: "imported",
+        inputs: { request: "Confirm a booking" },
+        expected: { reply: "Friday" },
+      },
+    ]
+      .map((item: unknown) => JSON.stringify(item))
+      .join("\n");
+    await dialog
+      .getByRole("combobox", { name: "Format", exact: true })
+      .selectOption("jsonl");
+    await dialog.getByLabel("Case source").fill(source);
+    await button("Preview import").press("Enter");
+    await button("Save revision").press("Enter");
+    const summary = dialog.getByRole("option", {
+      name: "newer-import · 3 cases",
+    });
+    await expect(summary).toHaveCount(1);
+
+    release();
+    await button("Curate failures").press("Enter");
+    await expect(dialog.getByRole("status")).toContainText("Saved 1 cases");
+    await button("Datasets").press("Enter");
+    await expect(summary).toHaveCount(1);
+    await expect(dialog.getByText("Inspect 3 cases")).toBeVisible();
+  } finally {
+    release();
+  }
+});

@@ -123,16 +123,20 @@ export function CasePlans({
     return () => controller.abort();
   }, []);
   function saveDataset(dataset: Dataset) {
-    setDatasets((items) =>
-      [
+    if (dataset.revision !== dataset.revisions[0]) return;
+    setDatasets((items) => {
+      const existing = items.find((item) => item.name === dataset.name);
+      if (existing && !dataset.revisions.includes(existing.revision))
+        return items;
+      return [
         ...items.filter((item) => item.name !== dataset.name),
         {
           name: dataset.name,
           revision: dataset.revision,
           count: dataset.cases.length,
         },
-      ].sort((a, b) => a.name.localeCompare(b.name)),
-    );
+      ].sort((a, b) => a.name.localeCompare(b.name));
+    });
   }
   async function saveCurated(dataset: Dataset) {
     try {
@@ -141,7 +145,12 @@ export function CasePlans({
           ? dataset
           : await api<Dataset>("datasets/" + encodeURIComponent(dataset.name));
       saveDataset(latest);
-      setCurated(latest);
+      setCurated((current) =>
+        current?.name === latest.name &&
+        !latest.revisions.includes(current.revision)
+          ? current
+          : latest,
+      );
     } catch (e) {
       fail(
         "The curated revision was saved. Reopen the dataset to refresh: " +
