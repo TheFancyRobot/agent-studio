@@ -66,6 +66,18 @@ for (const theme of ["light", "dark"] as const) {
       await expect(
         dialog.getByLabel("Include review note in copied summary"),
       ).not.toBeChecked();
+      await page
+        .context()
+        .grantPermissions(["clipboard-read", "clipboard-write"]);
+      const copy = dialog.getByRole("button", { name: "Copy review summary" });
+      await copy.press("Enter");
+      const clipboard = () =>
+        page.evaluate(() => navigator.clipboard.readText());
+      await expect.poll(clipboard).toContain("Human review · Accepted");
+      expect(await clipboard()).not.toContain("Private review note.");
+      await dialog.getByLabel("Include review note in copied summary").check();
+      await copy.press("Enter");
+      await expect.poll(clipboard).toContain("Private review note.");
       expect(await (await request.get(gate)).json()).toEqual(before);
       expect(
         await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth),
