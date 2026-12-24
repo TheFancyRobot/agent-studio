@@ -87,7 +87,7 @@ Regressions appear first among scenarios that occur in both launches. Narrow the
 
 Open a baseline or current result to inspect its evidence. **Back to launch comparison** or browser Back restores your baseline, filters, sort and selected row in the current browser session. **Export JSON** downloads the complete comparison, including rows outside your filters.
 
-Launch comparisons are available whenever you need them. Teams can share the JSON or use the existing report preview and publication controls at their discretion.
+Share a comparison by sending the exported JSON to your intended recipients. To share a report based on the original gate counts for one launch, open that run and choose **Preview report** in Evaluation. [Publishing a launch report](/agent-studio/guides/verification/#preview-and-publish-a-launch-report) requires an integration configured by the server operator.
 
 ## Interpret the rows
 
