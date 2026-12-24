@@ -763,19 +763,31 @@ def test_team_retention_opt_in_and_retry(caplog, monkeypatch):
     retried = threading.Event()
     calls = []
 
-    def unavailable():
+    closed = threading.Event()
+
+    class Stalled:
+        async def execute(self, query):
+            await asyncio.Event().wait()
+
+        async def close(self):
+            closed.set()
+
+    async def unavailable(**kwargs):
         calls.append(True)
-        if len(calls) > 1:
-            retried.set()
+        if len(calls) == 1:
+            return Stalled()
+        retried.set()
         raise passkeys.psycopg.OperationalError("private database diagnostic")
 
-    monkeypatch.setattr(passkeys, "connect", unavailable)
+    monkeypatch.setattr(passkeys.psycopg.AsyncConnection, "connect", unavailable)
+    monkeypatch.setattr(passkeys, "RETENTION_TIMEOUT", 0.05)
     monkeypatch.setattr(passkeys, "RETENTION_INTERVAL", 0.01)
     with TestClient(passkeys.create_app(ORIGIN)):
         assert not retried.wait(0.05)
     assert not calls
     with TestClient(passkeys.create_app(ORIGIN, retention=True)):
         assert retried.wait(2)
+        assert closed.is_set()
     count = len(calls)
     time.sleep(0.05)
     assert len(calls) == count
@@ -784,7 +796,8 @@ def test_team_retention_opt_in_and_retry(caplog, monkeypatch):
 
 
 @pytest.mark.skipif(not os.getenv("STUDIO_PASSKEY_LAB"), reason="Use scripts/test-passkeys.sh")
-def test_retention_boundaries():
+@pytest.mark.asyncio
+async def test_retention_boundaries():
     import psycopg
 
     assert Path(os.environ["PGSERVICEFILE"]) == Path(os.environ["STUDIO_PASSKEY_LAB"]) / "services"
@@ -836,7 +849,7 @@ def test_retention_boundaries():
         """).fetchone()[0]
 
     with team.connect("agent-studio") as db:
-        passkeys.prune_expired(jobs=True)
+        await passkeys.prune_expired(jobs=True)
         assert old_requests() == 1
         assert db.execute(
             "SELECT count(result) FROM studio.jobs WHERE org='archive'"
@@ -844,16 +857,16 @@ def test_retention_boundaries():
         db.execute(
             "UPDATE studio.retention_policy SET clear_expired_summaries=true WHERE org='archive'"
         )
-        passkeys.prune_expired(jobs=True)  # Skip a policy being edited.
+        await passkeys.prune_expired(jobs=True)  # Skip a policy being edited.
         assert old_requests() == 1
         db.commit()
-        passkeys.prune_expired(jobs=False)
+        await passkeys.prune_expired(jobs=False)
         assert old_requests() == 0
         assert db.execute(
             "SELECT count(result) FROM studio.jobs WHERE org='archive'"
         ).fetchone() == (2,)
-        passkeys.prune_expired(jobs=True)
-        passkeys.prune_expired(jobs=True)
+        await passkeys.prune_expired(jobs=True)
+        await passkeys.prune_expired(jobs=True)
         assert db.execute("""
           SELECT org,count(*),count(result),count(result) FILTER (WHERE expires_at>now()),count(spec)
           FROM studio.jobs WHERE org IN ('archive','keep') GROUP BY org ORDER BY org

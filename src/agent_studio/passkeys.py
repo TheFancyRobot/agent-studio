@@ -6,7 +6,7 @@ import logging
 import re
 import secrets
 import time
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager
 from pathlib import Path
 from uuid import UUID
 
@@ -41,6 +41,7 @@ from .team_client import validate_origin
 
 logger = logging.getLogger(__name__)
 RETENTION_INTERVAL = 60
+RETENTION_TIMEOUT = 10
 FLOW_LIMIT = 512
 SESSION = "__Host-studio-team"
 FLOW = "__Host-studio-flow"
@@ -141,23 +142,32 @@ def finish(body, challenge, invitation, rp, origin, old_session):
         raise denied() from None
 
 
-def prune_expired(jobs):
+async def prune_expired(jobs):
     actions = [("request", "SELECT studio.prune_expired_requests()")]
     if jobs:
         actions.append(("summary", "SELECT studio.prune_expired_summaries()"))
     for name, query in actions:
         try:
-            with connect() as db:
-                db.execute(query)
-        except psycopg.Error:
+            # A server-side statement timeout alone cannot bound a lost connection.
+            async with asyncio.timeout(RETENTION_TIMEOUT):
+                db = await psycopg.AsyncConnection.connect(
+                    service="agent-studio-team",
+                    connect_timeout=5,
+                    options="-c statement_timeout=5000",
+                    autocommit=True,
+                )
+                try:
+                    await db.execute(query)
+                finally:
+                    await db.close()
+        except (psycopg.Error, TimeoutError):
             logger.warning("Team %s cleanup failed. Check database access and migrations.", name)
 
 
-async def run_retention(jobs, stopped):
-    while not stopped.is_set():
-        await run_in_threadpool(prune_expired, jobs)
-        with suppress(TimeoutError):
-            await asyncio.wait_for(stopped.wait(), RETENTION_INTERVAL)
+async def run_retention(jobs):
+    while True:
+        await prune_expired(jobs)
+        await asyncio.sleep(RETENTION_INTERVAL)
 
 
 def create_app(origin, project_keys=(), jobs=False, retention=False):
@@ -170,11 +180,10 @@ def create_app(origin, project_keys=(), jobs=False, retention=False):
     @asynccontextmanager
     async def lifespan(app):
         async with asyncio.TaskGroup() as tasks:
-            stopped = asyncio.Event()
-            if retention:
-                tasks.create_task(run_retention(jobs, stopped))
+            task = tasks.create_task(run_retention(jobs)) if retention else None
             yield
-            stopped.set()
+            if task:
+                task.cancel()
 
     app = FastAPI(openapi_url=None, lifespan=lifespan)
     static = Path(__file__).with_name("static")

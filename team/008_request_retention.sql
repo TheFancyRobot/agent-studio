@@ -13,13 +13,17 @@ REVOKE ALL ON studio.retention_policy FROM PUBLIC;
 CREATE FUNCTION studio.prune_expired_requests() RETURNS void
 LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp
 BEGIN ATOMIC
-    WITH expired AS (
-        SELECT h.id FROM studio.access_history h
-        JOIN studio.retention_policy p ON p.org=h.replacement->>'org'
-        WHERE h.relation='requests'
-          AND h.occurred_at < statement_timestamp() - p.request_days * interval '24 hours'
-        ORDER BY h.occurred_at,h.id LIMIT 1000
-        FOR UPDATE OF h SKIP LOCKED FOR SHARE OF p SKIP LOCKED
+    WITH policies AS (
+        SELECT org,request_days FROM studio.retention_policy
+        WHERE request_days IS NOT NULL FOR SHARE SKIP LOCKED
+    ), expired AS (
+        -- Match request_history_by_org and stop before sorting an entire backlog.
+        SELECT batch.id FROM policies p CROSS JOIN LATERAL (
+            SELECT h.id FROM studio.access_history h
+            WHERE h.relation='requests' AND h.replacement->>'org'=p.org COLLATE "default"
+              AND h.occurred_at < statement_timestamp() - p.request_days * interval '24 hours'
+            ORDER BY h.occurred_at LIMIT 1000 FOR UPDATE SKIP LOCKED
+        ) batch LIMIT 1000
     )
     DELETE FROM studio.access_history h USING expired WHERE h.id=expired.id;
 END;

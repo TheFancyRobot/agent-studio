@@ -2,17 +2,21 @@
 BEGIN;
 SET LOCAL search_path = pg_catalog, pg_temp;
 
-CREATE INDEX expired_job_summaries ON studio.jobs (expires_at,id) WHERE result IS NOT NULL;
+CREATE INDEX expired_job_summaries ON studio.jobs (org,expires_at,id) WHERE result IS NOT NULL;
 
 CREATE FUNCTION studio.prune_expired_summaries() RETURNS void
 LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp
 BEGIN ATOMIC
-    WITH expired AS (
-        SELECT j.id FROM studio.jobs j JOIN studio.retention_policy p USING (org)
-        WHERE p.clear_expired_summaries AND j.result IS NOT NULL
-          AND j.expires_at <= statement_timestamp()
-        ORDER BY j.expires_at,j.id LIMIT 1000
-        FOR UPDATE OF j SKIP LOCKED FOR SHARE OF p SKIP LOCKED
+    WITH policies AS (
+        SELECT org FROM studio.retention_policy
+        WHERE clear_expired_summaries FOR SHARE SKIP LOCKED
+    ), expired AS (
+        SELECT batch.id FROM policies p CROSS JOIN LATERAL (
+            SELECT j.id FROM studio.jobs j
+            WHERE j.org=p.org AND j.result IS NOT NULL
+              AND j.expires_at <= statement_timestamp()
+            ORDER BY j.expires_at,j.id LIMIT 1000 FOR UPDATE SKIP LOCKED
+        ) batch LIMIT 1000
     )
     UPDATE studio.jobs j SET result=NULL FROM expired WHERE j.id=expired.id;
 END;

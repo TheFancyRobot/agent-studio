@@ -175,7 +175,7 @@ INSERT INTO studio.retention_policy (org, request_days) VALUES ('clinic', 30)
 
 Append `--retention` to the [team server command](/agent-studio/reference/passkeys/#prepare-a-test-team). On startup and a minute after each pass, the server removes up to 1,000 eligible request decisions across all configured organizations. The runtime can invoke the database function as soon as the policy exists. It cannot choose a cutoff, read the history or change the policy. Unconfigured organizations keep their data.
 
-Repeat the count to check progress. Locked rows and policies wait for a later pass. If you see `Team request cleanup failed`, verify the migration, server role, database connection and query timeouts. The next pass retries automatically. A large backlog can take many passes. Monitor counts independently.
+Repeat the count to check progress. Locked rows and policies wait for a later pass. If you see `Team request cleanup failed`, verify the migration, server role, database connection and query timeouts. The next pass retries automatically. Monitor counts per organization. A large backlog in one organization can delay another. For repeated timeouts, check the request history index and use the [manual preview](#limit-request-history) with a small date range before applying a catch-up deletion.
 
 To stop deleting request history, set `request_days=NULL` for that organization. Allowed periods are 1 to 3,650 days. Removing the flag stops future scheduled passes on that server. A pass in progress can still commit. Account, grant and session history, operator logs, worker data and backups need separate retention policies.
 
