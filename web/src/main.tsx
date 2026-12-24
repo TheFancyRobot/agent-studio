@@ -1,5 +1,6 @@
 import { CallOutputs } from "./CallOutputs";
 import { LaunchReport, GateSummary, type Gate } from "./LaunchReport";
+import { TraceExport, TraceFiles } from "./TraceFiles";
 import { LaunchGrades } from "./LaunchGrades";
 import { Settings } from "./Settings";
 import { Regressions } from "./Regressions";
@@ -1816,6 +1817,9 @@ function App() {
           <button className="row" onClick={() => modal("changes")}>
             <GitBranch /> Changes
           </button>
+          <button className="row" onClick={() => modal("trace-files")}>
+            Import trace file
+          </button>
           <div className="border-t border-base-300 pt-4">
             <div className="flex flex-wrap gap-y-1 items-center justify-between px-2 mb-2">
               <h3 className="kicker">Recent runs</h3>
@@ -2562,6 +2566,15 @@ function App() {
                           ))}
                         </select>
                       )}
+                      {!run.busy && !!part?.events.length && (
+                        <div className="mt-3">
+                          <TraceExport
+                            key={run.id + ":" + attempt}
+                            id={run.id}
+                            attempt={attempt + 1}
+                          />
+                        </div>
+                      )}
                       {part?.call_id && (
                         <div className="mt-3 text-sm wrap-anywhere">
                           <span className="muted">Vapi call ID </span>
@@ -3255,6 +3268,7 @@ function App() {
           }}
         />
       )}
+      {dialog === "trace-files" && <TraceFiles close={() => modal("")} />}
       {confirmStop && run?.busy && (
         <Modal
           title={

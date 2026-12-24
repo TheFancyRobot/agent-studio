@@ -34,6 +34,7 @@ from .providers import Account, CatalogEntry, HostedTargetError, profile_names
 from .schema import Project, digest, parse
 from .sdk import MAX_EVENT_SIZE, Event
 from .storage import keychain_prompt, locked, staged_history, storage, sync_directory, unlock_mode
+from .traces import redacted_report
 from .verification import GatePolicy, github_link, launch_results, outcome, regressions, report
 from .voice_worker import PcmCall, VapiCall, VapiTransportError
 
@@ -481,6 +482,9 @@ class Workspace:
         CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY, body TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS pins(scenario TEXT PRIMARY KEY, id TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS requests(key TEXT PRIMARY KEY, fingerprint TEXT, ids TEXT);
+        CREATE TABLE IF NOT EXISTS redacted_traces(
+            id TEXT PRIMARY KEY, revision TEXT NOT NULL, body TEXT NOT NULL
+        );
         """)
         if "grade" not in {row[1] for row in self.db.execute("PRAGMA table_info(pins)")}:
             with self.db:
@@ -1251,6 +1255,34 @@ class Workspace:
         ):
             return label
         return None
+
+    def trace_import(self, trace, revision=None):
+        draft = trace.preview(False)
+        if revision is not None and revision != draft["revision"]:
+            raise ValueError("The file changed. Preview the trace again before importing.")
+        with self.db:
+            if revision is not None:
+                added = self.db.execute(
+                    "INSERT OR IGNORE INTO redacted_traces VALUES (?,?,?)",
+                    (trace.trace, revision, trace.model_dump_json()),
+                ).rowcount
+            else:
+                added = 0
+            saved = self.db.execute(
+                "SELECT revision FROM redacted_traces WHERE id=?", (trace.trace,)
+            ).fetchone()
+            if saved and saved[0] != draft["revision"]:
+                raise ValueError("This trace ID already belongs to a different file.")
+        return {**draft, "duplicate": bool(saved and not added)}
+
+    def saved_trace(self, id):
+        saved = self.db.execute("SELECT body FROM redacted_traces WHERE id=?", (id,)).fetchone()
+        if not saved:
+            raise ValueError("Trace unavailable in this workspace.")
+        return json.loads(saved[0])
+
+    def trace_report(self, id, number):
+        return redacted_report(self.get(id), number)
 
     async def preview_report(self, id):
         gate = self.verification(id)

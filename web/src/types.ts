@@ -227,7 +227,7 @@ export async function api<T>(
   const response = await fetch("/api/" + url, {
     method,
     signal,
-    body: body ? JSON.stringify(body) : undefined,
+    body: body instanceof Blob ? body : body ? JSON.stringify(body) : undefined,
     headers: {
       "Content-Type": "application/json",
       "X-Studio-Client": "web",
