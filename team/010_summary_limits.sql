@@ -1,4 +1,4 @@
--- Optional. Apply once after 007_job_preview.sql as schema owner.
+-- For the optional team queue. Apply once after 007_job_preview.sql as schema owner.
 BEGIN;
 SET LOCAL search_path = pg_catalog, pg_temp;
 
