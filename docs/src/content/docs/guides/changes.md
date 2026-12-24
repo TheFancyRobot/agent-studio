@@ -135,7 +135,15 @@ Teams may skip this step. Human review outcomes are recorded separately from tes
 
 Start dataset plans with a change reference for each release. Open **Changes → Release trends** and expand a case group. Each row shows the original passed and failed attempts, the planned count, and any inconclusive attempts. **Unstable** means that the same setup recorded both a pass and a failure for that change. Use the run buttons to inspect the original result and its evidence. Rejudging preserves the trend.
 
-Groups have the same case revision, scenario template, target, saved environment and evaluation definition. A changed criterion or case revision appears in a separate group. Compare the counts when attempt totals differ. The view covers the latest 200 graded dataset runs with change references. It leaves the automated gate and any human release decision independent.
+Compare attempts and runs separately. **Missing** counts planned attempts that never started. **Unjudged** counts attempts with no original judgment. A cancelled run or one with an execution error can have both saved attempts and missing ones. For example, if a plan stops after one of three attempts, expect two missing attempts, even if the first one passed.
+
+**No original grade** groups finished runs that never saved an initial grade, including jobs cancelled in the queue. Open **Latest for run** to inspect the available history. Rejudging later leaves the original counts intact.
+
+**Reply time** includes one sample per agent reply that has a saved duration. Studio measures milliseconds from starting the caller turn on the target to receiving that reply, including any wait for tools. Several replies to one turn each use that turn’s start. The current dataset plans exercise local mock targets.
+
+Read the sample count first. For example, **3 of 4 measured** means one reply has no usable timing. Studio keeps a recorded zero and omits missing durations. It sorts the measurements and takes the first value at or above each percentile rank. For 10, 20 and 60 milliseconds, p50 is 20 and p95 is 60. With few replies, p95 often equals the slowest one. Open the run to inspect individual timings. These figures leave the verdict and [voice timing stages](/agent-studio/guides/connect/#inspect-observed-voice-timing) unchanged.
+
+Groups have the same case revision, scenario template, target, saved environment and evaluation definition. A changed criterion or case revision appears in a separate group. Compare the counts when attempt totals differ. The view covers the latest 200 finished dataset runs with change references, including cancellations. It leaves the automated gate and any human release decision independent.
 
 ## Open the optional review inbox
 

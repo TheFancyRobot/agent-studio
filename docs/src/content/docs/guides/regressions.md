@@ -87,6 +87,8 @@ The baseline must be a different launch with the same selection. If no earlier l
 
 Regressions appear first among scenarios that occur in both launches. Narrow the rows by scenario ID or result in **Show results**. **Unmatched** shows additions and removals separately from failures. Each result lists the original outcome and the number of passing attempts out of the planned attempts. The summary covers both full launches. The displayed row count reflects your filters.
 
+When the comparison opens, focus moves to the result unless you have already moved to the baseline controls. With a screen reader, listen for **Launch comparison summary** followed by counts for regressions, recoveries, comparable and unmatched scenarios. Read the shortened baseline and current IDs on the line above. Choose **Regressed** in **Show results** and listen for the filtered count. For example, eight regressions in a comparison of 100 scenarios should give **Showing 8 of 100 scenarios**.
+
 Open a baseline or current result to inspect its evidence. **Back to launch comparison** or browser Back restores your baseline, filters, sort and selected row in the current browser session. **Export JSON** downloads the complete comparison, including rows outside your filters.
 
 Share a comparison by sending the exported JSON to your intended recipients. To share a report based on the original gate counts for one launch, open that run and choose **Preview report** under **Triage, reports and baseline** in Evaluation. [Publishing a launch report](/agent-studio/guides/verification/#preview-and-publish-a-launch-report) requires an integration configured by the server operator.

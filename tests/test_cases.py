@@ -204,6 +204,7 @@ async def test_matrix_preview_pins_setup_and_cancels_remaining_without_losing_re
             dataset_revision=rev,
             targets=["demo-fixed", "demo"],
             attempts=2,
+            change="partial-release",
         )
         draft = w.plan_preview(body)
         assert draft["planned"] == 48
@@ -223,7 +224,15 @@ async def test_matrix_preview_pins_setup_and_cancels_remaining_without_losing_re
         statuses = w.plan_status("two")["runs"]
         assert statuses[0]["id"] == first
         assert statuses[0]["outcome"] == "passed"
-        assert sum(run["execution"] == "cancelled" for run in statuses) >= 22
+        cancelled = sum(run["execution"] == "cancelled" for run in statuses)
+        assert cancelled >= 22
+        cohorts = w.release_trends()["cohorts"]
+        assert len(cohorts) == 24
+        releases = [group["releases"][0] for group in cohorts]
+        assert sum(row["cancelled"] for row in releases) == cancelled
+        assert sum(row["missing"] for row in releases) == 2 * cancelled
+        assert sum(row["planned"] for row in releases) == draft["planned"]
+        assert all(not group["graded"] for group in cohorts if group["releases"][0]["cancelled"])
         assert w.start_plan(request, "web")["runs"] == statuses
         with pytest.raises(ValueError, match="different parameters"):
             w.start_plan(request.model_copy(update={"preview": "0" * 64}), "web")
@@ -368,6 +377,13 @@ async def test_release_trends_keep_original_counts_and_separate_definition_chang
             history[ref] = id
             if n == 3:
                 run["grades"][0]["attempts"][0]["verdict"] = "fail"
+                timings = iter((0, 31, 6, None))
+                for attempt in run["attempts"]:
+                    for event in attempt["events"]:
+                        if event["kind"] == "agent":
+                            event["latency_ms"] = next(timings)
+                        else:
+                            event["latency_ms"] = 5000
                 w.store(run)
         report = w.release_trends()
         assert not report["truncated"]
@@ -378,6 +394,8 @@ async def test_release_trends_keep_original_counts_and_separate_definition_chang
         assert fixed[1]["criterion"] != fixed[2]["criterion"]
         third, second, first = fixed[-1]["releases"]
         assert third["unstable"] and (third["passed"], third["failed"]) == (1, 1)
+        assert third["reply_ms"] == {"count": 3, "replies": 4, "p50": 6, "p95": 31}
+        assert second["reply_ms"]["count"] == second["reply_ms"]["replies"] == 6
         assert second["planned"] == 3 and second["passed"] == 3
         assert first["planned"] == 2 and first["passed"] == 2
         assert all(
@@ -397,6 +415,22 @@ async def test_release_trends_keep_original_counts_and_separate_definition_chang
         cancelled = w.release_trends()["cohorts"][0]["releases"][0]
         assert cancelled["planned"] == 2 and cancelled["passed"] == cancelled["failed"] == 0
         assert cancelled["runs"] == [{"id": empty["id"], "has_attempts": False}]
+        assert cancelled["reply_ms"] == {"count": 0, "replies": 0, "p50": None, "p95": None}
+        assert cancelled["missing"] == 2 and not cancelled["unjudged"]
+
+        interrupted = w.get(history["release-1"])
+        interrupted.update(id="b" * 32, execution="error", original_graded=False, grades=[])
+        interrupted["attempts"].pop()
+        w.store(interrupted)
+        gap = w.release_trends()["cohorts"][0]
+        assert not gap["graded"] and gap["id"] != fixed[-1]["id"]
+        item = gap["releases"][0]
+        assert item["errors"] == item["missing"] == item["unjudged"] == 1
+        assert not item["passed"] and not item["failed"]
+        w.rejudge(interrupted["id"])
+        await asyncio.gather(*w.jobs.values())
+        assert w.get(interrupted["id"])["grades"][0]["attempts"][0]["verdict"] == "pass"
+        assert w.release_trends()["cohorts"][0] == gap
 
     finally:
         await w.stop()

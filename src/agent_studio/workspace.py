@@ -1113,12 +1113,18 @@ class Workspace:
                 json_extract(body,'$.case.dataset') AS dataset,
                 json_extract(body,'$.case.revision') AS revision,
                 json_extract(body,'$.case.template') AS template,
+                json_extract(body,'$.original_graded') AS graded,
+                json_extract(body,'$.execution') AS execution,
+                json_array_length(body,'$.attempts') AS attempted,
                 json_extract(body,'$.grades[0].policy') AS policy,
                 (SELECT json_group_array(json_extract(value,'$.verdict'))
-                    FROM json_each(body,'$.grades[0].attempts')) AS verdicts
+                    FROM json_each(body,'$.grades[0].attempts')) AS verdicts,
+                (SELECT json_group_array(e.value -> '$.latency_ms')
+                    FROM json_each(body,'$.attempts') a, json_each(a.value,'$.events') e
+                    WHERE json_extract(e.value,'$.kind')='agent') AS reply_ms
             FROM runs
             WHERE json_extract(body,'$.case.id') IS NOT NULL
-                AND json_extract(body,'$.original_graded') = 1
+                AND json_extract(body,'$.original_graded') IS NOT NULL
                 AND change_ref(json_extract(body,'$.change')) != ''
             ORDER BY rowid DESC LIMIT ?
             """,
@@ -1134,7 +1140,7 @@ class Workspace:
                     truncated = True
                     break
                 run = dict(zip(names, row, strict=True))
-                for field in ("scenario", "policy", "verdicts", "speech", "caller"):
+                for field in ("scenario", "policy", "verdicts", "speech", "caller", "reply_ms"):
                     run[field] = json.loads(run[field]) if run[field] else None
                 yield run
 
