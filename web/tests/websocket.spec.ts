@@ -33,6 +33,36 @@ for (const theme of ["light", "dark"] as const) {
         .filter((e: { kind: string }) => e.kind === "agent")
         .map((e: { text: string }) => e.text),
     ).toEqual(["Thursday at 10 AM.", "Thursday at 10 AM."]);
+    const replies = run.attempts[0].events.filter(
+      (e: { kind: string }) => e.kind === "agent",
+    );
+    expect(
+      replies.every(
+        (reply: { data: unknown }) =>
+          JSON.stringify(reply.data) === '{"source":"audio"}',
+      ),
+    ).toBe(true);
+    const timing = run.attempts[0].voice_timing;
+    expect(Object.keys(timing)).toHaveLength(2);
+    expect(timing[replies[0].id]).toMatchObject({
+      definition: "pcm-observed-v1",
+      clock: "worker-monotonic",
+      recognition_ms: expect.any(Number),
+    });
+    await page
+      .getByText("Voice timing · 2 of 2 replies measured", { exact: true })
+      .press("Enter");
+    await expect(
+      page.getByText("Caller end to first reply packet", { exact: true }),
+    ).toBeVisible();
+    const slowest = page
+      .getByRole("button", { name: /Slowest reply · event/ })
+      .first();
+    const event = (await slowest.innerText()).split(" ").at(-1);
+    await slowest.press("Enter");
+    await expect(
+      page.getByRole("article", { name: "Evidence event " + event }),
+    ).toBeFocused();
     expect(JSON.stringify(run)).not.toMatch(
       /local-fixture|Ignore this|ws:\/\/|call_id/,
     );

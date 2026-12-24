@@ -77,6 +77,7 @@ async def test_pcm_rate_and_recording(rate, tmp_path, monkeypatch):
             if any(packet):
                 sent.append(len(packet))
             elif sent:
+                await asyncio.sleep(0.25)
                 await ws.send(json.dumps({"type": "transcript", "text": "incorrect"}))
                 await ws.send(b"xy" * (rate // 10))
                 break
@@ -85,6 +86,7 @@ async def test_pcm_rate_and_recording(rate, tmp_path, monkeypatch):
         with wave.open(BytesIO(audio), "rb") as wav:
             assert wav.getframerate() == rate and wav.getnchannels() == 1
             assert wav.readframes(1) == b"xy"
+        await asyncio.sleep(0.12)
         return "Friday"
 
     monkeypatch.setattr(pcm, "transcribe", transcribe)
@@ -98,6 +100,11 @@ async def test_pcm_rate_and_recording(rate, tmp_path, monkeypatch):
         finally:
             await session.close()
     assert len(events) == 1 and events[0].text == "Friday"
+    timing = events[0].data["voice_timing"]
+    assert timing["definition"] == "pcm-observed-v1" and timing["clock"] == "worker-monotonic"
+    assert 250 <= timing["caller_end_to_first_audio_ms"] <= 600
+    assert 120 <= timing["recognition_ms"] <= 370
+    assert timing["reply_packet_span_ms"] == 0
     assert sent == [rate * 2 // 50] * 5
     with wave.open(path, "rb") as wav:
         assert wav.getframerate() == rate

@@ -1628,6 +1628,12 @@ class Workspace:
                             raise ValueError("Event limit reached")
                         if event.kind == "agent":
                             received = True
+                            if isinstance(session, PcmCall) and (
+                                timing := data["data"].pop("voice_timing", None)
+                            ):
+                                attempt.setdefault("voice_timing", {})[str(len(events) + 1)] = (
+                                    timing
+                                )
                             data["latency_ms"] = round((time.monotonic() - start) * 1000)
                         events.append(dict(id=len(events) + 1, turn=event_turn, at=now(), **data))
                         self.store(run)
