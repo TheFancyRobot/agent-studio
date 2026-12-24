@@ -90,7 +90,7 @@ for (const theme of ["light", "dark"] as const) {
   });
 }
 
-test("Retell call receipts only offer readback for the selected provider", async ({
+test("Retell hangup warnings lead to the affected call for readback", async ({
   page,
   request,
 }) => {
@@ -105,25 +105,40 @@ test("Retell call receipts only offer readback for the selected provider", async
   const run = await (await request.get(url)).json();
   run.target = "retell-voice.qa.0123456789abcdef01234567";
   run.mode = "audio";
-  run.attempts[0].call_id = "call_mock_retell";
-  run.attempts[0].execution = "cancelled";
+  run.attempts[0].call_id = "call_previous";
+  run.attempts.push({
+    events: [],
+    call_id: "call_mock_retell",
+    execution: "cancelled",
+  });
   run.execution = "cancelled";
-  run.attempts[0].hangup_warning =
+  run.verdict = "inconclusive";
+  run.grades = [];
+  run.attempts[1].hangup_warning =
     "Could not confirm Retell hangup. Check the call before retrying.";
   await page.route("**" + url, (r) => r.fulfill({ json: run }));
   let refreshes = 0;
-  await page.route("**" + url + "/attempts/1/refresh-call", (r) => {
+  await page.route("**" + url + "/attempts/2/refresh-call", (r) => {
     const data = {
       status: "ended",
       end_reason: "user_hangup",
       checked: "2026-12-24T01:00:00Z",
       cost_usd: 0.031,
     };
-    run.attempts[0].retell = data;
+    run.attempts[1].retell = data;
     refreshes++;
     return r.fulfill({ json: data });
   });
   await page.goto("/#" + ids[0]);
+  const attempts = page.getByRole("combobox", { name: "Attempt", exact: true });
+  await expect(attempts).toHaveValue("1");
+  await expect(page.getByText("call_mock_retell")).toBeVisible();
+  await attempts.selectOption("0");
+  await expect(page.getByText("call_previous")).toBeVisible();
+  await page
+    .getByRole("button", { name: "Check hangup on attempt 2" })
+    .press("Enter");
+  await expect(attempts).toHaveValue("1");
   await expect(page.getByText("Retell call ID")).toBeVisible();
   await expect(
     page.getByRole("alert").filter({ hasText: "confirm Retell hangup" }),

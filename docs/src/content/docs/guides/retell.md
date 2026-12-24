@@ -25,7 +25,7 @@ For automation, [import the named account](/agent-studio/guides/accounts/#automa
 
 ## Refresh call details
 
-On cancellation Studio finishes its hangup check before releasing the job. If the gateway and fallback stop request cannot confirm hangup, the affected attempt shows a warning even after a cancellation or an earlier error.
+On cancellation Studio finishes its hangup check before releasing the job. If the gateway and fallback stop request cannot confirm hangup, the affected attempt shows a warning even after a cancellation or an earlier error. Studio opens that attempt by default. From another attempt, choose **Check hangup** to find the right call ID and refresh its status.
 
 On a finished attempt, select **Refresh call details** or run `.venv/bin/agent-studio refresh_call RUN_ID --attempt 1`. Studio reads the [saved call](https://docs.retellai.com/api-references/get-call) using the original target. It stores status, check time and any available end reason and USD cost. Refreshing leaves the grade unchanged and never creates another call.
 

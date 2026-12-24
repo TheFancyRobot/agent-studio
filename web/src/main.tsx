@@ -1577,12 +1577,15 @@ function App() {
   const adapter = Object.hasOwn(p.targets, name) ? p.targets[name] : undefined;
   const missingMocks = !mocksSupported(s?.mocks, adapter);
   const grade = run?.grades.at(edition);
-  // Execution stops at the first error. Show the corresponding call receipt.
+  // A cancelled run can also need attention if hangup was never confirmed.
   const failedAttempt =
-    run?.execution === "error"
-      ? run.attempts.findIndex((part) => part.execution === "error")
-      : -1;
+    run?.attempts.findIndex(
+      (part) =>
+        part.hangup_warning ||
+        (run.execution === "error" && part.execution === "error"),
+    ) ?? -1;
   const attempt = chosenAttempt ?? Math.max(0, failedAttempt);
+  const otherIssue = failedAttempt >= 0 && attempt !== failedAttempt;
   const threshold = grade?.policy.threshold ?? s?.threshold ?? 1;
   const gradePart = grade?.attempts[attempt];
   const checks = gradePart?.checks ?? s?.checks ?? [];
@@ -2880,17 +2883,20 @@ function App() {
                       {run.scenario.decision_prefix && (
                         <DecisionPrefix prefix={run.scenario.decision_prefix} />
                       )}
-                      {run.error && (
+                      {(run.error || otherIssue) && (
                         <div
                           role="alert"
                           className="mt-3 rounded-box bg-error/10 p-3 text-error"
                         >
-                          {failedAttempt >= 0 && attempt !== failedAttempt ? (
+                          {otherIssue ? (
                             <button
                               className="link"
                               onClick={() => changeAttempt(failedAttempt)}
                             >
-                              View error on attempt {failedAttempt + 1}
+                              {run.attempts[failedAttempt].hangup_warning
+                                ? "Check hangup"
+                                : "View error"}{" "}
+                              on attempt {failedAttempt + 1}
                             </button>
                           ) : run.error ===
                             "Unexpected Vapi transport. Check the Vapi dashboard." ? (
