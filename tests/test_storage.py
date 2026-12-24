@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 from agent_studio import storage
 from agent_studio.api import create_app
+from agent_studio.traces import TraceFile
 from agent_studio.workspace import Workspace, init
 
 DEFAULT_STORE = storage.DEFAULT_STORE
@@ -111,6 +112,9 @@ async def test_migrate_and_restore(root, monkeypatch):
     run = w.get(ids[0])
     run["attempts"][0]["recording"] = "available"
     w.store(run)
+    trace = TraceFile.model_validate(w.trace_report(ids[0], 1))
+    preview = w.trace_import(trace)
+    w.trace_import(trace, preview["revision"])
     expected = w.history(), w.project()["pins"], w.compare(ids[0])
     await w.stop()
     with pytest.raises(ValueError, match="missing recordings"):
@@ -150,6 +154,7 @@ async def test_migrate_and_restore(root, monkeypatch):
         storage.encrypt(root, root.parent / "second")
     w = Workspace(root)
     assert w.project()["encrypted"]
+    assert w.saved_trace(trace.trace) == preview["file"]
     assert w.get(ids[0]) == run
     assert w.launch(*args) == ids
     assert (w.history(), w.project()["pins"], w.compare(ids[0])) == expected

@@ -12,17 +12,17 @@ TraceId = Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{32}$")]
 
 
 class TraceEvent(Schema):
-    id: int = Field(ge=1, le=500)
-    parent: int | None = Field(default=None, ge=1, le=500)
+    id: int = Field(ge=1, le=501)
+    parent: int | None = Field(default=None, ge=1, le=501)
     turn: int = Field(ge=1, le=50)
     kind: Literal["caller", "agent", "tool", "result", "recognition", "generated", "interruption"]
 
 
 class TraceFile(Schema):
-    version: Literal[1]
+    version: int = Field(strict=True, ge=1, le=1)
     scope: Literal["workspace"]
     trace: TraceId
-    events: list[TraceEvent] = Field(min_length=1, max_length=500)
+    events: list[TraceEvent] = Field(min_length=1, max_length=501)
 
     @model_validator(mode="after")
     def event_lineage(self):

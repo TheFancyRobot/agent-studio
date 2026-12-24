@@ -22,6 +22,8 @@ def test_trace_preview_is_private_bounded_idempotent_and_local(tmp_path):
         assert client.get(route + "/" + ready["trace"]).status_code == 422
         for data in [
             {**ready, "version": 2},
+            {**ready, "version": True},
+            {**ready, "version": 1.0},
             {**ready, "scope": "another-workspace"},
             {**ready, "events": [{"id": 1, "parent": 2, "turn": 1, "kind": "agent"}]},
             {**ready, "events": [{**ready["events"][0], "text": "private-data"}]},
