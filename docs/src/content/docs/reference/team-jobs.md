@@ -7,7 +7,7 @@ This optional loopback preview lets a team member or a service queue a published
 
 ## Try the automated exercise
 
-Run the [passkey lab](/agent-studio/reference/passkeys/#try-it-without-a-personal-passkey) in a checkout with Docker. The six tests include a CLI submission, a retry through MCP, a worker running the two booking scenarios and a browser reading the outcomes. The lab also tests a lost response, cancellation and a revoked key. Run `.venv/bin/python -m pytest -q tests/test_team_jobs.py` to check recovery before dispatch and rejection of results for the wrong scope.
+Run the [passkey lab](/agent-studio/reference/passkeys/#try-it-without-a-personal-passkey) in a checkout with Docker. The tests include a CLI submission, a retry through MCP, a worker running the two booking scenarios and a browser reading the outcomes. The lab also tests a lost response, cancellation and a revoked key. A loopback chat fixture accepts the worker’s first request and disconnects before replying. Recovery after a simulated lost result write keeps the same outcome and sends no second request. The submitting service and a signed-in team member can both inspect the shared outcome. Run `.venv/bin/python -m pytest -q tests/test_team_jobs.py` to check recovery before dispatch and rejection of results for the wrong scope.
 
 A separate rehearsal created a virtual passkey and encrypted catalog with the #57 catalog-only build on a disposable PostgreSQL 19 cluster. Applying migration 006 and starting the #60 build preserved the catalog, the existing browser session, sign-in and service access restrictions. The same user then queued a fictional booking suite that the scoped worker completed. This verifies the tested migration path with fictional data.
 
@@ -19,6 +19,10 @@ Restore into a new database with matching role names and start the old build in 
 
 Keep the original worker workspace if you reapply the migration and need to recover job evidence. In the rehearsal, explicitly resubmitting the same job ID, scope and catalog revision to that worker reused both saved run IDs without invoking the target again. A restored database or a new worker workspace cannot establish whether a post-backup provider call ran.
 
+For a queue already on 006, record the counts and IDs of queued and completed jobs before upgrading. Restore the backup into a separate test database with matching roles. Apply 007 and the selected optional migrations there first. Check that a queued job stays queued, a finished result decrypts, and retrying both submissions preserves the IDs. Confirm an unauthorized environment still denies access. Recheck your sharing and cleanup policy before enabling workers. A backup can contain summaries that have since expired or been deleted.
+
+In a PostgreSQL 19.0 exercise with fictional data, applying 007 through 010 preserved one queued job, one encrypted result, an existing test session and two saved worker runs. Both the 006 and 010 dumps restored into fresh databases. Restoring 006 and reapplying the migrations preserved the same data. An environment limit of zero hid the saved result on the upgraded schema.
+
 ## Prepare the queue
 
 Start with the [published booking catalog](/agent-studio/reference/team-projects/#show-the-published-catalog) and a separate database login named `studio_worker` without privileged memberships. Use different identities for provisioning, the HTTPS server and the worker. Stop the server. Run this once in `psql` as the schema owner from the repository root.
@@ -29,6 +33,7 @@ Start with the [published booking catalog](/agent-studio/reference/team-projects
 \set worker studio_worker
 \i team/006_jobs.sql
 \i team/007_job_preview.sql
+\i team/010_summary_limits.sql
 INSERT INTO studio.summary_policy VALUES ('clinic', 7);
 INSERT INTO studio.workers VALUES ('studio_worker', 'clinic', 'booking', 'sandbox');
 INSERT INTO studio.grants VALUES
@@ -36,7 +41,9 @@ INSERT INTO studio.grants VALUES
   ('clinic', '00000000-0000-0000-0000-000000000001', 'tester', 'booking', 'sandbox');
 ```
 
-**Existing queue** — If you have already applied 006, stop the team server. As the schema owner, run `\set runtime studio_runtime` with your runtime role and then `\i team/007_job_preview.sql` on its own line. Confirm the transaction committed. This adds a read-only browser lookup under the existing project and evidence permissions. Without 007 you can check status, but readers cannot confirm cancellation from a preview. The earlier server ignores the new function if you roll back.
+**Existing queue** — If you have applied 006 alone, stop the server and workers and back up the database. As the schema owner, run `\set runtime studio_runtime` with your runtime role and then `\i team/007_job_preview.sql` on its own line. Confirm the transaction committed. This adds a read-only browser lookup under the existing project and evidence permissions. Without 007 you can check status, but readers cannot confirm cancellation from a preview. The earlier server ignores the new function if you roll back.
+
+Apply `team/010_summary_limits.sql` once after 007, even if you only use organization policies. It makes the worker’s pickup decision agree with the stored sharing limit if a policy changes during pickup. Recovery and upload check current policy again. Keep workers stopped during migration. Verify the [effective window](#limit-an-environments-summaries) before restarting. The separate cleanup migrations 008 and 009 are optional.
 
 This lab opts in to sharing summaries for seven days. Omit the summary policy row for status only. The two grants cover Alice and the service account in the permission exercise. Enable the service before testing it. Each worker database login handles one environment. The worker needs a private PostgreSQL service file with an `[agent-studio-worker]` entry for this login. Never put provisioning credentials in the worker or server files.
 
@@ -148,6 +155,23 @@ INSERT INTO studio.summary_policy VALUES ('clinic', 7)
 
 Use zero to disable sharing. This immediately hides saved summaries on subsequent reads. Re-enabling can reveal unexpired summaries again. Changing the period only affects future publications. An already downloaded summary cannot be recalled. The worker can still inspect its local results. If policy changes during a job and the upload is refused, use recovery under the current policy.
 
+## Limit an environment’s summaries
+
+After [applying migration 010](#prepare-the-queue), the schema owner can narrow the organization’s window. Existing organizations keep their settings until you add a limit.
+
+```sql
+INSERT INTO studio.summary_limits VALUES ('clinic','booking','sandbox',2)
+  ON CONFLICT (org,project,environment) DO UPDATE SET days=excluded.days;
+SELECT days FROM studio.summary_windows
+ WHERE (org,project,environment)=('clinic','booking','sandbox');
+```
+
+Expect `2` with the seven-day example. With no organization policy there is no row and no uploads. A limit between zero and 3,650 days can only shorten the organization’s window. The worker uses the shorter of the periods at pickup and publication. Recovery cannot turn a status-only pickup into an upload. If an upload is blocked while a test runs, follow [recovery](#recover-without-repeating-a-call).
+
+Zero hides summaries immediately on subsequent reads, including the browser’s receipt lookup. A positive change leaves existing expiry dates intact. Removing the limit restores the organization setting and can reveal unexpired summaries again. Status, the selected test and queue metadata remain visible to authorized readers. If the deployment needs these restrictions, keep the service stopped during rollback to a schema without them.
+
+## Remove expired summaries manually
+
 An expired summary becomes unreadable through the server. To clear stored ciphertext, first check the affected rows as the schema owner. Confirm the organization and backup before running the update.
 
 ```sql
@@ -157,7 +181,26 @@ UPDATE studio.jobs SET result=NULL
  WHERE org='clinic' AND result IS NOT NULL AND expires_at<=now();
 ```
 
-This leaves job IDs, selections and status in place for safe retries. It does not remove local worker history or backups. There is no background cleanup task.
+This leaves job IDs, selections and status in place for safe retries. It does not remove local worker history or backups.
+
+## Clear expired summaries
+
+To opt into automatic cleanup, first apply [migration 008](/agent-studio/reference/team-access/#apply-a-retention-policy). After migration 007, run the following once as the schema owner with the server’s actual login.
+
+```sql
+\set ON_ERROR_STOP on
+\set runtime studio_runtime
+\i team/009_summary_retention.sql
+```
+
+Review the expired row count above and verify the backup. The following policy permits permanent deletion of expired summary ciphertext for the example organization. It leaves the request history setting alone.
+
+```sql
+INSERT INTO studio.retention_policy (org, clear_expired_summaries) VALUES ('clinic', true)
+  ON CONFLICT (org) DO UPDATE SET clear_expired_summaries=true;
+```
+
+Start the team server with both `--jobs` and `--retention`. The server clears up to 1,000 expired summaries per pass, earliest expiry first, in a separate transaction from request cleanup. The runtime can also invoke the function directly. Repeat the count to verify progress. For `Team summary cleanup failed`, check migration 009, role grants and database availability. The next pass retries. Set `clear_expired_summaries=false` to disable future clearing. Switching off sharing alone leaves unexpired ciphertext in place.
 
 ## Recover without repeating a call
 
@@ -165,6 +208,11 @@ This leaves job IDs, selections and status in place for safe retries. It does no
 - **Submission unconfirmed** — Use **Copy unconfirmed receipt** and ask the operator to check the ID before approval or retry. Use **Refresh queue** or query the same ID. **Retry same request** keeps the original ID, selection, version and revision even if you close Details or switch environments. This recovery is in memory for this tab. If **Refresh access** loses its connection, choose **Retry**. Only the same verified sign-in and scope can recover the request. Save the ID before reloading or signing out. Losing access clears the retry. **New request** discards this retry and assigns another ID on submission. Both jobs could run if approved. A changed selection cannot replace a saved request. If the catalog changed, check the original job before creating another.
 - **Queued** — Check worker permissions, the approved selection, the local revision and the target configuration. The worker checks the submitting principal’s current grants and any service key at pickup. A lost grant or revoked service key cancels the waiting job. Signing out of a browser does not cancel submitted work.
 - **Running after a crash** — Confirm the original worker stopped. Use the original worker login, encrypted workspace, ID, scope, selection and target. Remove `--at` and `--until` from the original `team work` command if present, then append `--recover`. This reads staged runs and publishes their original outcomes without invoking a target. A later local regrade does not change that summary. An interrupted execution can be marked error with an inconclusive verdict. A missing local launch needs investigation. Never infer that a provider call did not occur.
+- **Provider disconnected** — A finished job can show an execution error with an inconclusive verdict. Check the worker’s local evidence and provider logs for effects before considering a new job. A missing reply is no guarantee that a tool did nothing.
 - **Result unconfirmed** — Query status. If finished, use the saved result. If still running, use recovery. Do not delete the workspace or queue row to retry.
+
+For a hosted call, verify termination separately. Check the provider’s call log before attempting another job. After recovery, stop worker access to the dedicated workspace before opening it locally in Studio. Use **Refresh call details** for the original attempt when available. Keep call IDs, recordings and account details out of shared reports.
+
+A disposable PostgreSQL worker stopped after the greeting during an authorized [Juniper Pizza web call](/agent-studio/guides/vapi-pizza/). Recovery kept one local run with its greeting, caller event and receipt. It made no provider requests. The finished job reported an execution error and an inconclusive verdict. Resubmitting the same ID returned `accepted`. A status check returned the saved result. A separate read confirmed the call had ended with no tool requests. This tested worker loss on a live call. A provider outage can behave differently.
 
 See the [worker trust boundary](/agent-studio/reference/threat-model/#team-workers) before using anything beyond the disposable exercise. This preview has no bundled background service, automatic job cleanup or shared transcript viewer.

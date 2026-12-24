@@ -524,6 +524,17 @@ async def verify_jobs(agent, studio, flags, target, catalog, lab, client, auth):
     with team.connect("agent-studio") as db:
         db.execute("INSERT INTO studio.summary_policy VALUES ('north',7)")
         db.execute("INSERT INTO studio.workers VALUES ('worker','north','demo','dev')")
+        db.execute("""
+            INSERT INTO studio.summary_limits VALUES
+              ('north','demo','prod',0),('south','demo','dev',30),('north','demo','dev',14)
+        """)
+        assert db.execute("""
+            SELECT org,environment,days FROM studio.summary_windows
+              WHERE org IN ('north','south') ORDER BY org,environment
+        """).fetchall() == [("north", "dev", 7), ("north", "prod", 0)]
+    for service in ("agent-studio-team", "agent-studio-worker"):
+        with pytest.raises(psycopg.errors.InsufficientPrivilege), team.connect(service) as db:
+            db.execute("UPDATE studio.summary_limits SET days=3650")
     job = uuid4().hex
     spec = {"selection": "booking", "version": 1, "revision": catalog["revision"]}
     path = f"/v1/jobs/north/demo/dev/{job}/submit"
@@ -573,6 +584,28 @@ async def verify_jobs(agent, studio, flags, target, catalog, lab, client, auth):
         *flags,
     ]
     assert json.loads(await run(*submit))["state"] == "accepted"
+    # Change policy between the pickup write and return. Roll the exercise back.
+    with team.connect("agent-studio") as db:
+        db.execute("""
+            INSERT INTO studio.workers VALUES (session_user,'north','demo','dev');
+            CREATE FUNCTION pg_temp.pause_sharing() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+                UPDATE studio.summary_policy SET days=0 WHERE org=NEW.org;
+                RETURN NEW;
+            END $$;
+            CREATE TRIGGER pause_sharing AFTER UPDATE OF state ON studio.jobs
+              FOR EACH ROW EXECUTE FUNCTION pg_temp.pause_sharing();
+        """)
+        claim = "SELECT share FROM studio.claim_job(%s,%s)"
+        assert db.execute(claim, (job, False)).fetchone() == (True,)
+        assert db.execute("SELECT share_days FROM studio.jobs WHERE id=%s", (job,)).fetchone() == (
+            7,
+        )
+        assert db.execute(claim, (job, True)).fetchone() == (False,)
+        assert db.execute("SELECT studio.finish_job(%s,%s)", (job, bytes(29))).fetchone() == (
+            False,
+        )
+        db.rollback()
     args = {**target, "job": job}
     repeat = await agent.call_tool("submit_job", {**args, **spec})
     assert not repeat.is_error and repeat.structured_content["state"] == "accepted"
@@ -641,8 +674,24 @@ async def verify_jobs(agent, studio, flags, target, catalog, lab, client, auth):
             "SELECT spec,result FROM studio.jobs WHERE id=%s", (job,)
         ).fetchone()
         assert b"booking" not in spec_bytes + result_bytes and b"pass" not in result_bytes
-        # Simulate loss of the result transaction after local execution.
+        # A new environment limit hides completed results and blocks a late upload.
+        db.execute(
+            "UPDATE studio.summary_limits SET days=0 WHERE org='north' AND environment='dev'"
+        )
+    assert (await agent.call_tool("job_status", args)).structured_content.get("summary") is None
+    with team.connect("agent-studio") as db:
         db.execute("UPDATE studio.jobs SET state='running',result=NULL WHERE id=%s", (job,))
+    with team.connect("agent-studio-worker") as db:
+        assert db.execute("SELECT share FROM studio.claim_job(%s,true)", (job,)).fetchone() == (
+            False,
+        )
+        assert db.execute("SELECT studio.finish_job(%s,%s)", (job, result_bytes)).fetchone() == (
+            False,
+        )
+    with team.connect("agent-studio") as db:
+        db.execute(
+            "UPDATE studio.summary_limits SET days=2 WHERE org='north' AND environment='dev'"
+        )
     assert json.loads(await run(*work, "booking", "--recover")) == done
     with pytest.MonkeyPatch.context() as patch:
         patch.setenv("STUDIO_KEY_FILE", str(worker_key))
@@ -653,10 +702,17 @@ async def verify_jobs(agent, studio, flags, target, catalog, lab, client, auth):
             w.resources.close()
     with team.connect("agent-studio") as db:
         assert db.execute(
-            "SELECT expires_at>now()+interval '6 days' FROM studio.jobs WHERE id=%s", (job,)
+            """SELECT share_days=7 AND expires_at BETWEEN now()+interval '47 hours'
+               AND now()+interval '48 hours' FROM studio.jobs WHERE id=%s""",
+            (job,),
         ).fetchone() == (True,)
         db.execute("UPDATE studio.summary_policy SET days=0 WHERE org='north'")
     assert (await agent.call_tool("job_status", args)).structured_content.get("summary") is None
+    with team.connect("agent-studio") as db:
+        db.execute("UPDATE studio.summary_policy SET days=7 WHERE org='north'")
+        db.execute(
+            "UPDATE studio.summary_limits SET days=0 WHERE org='north' AND environment='dev'"
+        )
     private = uuid4().hex
     assert not (
         await agent.call_tool(
@@ -679,7 +735,7 @@ async def verify_jobs(agent, studio, flags, target, catalog, lab, client, auth):
         assert db.execute(
             "SELECT state,result,expires_at FROM studio.jobs WHERE id=%s", (private,)
         ).fetchone() == ("finished", None, None)
-        db.execute("UPDATE studio.summary_policy SET days=7 WHERE org='north'")
+        db.execute("DELETE FROM studio.summary_limits WHERE org='north' AND environment='dev'")
         db.execute("UPDATE studio.jobs SET state='running' WHERE id=%s", (private,))
         db.execute("UPDATE studio.jobs SET expires_at=now()-interval '1 hour' WHERE id=%s", (job,))
     await run(*private_run, "confirm", "--recover")
@@ -690,6 +746,44 @@ async def verify_jobs(agent, studio, flags, target, catalog, lab, client, auth):
     assert (await agent.call_tool("job_status", args)).structured_content.get("summary") is None
     with team.connect("agent-studio") as db:
         db.execute("UPDATE studio.jobs SET expires_at=now()+interval '1 hour' WHERE id=%s", (job,))
+    # The provider takes the first turn and disconnects before replying.
+    requests = []
+
+    async def disconnect(reader, writer):
+        try:
+            headers = httpx.Headers(
+                line.split(b": ", 1)
+                for line in (await reader.readuntil(b"\r\n\r\n")).splitlines()[1:]
+                if line
+            )
+            requests.append(json.loads(await reader.readexactly(int(headers["content-length"]))))
+        finally:
+            writer.close()
+            await writer.wait_closed()
+
+    lost = {**args, "job": uuid4().hex}
+    assert not (
+        await agent.call_tool("submit_job", {**lost, **spec, "selection": "reschedule"})
+    ).is_error
+    approved = [*work[:2], lost["job"], *work[3:-2], "chat", "--selection", "reschedule"]
+    async with await asyncio.start_server(disconnect, "127.0.0.1", 0) as server:
+        port = server.sockets[0].getsockname()[1]
+        env.update(STUDIO_TARGET_URL=f"http://127.0.0.1:{port}/v1", STUDIO_TARGET_MODEL="fixture")
+        failure = json.loads(await run(*approved))
+        assert failure["state"] == "finished"
+        assert failure["summary"]["results"] == [
+            {"scenario": "reschedule", "execution": "error", "verdict": "inconclusive"}
+        ]
+        assert (await agent.call_tool("job_status", lost)).structured_content == failure
+        # Simulate loss of the last queue transaction after recording the failed turn.
+        with team.connect("agent-studio") as db:
+            db.execute(
+                "UPDATE studio.jobs SET state='running',result=NULL WHERE id=%s", (lost["job"],)
+            )
+        assert json.loads(await run(*approved, "--recover")) == failure
+        assert len(requests) == 1 and requests[0]["messages"][-1]["role"] == "user"
+    env.pop("STUDIO_TARGET_URL")
+    env.pop("STUDIO_TARGET_MODEL")
     with team.connect("agent-studio") as db:
         db.execute("""INSERT INTO studio.roles VALUES ('north','submitter','{project.read,run.start,run.cancel}');
             UPDATE studio.grants SET role='submitter' WHERE org='north' AND principal='00000000-0000-0000-0000-000000000002'""")
@@ -727,3 +821,157 @@ async def verify_jobs(agent, studio, flags, target, catalog, lab, client, auth):
     pending = uuid4().hex
     assert not (await agent.call_tool("submit_job", {**args, **spec, "job": pending})).is_error
     return pending
+
+
+def test_rejected_sign_ins_have_fixed_diagnostics(caplog, monkeypatch):
+    client = TestClient(passkeys.create_app(ORIGIN), base_url=ORIGIN, headers={"Origin": ORIGIN})
+    assert client.post("/begin", json={"code": "secret-invite"}).status_code == 401
+    assert client.post("/begin", json={"code": "x" * 65536}).status_code == 413
+    assert client.post("/begin", json={}).status_code == 200
+    assert client.post("/finish?code=private", json={"id": "secret-id"}).status_code == 401
+    assert (
+        client.get(
+            "/v1/access/private/demo/dev/run.start",
+            headers={"Authorization": "Bearer secret-token"},
+        ).status_code
+        == 401
+    )
+
+    def unavailable(code):
+        raise passkeys.psycopg.OperationalError("private database diagnostic")
+
+    monkeypatch.setattr(passkeys, "registration", unavailable)
+    assert client.post("/begin", json={"code": "ignored"}).status_code == 503
+    assert [r.getMessage() for r in caplog.records if r.name == passkeys.__name__] == [
+        "Team sign-in rejected at begin.",
+        "Team sign-in rejected at begin.",
+        "Team sign-in rejected at finish.",
+        "Team service credential headers rejected.",
+    ]
+    assert "secret" not in caplog.text and "private" not in caplog.text
+
+
+def test_team_retention_opt_in_and_retry(caplog, monkeypatch):
+    import threading
+
+    retried = threading.Event()
+    calls = []
+
+    closed = threading.Event()
+
+    class Stalled:
+        async def execute(self, query):
+            await asyncio.Event().wait()
+
+        async def close(self):
+            closed.set()
+
+    async def unavailable(**kwargs):
+        calls.append(True)
+        if len(calls) == 1:
+            return Stalled()
+        retried.set()
+        raise passkeys.psycopg.OperationalError("private database diagnostic")
+
+    monkeypatch.setattr(passkeys.psycopg.AsyncConnection, "connect", unavailable)
+    monkeypatch.setattr(passkeys, "RETENTION_TIMEOUT", 0.05)
+    monkeypatch.setattr(passkeys, "RETENTION_INTERVAL", 0.01)
+    with TestClient(passkeys.create_app(ORIGIN)):
+        assert not retried.wait(0.05)
+    assert not calls
+    with TestClient(passkeys.create_app(ORIGIN, retention=True)):
+        assert retried.wait(2)
+        assert closed.is_set()
+    count = len(calls)
+    time.sleep(0.05)
+    assert len(calls) == count
+    assert "Team request cleanup failed" in caplog.text
+    assert "private" not in caplog.text
+
+
+@pytest.mark.skipif(not os.getenv("STUDIO_PASSKEY_LAB"), reason="Use scripts/test-passkeys.sh")
+@pytest.mark.asyncio
+async def test_retention_boundaries():
+    import psycopg
+
+    assert Path(os.environ["PGSERVICEFILE"]) == Path(os.environ["STUDIO_PASSKEY_LAB"]) / "services"
+    with team.connect("agent-studio") as db:
+        db.execute("""
+        SELECT studio.create_organization('archive');
+        SELECT studio.create_organization('keep');
+        SELECT studio.create_organization('earlier');
+        INSERT INTO studio.retention_policy(org,request_days) VALUES ('archive',7),('earlier',7);
+        INSERT INTO studio.access_history (occurred_at,relation,operation,replacement)
+          SELECT now() - interval '8 days','requests','allowed','{"org":"archive"}'
+          FROM generate_series(1,1001);
+        INSERT INTO studio.access_history (occurred_at,relation,operation,replacement) VALUES
+          (now() - interval '30 days','requests','allowed','{"org":"earlier"}'),
+          (now(),'requests','denied','{"org":"archive"}'),
+          (now() - interval '9 days','sessions','signed_in','{"org":"archive"}'),
+          (now() - interval '9 days','requests','denied','{"org":"keep"}');
+        INSERT INTO studio.projects VALUES ('archive','demo'),('keep','demo');
+        INSERT INTO studio.environments VALUES ('archive','demo','dev'),('keep','demo','dev');
+        INSERT INTO studio.project_versions(org,project,environment,version,nonce,ciphertext)
+          SELECT org,project,environment,1,repeat('n',12)::bytea,repeat('c',17)::bytea
+          FROM studio.environments WHERE org IN ('archive','keep');
+        INSERT INTO studio.principals(org,kind) VALUES ('archive','service'),('keep','service');
+        INSERT INTO studio.jobs(id,org,project,environment,version,principal,spec,state,result,expires_at)
+          SELECT gen_random_uuid(),org,'demo','dev',1,id,repeat('s',29)::bytea,'finished',
+                 repeat('c',29)::bytea,now()+delta
+          FROM studio.principals CROSS JOIN (VALUES (interval '-1 day'),(interval '1 day')) t(delta)
+          WHERE org IN ('archive','keep');
+        """)
+        for days in (0, 3651):
+            with pytest.raises(psycopg.errors.CheckViolation), db.transaction():
+                db.execute("UPDATE studio.retention_policy SET request_days=%s", (days,))
+    with team.connect() as runtime:
+        for query in (
+            "SELECT * FROM studio.retention_policy",
+            "UPDATE studio.retention_policy SET request_days=1",
+            "DELETE FROM studio.access_history",
+            "UPDATE studio.jobs SET result=NULL",
+        ):
+            with pytest.raises(psycopg.errors.InsufficientPrivilege), runtime.transaction():
+                runtime.execute(query)
+    with team.connect("agent-studio-worker") as worker:
+        for function in ("prune_expired_requests", "prune_expired_summaries"):
+            with pytest.raises(psycopg.errors.InsufficientPrivilege), worker.transaction():
+                worker.execute(f"SELECT studio.{function}()")
+
+    def old_requests():
+        return db.execute("""
+          SELECT count(*) FROM studio.access_history WHERE relation='requests'
+          AND operation='allowed' AND replacement->>'org'='archive'
+        """).fetchone()[0]
+
+    with team.connect("agent-studio") as db:
+        await passkeys.prune_expired(jobs=True)
+        assert old_requests() == 2
+        assert db.execute("""
+          SELECT count(*) FROM studio.access_history
+          WHERE relation='requests' AND replacement->>'org'='earlier'
+        """).fetchone() == (0,)
+        assert db.execute(
+            "SELECT count(result) FROM studio.jobs WHERE org='archive'"
+        ).fetchone() == (2,)
+        db.execute(
+            "UPDATE studio.retention_policy SET clear_expired_summaries=true WHERE org='archive'"
+        )
+        await passkeys.prune_expired(jobs=True)  # Skip a policy being edited.
+        assert old_requests() == 2
+        db.commit()
+        await passkeys.prune_expired(jobs=False)
+        assert old_requests() == 0
+        assert db.execute(
+            "SELECT count(result) FROM studio.jobs WHERE org='archive'"
+        ).fetchone() == (2,)
+        await passkeys.prune_expired(jobs=True)
+        await passkeys.prune_expired(jobs=True)
+        assert db.execute("""
+          SELECT org,count(*),count(result),count(result) FILTER (WHERE expires_at>now()),count(spec)
+          FROM studio.jobs WHERE org IN ('archive','keep') GROUP BY org ORDER BY org
+        """).fetchall() == [("archive", 2, 1, 1, 2), ("keep", 2, 2, 1, 2)]
+        assert db.execute("""
+          SELECT operation FROM studio.access_history WHERE relation IN ('sessions','requests')
+            AND replacement->>'org' IN ('archive','keep') ORDER BY id
+        """).fetchall() == [("denied",), ("signed_in",), ("denied",)]

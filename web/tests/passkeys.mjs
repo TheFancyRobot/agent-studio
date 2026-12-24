@@ -235,6 +235,15 @@ try {
     await button("Confirm cancellation").press("Enter");
     await expect(queue.getByRole("status")).toContainText("Job cancelled");
     await expect(cancel).toHaveCount(0);
+    await queue
+      .locator("p")
+      .filter({ hasText: "reschedule · v1 · finished" })
+      .locator("..")
+      .getByRole("button", { name: /Check status/ })
+      .click();
+    await expect(
+      queue.getByText("reschedule · error · inconclusive"),
+    ).toBeVisible();
     const hidden = queue
       .locator("p")
       .filter({ hasText: "confirm · v1 · finished" });

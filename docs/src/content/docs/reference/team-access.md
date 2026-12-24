@@ -145,13 +145,39 @@ The history covers team HTTPS service permission checks and [catalog lookups](/a
 
 ## Limit request history
 
-The database retains decisions until an operator removes them. Select a date consistent with your organization’s policy and review the count first. These examples use a fixed date for a disposable test database.
+By default the database retains decisions until an operator removes them. Select a date consistent with your organization’s policy and review the count first. These examples use a fixed date for a disposable test database.
 
 ```sh
 "$studio" team prune-requests clinic --before 2001-01-01
 ```
 
-Expect `Would delete 0 request decisions for clinic` on a new database. The cutoff excludes midnight UTC at the start of that date and every later event. Future dates are rejected. After checking the organization, cutoff and backup, add `--apply` to delete matching request decisions permanently. This runs a fresh query. After a connection failure, repeat the preview to confirm what remains. Account and grant history, published projects, other organizations and backups are untouched. There is no automatic cleanup.
+Expect `Would delete 0 request decisions for clinic` on a new database. The cutoff excludes midnight UTC at the start of that date and every later event. Future dates are rejected. After checking the organization, cutoff and backup, add `--apply` to delete matching request decisions permanently. This runs a fresh query. After a connection failure, repeat the preview to confirm what remains. Account and grant history, published projects, other organizations and backups are untouched.
+
+## Apply a retention policy
+
+Automatic cleanup is off by default. Test on a disposable database first. As schema owner, after migration 003, set the actual server login and apply migration 008 once from the checkout in `psql`. For a server with `--jobs`, also apply [migration 009](/agent-studio/reference/team-jobs/#clear-expired-summaries) after 007 and 008.
+
+```sql
+\set ON_ERROR_STOP on
+\set runtime studio_runtime
+\i team/008_request_retention.sql
+SELECT count(*) FROM studio.access_history
+ WHERE relation='requests' AND replacement->>'org'='clinic'
+ AND occurred_at < statement_timestamp() - interval '720 hours';
+```
+
+The example keeps 30 periods of 24 hours. Check that count, organization, policy and a restorable backup before proceeding. Deletion is permanent and includes existing rows. To allow cleanup for this organization only, run the following as schema owner.
+
+```sql
+INSERT INTO studio.retention_policy (org, request_days) VALUES ('clinic', 30)
+  ON CONFLICT (org) DO UPDATE SET request_days=excluded.request_days;
+```
+
+Append `--retention` to the [team server command](/agent-studio/reference/passkeys/#prepare-a-test-team). On startup and a minute after each pass, the server removes up to 1,000 eligible request decisions across all configured organizations. The runtime can invoke the database function as soon as the policy exists. It cannot choose a cutoff, read the history or change the policy. Unconfigured organizations keep their data.
+
+Repeat the count to check progress. Locked rows and policies wait for a later pass. If you see `Team request cleanup failed`, verify the migration, server role, database connection and query timeouts. The next pass retries automatically. Monitor counts per organization. The earliest expired records go first across organizations. A large backlog can take several passes. For repeated timeouts, check the request history index and use the [manual preview](#limit-request-history) with a small date range before applying a catch-up deletion.
+
+To stop deleting request history, set `request_days=NULL` for that organization. Allowed periods are 1 to 3,650 days. Removing the flag stops future scheduled passes on that server. A pass in progress can still commit. Account, grant and session history, operator logs, worker data and backups need separate retention policies.
 
 ## Check rotation and revocation
 

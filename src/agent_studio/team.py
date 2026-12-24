@@ -17,12 +17,17 @@ def arguments(parser):
     commands = parser.add_subparsers(required=True, dest="operation")
     team_projects.arguments(commands)
     team_jobs.arguments(commands)
-    serve = commands.add_parser("serve", help="Start the team sign-in server on loopback")
+    serve = commands.add_parser(
+        "serve", allow_abbrev=False, help="Start the team sign-in server on loopback"
+    )
     serve.add_argument("--origin", required=True)
     serve.add_argument("--cert", required=True)
     serve.add_argument("--key", required=True)
     serve.add_argument("--project-key", action="append", default=[], metavar="ORG=PATH")
     serve.add_argument("--jobs", action="store_true", help="Enable the team job queue")
+    serve.add_argument(
+        "--retention", action="store_true", help="Apply operator-configured retention every minute"
+    )
     for name in ("check", "catalog", "mcp", "submit", "status", "cancel", "recent"):
         cmd = commands.add_parser(name)
         cmd.add_argument("--origin", required=True)
@@ -122,7 +127,7 @@ def execute(operation, **args):
         if not args["cert"].strip() or not args["key"].strip():
             raise ValueError("Team sign-in requires a TLS certificate and private key.")
         uvicorn.run(
-            create_app(args["origin"], args["project_key"], args["jobs"]),
+            create_app(args["origin"], args["project_key"], args["jobs"], args["retention"]),
             host="127.0.0.1",
             port=urlsplit(args["origin"]).port or 443,
             ssl_certfile=args["cert"],
