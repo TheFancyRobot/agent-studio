@@ -8,12 +8,14 @@ from pydantic import Field, StringConstraints, model_validator
 from .schema import Schema, digest
 
 TRACE_LIMIT = 65536
+# An interrupted attempt can save two caller turns after the 500-event reply cap.
+TRACE_EVENT_LIMIT = 502
 TraceId = Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{32}$")]
 
 
 class TraceEvent(Schema):
-    id: int = Field(ge=1, le=501)
-    parent: int | None = Field(default=None, ge=1, le=501)
+    id: int = Field(ge=1, le=TRACE_EVENT_LIMIT)
+    parent: int | None = Field(default=None, ge=1, le=TRACE_EVENT_LIMIT)
     turn: int = Field(ge=1, le=50)
     kind: Literal["caller", "agent", "tool", "result", "recognition", "generated", "interruption"]
 
@@ -22,7 +24,7 @@ class TraceFile(Schema):
     version: int = Field(strict=True, ge=1, le=1)
     scope: Literal["workspace"]
     trace: TraceId
-    events: list[TraceEvent] = Field(min_length=1, max_length=501)
+    events: list[TraceEvent] = Field(min_length=1, max_length=TRACE_EVENT_LIMIT)
 
     @model_validator(mode="after")
     def event_lineage(self):

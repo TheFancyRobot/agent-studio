@@ -3,6 +3,7 @@ import json
 from fastapi.testclient import TestClient
 
 from agent_studio.api import create_app
+from agent_studio.traces import read_trace, redacted_report
 from agent_studio.workspace import init
 
 
@@ -51,3 +52,22 @@ def test_trace_preview_is_private_bounded_idempotent_and_local(tmp_path):
         assert client.get("/api/runs").json() == []
     with TestClient(create_app(tmp_path), base_url="http://127.0.0.1") as client:
         assert client.get(route + "/" + ready["trace"]).json() == preview["file"]
+
+
+def test_export_round_trips_an_interrupted_attempt_at_the_event_limit():
+    events = [{"id": 1, "turn": 1, "kind": "caller"}]
+    events.extend({"id": i, "turn": 1, "kind": "agent"} for i in range(2, 501))
+    events.extend(
+        [
+            {"id": 501, "turn": 2, "kind": "caller"},
+            {"id": 502, "turn": 3, "kind": "caller"},
+        ]
+    )
+    report = redacted_report(
+        {"id": "r" * 32, "busy": False, "attempts": [{"events": events}]},
+        1,
+    )
+    payload = json.dumps(report)
+    assert len(payload.encode()) <= 65536
+    assert read_trace(payload).model_dump() == report
+    assert report["events"][-2:] == [dict(event, parent=None) for event in events[-2:]]
