@@ -77,7 +77,7 @@ export function VoiceTiming({
                         </span>
                         <button
                           className="linkbtn block"
-                          aria-label={`Slowest reply for ${label}, event ${slowest.event}`}
+                          aria-label={`Slowest reply · event ${slowest.event} · ${label}`}
                           onClick={() => jump(slowest.event)}
                         >
                           Slowest reply · event {slowest.event}

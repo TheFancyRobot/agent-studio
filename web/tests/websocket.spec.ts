@@ -58,7 +58,7 @@ for (const theme of ["light", "dark"] as const) {
       }),
     ).toBeVisible();
     const slowest = page
-      .getByRole("button", { name: /Slowest reply for/ })
+      .getByRole("button", { name: /Slowest reply · event/ })
       .first();
     const event = (await slowest.innerText()).split(" ").at(-1);
     await slowest.press("Enter");
