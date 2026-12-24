@@ -27,16 +27,19 @@ port=$(docker port "$container" 5432/tcp | cut -d: -f2)
 owner=$(openssl rand -hex 32)
 runtime=$(openssl rand -hex 32)
 worker=$(openssl rand -hex 32)
+runner=$(openssl rand -hex 32)
 docker exec -i "$container" psql -Xq -v ON_ERROR_STOP=1 -U postgres <<SQL
 CREATE ROLE provisioner LOGIN PASSWORD '$owner';
 GRANT CREATE ON DATABASE postgres TO provisioner;
 CREATE ROLE runtime LOGIN PASSWORD '$runtime';
 CREATE ROLE worker LOGIN PASSWORD '$worker';
+CREATE ROLE runner LOGIN PASSWORD '$runner';
 SQL
 export PGSERVICEFILE="$lab/services"
-for service in agent-studio agent-studio-team agent-studio-worker; do
+for service in agent-studio agent-studio-team agent-studio-worker agent-studio-actions; do
     if [ "$service" = agent-studio ]; then user=provisioner; password=$owner
     elif [ "$service" = agent-studio-worker ]; then user=worker; password=$worker
+    elif [ "$service" = agent-studio-actions ]; then user=runner; password=$runner
     else user=runtime; password=$runtime; fi
     cat >>"$PGSERVICEFILE" <<EOF
 [$service]
@@ -49,7 +52,7 @@ EOF
 done
 for file in team/001_access.sql team/002_passkeys.sql team/003_access_history.sql \
     team/004_project_versions.sql team/runtime.sql team/005_project_catalog.sql team/006_jobs.sql team/007_job_preview.sql \
-    team/008_request_retention.sql team/009_summary_retention.sql team/010_summary_limits.sql; do
-    docker exec -i "$container" psql -Xq -v ON_ERROR_STOP=1 -v runtime=runtime -v worker=worker -U provisioner -d postgres <"$file"
+    team/008_request_retention.sql team/009_summary_retention.sql team/010_summary_limits.sql team/011_github_receipts.sql; do
+    docker exec -i "$container" psql -Xq -v ON_ERROR_STOP=1 -v runtime=runtime -v worker=worker -v runner=runner -U provisioner -d postgres <"$file"
 done
-STUDIO_PASSKEY_LAB="$lab" .venv/bin/python -m pytest -q tests/test_passkeys.py tests/test_team_projects.py
+STUDIO_PASSKEY_LAB="$lab" .venv/bin/python -m pytest -q tests/test_passkeys.py tests/test_team_projects.py tests/test_team_checks.py

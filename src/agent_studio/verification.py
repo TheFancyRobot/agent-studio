@@ -19,6 +19,7 @@ class GatePolicy(Schema):
 
 
 class GitHubApproval(Schema):
+    organization: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_-]{0,62}$")
     repository_id: str = Field(pattern=r"^[1-9][0-9]*$")
     commit: str = Field(pattern=r"^[0-9a-f]{40}([0-9a-f]{24})?$")
     revision: str = Field(pattern=r"^[0-9a-f]{64}$")
@@ -35,6 +36,11 @@ class GateResult(Schema):
     failed: int = Field(ge=0)
     incomplete: int = Field(ge=0)
     pending: int = Field(ge=0)
+
+    def exit_code(self):
+        if self.failed:
+            return 1
+        return 0 if self.decision in ("pass", "warn") else 2
 
 
 def outcome(run):
