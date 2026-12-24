@@ -4,6 +4,7 @@ import inspect
 import json
 import os
 import re
+import shlex
 import sys
 import time
 import wave
@@ -585,7 +586,7 @@ def main(*, quick_start=False):
             root = directory.resolve()
             if not (root / "studio.yaml").is_file():
                 parser.error("Run agent-studio init first")
-            print(f"Opening workspace at {root}", flush=True)
+            print(f"Opening workspace at {shlex.quote(str(root))}", flush=True)
             app = create_app(root, created_key=created_key)
             del created_key
             uvicorn.run(

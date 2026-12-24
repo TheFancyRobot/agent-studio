@@ -751,7 +751,15 @@ function Team() {
         setMessage("Session ended. Sign in again.");
     } catch (e) {
       if (started !== generation.current) return;
-      if (action === "refresh" || action === "logout") setSession(undefined);
+      if (action === "logout" || action === "refresh") {
+        setSession(undefined);
+        setError(
+          action === "logout"
+            ? "Sign-out unconfirmed. Choose Retry to check the current session before signing out again."
+            : "Can’t check your session. Check your connection and choose Retry.",
+        );
+        return;
+      }
       if (action === "login" && e instanceof Error && e.message === "denied")
         setSession(null);
       if (created) {
@@ -772,9 +780,7 @@ function Team() {
               ? invite
                 ? "Check your invitation code. If it expired or was used, ask your operator for a new one."
                 : "Couldn’t verify this passkey. Try another or contact your operator."
-              : action === "logout"
-                ? "Sign-out unconfirmed. Check your connection and try again."
-                : "Can’t reach the team server. Check your connection and try again.",
+              : "Can’t reach the team server. Check your connection and try again.",
       );
     } finally {
       setBusy(false);

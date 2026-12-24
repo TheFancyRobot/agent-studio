@@ -283,3 +283,18 @@ test("sign-out in another tab clears open details", async ({
   await expect(page.getByText(/alice@north/)).toHaveCount(0);
   await expect(page.getByLabel("Scenario or suite")).toHaveCount(0);
 });
+
+test("an expired cookie during sign-out offers a session check", async ({
+  page,
+}) => {
+  await page.route("**/sign-out", (route) => route.fulfill({ status: 401 }));
+  await page.goto("https://studio.test");
+  await expect(button(page, "Details for demo / dev")).toBeEnabled();
+  await page.route("**/session", (route) => route.fulfill({ body: "null" }));
+  await button(page, "Sign out").press("Enter");
+  await expect(page.getByRole("alert")).toContainText("Sign-out unconfirmed");
+  await expect(page.getByRole("alert")).toContainText("Retry");
+  await expect(page.getByText("alice@north")).toHaveCount(0);
+  await button(page, "Retry").press("Enter");
+  await expect(button(page, "Sign in with a passkey")).toBeEnabled();
+});

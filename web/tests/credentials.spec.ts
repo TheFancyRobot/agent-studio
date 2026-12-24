@@ -479,6 +479,9 @@ for (const colorScheme of ["dark", "light"] as const) {
       await expect(
         page.getByRole("link", { name: "Back up the recovery key" }),
       ).toHaveAttribute("href", /#back-up-and-recover$/);
+      await expect(page.getByText(/Opening workspace at/)).toContainText(
+        "including all quotes",
+      );
       await expect(toggle).toBeChecked();
       await expect(toggle).toHaveAccessibleDescription(/automatic unlock/);
       await toggle.press("Space");

@@ -586,8 +586,9 @@ function Security({
             >
               Back up the recovery key
             </a>
-            , then run <code>agent-studio set-passphrase "WORKSPACE"</code>.
-            Replace WORKSPACE with the confirmed path.
+            , then run <code>agent-studio set-passphrase</code> followed by a
+            space and the path exactly as printed, including all quotes (Bash or
+            zsh).
           </p>
         ) : (
           <>

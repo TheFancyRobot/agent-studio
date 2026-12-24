@@ -65,7 +65,7 @@ The command confirms issuance without printing the code. Deliver the file privat
 
 Open **Can’t use your passkey?** before starting if you lost a device. Try a backup passkey or ask your operator for [verified recovery](#recover-a-lost-or-exposed-passkey). For an expired or used invitation, ask for a fresh code. A sign-in change in another tab clears open team details.
 
-If Studio cannot confirm the session, choose **Retry** or **Sign out**. A lost connection alone does not end a session. If a prompt is cancelled, start again. Use one tab for enrollment. Starting a second request replaces the pending challenge. If the browser saved a key but Studio never confirmed it, try signing in first. Check the hostname and operator account before requesting another invitation.
+If Studio cannot confirm the session, choose **Retry** or **Sign out**. If sign-out is unconfirmed, choose **Retry** to check which account is active before signing out again. A lost connection alone does not end a session. If a prompt is cancelled, start again. Use one tab for enrollment. Starting a second request replaces the pending challenge. If the browser saved a key but Studio never confirmed it, try signing in first. Check the hostname and operator account before requesting another invitation.
 
 ## Inspect sign-in history
 
