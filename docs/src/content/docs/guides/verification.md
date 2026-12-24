@@ -149,6 +149,16 @@ Only omitting the organization field selects local mode. A null or empty value i
 
 **Recover a lost response.** Retry the same workflow after the original runner finishes. If no result was committed, check the original workspace and provider logs before approving any new workflow. Reservations never expire automatically. An interrupted check may have made billable calls. Preserve receipt rows and backups. Removing a row, changing to a different database, dropping the organization from the approval or restoring an earlier snapshot can permit duplicate runs.
 
+### Check a fresh runner locally
+
+On a private test network, start two separate encrypted example workspaces with identical definitions. Use the fictional approval above with the organization field added. Set the same simulated GitHub context on both clients, including the run ID. Use only the local demo targets.
+
+1. Run `github-check` from the first client. With the default organization policy, expect an exit code and no printed counts. Confirm two booking runs on the first server.
+2. Stop that server. Retry from the second client with the same run ID and an increased `GITHUB_RUN_ATTEMPT`. Expect the same exit code and no new runs on the second server.
+3. Restart the first server. With a new run ID, try both clients at the same time. Only one server should receive a launch. A client arriving while the decision is pending exits 2. Retry it after the first finishes.
+
+This exercise passed with local Linux containers, the example suite, a PostgreSQL 19.0 server and verified TLS. A blocked launch also returned the original counts on a fresh runner when allowed. Disabling count publication hid those counts on the next retry. The exercise does not validate GitHub’s protected environment.
+
 ## Exchange a redacted trace file
 
 Open a finished run and select an attempt. Choose **Preview trace export**, inspect the included event types and select **Download redacted trace**. The JSON file contains a standalone trace ID, event kinds, turn numbers and parent links. It omits transcripts, audio, tool names and values, target details, change references and workspace run IDs.
