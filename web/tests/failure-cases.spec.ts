@@ -166,6 +166,16 @@ test("refresh a curated library and keep a historical revision selected", async 
   const dialog = page.getByRole("dialog", { name: "Datasets and test plans" });
   const tab = (name: string) =>
     dialog.getByRole("button", { name, exact: true });
+  await tab("Launch plan").press("Enter");
+  await dialog
+    .getByLabel("Use saved cases (optional)")
+    .selectOption("curation-refresh");
+  const planRevision = dialog.getByRole("combobox", {
+    name: "Dataset revision",
+    exact: true,
+  });
+  await planRevision.selectOption(first);
+  await expect(planRevision).toHaveValue(first);
   await tab("Datasets").press("Enter");
   await dialog.getByLabel("Saved dataset").selectOption("curation-refresh");
   const picker = dialog.getByLabel("Inspect revision");
@@ -183,6 +193,12 @@ test("refresh a curated library and keep a historical revision selected", async 
   await tab("Save curated revision").press("Enter");
   await expect(dialog.getByRole("status")).toContainText("Saved 1 cases");
   const third = (await (await request.get(path)).json()).revision;
+  await tab("Launch plan").press("Enter");
+  await expect(planRevision).toHaveValue(first);
+  await expect(planRevision.locator("option").first()).toHaveAttribute(
+    "value",
+    third,
+  );
   await tab("Datasets").press("Enter");
   await expect(picker).toHaveValue(first);
   await expect(picker.locator("option").first()).toHaveText(

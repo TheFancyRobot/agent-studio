@@ -160,6 +160,7 @@ export function CasePlans({
           <LaunchPlan
             project={project}
             datasets={datasets}
+            curated={curated}
             openRun={openRun}
             replay={replay === "curate" ? undefined : replay}
           />
@@ -178,6 +179,24 @@ export function CasePlans({
   );
 }
 
+function withCuratedRevision(
+  current: Dataset | undefined,
+  curated: Dataset | undefined,
+  followLatest = false,
+) {
+  if (
+    !current ||
+    !curated ||
+    current.name !== curated.name ||
+    current.revisions[0] === curated.revisions[0] ||
+    !curated.revisions.includes(current.revisions[0])
+  )
+    return current;
+  return followLatest && current.revision === current.revisions[0]
+    ? curated
+    : { ...current, revisions: curated.revisions };
+}
+
 function DatasetLibrary({
   summaries,
   canSave,
@@ -192,21 +211,12 @@ function DatasetLibrary({
   const [name, setName] = useState("");
   const [format, setFormat] = useState("csv");
   const [source, setSource] = useState("");
-  const [saved, setSaved] = useState<Dataset>();
+  const [loaded, setSaved] = useState<Dataset>();
   const [sources, setSources] = useState<Record<string, FailureSource>>({});
+  const saved = withCuratedRevision(loaded, curated, true);
   useEffect(() => {
-    if (!curated) return;
-    setSaved((current) => {
-      if (
-        current?.name !== curated.name ||
-        !curated.revisions.includes(current.revisions[0])
-      )
-        return current;
-      return current.revision === current.revisions[0]
-        ? curated
-        : { ...current, revisions: curated.revisions };
-    });
-  }, [curated]);
+    if (saved !== loaded) setSaved(saved);
+  }, [loaded, saved]);
   const savedName = saved?.name;
   const savedRevision = saved?.revision;
   useEffect(() => {
@@ -531,11 +541,13 @@ function CaseList({ cases }: { cases: Case[] }) {
 function LaunchPlan({
   project,
   datasets,
+  curated,
   openRun,
   replay,
 }: {
   project: Project;
   datasets: DatasetSummary[];
+  curated?: Dataset;
   openRun: (id: string) => void;
   replay?: Replay;
 }) {
@@ -547,7 +559,11 @@ function LaunchPlan({
       count: 0,
     },
   );
-  const [versions, setVersions] = useState<Dataset>();
+  const [loadedVersions, setVersions] = useState<Dataset>();
+  const versions = withCuratedRevision(loadedVersions, curated);
+  useEffect(() => {
+    if (versions !== loadedVersions) setVersions(versions);
+  }, [loadedVersions, versions]);
   const [selection, setSelection] = useState(
     project.definition.scenarios.some((item) => item.id === replay?.template)
       ? replay!.template
