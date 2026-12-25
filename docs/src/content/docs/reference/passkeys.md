@@ -98,6 +98,8 @@ In the disposable exercise, submit an invalid invitation. Expect a single begin 
 
 To rehearse a local alert, configure a test collector to count only the exact begin message. In one minute, submit five fictional invalid invitations over HTTPS. Have the collector flag the third rejection once for that window. Expect five events and one alert. Keep [cleanup failures](/agent-studio/reference/team-access/#apply-a-retention-policy) in a separate counter. Verify that a successful ceremony and a wrong origin add nothing to the begin count. Choose thresholds and delivery separately for your installation.
 
+Check the receiving end too. A test collector on macOS sent only `{"event":"begin","count":3}` to a separate HTTPS receiver in a disposable Linux container. The receiver confirmed a single alert after five rejections, including a check after the team server restarted. This verifies the lab collector. Check delivery and access controls separately at your own destination.
+
 The warnings cannot identify a person. Do not collect raw requests for diagnosis. Check the server clock, TLS origin and invitation validity, then start a new ceremony. Limit the warning rate and storage in your log collector. The server provides no external alerts or lockouts.
 
 ## Recover a lost or exposed passkey
