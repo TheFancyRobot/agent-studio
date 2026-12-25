@@ -192,12 +192,16 @@ function Shared({ link }: { link: Link }) {
 }
 
 // Browsers cannot focus a field inside a closed disclosure.
-function reveal(field: HTMLElement | null) {
+function openDisclosures(field: HTMLElement | null) {
   let parent = field?.closest("details");
   while (parent) {
     parent.open = true;
     parent = parent.parentElement?.closest("details");
   }
+}
+
+function reveal(field: HTMLElement | null) {
+  openDisclosures(field);
   field?.focus();
 }
 
@@ -585,11 +589,12 @@ export function Editor({
     mode === "Form" ? yamlDirty && "Project YAML" : formDirty && "Form";
   const [leaving, ask] = useState(false);
   const leave = () => (dirty ? ask(true) : close());
-  const [validate, showIssues] = useState(false);
-  const summary = useRef<HTMLDivElement>(null);
+  const [submissions, setSubmissions] = useState(0);
+  const validate = submissions > 0;
+  const summary = useRef<HTMLHeadingElement>(null);
   useLayoutEffect(() => {
-    if (!busy && (error || validate)) summary.current?.focus();
-  }, [error, busy, validate]);
+    if (!busy && submissions) summary.current?.focus();
+  }, [error, busy, submissions]);
   const issues =
     mode === "Form"
       ? corrections(
@@ -620,6 +625,7 @@ export function Editor({
   }, [dirty]);
   useImperativeHandle(dirtyDraft, () => (busy && preview ? "saving" : dirty));
   const [removing, remove] = useState<number>();
+  const advancedSection = useRef<HTMLDetailsElement>(null);
   const [advanced, setAdvanced] = useState(
     !!(
       s.mocks ||
@@ -663,22 +669,16 @@ export function Editor({
     });
   }
   async function save(previewOnly = false) {
+    // Keep the trigger focused during the request so readers don't repeat the dialog.
+    if (busy) return;
     fail("");
     diagnose("");
-    showIssues(true);
+    setSubmissions((n) => n + 1);
     const invalid = Object.keys(issues);
     if (invalid.length) {
-      setOpenChecks(
-        s.checks.map(
-          (_, i) =>
-            openChecks[i] ||
-            invalid.some(
-              (key) => /^(?!turn-).*-(\d+)$/.exec(key)?.[1] === "" + i,
-            ),
-        ),
-      );
-      if (issues.attempts) setAdvanced(true);
-      summary.current?.focus();
+      // The browser may still be waiting to report a just-closed disclosure.
+      for (const key of invalid)
+        openDisclosures(document.getElementById("edit-" + key));
       return;
     }
     if (mode === "Form" && s.interrupt) {
@@ -735,7 +735,7 @@ export function Editor({
       threshold = Number(`${digits}e${Number(exponent) - 2}`);
     }
     if (mode === "Form" && !(threshold > 0 && threshold <= 1)) {
-      setAdvanced(true);
+      openDisclosures(advancedSection.current);
       fail("Enter a pass rate above 0% and up to 100%.");
       return;
     }
@@ -752,7 +752,7 @@ export function Editor({
           link.source === "+" &&
           (!validId.test(link.name) || Object.hasOwn(items, link.name))
         ) {
-          setAdvanced(true);
+          openDisclosures(advancedSection.current);
           fail(
             Object.hasOwn(items, link.name)
               ? "Choose a new " + kind + " ID. This one is already in use."
@@ -1009,12 +1009,12 @@ export function Editor({
             choose={(value) => {
               modeSet(value);
               fail("");
-              showIssues(false);
+              setSubmissions(0);
             }}
           />
         )}
         {!template && (
-          <p className="muted text-sm">
+          <p className="muted text-sm" id="editor-scope">
             {mode === "Form"
               ? "Form edits one scenario. Saving reformats the project and removes comments."
               : "Project YAML edits the whole file."}{" "}
@@ -1026,42 +1026,34 @@ export function Editor({
         )}
         {(error || (validate && Object.keys(issues).length > 0)) && (
           <div
-            role="alert"
-            ref={summary}
-            tabIndex={-1}
+            role="group"
+            aria-labelledby="edit-feedback"
             className="bg-error/10 p-3 space-y-1 wrap-anywhere rounded-box"
           >
-            {error ? (
-              <>
-                <p>{error}</p>
-                {diagnostic && (
-                  <details>
-                    <summary>
-                      {mode === "Project YAML"
-                        ? "YAML diagnostics"
-                        : "Validation details"}
-                    </summary>
-                    <pre>{diagnostic}</pre>
-                  </details>
-                )}
-              </>
-            ) : (
-              <>
-                <strong>Correct these fields</strong>
-                {Object.entries(issues).map(([key, text]) => (
-                  <button
-                    key={key}
-                    className="block link text-left"
-                    id={"issue-" + key}
-                    onClick={() =>
-                      reveal(document.getElementById("edit-" + key))
-                    }
-                  >
-                    {text}
-                  </button>
-                ))}
-              </>
+            <h3 id="edit-feedback" tabIndex={-1} ref={summary}>
+              {error || "Correct these fields"}
+            </h3>
+            {error && diagnostic && (
+              <details>
+                <summary>
+                  {mode === "Project YAML"
+                    ? "YAML diagnostics"
+                    : "Validation details"}
+                </summary>
+                <pre>{diagnostic}</pre>
+              </details>
             )}
+            {!error &&
+              Object.entries(issues).map(([key, text]) => (
+                <button
+                  key={key}
+                  className="block link text-left"
+                  id={"issue-" + key}
+                  onClick={() => reveal(document.getElementById("edit-" + key))}
+                >
+                  {text}
+                </button>
+              ))}
           </div>
         )}
         {mode === "Form" ? (
@@ -1516,6 +1508,7 @@ export function Editor({
             )}
             <details
               className="cardline"
+              ref={advancedSection}
               open={advanced}
               onToggle={(event) => setAdvanced(event.currentTarget.open)}
             >
@@ -1712,22 +1705,23 @@ export function Editor({
             </details>
           </>
         ) : (
-          <>
+          <label className="field">
+            Project source
             <textarea
               className="textarea font-mono w-full h-[55vh]"
-              aria-label="Project source"
+              aria-describedby="editor-scope"
               spellCheck={false}
               value={source}
               onChange={(e) => write(e.target.value)}
             />
-          </>
+          </label>
         )}
       </div>
       <div className="p-4 bg-base-100 border-t border-base-300 flex flex-wrap items-center gap-2">
         {!template && (
           <button
-            className="linkbtn"
-            disabled={busy}
+            className="linkbtn aria-disabled:cursor-not-allowed"
+            aria-disabled={busy}
             onClick={() => save(true)}
           >
             Preview
@@ -1737,7 +1731,7 @@ export function Editor({
           Cancel
         </button>
         <button
-          disabled={busy}
+          aria-disabled={busy}
           className="btn btn-primary"
           onClick={() => save(!!template)}
         >

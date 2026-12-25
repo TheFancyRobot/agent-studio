@@ -23,14 +23,31 @@ export function Triage({
     disposition: latest?.disposition ?? "investigating",
   };
   const [draft, edit] = useState<typeof current>();
-  const add = useRef<HTMLButtonElement>(null);
+  // Removing the focused trigger can leave Orca in browse mode on Owner.
+  const toggle = useRef<HTMLButtonElement>(null);
   const owner = useRef<HTMLInputElement>(null);
   const wasEditing = useRef(false);
   const editing = !!draft;
   useLayoutEffect(() => {
-    if (wasEditing.current && !editing) add.current?.focus();
+    if (loading) return;
+    if (
+      wasEditing.current &&
+      !editing &&
+      document.activeElement === document.body
+    )
+      toggle.current?.focus();
     wasEditing.current = editing;
-  }, [editing]);
+    if (editing) {
+      // Expose the form before focusing its input. Respect any intervening Tab.
+      let frame = requestAnimationFrame(() => {
+        frame = requestAnimationFrame(() => {
+          if (document.activeElement === toggle.current?.form)
+            owner.current?.focus();
+        });
+      });
+      return () => cancelAnimationFrame(frame);
+    }
+  }, [editing, loading]);
   useLayoutEffect(() => {
     onEditing(editing);
     return () => onEditing(false);
@@ -80,107 +97,115 @@ export function Triage({
           Select the latest grading version to add a note.
         </p>
       )}
-      {draft ? (
+      {(draft || (!run.busy && !historical)) && (
         <form
+          tabIndex={-1}
           className="space-y-2"
+          onKeyDown={(event) => {
+            // Early typing should land in Owner even before the next paint.
+            if (event.target === event.currentTarget && event.key.length === 1)
+              owner.current?.focus();
+          }}
           onSubmit={(e) => {
             e.preventDefault();
-            if (stale || historical || run.busy || loading) return;
+            if (!draft || stale || historical || run.busy || loading) return;
             save(
               { ...draft, note: new FormData(e.currentTarget).get("note") },
               () => edit(undefined),
             );
           }}
         >
-          <label className="field">
-            Owner (optional)
-            <input
-              autoFocus
-              ref={owner}
-              disabled={loading}
-              className="input input-sm"
-              value={draft.owner}
-              onChange={(e) => edit({ ...draft, owner: e.target.value })}
-              maxLength={80}
-              placeholder="Unassigned"
-            />
-          </label>
-          <label className="field">
-            Disposition
-            <select
-              disabled={loading}
-              className="select select-sm"
-              value={draft.disposition}
-              onChange={(e) => edit({ ...draft, disposition: e.target.value })}
-            >
-              <option value="investigating">Investigating</option>
-              <option value="confirmed">Confirmed</option>
-              <option value="expected">Expected</option>
-              <option value="resolved">Resolved</option>
-            </select>
-          </label>
-          <label className="field">
-            Triage note
-            <textarea
-              disabled={loading}
-              name="note"
-              className="textarea"
-              required
-              maxLength={8000}
-              rows={3}
-            />
-          </label>
-          <p className="muted">
-            Saved in run history. Grades and gates stay unchanged.
-          </p>
-          {stale && (
-            <div role="alert">
-              <p>
-                Review the latest grade and notes. Keep your draft note and
-                reload the current owner and disposition.
+          {draft && (
+            <>
+              <label className="field">
+                Owner (optional)
+                <input
+                  ref={owner}
+                  disabled={loading}
+                  className="input input-sm"
+                  value={draft.owner}
+                  onChange={(e) => edit({ ...draft, owner: e.target.value })}
+                  maxLength={80}
+                  placeholder="Unassigned"
+                />
+              </label>
+              <label className="field">
+                Disposition
+                <select
+                  disabled={loading}
+                  className="select select-sm"
+                  value={draft.disposition}
+                  onChange={(e) =>
+                    edit({ ...draft, disposition: e.target.value })
+                  }
+                >
+                  <option value="investigating">Investigating</option>
+                  <option value="confirmed">Confirmed</option>
+                  <option value="expected">Expected</option>
+                  <option value="resolved">Resolved</option>
+                </select>
+              </label>
+              <label className="field">
+                Triage note
+                <textarea
+                  disabled={loading}
+                  name="note"
+                  className="textarea"
+                  required
+                  maxLength={8000}
+                  rows={3}
+                />
+              </label>
+              <p className="muted">
+                Saved in run history. Grades and gates stay unchanged.
               </p>
-              <button
-                type="button"
-                disabled={loading}
-                className="linkbtn"
-                onClick={() => {
-                  edit(current);
-                  owner.current?.focus();
-                }}
-              >
-                Use latest values
-              </button>
-            </div>
+              {stale && (
+                <div role="alert">
+                  <p>
+                    Review the latest grade and notes. Keep your draft note and
+                    reload the current owner and disposition.
+                  </p>
+                  <button
+                    type="button"
+                    disabled={loading}
+                    className="linkbtn"
+                    onClick={() => {
+                      edit(current);
+                      owner.current?.focus();
+                    }}
+                  >
+                    Use latest values
+                  </button>
+                </div>
+              )}
+            </>
           )}
           <div className="flex flex-wrap gap-2">
+            {draft && (
+              <button
+                type="submit"
+                className="btn btn-sm"
+                disabled={stale || historical || run.busy || loading}
+              >
+                Save note
+              </button>
+            )}
             <button
-              type="submit"
-              className="btn btn-sm"
-              disabled={stale || historical || run.busy || loading}
-            >
-              Save note
-            </button>
-            <button
+              ref={toggle}
               type="button"
-              className="btn btn-sm btn-ghost"
+              className={draft ? "btn btn-sm btn-ghost" : "btn btn-sm"}
               disabled={loading}
-              onClick={() => edit(undefined)}
+              onClick={(event) => {
+                // Avoid announcing Cancel as the user enters the form.
+                if (!draft)
+                  event.currentTarget.form?.focus({ preventScroll: true });
+                edit(draft ? undefined : current);
+              }}
             >
-              Cancel
+              {draft ? "Cancel" : "Add triage note"}
             </button>
           </div>
         </form>
-      ) : (
-        !run.busy &&
-        !historical && (
-          <button
-            ref={add}
-            className="btn btn-sm"
-            onClick={() => edit(current)}
-          >
-            Add triage note
-          </button>
-        )
       )}
     </section>
   );

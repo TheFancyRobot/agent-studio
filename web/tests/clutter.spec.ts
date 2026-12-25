@@ -37,7 +37,16 @@ test("a collapsed section reports an unsaved triage note", async ({
   await page.goto("/#" + ids[0]);
   const actions = page.locator("summary", { hasText: "Triage, reports" });
   await actions.press("Enter");
-  await page.getByRole("button", { name: "Add triage note" }).click();
+  // Leave the new form immediately, before Owner can take focus.
+  await page
+    .getByRole("button", { name: "Add triage note" })
+    .evaluate(async (button: HTMLButtonElement) => {
+      button.click();
+      button.closest("details")!.querySelector("summary")!.focus();
+      for (let i = 0; i < 3; i++)
+        await new Promise<number>(requestAnimationFrame);
+    });
+  await expect(actions).toBeFocused();
   await page.getByLabel("Triage note", { exact: true }).fill("Check the day.");
   await actions.press("Enter");
   await expect(actions).toContainText("Unsaved triage note");
@@ -148,11 +157,28 @@ test("saving opens a collapsed check that needs a correction", async ({
   await names.first().fill("");
   await summary.press("Enter");
   await expect(names.first()).toBeHidden();
-  await dialog.getByRole("button", { name: "Save changes" }).click();
+  const save = dialog.getByRole("button", { name: "Save changes" });
+  await save.click();
+  await expect(names.first()).toBeVisible();
+  const corrections = dialog.getByRole("group", {
+    name: "Correct these fields",
+  });
+  const heading = corrections.getByRole("heading");
+  await expect(heading).toBeFocused();
+  const first = corrections.getByRole("button").first();
+  await page.keyboard.press("Tab");
+  await expect(first).toBeFocused();
+  // Save before the browser delivers the disclosure's queued toggle event.
+  await save.evaluate((button: HTMLButtonElement) => {
+    button.closest("dialog")!.querySelector("details")!.open = false;
+    button.focus();
+    button.click();
+  });
+  await expect(heading).toBeFocused();
   await expect(names.first()).toBeVisible();
   await summary.press("Enter");
   await expect(names.first()).toBeHidden();
-  await dialog.getByRole("alert").getByRole("button").first().press("Enter");
+  await first.press("Enter");
   await expect(names.first()).toBeFocused();
 });
 

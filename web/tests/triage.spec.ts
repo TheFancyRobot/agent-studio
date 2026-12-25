@@ -15,16 +15,19 @@ for (const colorScheme of ["light", "dark"] as const)
       await expect(
         page.getByRole("heading", { name: "Book the requested day", level: 2 }),
       ).toBeVisible();
+      const trigger = await btn("Add triage note").elementHandle();
       await btn("Add triage note").press("Enter");
       const owner = section.getByLabel("Owner (optional)");
       const note = section.getByLabel("Triage note");
       const status = section.getByRole("combobox", { name: "Disposition" });
       await expect(owner).toBeFocused();
+      expect(await trigger.evaluate((el) => el.isConnected)).toBe(true);
       await section.getByRole("button", { name: "Cancel" }).press("Enter");
       await expect(btn("Add triage note")).toBeFocused();
       await page.keyboard.press("Enter");
+      await page.keyboard.type("Booking team");
       await expect(owner).toBeFocused();
-      await owner.fill("Booking team");
+      await expect(owner).toHaveValue("Booking team");
       await note.fill("The tool saved Thursday instead of Friday.");
       await status.selectOption("confirmed");
       expect(

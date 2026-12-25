@@ -547,8 +547,16 @@ test("the editor keeps the saved target and fractional pass rate visible", async
     await edit.click();
     await target.selectOption("demo-fixed");
     await rate.fill("0");
+    await save.evaluate((button: HTMLButtonElement) => {
+      document.getElementById("edit-attempts")!.closest("details")!.open =
+        false;
+      button.click();
+    });
+    const error = dialog.getByRole("heading", { name: /above 0%/ });
+    await expect(error).toBeFocused();
     await save.press("Enter");
-    await expect(dialog.getByRole("alert")).toContainText("above 0%");
+    await expect(error).toBeFocused();
+    await expect(rate).toBeVisible();
     expect(
       await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth),
     ).toBe(true);

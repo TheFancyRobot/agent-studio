@@ -79,7 +79,7 @@ Open a run and select a graded check with an evidence number. Press Enter to mov
 
 To share that judgment, choose **Copy evidence link** beside the run ID. The link includes the run, grade and attempt numbers and the event number when there is a citation. If the browser blocks copying, copy the selected address manually. The recipient needs access to the same workspace. A saved link still opens the chosen grade after a rejudge. Check **Latest grade** or **Historical grade** in Evaluation. If the evidence is unavailable, check the link before choosing **Open latest result**. That grade may differ.
 
-Open **Triage, reports and baseline** in Evaluation. Studio remembers whether you leave it open. Use **Add triage note** to start in the owner field. Tab through the disposition and note. Saving or cancelling returns focus to **Add triage note**. Press Escape in a report preview to return to **Preview report** when no publication is running.
+Open **Triage, reports and baseline** in Evaluation. Studio remembers whether you leave it open. Choose **Add triage note** to start in **Owner (optional)**. Tab through the disposition and note. Collapsing the section keeps your draft and shows **Unsaved triage note**. Saving or cancelling returns focus to **Add triage note**. Press Escape in a report preview to return to **Preview report** when no publication is running.
 
 If a workspace refresh fails, Studio shows a warning and retries the read automatically. The last visible results can be stale. The warning clears after a successful refresh. A separate action error stays visible until dismissed or you take another action. Automatic refresh never repeats the launch.
 

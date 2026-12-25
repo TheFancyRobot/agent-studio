@@ -78,8 +78,8 @@ test("empty form has one linked correction per field on a phone", async ({
   await button(page, "New scenario").click();
   await page.setViewportSize({ width: 375, height: 740 });
   await button(page, "Save changes").click();
-  const summary = page.getByRole("alert");
-  await expect(summary).toBeFocused();
+  const summary = page.getByRole("group", { name: "Correct these fields" });
+  await expect(summary.getByRole("heading")).toBeFocused();
   await expect(summary.getByRole("button")).toHaveCount(3);
   for (const [name, value] of [
     ["Name", "A scenario"],
@@ -377,10 +377,25 @@ test("form previews comment loss and malformed YAML keeps a source location", as
       "Saving the form reformats studio.yaml and removes comments.",
     );
     await button(page, "Back to edit").click();
-    await button(page, "Project YAML").click();
-    await page.getByLabel("Project source").fill("version: [");
+    await openSections(page);
+    await page.getByLabel("Required pass rate (%)").fill("0");
+    await button(page, "Save changes").press("Enter");
+    await expect(page.getByRole("heading", { name: /above 0%/ })).toBeFocused();
+    await button(page, "Project YAML").press("Enter");
+    await expect(page.getByText(/^Project source/)).toBeVisible();
+    await page.keyboard.press("Tab");
+    const source = page.getByLabel("Project source");
+    await expect(source).toBeFocused();
+    await expect(source).toHaveAccessibleDescription(
+      /whole file.*Unsaved Form/,
+    );
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.type("version: [");
+    await expect(source).toHaveValue("version: [");
     await button(page, "Preview").click();
-    await expect(page.getByRole("alert")).toContainText(/at line [0-9]/);
+    await expect(
+      page.getByRole("heading", { name: /at line [0-9]/ }),
+    ).toBeFocused();
     await expect(page.getByText("YAML diagnostics")).toBeVisible();
   } finally {
     await restore(p.source);
@@ -455,7 +470,7 @@ test("form errors name the invalid check and accept Unicode at the server limit"
     .first()
     .fill("51");
   await button(page, "Preview").click();
-  const corrections = page.getByRole("alert");
+  const corrections = page.getByRole("group", { name: "Correct these fields" });
   await expect(corrections.getByRole("button")).toHaveCount(3);
   await expect(corrections).toContainText("unique check name");
   await expect(corrections).toContainText("milliseconds");
@@ -467,22 +482,38 @@ test("form errors name the invalid check and accept Unicode at the server limit"
 test("a stale YAML edit shows the revision conflict directly and retains the source", async ({
   page,
 }) => {
-  await page.route("**/api/project/preview", (r) =>
-    r.fulfill({
+  let requests = 0;
+  const pending = Promise.withResolvers<void>();
+  await page.route("**/api/project/preview", async (r) => {
+    requests++;
+    await pending.promise;
+    await r.fulfill({
       status: 422,
       json: { detail: "The file changed. Reload before saving." },
-    }),
-  );
+    });
+  });
   await page.goto("/");
   await button(page, "Edit").click();
   await button(page, "Project YAML").click();
   const source = page.getByLabel("Project source");
   const text = (await source.inputValue()) + "\n# my edits";
   await source.fill(text);
-  await button(page, "Preview").click();
-  await expect(page.getByRole("alert")).toHaveText(
-    "The file changed. Reload before saving.",
-  );
+  const preview = button(page, "Preview");
+  await preview.press("Enter");
+  try {
+    await expect(preview).toBeDisabled();
+    await expect(preview).toBeFocused();
+    await expect(button(page, "Save changes")).toBeDisabled();
+    await page.keyboard.press("Enter");
+  } finally {
+    pending.resolve();
+  }
+  await expect(
+    page.getByRole("heading", {
+      name: "The file changed. Reload before saving.",
+    }),
+  ).toBeFocused();
+  expect(requests).toBe(1);
   await expect(source).toHaveValue(text);
 });
 
@@ -599,11 +630,12 @@ test("Form keeps server validation details available", async ({ page }) => {
   await page.goto("/");
   await button(page, "Edit").click();
   await button(page, "Preview").click();
-  const alert = page.getByRole("alert");
-  await alert
-    .getByText("Validation details", { exact: true })
-    .click({ timeout: 3000 });
-  await expect(alert.getByText(/100 items/)).toBeVisible();
+  const feedback = page.getByRole("group", {
+    name: /Check the scenario fields/,
+  });
+  await expect(feedback.getByRole("heading")).toBeFocused();
+  await feedback.getByText("Validation details", { exact: true }).click();
+  await expect(feedback.getByText(/100 items/)).toBeVisible();
 });
 
 test("interim speech follows the latest line and a stale poll still adds other runs", async ({

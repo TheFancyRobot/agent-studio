@@ -284,7 +284,11 @@ test("name the page, explain a server error and load without blocked content", a
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Name", { exact: true }).fill("Changed");
   await dialog.getByRole("button", { name: "Preview", exact: true }).click();
-  await expect(dialog.getByRole("alert")).toHaveText(
+  const feedback = dialog.getByRole("heading", {
+    name: /Studio couldn’t complete/,
+  });
+  await expect(feedback).toBeFocused();
+  await expect(feedback).toHaveText(
     "Studio couldn’t complete this request (500). Check the current state before trying again.",
   );
   expect(blocked).toEqual([]);
