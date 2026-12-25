@@ -116,6 +116,11 @@ Expect two passes. The labels `case-row-1` and `case-row-2` refer to the saved p
 
 To schedule, add [both window options](#schedule-one-worker-approval). Check the dataset and exact revision in `team scheduled`. For recovery, keep both dataset options, remove the window options and append `--recover`. Changing the dataset or revision fails. Finish or remove pending case approvals before downgrading the worker. Expiring the runs leaves the source dataset in the encrypted workspace.
 
+If the worker reports **Job state unconfirmed**, check the original job ID. Two local tests interrupted the connection after PostgreSQL saved a change.
+
+- **Running.** After confirming the original worker stopped, [recover on that worker](#recover-without-repeating-a-call). In the first test the worker lost the response to its claim. Studio had staged 12 rows but started no attempts. Recovery kept all 12 run IDs and reported each row as an execution error with an inconclusive verdict.
+- **Finished.** Read the saved result. In a second test the database committed the result before the connection dropped. The worker kept the 12 runs without scheduling local expiry, even with `--retain-days 1`. A repeat approval and a recovery attempt both refused to run. Follow the [worker retention guidance](#expire-local-worker-history) and account for that local history separately.
+
 ## Schedule one worker approval
 
 For a future run, submit a fresh job. Use the same operator approval command with both a start time and an exclusive deadline. The example derives a window from the worker’s clock, opening in one minute and closing in eleven minutes. The scheduled job stays queued on the server. It can still be cancelled there.

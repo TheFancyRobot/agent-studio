@@ -404,8 +404,23 @@ def test_worker_cases_pin_the_private_plan_through_claim_and_recovery(tmp_path, 
                 "case-row-2",
                 1,
             )
-        w.path.write_text(w.path.read_text() + "\n")
         monkeypatch.setattr(w, "schedule", lambda *a: pytest.fail("unexpected dispatch"))
+
+        def lost_ack():
+            raise OSError("claim unconfirmed")
+
+        pending = (w, team_jobs.launch_key(scope, uuid4(), 1, spec.revision), spec, "demo-fixed")
+        with pytest.raises(OSError, match="claim unconfirmed"):
+            asyncio.run(team_jobs.execute(*pending, False, lost_ack, plan=plan))
+        staged = w.launch_ids(pending[1])
+        assert len(staged) == 2 and not any(w.get(i)["attempts"] for i in staged)
+        recovered = asyncio.run(team_jobs.execute(*pending, True, pytest.fail, plan=plan))
+        assert [(r.execution, r.verdict) for r in recovered.results] == [
+            ("error", "inconclusive")
+        ] * 2
+        assert w.launch_ids(pending[1]) == staged
+
+        w.path.write_text(w.path.read_text() + "\n")
         for changed in (None, invalid, plan.model_copy(update={"dataset": "other"})):
             with pytest.raises(ValueError):
                 asyncio.run(team_jobs.execute(*args, True, pytest.fail, plan=changed))
