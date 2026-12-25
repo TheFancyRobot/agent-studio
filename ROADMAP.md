@@ -51,6 +51,8 @@ On macOS arm64, fresh wheel installations on Python 3.11 through 3.14 retained b
 
 **M2, M3 and M6 · Local SIP.** A [two-room bridge](docs/src/content/docs/guides/livekit.md#rehearse-a-local-sip-bridge) on an isolated Linux network carried recorded speech through LiveKit Server 1.14.1 and LiveKit SIP 1.30.0. With PCMU, PCMA and G.722, both plain RTP and required SRTP passed the complete reply and mid-reply disconnect checks. A wrong call ID stopped each attempt before synthesis. Six complete replies retained five timing measurements, the recording and the event 2 citation across encrypted restart and rejudging. Six disconnects stayed inconclusive without transcribing the fragment. In three separate cancellations the SIP call remained active after Studio left. The operator ended those calls and verified both legs closed. Live carrier checks and direct dialing remain open.
 
+**M8 · SIP worker recovery.** With a [local bridge and PostgreSQL 19](docs/src/content/docs/reference/team-jobs.md#recover-without-repeating-a-call), two rejected result transactions left the original runs on their workers. Recovery preserved one pass and one mid-sentence disconnect with an inconclusive verdict. The queue received both summaries without another speech request. Hosted provider outages still need verification.
+
 **M2 · Pipecat packet timing.** On Python 3.11 the [packet test](tests/test_pipecat.py) sometimes counted an extra frame before cancellation. Holding the sender at the first frame let the same checks pass on macOS and emulated Linux. The change affects the test only.
 
 ## Competitive audit follow-up
