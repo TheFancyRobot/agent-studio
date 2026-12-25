@@ -110,6 +110,7 @@ export function Regressions({
   const [status, setStatus] = useState(restore?.status ?? "");
   const [search, setSearch] = useState(restore?.search ?? "");
   const [filtering, setFiltering] = useState(false);
+  const [announce, setAnnounce] = useState(false);
   const [sort, setSort] = useState(restore?.sort ?? "regressions");
   const results = useRef<HTMLDivElement>(null);
   const summary = useRef<HTMLHeadingElement>(null);
@@ -181,24 +182,28 @@ export function Regressions({
         Compare the original results of two launches. Rejudging and pinned
         grades do not change this report.
       </p>
-      {report && !changed && (
-        <div>
+      <div>
+        {report && !changed && (
           <p>
             Baseline {report.baseline.slice(0, 8)} → Current{" "}
             {report.current.slice(0, 8)}
           </p>
-          <h3 ref={summary} tabIndex={-1}>
-            <span className="sr-only">Launch comparison summary&nbsp;</span>
-            {
-              report.rows.filter((row) => row.status === "regressed").length
-            }{" "}
-            regressed ·{" "}
-            {report.rows.filter((row) => row.status === "recovered").length}{" "}
-            recovered · {report.coverage.comparable} of {report.coverage.total}{" "}
-            comparable · {unmatchedCount} unmatched
-          </h3>
+        )}
+        <div aria-live={announce ? "polite" : "off"} aria-atomic="true">
+          {report && !changed && (
+            <h3 ref={summary} tabIndex={-1}>
+              <span className="sr-only">Launch comparison summary&nbsp;</span>
+              {
+                report.rows.filter((row) => row.status === "regressed").length
+              }{" "}
+              regressed ·{" "}
+              {report.rows.filter((row) => row.status === "recovered").length}{" "}
+              recovered · {report.coverage.comparable} of{" "}
+              {report.coverage.total} comparable · {unmatchedCount} unmatched
+            </h3>
+          )}
         </div>
-      )}
+      </div>
       {report?.voice_timing && !changed && (
         <ComparedVoiceTiming cohorts={report.voice_timing} />
       )}
@@ -206,11 +211,13 @@ export function Regressions({
         className="flex flex-wrap items-end gap-2"
         onFocus={() => {
           // Do not move focus back to a row after the reviewer starts a new query.
+          if (!report && !error) setAnnounce(true);
           pending.current = undefined;
         }}
         onSubmit={(e) => {
           e.preventDefault();
           pending.current = "summary";
+          setAnnounce(false);
           setFiltering(false);
           show(undefined);
           fail("");

@@ -201,10 +201,12 @@ for (const theme of ["light", "dark"] as const) {
       name: "Compare launches · " + selection,
     });
     const input = dialog.getByLabel(/Baseline run ID/);
+    const announcement = dialog.locator('[aria-live="polite"]');
     await page.route(
       "**/api/runs/*/regressions?*",
       async (route) => {
         await input.focus();
+        await expect(announcement).toBeEmpty();
         await route.continue();
       },
       { times: 1 },
@@ -212,7 +214,7 @@ for (const theme of ["light", "dark"] as const) {
     await page.getByRole("button", { name: "Compare launches" }).press("Enter");
     await expect(dialog.getByText("regressed", { exact: true })).toBeVisible();
     await expect(
-      dialog.getByRole("heading", { name: /^Launch comparison summary/ }),
+      announcement.getByRole("heading", { name: /^Launch comparison summary/ }),
     ).toContainText("1 regressed · 0 recovered · 2 of 2 comparable");
     await expect(input).toBeFocused();
     const download = page.waitForEvent("download");
@@ -264,6 +266,7 @@ for (const theme of ["light", "dark"] as const) {
     });
     await input.press("Enter");
     await expect(dialog).toContainText("Mixed · 1 of 3 passed · 1 missing");
+    await expect(announcement).toHaveCount(0);
     await expect(dialog).toContainText(
       "Attempt 1 · Provider version · retell-v3",
     );
@@ -453,6 +456,7 @@ test("find regressions in a large launch and return to the selected original res
     ),
   ).toBeVisible();
   await expect(summary).toBeFocused();
+  await expect(summary.locator("..")).toHaveAttribute("aria-live", "off");
   const count = review.getByText(/^Showing \d+ of 100 scenarios$/);
   await expect(count).toHaveAttribute("aria-live", "off");
   const matched = review
