@@ -768,7 +768,7 @@ def test_rotate_key_reports_installed_copy_on_final_sync_error(root, monkeypatch
         assert encrypted
 
 
-@pytest.mark.parametrize("failure", ["write", "readback"])
+@pytest.mark.parametrize("failure", ["write", "readback", "different"])
 def test_unconfirmed_rotation_leaves_original_usable(root, monkeypatch, key_store, failure):
     original = root.parent / "original.key"
     backup = root.parent / "backup"
@@ -780,6 +780,8 @@ def test_unconfirmed_rotation_leaves_original_usable(root, monkeypatch, key_stor
     header = (folder / storage.HEADER).read_bytes()
 
     def unavailable(*args):
+        if failure == "different":
+            return original.read_bytes().hex()
         raise RuntimeError("private backend detail")
 
     method = "set_password" if failure == "write" else "get_password"

@@ -258,7 +258,10 @@ def _new_secret(root, folder, key_file):
     else:
         raise ValueError("Choose passphrase or keyring for STUDIO_KEY_STORE")
     if key.decapsulate(header) != secret:
-        raise ValueError("Workspace key verification failed")
+        raise ValueError(
+            "Workspace key verification failed. For rotate-key, keep the original unlock "
+            "settings and retry with --new-key-file at a fresh path."
+        )
     with (folder / HEADER).open("xb") as f:
         _write_header(f, data)
     return "x'" + secret.hex() + "'", (key, data), password
