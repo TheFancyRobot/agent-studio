@@ -1,5 +1,6 @@
 import { useState, type Dispatch, type SetStateAction } from "react";
 import { api } from "./types";
+import { FormResult } from "./editor";
 import { TraceCitation, type TraceSource } from "./TraceFiles";
 import type { Case, Dataset, DatasetSummary } from "./CasePlans";
 
@@ -85,6 +86,7 @@ export function FailureCases({
         setPreview(undefined);
         fail(`Saved ${caseCount(rows.length)} to ${result.name}.`);
       } else {
+        setPreview(undefined);
         // Read the current destination even if another client edited it.
         const revision =
           (await api<DatasetSummary[]>("datasets")).find(
@@ -256,27 +258,35 @@ export function FailureCases({
           </button>
         </>
       )}
-      {message && <p role="status">{message}</p>}
+      {message && (
+        <FormResult>
+          <p>{message}</p>
+        </FormResult>
+      )}
       {preview && (
         <section
           aria-label="Curation preview"
           className="cardline p-3 space-y-2"
         >
           {preview.errors.length > 0 ? (
-            <ul role="alert">
-              {preview.errors.map(({ line, message }) => (
-                <li key={line}>
-                  {line > 0 && "Case " + line + " · "}
-                  {message}
-                </li>
-              ))}
-            </ul>
+            <FormResult role="alert">
+              <ul>
+                {preview.errors.map(({ line, message }) => (
+                  <li key={line}>
+                    {line > 0 && "Case " + line + " · "}
+                    {message}
+                  </li>
+                ))}
+              </ul>
+            </FormResult>
           ) : (
             <>
-              <p role="status">
-                {preview.added.length} added ·{" "}
-                {preview.cases.length - preview.added.length} unchanged
-              </p>
+              <FormResult>
+                <p>
+                  {preview.added.length} added ·{" "}
+                  {preview.cases.length - preview.added.length} unchanged
+                </p>
+              </FormResult>
               <ul>
                 {preview.cases
                   .filter((item) => preview.added.includes(item.id))

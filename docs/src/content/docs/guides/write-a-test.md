@@ -109,10 +109,12 @@ The dataset contains the fictional values you entered and an editable case ID ge
 
 You can turn an observation from another workspace or a shared team job into a case. Start with a [redacted trace file](/agent-studio/guides/verification/#exchange-a-redacted-trace-file). The file shows event order and types. It cannot prove that an agent failed or tell you what it said. Verify the observation separately.
 
-1. In workspace navigation, choose **Import trace file**, select the JSON file, then choose **Preview trace**. Inspect the events. Choose **Import trace** if the file is new to the workspace.
+1. In workspace navigation, choose **Import trace file**, select the JSON file, then choose **Preview trace**. From **Trace preview ready**, press Tab to reach **Inspect events**. Review the events and choose **Import trace** if the file is new to the workspace.
 2. Choose an **Event to cite privately**, then **Stage dataset case**. For example, cite the tool event for a booking change. Staging the same event again opens the existing staged case.
 3. Enter fictional values for your template. For a day change, you might use `day` for both fields and `Friday` for both values. Check the destination and choose **Preview curated cases**. Only the case ID and the values you entered go into this case. The trace supplies no grade or failed checks.
 4. Choose **Save curated revision**. Open **Datasets**, select the saved revision and expand **Private source evidence**. Check the trace ID, event number, turn, type and any parent event. The source stays with unchanged cases. Editing or removing a case leaves its original citation on the earlier revision.
+
+The preview and save results receive keyboard focus unless you move to another control while waiting. If a second preview fails, review the message and preview again before importing or saving. Your staged values stay in the tab.
 
 Reopen **Datasets and test plans → Curate failures** to finish staging in the same tab. The 20-case limit includes both imported events and local attempts. Studio accepts its version 1 trace format. Keep raw provider logs, recordings, credentials and identifying values out of the file and dataset. Import, staging and saving make no target calls.
 

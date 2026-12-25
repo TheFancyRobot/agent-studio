@@ -44,11 +44,27 @@ test("stage failures with fictional values and open private source evidence", as
   await expect(dialog.getByRole("alert")).toContainText(
     "Case 2 · This intent and expectation already exist.",
   );
+  await expect(dialog.getByRole("alert")).toBeFocused();
   await input.nth(1).fill("Move a fictional appointment");
   await preview.press("Enter");
   await expect(
     dialog.getByRole("region", { name: "Curation preview" }),
   ).toContainText("2 added · 0 unchanged");
+  await page.route(
+    `**/api/datasets/${dataset}/curation/preview`,
+    (route) =>
+      route.fulfill({ status: 409, json: { detail: "Dataset changed." } }),
+    { times: 1 },
+  );
+  await preview.press("Enter");
+  await expect(dialog.getByText("Dataset changed.")).toBeVisible();
+  await expect(
+    dialog.getByRole("button", { name: "Save curated revision" }),
+  ).toHaveCount(0);
+  await preview.press("Enter");
+  await expect(dialog.getByRole("status")).toContainText(
+    "2 added · 0 unchanged",
+  );
   const count = (await (await request.get("/api/runs")).json()).length;
   await dialog
     .getByRole("button", { name: "Save curated revision" })

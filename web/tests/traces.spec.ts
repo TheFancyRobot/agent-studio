@@ -45,6 +45,11 @@ test("preview and exchange a redacted trace without replay", async ({
   });
   const preview = importDialog.getByRole("button", { name: "Preview trace" });
   await preview.press("Enter");
+  const result = importDialog.getByRole("status");
+  await expect(result).toBeFocused();
+  await expect(result).toContainText("Trace preview ready");
+  await page.keyboard.press("Tab");
+  await expect(importDialog.getByText("Inspect events")).toBeFocused();
   const save = importDialog.getByRole("button", {
     name: "Import trace",
     exact: true,
@@ -54,10 +59,22 @@ test("preview and exchange a redacted trace without replay", async ({
     422,
   );
   await save.press("Enter");
-  await expect(importDialog.getByRole("status")).toContainText("Trace saved");
+  await expect(result).toContainText("Trace saved");
+  await expect(result).toBeFocused();
   await preview.press("Enter");
-  await expect(importDialog.getByRole("status")).toContainText(
-    "Trace already in this workspace",
+  await expect(result).toContainText("Trace already in this workspace");
+  await expect(result).toBeFocused();
+  const close = importDialog.getByRole("button", { name: "Close" });
+  await page.route("**/api/trace-files/preview", async (route) => {
+    await close.focus();
+    await route.fulfill({ status: 422, json: { detail: "Review the file." } });
+  });
+  await preview.press("Enter");
+  await expect(importDialog.getByRole("alert")).toHaveText("Review the file.");
+  await expect(close).toBeFocused();
+  await expect(save).toHaveCount(0);
+  await expect(importDialog.getByLabel("Event to cite privately")).toHaveCount(
+    0,
   );
   expect(await count()).toBe(before + 1);
 });
@@ -124,12 +141,16 @@ test("cite an imported event without grading it or sending the trace to a target
   const preview = dialog.getByRole("region", { name: "Curation preview" });
   await expect(preview).toContainText("1 added · 0 unchanged");
   await expect(preview).not.toContainText(trace);
+  await expect(preview.getByRole("status")).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(preview.getByRole("button")).toBeFocused();
   await preview
     .getByRole("button", { name: "Save curated revision" })
     .press("Enter");
   await expect(dialog.getByRole("status")).toHaveText(
     `Saved 1 case to ${name}.`,
   );
+  await expect(dialog.getByRole("status")).toBeFocused();
   const dataset = await (await request.get("/api/datasets/" + name)).json();
   expect(JSON.stringify(dataset)).not.toContain(trace);
   expect(dataset.cases[0].tags).toEqual([]);

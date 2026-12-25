@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Modal } from "./editor";
+import { FormResult, Modal } from "./editor";
 import { api } from "./types";
 
 export type Trace = {
@@ -83,6 +83,7 @@ export function TraceFiles({
     setBusy(true);
     fail("");
     setStatus("");
+    if (!commit) show(undefined);
     try {
       const result = await api<Preview>(
         commit
@@ -123,8 +124,11 @@ export function TraceFiles({
             }}
           />
         </label>
-        {error && <p role="alert">{error}</p>}
-        {status && <p role="status">{status}</p>}
+        {!busy && (error || status || preview) && (
+          <FormResult role={error ? "alert" : "status"}>
+            <p>{error || status || "Trace preview ready."}</p>
+          </FormResult>
+        )}
         {preview && <TraceFields trace={preview.file} />}
         <div className="flex flex-wrap gap-2">
           <button
