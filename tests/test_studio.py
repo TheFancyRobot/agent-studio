@@ -247,7 +247,8 @@ async def test_hosted_tool_calls(args):
 
 
 @pytest.mark.parametrize("arguments", ['{"day":"Friday"}', "not JSON"])
-def test_retell_chat_tool_evidence_and_cleanup(tmp_path, monkeypatch, arguments):
+@pytest.mark.parametrize("end_status", [204, 503])
+def test_retell_chat_tool_evidence_and_cleanup(tmp_path, monkeypatch, arguments, end_status):
     monkeypatch.setenv("STUDIO_RETELL_PROFILES", "qa")
     monkeypatch.setenv("STUDIO_RETELL_QA_KEY", "retell-fixture")
     monkeypatch.setenv("STUDIO_RETELL_QA_AGENT_ID", "desk")
@@ -261,7 +262,7 @@ def test_retell_chat_tool_evidence_and_cleanup(tmp_path, monkeypatch, arguments)
         if request.url.path == "/create-chat":
             return httpx.Response(201, json={"chat_id": "chat_fixture"})
         if request.url.path == "/end-chat/chat_fixture":
-            return httpx.Response(204)
+            return httpx.Response(end_status, text="private-error" if end_status == 503 else "")
         assert request.url.path == "/create-chat-completion"
         assert json.loads(request.content)["chat_id"] == "chat_fixture"
         if len(steps) == 3:
@@ -297,8 +298,13 @@ def test_retell_chat_tool_evidence_and_cleanup(tmp_path, monkeypatch, arguments)
             ("PATCH", "/end-chat/chat_fixture"),
         ]
         assert "private-" not in json.dumps(run)
+        warning = "Check the Retell dashboard before retrying."
+        assert (warning in run.get("error", "")) == (end_status == 503)
+        if end_status == 503:
+            assert run["execution"] == "error" and run["original_outcome"] == "incomplete"
         if arguments == "not JSON":
             assert run["execution"] == "error" and run["verdict"] == "inconclusive"
+            assert run["error"].startswith("JSONDecodeError")
             return
         assert run["verdict"] == "pass"
         tool = run["attempts"][0]["events"][3]
@@ -306,6 +312,36 @@ def test_retell_chat_tool_evidence_and_cleanup(tmp_path, monkeypatch, arguments)
         assert tool["data"] == {"day": "Friday"}
         assert run["grades"][0]["attempts"][0]["checks"][1]["evidence"] == [4]
         assert not run["tools_visible"]
+
+
+@pytest.mark.parametrize("phase", ["create", "end", "invalid_id"])
+def test_retell_chat_unconfirmed_end(tmp_path, monkeypatch, phase):
+    monkeypatch.setenv("STUDIO_RETELL_KEY", "private-key")
+    monkeypatch.setenv("STUDIO_RETELL_AGENT_ID", "desk")
+    steps = []
+
+    async def respond(self, request):
+        steps.append(request.url.path)
+        if phase == "invalid_id":
+            return httpx.Response(201, json={"chat_id": ".."})
+        if request.url.path == "/create-chat" and phase == "end":
+            return httpx.Response(201, json={"chat_id": "private-chat"})
+        if request.url.path == "/create-chat-completion":
+            return httpx.Response(200, json={"messages": [{"role": "agent", "content": "Ok"}]})
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", respond)
+    init(tmp_path, examples=True)
+    with TestClient(create_app(tmp_path), base_url="http://127.0.0.1") as client:
+        body = {"target": "retell", "selection": "confirm"}
+        run = wait(client, client.post("/api/runs", json=body).json()["ids"][0])
+        assert run["execution"] == ("error" if phase == "invalid_id" else "cancelled")
+        assert run["attempts"][0]["chat_end_unconfirmed"] is True
+        assert "Check the Retell dashboard before retrying." in run["error"]
+        assert "private-" not in json.dumps(run)
+        assert steps == ["/create-chat"] + (
+            ["/create-chat-completion", "/end-chat/private-chat"] if phase == "end" else []
+        )
 
 
 async def test_end_empty_session(tmp_path):

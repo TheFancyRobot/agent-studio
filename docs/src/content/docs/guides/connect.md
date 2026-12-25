@@ -196,7 +196,9 @@ Use a designated chat agent with a harmless test tool. Run one fictional convers
 
 For an argument check, try tool `reschedule`, field `day` and expected value `Friday`. Open the check to inspect its cited event. Tool and field names in checks must start with an ASCII letter or digit and can include underscores, dots and hyphens. Each name can have up to 80 characters. You can still read other names in the transcript.
 
-Studio skips raw tool replies, call identifiers and provider reasoning metadata from these messages. An observed invocation does not prove that the tool succeeded. Missing tool evidence leaves checks for unobserved calls inconclusive. Invalid invocation arguments can stop the run. Studio still requests [End Chat](https://docs.retellai.com/api-references/end-chat) after an error if it has the chat ID. Verify cleanup in the provider dashboard before repeating a failed chat.
+Studio skips raw tool replies, call identifiers and provider reasoning metadata from these messages. An observed invocation does not prove that the tool succeeded. Missing tool evidence leaves checks for unobserved calls inconclusive. Invalid invocation arguments can stop the run. Studio still requests [End Chat](https://docs.retellai.com/api-references/end-chat) after an error if it has the chat ID.
+
+**If Studio cannot confirm that the chat ended**, check the Retell dashboard for an active chat at the time of the attempt before retrying. Cancelling during creation can leave Studio without a chat ID. A failed end request can leave a passing answer grade alongside an execution error. The [launch gate](/agent-studio/guides/verification/) counts that run as incomplete.
 
 ### Use separate hosted accounts
 

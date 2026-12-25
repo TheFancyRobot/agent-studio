@@ -33,7 +33,7 @@ from .cases import Datasets, materialize
 from .evaluation import InferenceError, calibration, evaluate, now, score
 from .integrations import Integration, managed_roles
 from .plugins import RolePlugin, load_role
-from .providers import Account, CatalogEntry, HostedTargetError, profile_names
+from .providers import Account, CatalogEntry, Hosted, HostedTargetError, profile_names
 from .schema import Project, Scenario, digest, parse
 from .sdk import MAX_EVENT_SIZE, Event
 from .storage import keychain_prompt, locked, staged_history, storage, sync_directory, unlock_mode
@@ -2175,6 +2175,8 @@ class Workspace:
                 if attempt["execution"] == "completed":
                     raise
             finally:
+                if isinstance(session, Hosted) and session.chat_pending:
+                    attempt["chat_end_unconfirmed"] = True
                 if isinstance(session, HostedCall):
                     if session.call_id:
                         attempt["call_id"] = session.call_id
@@ -2212,6 +2214,9 @@ class Workspace:
                 execution="error",
                 error=f"{type(exc).__name__} during execution. Check the target and caller settings.",
             )
+        if run["attempts"] and run["attempts"][-1].get("chat_end_unconfirmed"):
+            warning = "Could not confirm the Retell chat ended. Check the Retell dashboard before retrying."
+            run["error"] = f"{run.get('error', '')} {warning}".strip()
         run["ended"] = now()
         self.store(run)
         await self.grade(run, s)
