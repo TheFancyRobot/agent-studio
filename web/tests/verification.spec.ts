@@ -234,14 +234,16 @@ for (const theme of ["light", "dark"] as const) {
     await expect(exportButton).toHaveCount(0);
     await expect(dialog.getByText("regressed", { exact: true })).toHaveCount(0);
     await input.fill(before[1]);
+    const observed = {
+      ...saved.rows[0].after,
+      planned: 3,
+      attempts: ["pass", "fail"],
+      provenance: { deployment: "retell-v2" },
+      deployment_checks: [{ observed: "retell-v3", matches: false }, null],
+    };
     await page.route("**/regressions?baseline=" + before[1], async (route) => {
       const report = structuredClone(saved);
-      Object.assign(report.rows[0].after, {
-        planned: 3,
-        attempts: ["pass", "fail"],
-        provenance: { deployment: "retell-v2" },
-        deployment_checks: [{ observed: "retell-v3", matches: false }, null],
-      });
+      report.rows[0].after = observed;
       const incomplete = report.rows[1];
       incomplete.status = "incomplete";
       Object.assign(incomplete.before, {
@@ -260,6 +262,11 @@ for (const theme of ["light", "dark"] as const) {
     await expect(dialog).toContainText(
       "Attempt 2 · Provider version · Unavailable",
     );
+    const nextDownload = page.waitForEvent("download");
+    await exportButton.press("Enter");
+    const nextFile = await nextDownload;
+    const exported = JSON.parse(await readFile(await nextFile.path(), "utf8"));
+    expect(exported.rows[0].after).toEqual(observed);
     expect(
       await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth),
     ).toBeTruthy();
