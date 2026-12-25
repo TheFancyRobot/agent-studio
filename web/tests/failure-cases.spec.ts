@@ -4,6 +4,7 @@ test("stage failures with fictional values and open private source evidence", as
   page,
   request,
 }) => {
+  const dataset = "curated-bookings-" + crypto.randomUUID().slice(0, 8);
   await page.emulateMedia({ colorScheme: "dark" });
   await page.setViewportSize({ width: 320, height: 780 });
   const ids = [];
@@ -37,7 +38,7 @@ test("stage failures with fictional values and open private source evidence", as
     await input.nth(i).fill("Fictional booking request");
     await expected.nth(i).fill("Friday");
   }
-  await dialog.getByLabel("Destination dataset").fill("curated-bookings");
+  await dialog.getByLabel("Destination dataset").fill(dataset);
   const preview = dialog.getByRole("button", { name: "Preview curated cases" });
   await preview.press("Enter");
   await expect(dialog.getByRole("alert")).toContainText(
@@ -53,7 +54,7 @@ test("stage failures with fictional values and open private source evidence", as
     .getByRole("button", { name: "Save curated revision" })
     .press("Enter");
   await expect(dialog.getByRole("status")).toContainText(
-    "Saved 2 cases to curated-bookings.",
+    `Saved 2 cases to ${dataset}.`,
   );
   expect((await (await request.get("/api/runs")).json()).length).toBe(count);
   await expect(dialog).toHaveJSProperty(
@@ -63,18 +64,18 @@ test("stage failures with fictional values and open private source evidence", as
   await dialog
     .getByRole("button", { name: "Datasets", exact: true })
     .press("Enter");
-  await dialog.getByLabel("Saved dataset").selectOption("curated-bookings");
+  await dialog.getByLabel("Saved dataset").selectOption(dataset);
   await dialog.getByText("Private source evidence").press("Enter");
   await dialog
     .getByRole("button", { name: new RegExp(portableId) })
     .press("Enter");
   await expect(page).toHaveURL(new RegExp(ids[1] + "\\?grade=1&attempt=1"));
 });
-
 test("a delayed curation save preserves failures staged after closing the dialog", async ({
   page,
   request,
 }) => {
+  const dataset = "late-curation-" + crypto.randomUUID().slice(0, 8);
   const ids: string[] = [];
   for (const _ of [0, 1]) {
     const run = await request.post("/api/runs", {
@@ -95,7 +96,7 @@ test("a delayed curation save preserves failures staged after closing the dialog
     release = resolve;
   });
   let accepted = false;
-  await page.route("**/api/datasets/late-curation/curation", async (route) => {
+  await page.route(`**/api/datasets/${dataset}/curation`, async (route) => {
     const response = await route.fetch();
     expect(response.ok()).toBe(true);
     accepted = true;
@@ -109,7 +110,7 @@ test("a delayed curation save preserves failures staged after closing the dialog
       .getByLabel("Fictional caller input")
       .fill("Move a fictional booking.");
     await panel.getByLabel("Fictional expected value").fill("Friday");
-    await panel.getByLabel("Destination dataset").fill("late-curation");
+    await panel.getByLabel("Destination dataset").fill(dataset);
     await panel.getByRole("button", { name: "Preview curated cases" }).click();
     await panel.getByRole("button", { name: "Save curated revision" }).click();
     await expect.poll(() => accepted).toBe(true);
@@ -129,12 +130,12 @@ test("a delayed curation save preserves failures staged after closing the dialog
     release();
   }
 });
-
 test("refresh a curated library and keep a historical revision selected", async ({
   page,
   request,
 }) => {
-  const path = "/api/datasets/curation-refresh";
+  const dataset = "curation-refresh-" + crypto.randomUUID().slice(0, 8);
+  const path = `/api/datasets/${dataset}`;
   async function revision(day: string, previous?: string) {
     const data = {
       format: "jsonl",
@@ -167,9 +168,7 @@ test("refresh a curated library and keep a historical revision selected", async 
   const tab = (name: string) =>
     dialog.getByRole("button", { name, exact: true });
   await tab("Launch plan").press("Enter");
-  await dialog
-    .getByLabel("Use saved cases (optional)")
-    .selectOption("curation-refresh");
+  await dialog.getByLabel("Use saved cases (optional)").selectOption(dataset);
   const planRevision = dialog.getByRole("combobox", {
     name: "Dataset revision",
     exact: true,
@@ -177,7 +176,7 @@ test("refresh a curated library and keep a historical revision selected", async 
   await planRevision.selectOption(first);
   await expect(planRevision).toHaveValue(first);
   await tab("Datasets").press("Enter");
-  await dialog.getByLabel("Saved dataset").selectOption("curation-refresh");
+  await dialog.getByLabel("Saved dataset").selectOption(dataset);
   const picker = dialog.getByLabel("Inspect revision");
   await expect(picker).toHaveValue(second);
   await picker.selectOption(first);
@@ -187,7 +186,7 @@ test("refresh a curated library and keep a historical revision selected", async 
     .getByLabel("Fictional caller input")
     .fill("Move a fictional booking");
   await dialog.getByLabel("Fictional expected value").fill("Friday");
-  await dialog.getByLabel("Destination dataset").fill("curation-refresh");
+  await dialog.getByLabel("Destination dataset").fill(dataset);
   await dialog.getByLabel("Book the requested day").uncheck();
   await tab("Preview curated cases").press("Enter");
   await tab("Save curated revision").press("Enter");
@@ -214,11 +213,11 @@ test("refresh a curated library and keep a historical revision selected", async 
     dialog.getByText(/Cited checks.*Book the requested day/),
   ).toHaveCount(0);
 });
-
 test("a delayed dataset summary keeps a newly curated revision", async ({
   page,
   request,
 }) => {
+  const dataset = "merge-late-summaries-" + crypto.randomUUID().slice(0, 8);
   const run = await request.post("/api/runs", {
     data: { selection: "reschedule", target: "demo" },
   });
@@ -251,13 +250,13 @@ test("a delayed dataset summary keeps a newly curated revision", async ({
       .getByLabel("Fictional caller input")
       .fill("Book fictional Monday");
     await dialog.getByLabel("Fictional expected value").fill("Monday");
-    await dialog.getByLabel("Destination dataset").fill("merge-late-summaries");
+    await dialog.getByLabel("Destination dataset").fill(dataset);
     await button("Preview curated cases").press("Enter");
     await button("Save curated revision").press("Enter");
     await expect(dialog.getByRole("status")).toContainText("Saved 1 case");
     await button("Datasets").press("Enter");
     const summary = dialog.getByRole("option", {
-      name: "merge-late-summaries · 1 cases",
+      name: `${dataset} · 1 case`,
     });
     await expect(summary).toHaveCount(1);
     const completed = page.waitForResponse((response) =>
@@ -270,12 +269,12 @@ test("a delayed dataset summary keeps a newly curated revision", async ({
     release();
   }
 });
-
 test("a late curation receipt keeps a newer imported summary", async ({
   page,
   request,
 }) => {
-  const datasetPath = "/api/datasets/newer-import";
+  const dataset = "newer-import-" + crypto.randomUUID().slice(0, 8);
+  const datasetPath = `/api/datasets/${dataset}`;
   const initial = {
     format: "jsonl",
     source: JSON.stringify({
@@ -304,7 +303,7 @@ test("a late curation receipt keeps a newer imported summary", async ({
     release = resolve;
   });
   let committed = false;
-  await page.route("**/api/datasets/newer-import/curation", async (route) => {
+  await page.route(`**/api/datasets/${dataset}/curation`, async (route) => {
     const response = await route.fetch();
     await expect(response).toBeOK();
     committed = true;
@@ -324,13 +323,13 @@ test("a late curation receipt keeps a newer imported summary", async ({
       dialog.getByRole("button", { name, exact: true });
     await dialog.getByLabel("Fictional caller input").fill("Move a booking");
     await dialog.getByLabel("Fictional expected value").fill("Friday");
-    await dialog.getByLabel("Destination dataset").fill("newer-import");
+    await dialog.getByLabel("Destination dataset").fill(dataset);
     await button("Preview curated cases").press("Enter");
     await button("Save curated revision").press("Enter");
     await expect.poll(() => committed).toBe(true);
 
     await button("Datasets").press("Enter");
-    await dialog.getByLabel("Saved dataset").selectOption("newer-import");
+    await dialog.getByLabel("Saved dataset").selectOption(dataset);
     await expect(dialog.getByText("Inspect 2 cases")).toBeVisible();
     const saved = await (await request.get(datasetPath)).json();
     const source = [
@@ -350,7 +349,7 @@ test("a late curation receipt keeps a newer imported summary", async ({
     await button("Preview import").press("Enter");
     await button("Save revision").press("Enter");
     const summary = dialog.getByRole("option", {
-      name: "newer-import · 3 cases",
+      name: `${dataset} · 3 cases`,
     });
     await expect(summary).toHaveCount(1);
 

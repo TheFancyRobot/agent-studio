@@ -20,6 +20,10 @@ export type StagedFailure = {
   expected: string;
 };
 
+export function caseCount(count: number) {
+  return count + (count === 1 ? " case" : " cases");
+}
+
 export function failureKey(source: StagedFailure["source"]) {
   if ("trace" in source) return source.trace + "-" + source.event.id;
   return source.run + "-" + source.grade + "-" + source.attempt;
@@ -79,9 +83,7 @@ export function FailureCases({
         await saved(result);
         change((current) => current.filter((row) => !staged.includes(row)));
         setPreview(undefined);
-        fail(
-          `Saved ${rows.length} ${rows.length === 1 ? "case" : "cases"} to ${result.name}.`,
-        );
+        fail(`Saved ${caseCount(rows.length)} to ${result.name}.`);
       } else {
         // Read the current destination even if another client edited it.
         const revision =
