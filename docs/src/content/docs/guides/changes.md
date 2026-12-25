@@ -44,6 +44,16 @@ For a [Retell web call](/agent-studio/guides/retell/), enter `retell-v2` if you 
 
 The provider number identifies the selected agent version at call setup. It cannot establish which commit was deployed or whether an editable version changed. The project revision still identifies the test definition. Version labels do not affect verdicts or authorize a merge. Keep secrets and customer identifiers out of these fields. They appear in plain text in downloaded comparisons.
 
+### Check two local builds
+
+For a single-file agent you control, you can check which source you launched. Keep the test project and target URL fixed.
+
+1. In a clean, trusted checkout of the agent, record the full commit ID. Compare `git hash-object --no-filters booking.py` with `git rev-parse HEAD:booking.py`. Use the file’s path from the repository root in both commands. Check its dependencies and configuration separately.
+2. Start the reviewed file locally. Run the same scenario for each build, restarting the agent after the change. Use a fresh request key and record the commit and local edits for each launch.
+3. Run `agent-studio regressions AFTER_ID --baseline BEFORE_ID` with the two run IDs. Match each `provenance.commit` to your records and check the cited tool arguments in the original runs.
+
+A local check served the [Pipecat booking example](/agent-studio/guides/local-verification/) and a one-line fix from two clean Git commits at the same URL. Event 4 requested Thursday before the fix and Friday afterward. The comparison showed **Recovered**. Reusing the second launch’s key with a different commit failed. Restarting Studio and rejudging with the agent offline preserved both original outcomes and commit IDs. A remote deployment needs its own evidence linking the running build to source.
+
 ## Triage a run
 
 Open a finished run, then open **Triage, reports and baseline** below the checks and find **Run triage**. Select the latest grading version, then **Add triage note**. Enter a team or owner label, choose a disposition and record the evidence behind your decision. For example, “Event 5 saved Thursday after the caller asked for Friday.” Choose **Save note**. Find the run again by searching for the owner or disposition in **Search workspace**. This search covers the 100 most recent runs. Choose **Search all runs** to find older matches by the latest owner or disposition. The search excludes note text.
