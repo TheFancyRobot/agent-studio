@@ -479,7 +479,17 @@ def verify_review_policy(keys, reviewer):
     assert request() is None and request(edit) is None
     with team.connect("agent-studio") as db:
         db.execute("UPDATE studio.grants SET role='reviewer' WHERE principal=%s", (reviewer,))
-    saved = request(edit)
+
+    # Alice commits after Bob opens his snapshot but before his conditional update.
+    def save_first(*args):
+        patch.setattr(team_jobs, "job_review", review)
+        assert request(edit, "alice")["review"]["revision"] == 4
+        return review(*args)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(team_jobs, "job_review", save_first)
+        assert request({**edit, "decision": "needs_work"}) is None
+    saved = request()
     assert saved["review"]["revision"] == 4 and saved["review"]["decision"] == "pass"
     assert saved["summary"] == original["summary"]
     with team.connect("agent-studio") as db:

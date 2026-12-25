@@ -203,7 +203,7 @@ Expect one updated environment. No updated row means you still need an environme
 3. As Alice, choose **Check status** again. Expect **Human review · Needs work** beside the original results. The default tester can read this decision. Saving also requires `evaluation.grade`. The [reviewer role](/agent-studio/reference/team-access/) has both read permissions and can save. Service clients cannot read or write human decisions.
 4. Optionally, as Bob, choose **Clear decision** and select **Save review**. Check the status again as Alice. Expect **Human review · Cleared** with the latest revision and time.
 
-If the result or decision changed, access changed or the response was lost, refresh the queue and check that same job ID before trying again. No automatic retry occurs. A human decision never starts another test.
+If two reviewers save the same revision, only one decision is recorded. Choose **Check status** on that job before deciding whether to change it. If access changed or the response was lost, refresh the queue and check the same job ID. Studio never retries a save automatically. A human decision never starts another test.
 
 Reviews are off by default. Setting `reviews=false` hides decisions on later requests. A decision is also hidden whenever the summary is unavailable. Restoring the settings can reveal an unexpired decision. [Removing the summary](#remove-expired-summaries-manually) also removes the decision. Protect any backups and copies.
 

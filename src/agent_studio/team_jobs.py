@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import time
+from contextlib import nullcontext, suppress
 from pathlib import Path
 from typing import Literal
 from uuid import UUID
@@ -203,11 +204,16 @@ def request(keys, token, service, scope, job, action, body):
             return None
         return Receipt(id=job.hex, version=spec.version, state="accepted")
     change = None
+    conflict = nullcontext()
     if action == "review" and not service:
+        from psycopg.errors import SerializationFailure
+
         change = Review.model_validate(body)
+        conflict = suppress(SerializationFailure)
     elif action not in ("status", "cancel") or body:
         return None
-    with connect() as db:
+    # Roll back a competing save before returning the same rejection as a stale revision.
+    with conflict, connect() as db:
         if action == "cancel":
             cancelled = db.execute(
                 "SELECT state FROM studio.job_status(%s,%s,%s,%s,%s,%s,true)", params
