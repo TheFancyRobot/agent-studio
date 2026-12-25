@@ -682,46 +682,76 @@ async def test_pause_in_a_spoken_reply(pause, speaking_bot):
     assert [e.text async for e in bot.turn("When?")] == ["Friday", "Correction, Monday"]
 
 
-@pytest.mark.parametrize("mode", ["spoken", "draft", "restart"])
-async def test_queued_correction_precedes_missed_interruption(speaking_bot, monkeypatch, mode):
+@pytest.mark.parametrize(
+    ("mode", "stop"),
+    [
+        ("spoken", None),
+        ("restart", None),
+        ("draft", None),
+        ("draft", "early"),
+        ("draft", "before_dispatch"),
+        ("draft", "after_dispatch"),
+    ],
+)
+async def test_queued_correction_precedes_missed_interruption(
+    speaking_bot, monkeypatch, mode, stop
+):
     from unittest.mock import AsyncMock
 
     bot, inbound = speaking_bot
     append = bot.stream.append
+
+    async def speech(state):
+        await append(bot.stream.rtvi_message_to_event({"type": f"bot-{state}-speaking"}))
+
+    if stop:
+        await append({"type": "llm_started"})
+        await speech("started")
     await append({"type": "response", "text": "Friday"})
 
     async def finish_speaking():
         await asyncio.sleep(0.25)
-        await append(bot.stream.rtvi_message_to_event({"type": "bot-stopped-speaking"}))
+        await speech("stopped")
         await append({"type": "response", "text": "Correction, Monday"})
 
+    async def correction():
+        if mode != "spoken":
+            await append({"type": "llm_started"})
+        if mode == "restart":
+            await speech("started")
+            tasks.create_task(finish_speaking())
+        else:
+            kind = "llm_response" if mode == "draft" else "response"
+            await append({"type": kind, "text": "Correction, Monday"})
+
     async def dispatch(event):
+        if event["type"] == "studio_dispatch" and stop == "before_dispatch":
+            await speech("stopped")
         await append(event)
         if event["type"] == "studio_dispatch":
             bot.stream.append = append
+            if stop == "after_dispatch":
+                await speech("stopped")
             await queue_audio(inbound)
             inbound._bot_pcm.clear()
-            if mode != "spoken":
-                await append({"type": "llm_started"})
-            if mode == "restart":
-                await append(bot.stream.rtvi_message_to_event({"type": "bot-started-speaking"}))
-                tasks.create_task(finish_speaking())
-            else:
-                kind = "llm_response" if mode == "draft" else "response"
-                await append({"type": kind, "text": "Correction, Monday"})
+            await correction()
 
     async def play(_):
         await append({"type": "response", "text": "Understood"})
 
-    bot.stream.append = dispatch
+    if stop == "early":
+        await speech("stopped")
+        await correction()
+    else:
+        bot.stream.append = dispatch
     bot.client.play = AsyncMock(side_effect=play)
     monkeypatch.setattr("agent_studio.adapters.synthesize", AsyncMock(return_value=b"follow-up"))
     pair = {"text": "When?", "interrupt": "Thanks", "after_ms": 100}
     async with asyncio.timeout(5), asyncio.TaskGroup() as tasks:
         events = [e async for e in bot.turn(pair)]
     bot.client.play.assert_awaited_once_with(b"follow-up")
-    correction = "generated" if mode == "draft" else "agent"
-    assert [e.kind for e in events] == ["agent", correction, "interruption", "agent"]
+    expected = "generated" if mode == "draft" else "agent"
+    assert [e.kind for e in events] == ["agent", expected, "interruption", "agent"]
     assert events[1].text == "Correction, Monday"
     assert events[2].data["status"] == "missed"
 

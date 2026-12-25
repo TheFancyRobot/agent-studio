@@ -423,7 +423,7 @@ class Pipecat:
         interruptions = 0
         seen_calls = set()
         started = interrupt_at = dispatch = None
-        regular_pending = False
+        followup_scheduled = False
         responding = False
         awaiting_report = False
         while True:
@@ -451,8 +451,7 @@ class Pipecat:
                     if followup is None:
                         self.window = self.clip = None
                         return
-                    # A deferred send stays a regular turn even if another inference starts.
-                    regular_pending = True
+                    followup_scheduled = True
                 # Drain earlier replies and tool events on their original turn, even at 0 ms.
                 dispatch = {"type": "studio_dispatch"}
                 await self.stream.append(dispatch)
@@ -500,7 +499,7 @@ class Pipecat:
                     self.stream.input_sent()
                     await self.client.play(followup)
                 followup = None
-                regular_pending = False
+                followup_scheduled = False
                 interruptions += 1
                 prepare_ms = None
                 answered = False
@@ -524,9 +523,9 @@ class Pipecat:
                 kind == "bot_started_speaking"
                 and responding
                 and followup is not None
-                and not regular_pending
-                and started is None
+                and not followup_scheduled
             ):
+                followup_scheduled = True
                 started = self.stream.latest_event_times[kind]
                 interrupt_at = started + delay
             elif kind in ("bot_stopped_speaking", "bot_interrupted", "user_started_speaking"):
@@ -574,7 +573,8 @@ class Pipecat:
             elif kind == "llm_started":
                 responding = True
                 awaiting_report = False
-                if dispatch is None and not regular_pending:
+                # A scheduled interruption still needs its quiet fallback if speech stops.
+                if not followup_scheduled:
                     quiet_at = None
             elif kind == "user_transcription" and event.get("transcript"):
                 yield Event(kind="recognition", text=event["transcript"])
