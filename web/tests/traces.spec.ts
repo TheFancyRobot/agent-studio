@@ -98,7 +98,10 @@ test("cite an imported event without grading it or sending the trace to a target
   const name = "external-" + crypto.randomUUID();
   const launches: string[] = [];
   page.on("request", (r) => {
-    if (r.method() === "POST" && /\/api\/(runs|plans)$/.test(r.url()))
+    if (
+      r.method() === "POST" &&
+      /^\/api\/(runs|launch-plans)$/.test(new URL(r.url()).pathname)
+    )
       launches.push(r.url());
   });
   await page.goto("/");
