@@ -93,11 +93,13 @@ acoustics:
   seed: 19
 ```
 
-Select the local **websocket** target in **Scripted** mode. Studio adds bounded noise after synthesis and resampling. The same input PCM, rate and seed reproduce the changed samples. A synthesizer may produce different input audio across runs.
+Studio adds bounded noise after synthesis and resampling. The same input PCM, rate and seed reproduce the changed samples. A synthesizer may produce different input audio across runs.
 
-1. Use two short fictional turns with a check for each reply. For a clean reference, set `fixture: quiet` and remove the `seed` line.
-2. Run the same turns with the noise example above. Look for **noise · pcm-v1 · seed 19** on the saved run. For the voice-band filter, set `fixture: narrowband` and remove the seed again. Keep the sample rate and speech profiles fixed.
-3. To listen to the differences, enable **Save call audio** before each run. Select a check, then [seek to its cited reply](/agent-studio/guides/connect/#seek-to-a-reply-in-saved-call-audio). Press play to hear the echo. A passing transcript alone cannot tell you how the audio changed.
+After saving each change, select the local **websocket** target in **Scripted** mode and check the speech profiles. Keep the profiles and rate fixed. To compare recordings, enable **Save call audio** before each run.
+
+1. Use two short fictional turns with a check for each reply. For a clean reference, set `fixture: quiet`, remove the `seed` line and run the test.
+2. Run the same turns with the noise example above. Look for **noise · pcm-v1 · seed 19** on the saved run. To try the voice-band filter, set `fixture: narrowband`, remove the seed and run again.
+3. If you recorded the calls, select a check, then [seek to its cited reply](/agent-studio/guides/connect/#seek-to-a-reply-in-saved-call-audio). Press play to hear the echo. A passing transcript alone cannot tell you how the audio changed.
 
 This pilot works with the raw WebSocket adapter on a loopback host. Studio rejects interactive mode and other targets before starting the run. Remove `acoustics` to return to ordinary caller audio. Scripted interruptions use the same fixture. Studio applies the effect only to caller audio. An echo server sends that changed audio back to you.
 

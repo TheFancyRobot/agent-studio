@@ -172,7 +172,12 @@ async def test_pcm_rate_and_recording(rate, chapters, acoustics, tmp_path, monke
         assert wav.getframerate() == rate
         assert wav.getsampwidth() == 2 and wav.getnframes() > 0
         pcm_bytes = wav.readframes(wav.getnframes())
-        assert pcm_bytes.startswith(caller)
+        end = 0
+        for packet in sent:
+            start = pcm_bytes.index(packet, end)
+            # The recorder fills gaps between delayed packets with silence.
+            assert start % 2 == 0 and not any(pcm_bytes[end:start])
+            end = start + len(packet)
         frame = pcm_bytes.index(b"xy" * 16) // 2
         if chapters:
             assert abs(offset - frame * 1000 / rate) <= 40
