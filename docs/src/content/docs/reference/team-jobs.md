@@ -91,6 +91,8 @@ job=00000000-0000-4000-8000-000000000000
 
 The command processes one job. Expect a JSON receipt containing `finished` and the two outcomes. No transcript, prompts, audio, provider configuration or tool arguments go to the team server. The worker keeps local evidence in its encrypted workspace. Protect the workspace key separately for ongoing use.
 
+For an automatic end to local history, [set a retention period](#expire-local-worker-history) before approving the job. The default keeps history.
+
 ## Schedule one worker approval
 
 For a future run, submit a fresh job. Use the same operator approval command with both a start time and an exclusive deadline. The example derives a window from the worker’s clock, opening in one minute and closing in eleven minutes. The scheduled job stays queued on the server. It can still be cancelled there.
@@ -105,7 +107,7 @@ until=$(.venv/bin/python -c 'from datetime import UTC, datetime, timedelta; prin
 "$studio" team dispatch --workspace "$worker/workspace"
 ```
 
-Check the approved job ID, selection, target, revision and UTC times in the list. Before the start, dispatch prints **No job due.** Run that last command again within the window. Expect a receipt for the first due job. Each invocation handles at most one approval. Dispatch does not install a background process. For unattended operation, invoke it periodically from the worker’s own scheduler with the same trusted environment and private files. Keep the machine’s clock accurate. Use whole seconds and an explicit UTC offset. The worker checks the window before staging and after the database confirms the claim. A late confirmation leaves a running job for recovery without calling the target. The deadline limits dispatch of the job as a whole. An ongoing run may finish later.
+Check the approved job ID, selection, target, revision and UTC times in the list. Before the start, dispatch prints **No job due.** An idle dispatch can also remove worker history that you previously set to expire. Run that last command again within the window. Expect a receipt for the first due job. Each invocation handles at most one approval. Dispatch does not install a background process. For unattended operation, invoke it periodically from the worker’s own scheduler with the same trusted environment and private files. Keep the machine’s clock accurate. Use whole seconds and an explicit UTC offset. The worker checks the window before staging and after the database confirms the claim. A late confirmation leaves a running job for recovery without calling the target. The deadline limits dispatch of the job as a whole. An ongoing run may finish later.
 
 Approvals stay in the worker’s encrypted workspace. The approved target is a configured **name**. Changing its provider, destination, credentials or tools can change what happens. Remove the approval before any configuration changes. Keep unattended workers isolated from interactive workspaces.
 
@@ -116,6 +118,20 @@ Approvals stay in the worker’s encrypted workspace. The approved target is a c
 This removes a pending local approval. It does not cancel the server job or stop a running worker. A second approval cannot replace an existing schedule in the same workspace. Another explicit manual approval can start a queued job sooner. Restrict access to worker accounts.
 
 Dispatch removes the approval before trying to start the job. It checks the server state, current grants, encrypted request, approved revision and local configuration again. An expired window, missing key, connection problem or mismatch can consume an approval without starting a run. Check the original job ID before scheduling again. Recover a running job using the procedure below. Never schedule a replacement simply because the worker disconnected.
+
+### Check the window before leaving a worker unattended
+
+Use separate jobs on `demo-fixed` in a disposable team and encrypted worker workspace. Give yourself enough time to check each approval before it starts. Use the worker’s clock and inspect the original IDs on the server after every dispatch.
+
+| Change before dispatch | Expected result |
+| --- | --- |
+| Run `unschedule`, then wait until the start | The local list omits the approval. The server still shows a queued job. |
+| Wait until after the deadline | The worker reports expiry and consumes the approval. The job stays queued. |
+| Cancel the job on the server | Dispatch cannot claim the cancelled job. |
+| Remove the submitter’s start permission | The server cancels the job when the worker tries to claim it. |
+| Edit the worker’s copy of the published YAML | The revision check stops the launch. Restore the reviewed copy before testing another job. |
+
+Expect zero new local runs in all five cases. Cancel any leftover queued jobs on the server. Then approve a fresh job and dispatch within the window. Check that only one suite ran and a second dispatch reports **No job due.** With [summary sharing](#limit-an-environments-summaries) disabled before pickup, only the worker has the result. After restoring a worker backup, inspect `team scheduled` and remove old approvals before enabling dispatch.
 
 ## Submit from a service
 
@@ -238,6 +254,24 @@ INSERT INTO studio.retention_policy (org, clear_expired_summaries) VALUES ('clin
 ```
 
 Start the team server with both `--jobs` and `--retention`. The server clears up to 1,000 expired summaries per pass, earliest expiry first, in a separate transaction from request cleanup. The runtime can also invoke the function directly. Repeat the count to verify progress. For `Team summary cleanup failed`, check migration 009, role grants and database availability. The next pass retries. Set `clear_expired_summaries=false` to disable future clearing. Switching off sharing alone leaves unexpired ciphertext in place.
+
+## Expire local worker history
+
+On a dedicated encrypted worker, add `--retain-days 7` to **one** approved `team work` command to allow removal of its local runs after seven days. Use 1 to 3650 days. You can include it with `--at` and `--until`. Check `retain_days` in `team scheduled` before dispatch. Omit the option to keep history. Scenarios and submitters cannot set it.
+
+The period starts when the server confirms the result. A rejected or unconfirmed result keeps its local evidence. If you need `--recover`, specify the period again on that command. If the worker reports **Job finished. Local retention unconfirmed**, check the job and preserve the workspace. Do not launch a replacement.
+
+With your worker key still configured, stop dispatch and preview the next batch. To test, use the fictional booking suite and a disposable workspace. Wait until its retention period ends.
+
+```sh
+"$studio" team prune-worker --workspace "$worker/workspace"
+```
+
+Expect one eligible launch, zero removed and zero held. Review the backup and server status first. To remove this batch without dispatching a job, repeat the command with `--apply`. With no other jobs due, the next `team dispatch` also applies one batch automatically. Studio installs no background process.
+
+Each pass inspects up to ten expired launches, oldest first. The counts refer to whole launches. A pin, case source, change review, triage entry, additional grade, busy run, recording or non-worker member holds the entire launch for another day. The worker keeps the request IDs to prevent replay. Check the server by job ID after cleanup. The queue, shared summary policy, other jobs and backups are independent. Removal is permanent in the active workspace. It cannot recover disk space in every storage configuration.
+
+Keep dispatch stopped when restoring a backup. Reconcile the queue with the worker and check expired history and pending approvals before resuming. Before rolling back to an older worker, remove scheduled approvals that use `--retain-days`. Older workers cannot enforce expiry.
 
 ## Retire a dedicated worker workspace
 

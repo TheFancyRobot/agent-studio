@@ -1,4 +1,5 @@
 import asyncio
+import json
 import os
 from uuid import uuid4
 
@@ -163,3 +164,130 @@ def test_deadline_before_staging_and_during_claim_commit(tmp_path, monkeypatch):
         assert summary.results[0].verdict == "inconclusive"
     finally:
         w.resources.close()
+
+
+def test_worker_retention_protects_whole_launch_and_keeps_retry_ids(tmp_path, monkeypatch):
+    from agent_studio import team_schedule
+
+    key = tmp_path / "secret"
+    storage.keygen(key)
+    monkeypatch.setenv("STUDIO_KEY_FILE", str(key))
+    path = tmp_path / "worker"
+    init(path, examples=True)
+    w = Workspace(path)
+    try:
+        spec = team_jobs.Submission(
+            version=1, revision=w.project()["revision"], selection="booking"
+        )
+        args = (w, "team/one", spec, "demo-fixed")
+        asyncio.run(team_jobs.execute(*args, False, lambda: None))
+        first, second = ids = w.launch_ids("team/one")
+        team_schedule.prepare(w)
+        with w.db:
+            w.db.execute("INSERT INTO team_expiry VALUES ('team/one', 1)")
+        w.pin(first)
+        held = {"eligible": 0, "removed": 0, "held": 1}
+        assert team_schedule.prune(w, True) == held
+        assert w.get(second)["verdict"] == "pass"
+        assert team_schedule.prune(w, False)["held"] == 0
+        with w.db:
+            w.db.execute("UPDATE team_expiry SET expires=1")
+            w.db.execute("DELETE FROM pins")
+            w.db.execute(
+                "INSERT INTO case_sources VALUES ('fictional', 'one', ?, NULL)",
+                ('{"a":{"run":"' + second + '"}}',),
+            )
+        assert team_schedule.prune(w, True) == held
+        with w.db:
+            w.db.execute("UPDATE team_expiry SET expires=1")
+            w.db.execute("DELETE FROM case_sources")
+        assert team_schedule.prune(w, False) == {"eligible": 1, "removed": 0, "held": 0}
+        assert w.get(first)["actor"] == "team"
+        assert team_schedule.prune(w, True) == {"eligible": 1, "removed": 1, "held": 0}
+        assert w.launch_ids("team/one") == ids
+        assert not w.db.execute("SELECT id FROM runs").fetchall()
+        monkeypatch.setattr(w, "launch", lambda *a, **kw: pytest.fail("worker redialed"))
+        for recover in (True, False):
+            with pytest.raises(ValueError, match="Local worker evidence unavailable"):
+                asyncio.run(team_jobs.execute(*args, recover, lambda: None))
+    finally:
+        w.resources.close()
+
+
+def test_worker_retention_limits_the_batch_and_rechecks_held_launches(tmp_path, monkeypatch):
+    from agent_studio import team_schedule
+
+    key = tmp_path / "secret"
+    storage.keygen(key)
+    monkeypatch.setenv("STUDIO_KEY_FILE", str(key))
+    path = tmp_path / "worker"
+    init(path, examples=True)
+    w = Workspace(path)
+    try:
+        team_schedule.prepare(w)
+        edits = [
+            {"busy": True},
+            {"record": True},
+            {"actor": "api"},
+            {"triage": [{}]},
+            {"grades": [{}, {}]},
+        ]
+        with w.db:
+            for i in range(12):
+                run_id = uuid4().hex
+                ids = [run_id]
+                receipt = f"team/{i:02}"
+                run = {
+                    "actor": "team",
+                    "original_graded": True,
+                    "busy": False,
+                    "record": False,
+                    "launch": {"ids": ids},
+                    "grades": [{}],
+                }
+                if i < len(edits):
+                    run.update(edits[i])
+                w.db.execute("INSERT INTO runs VALUES (?,?)", (run_id, json.dumps(run)))
+                w.db.execute(
+                    "INSERT INTO requests VALUES (?,?,?)", (receipt, "fixture", json.dumps(ids))
+                )
+                w.db.execute("INSERT INTO team_expiry VALUES (?,1)", (receipt,))
+        assert team_schedule.prune(w, True) == {"eligible": 5, "removed": 5, "held": 5}
+        assert team_schedule.prune(w, True) == {"eligible": 2, "removed": 2, "held": 0}
+        assert w.db.execute("SELECT count(*) FROM runs").fetchone() == (5,)
+        with w.db:
+            w.db.execute("UPDATE team_expiry SET expires=1")
+        assert team_schedule.prune(w, False)["held"] == 5
+    finally:
+        w.resources.close()
+
+
+async def test_first_grade_after_interruption_is_a_regrade_for_retention(tmp_path, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from agent_studio import team_schedule
+
+    key = tmp_path / "key"
+    storage.keygen(key)
+    monkeypatch.setenv("STUDIO_KEY_FILE", str(key))
+    path = tmp_path / "worker"
+    init(path, examples=True)
+    w = Workspace(path)
+    try:
+        spec = team_jobs.Submission(
+            version=1, revision=w.project()["revision"], selection="confirm"
+        )
+        with monkeypatch.context() as patch:
+            patch.setattr(w, "grade", AsyncMock(side_effect=asyncio.CancelledError))
+            await team_jobs.execute(w, "team/retry", spec, "demo-fixed", False, lambda: None)
+        (run_id,) = w.launch_ids("team/retry")
+        assert not w.get(run_id)["original_graded"]
+        team_schedule.prepare(w)
+        with w.db:
+            w.db.execute("INSERT INTO team_expiry VALUES ('team/retry',1)")
+        w.rejudge(run_id)
+        await w.jobs[run_id]
+        assert team_schedule.prune(w, True)["held"] == 1
+        assert w.get(run_id)["verdict"] == "pass"
+    finally:
+        await w.stop()

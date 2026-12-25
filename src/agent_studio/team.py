@@ -109,7 +109,7 @@ def execute(operation, **args):
         from . import team_projects
 
         return team_projects.execute(operation, **args)
-    if operation in ("scheduled", "unschedule", "dispatch"):
+    if operation in ("scheduled", "unschedule", "dispatch", "prune-worker"):
         from . import team_schedule
 
         return team_schedule.execute(operation, **args)
