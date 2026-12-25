@@ -68,6 +68,8 @@ Both commands must succeed and print the same **file** ID. Record the **commit**
 
 In a local test, Studio on macOS ran the same [pickup test](/agent-studio/guides/vapi-pizza/#compare-a-ticket-lookup-with-pipecat) against two successive Linux deployments. We compared the file in each container with its GitHub revision. The [earlier build](https://github.com/TheFancyRobot/agent-studio/blob/ab9797b7f62140d3d9e3a663b4b24d15c17a6539245e79532ab48218b29a5146/examples/pipecat/booking.py) lacked `/tickets`. The [later build](https://github.com/TheFancyRobot/agent-studio/blob/ce18e76b6eeb0d9bbe5f5c8e90ebbd125e817b682be8d9a1312c13c601a13f20/examples/pipecat/booking.py) looked up ticket 417 at event 2 and answered at event 4.
 
+The same comparison also ran on three Ubuntu virtual machines on one Mac. Studio connected to the two agents over secure WebSockets. Each agent received one request, including retries with the same launch key. The files on both hosts still matched their Git revisions after the test. The CLI, REST and MCP results agreed after restart and rejudging.
+
 The comparison showed **Incomplete** and **0 of 1 comparable**. The first launch produced no answer to grade. A later pass needs a conclusive earlier failure to count as a recovery. In the [exported comparison](/agent-studio/guides/regressions/#automate-a-comparison), match each full `provenance.commit` and deployment label against the release records before drawing conclusions. Keep the file private.
 
 ## Triage a run
