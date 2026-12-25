@@ -606,8 +606,8 @@ async def test_spoken_timing_stays_with_its_reply(monkeypatch):
     assert again[0].data["voice_timing"]["recognition_ms"] >= 25
 
 
-async def test_pause_in_a_spoken_reply(monkeypatch):
-    from importlib.metadata import version
+@pytest.fixture
+async def speaking_bot(monkeypatch):
     from unittest.mock import AsyncMock
 
     pytest.importorskip("pipecat")
@@ -618,26 +618,78 @@ async def test_pause_in_a_spoken_reply(monkeypatch):
     monkeypatch.setattr("agent_studio.adapters.speak", AsyncMock())
     bot = Pipecat("ws://localhost", audio=True, listen=True)
     await bot.start()
-    transport = bot.client._transport()
+    return bot, bot.client._transport().input()
 
-    def replies():
-        bot.stream.rtvi_message_to_event({"type": "bot-started-speaking"})
+
+async def queue_correction(inbound):
+    from importlib.metadata import version
+
+    from pipecat.frames.frames import InputAudioRawFrame
+
+    if version("pipecat-ai") != "1.19.0":
+        pytest.skip("The buffer observer is specific to Pipecat 1.19.0")
+    await inbound.push_audio_frame(InputAudioRawFrame(b"\x01\x08" * 640, 16000, 1))
+
+
+@pytest.mark.parametrize("pause", ["speaking", "buffered", "between_polls"])
+async def test_pause_in_a_spoken_reply(pause, speaking_bot):
+    bot, inbound = speaking_bot
+
+    async def replies():
+        if pause == "speaking":
+            bot.stream.rtvi_message_to_event({"type": "bot-started-speaking"})
         yield {"type": "response", "text": "Friday"}
-        yield TimeoutError()
-        bot.stream.rtvi_message_to_event({"type": "bot-stopped-speaking"})
-        if version("pipecat-ai") == "1.19.0":
+        if pause == "speaking":
+            yield None
+            bot.stream.rtvi_message_to_event({"type": "bot-stopped-speaking"})
+        else:
             # The stop message can arrive ahead of the paced correction.
-            queued = transport.input()._bot_pcm
-            queued.extend(bytes(1280) + b"\x01\x08" * 640)
-            yield TimeoutError()
-            queued[:] = bytes(1280)
-            # The input task has dequeued the audio. VAD has not opened the segment yet.
-            yield TimeoutError()
+            await queue_correction(inbound)
+            if pause == "buffered":
+                yield None
+            inbound._bot_pcm[:] = bytes(1280)
+        # The last frame has left the buffer but voice detection has not caught up.
+        yield None
         yield {"type": "response", "text": "Correction, Monday"}
-        yield TimeoutError()
+        yield None
 
-    bot.stream.next_any = AsyncMock(side_effect=replies())
+    events = replies()
+
+    async def next_event(_):
+        if (event := await anext(events)) is None:
+            raise TimeoutError
+        return event
+
+    bot.stream.next_any = next_event
     assert [e.text async for e in bot.turn("When?")] == ["Friday", "Correction, Monday"]
+
+
+async def test_queued_correction_precedes_missed_interruption(speaking_bot, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    bot, inbound = speaking_bot
+    append = bot.stream.append
+    await append({"type": "response", "text": "Friday"})
+
+    async def dispatch(event):
+        await append(event)
+        if event["type"] == "studio_dispatch":
+            bot.stream.append = append
+            await queue_correction(inbound)
+            inbound._bot_pcm.clear()
+            await append({"type": "response", "text": "Correction, Monday"})
+
+    async def play(_):
+        await append({"type": "response", "text": "Understood"})
+
+    bot.stream.append = dispatch
+    bot.client.play = play
+    monkeypatch.setattr("agent_studio.adapters.synthesize", AsyncMock(return_value=b"follow-up"))
+    pair = {"text": "When?", "interrupt": "Thanks", "after_ms": 100}
+    events = [e async for e in bot.turn(pair)]
+    assert [e.kind for e in events] == ["agent", "agent", "interruption", "agent"]
+    assert events[1].text == "Correction, Monday"
+    assert events[2].data["status"] == "missed"
 
 
 @pytest.mark.parametrize("supported", [True, False])

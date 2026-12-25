@@ -266,7 +266,17 @@ class Pipecat:
                 def _transport(self):
                     transport = super()._transport()
                     transport._params.serializer = packets
-                    self._stream.queued_audio = transport.input()._bot_pcm
+                    inbound = transport.input()
+                    self._stream.queued_audio = inbound._bot_pcm
+                    push = inbound.push_audio_frame
+
+                    async def received(frame):
+                        # A short correction can enter and leave the queue between quiet checks.
+                        if any(frame.audio):
+                            self._stream.draining = True
+                        await push(frame)
+
+                    inbound.push_audio_frame = received
                     packets.observe(transport.output())
                     return transport
 
@@ -398,7 +408,7 @@ class Pipecat:
         # An LLM stop is only an inference boundary. A short quiet window
         # collects follow-ups, but never expires while a known tool is running.
         quiet_at = None
-        draining = False
+        self.stream.draining = False
         answered = False
         pending = {}
         interruptions = 0
@@ -415,15 +425,15 @@ class Pipecat:
                     raise
                 if interrupt_at is None:
                     if self.listen and not self.stream.bot_transcribed:
-                        draining = True
-                    elif draining:
+                        self.stream.draining = True
+                    elif self.stream.draining:
                         # The last frame leaves the buffer before voice detection sees it.
-                        draining = False
+                        self.stream.draining = False
                         quiet_at = time.monotonic() + 0.8
                         continue
                     if (
                         pending
-                        or draining
+                        or self.stream.draining
                         or ((followup is not None or self.live) and self.stream.bot_speaking)
                     ):
                         quiet_at = time.monotonic() + 0.25
@@ -456,8 +466,8 @@ class Pipecat:
                         or self.stream.latest_event_times.get("bot_started_speaking") != started
                     ):
                         continue
-                elif self.listen and not self.stream.bot_transcribed:
-                    draining = True
+                elif self.listen and (self.stream.draining or not self.stream.bot_transcribed):
+                    self.stream.draining = True
                     continue
                 elif (
                     pending
@@ -584,8 +594,8 @@ class Pipecat:
                         **event["timing"],
                     }
                 prepare_ms = None
+                self.stream.draining = not self.stream.bot_transcribed
                 yield Event(kind="agent", text=event["text"], data=data)
-                draining = False
                 quiet_at = time.monotonic() + 0.8
 
 
