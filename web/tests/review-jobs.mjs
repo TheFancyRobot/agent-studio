@@ -103,6 +103,13 @@ try {
   await expect(alice.getByRole("alert")).toContainText("Trace unavailable");
   await expect(alice.getByText("Inspect events")).toHaveCount(0);
   expect(downloads).toEqual([]);
+  await expect(refresh).toBeEnabled();
+  await refresh.press("Enter");
+  await expect(alice.getByText("Human review · No decision")).toBeVisible();
+  await expect(
+    alice.getByText("reschedule · error · inconclusive"),
+  ).toBeVisible();
+  await expect(alice.getByText("Inspect events")).toHaveCount(0);
   await expect(bob.getByRole("button", { name: "Queue test" })).toHaveCount(0);
   const other = await bob.context().newPage();
   await other.goto(url);

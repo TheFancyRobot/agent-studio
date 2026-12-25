@@ -263,6 +263,8 @@ If confirmation fails or the reply is lost, preview the same job again. Check th
 
 Choose **Check status** on the job, then **View shared trace** and **Inspect events**. Expect event numbers, types, turns and parent links. **Download redacted trace** checks access again and saves only the file. The ordinary receipt, service status response and human review omit the file.
 
+If access changes while the preview is open, the download can fail with **Trace unavailable**. The preview closes. Once the queue refreshes, choose **Check status** on the same job. If only trace sharing was disabled, the summary and any permitted review are still available. You do not need another run.
+
 For a [service client](#submit-from-a-service), use the same job ID and key file.
 
 ```sh
