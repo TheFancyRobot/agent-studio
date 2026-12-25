@@ -200,7 +200,10 @@ export function Regressions({
           )}
           <h3 ref={summary} tabIndex={-1}>
             <span className="sr-only">Launch comparison summary&nbsp;</span>
-            <span aria-live={announce ? "polite" : undefined}>{counts}</span>
+            {/* Orca can skip inline text when Firefox inserts the results table. */}
+            <span className="block" aria-live={announce ? "polite" : undefined}>
+              {counts}
+            </span>
           </h3>
         </div>
       )}

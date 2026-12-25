@@ -216,6 +216,7 @@ for (const theme of ["light", "dark"] as const) {
     await expect(announcement).toHaveText(
       "1 regressed · 0 recovered · 2 of 2 comparable · 0 unmatched",
     );
+    await expect(announcement).toHaveCSS("display", "block");
     expect(await announcement.evaluate((node) => node.childNodes.length)).toBe(
       1,
     );
