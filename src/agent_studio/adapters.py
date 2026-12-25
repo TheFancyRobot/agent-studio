@@ -17,7 +17,7 @@ from .evaluation import InferenceError
 from .plugins import check_plugin, entry_points, load_role
 from .providers import hosted, profile_names, recognition_service, speak, synthesize
 from .sdk import MAX_EVENT_SIZE, SDK_VERSION, Adapter, Event, Inference
-from .verification import VOICE_TIMING_CLOCK, VOICE_TIMING_DEFINITION
+from .verification import VOICE_TIMING_CLOCK, VOICE_TIMING_DEFINITION, VOICE_TIMING_STAGES
 
 
 class Demo:
@@ -255,7 +255,22 @@ class Pipecat:
 
         audio = self.audio
         results = self.results
-        speech = recognition_service() if self.listen else None
+        packets = None
+        client = EvalClient
+        if self.listen and version("pipecat-ai") == "1.19.0":
+            from .pipecat_timing import ReplyPackets
+
+            packets = ReplyPackets()
+
+            class TimedClient(EvalClient):
+                def _transport(self):
+                    transport = super()._transport()
+                    transport._params.serializer = packets
+                    packets.observe(transport.output())
+                    return transport
+
+            client = TimedClient
+        speech = recognition_service(packets) if self.listen else None
 
         class StudioStream(EvalEventStream):
             last_final = None
@@ -265,6 +280,8 @@ class Pipecat:
                 self.last_final = None
                 self.segments = 0
                 super().input_sent()
+                if packets:
+                    packets.begin(self.bot_speaking)
 
             def recognized(self, service, frame):
                 # Pipecat tags transcripts with the audio start, even when STT runs later.
@@ -273,14 +290,17 @@ class Pipecat:
                     self.input_sent_at, self.talked_over_until or 0
                 ):
                     self.segments += 1
-                    self.sample = (frame.text.strip(), frame.result["recognition_ms"])
+                    self.sample = (
+                        frame.text.strip(),
+                        {k: frame.result.get(k) for k in VOICE_TIMING_STAGES[1:]},
+                    )
 
             async def append(self, event):
                 # More than one pending segment makes later matches ambiguous until the next send.
                 if event["type"] == "response" and self.segments == 1:
-                    text, ms = self.sample
+                    text, timing = self.sample
                     if text == event["text"].strip():
-                        event["recognition_ms"] = ms
+                        event["timing"] = timing
                         self.segments = 0
                 await super().append(event)
 
@@ -318,7 +338,7 @@ class Pipecat:
         self.stream = StudioStream(bot_audio=self.listen, trace=trace)
         if speech:
             speech.add_event_handler("on_before_push_frame", self.stream.recognized)
-        self.client = EvalClient(
+        self.client = client(
             self.url,
             session_params=EvalSessionParams(record_path=self.record_path),
             params=EvalClientParams(
@@ -535,15 +555,12 @@ class Pipecat:
             ):
                 answered = True
                 data = {"source": "audio"}
-                if "recognition_ms" in event:
+                if "timing" in event:
                     data["voice_timing"] = {
                         "definition": VOICE_TIMING_DEFINITION,
                         "clock": VOICE_TIMING_CLOCK,
                         "caller_prepare_ms": prepare_ms,
-                        "caller_end_to_first_audio_ms": None,
-                        "reply_packet_span_ms": None,
-                        "reply_end_to_recognition_ms": None,
-                        "recognition_ms": event["recognition_ms"],
+                        **event["timing"],
                     }
                 prepare_ms = None
                 yield Event(kind="agent", text=event["text"], data=data)

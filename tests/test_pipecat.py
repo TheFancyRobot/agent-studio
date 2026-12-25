@@ -515,14 +515,13 @@ async def test_tool_can_finish_after_the_only_reply(completion, tool_only):
 async def test_spoken_timing_stays_with_its_reply(monkeypatch):
     import time
     from collections import deque
-    from unittest.mock import AsyncMock, Mock
+    from unittest.mock import AsyncMock
 
     pytest.importorskip("pipecat")
     from pipecat.evals import client
 
-    fake = AsyncMock()
-    create = Mock(spec=client.EvalClient, return_value=fake)
-    monkeypatch.setattr(client, "EvalClient", create)
+    monkeypatch.setattr(client.EvalClient, "start", AsyncMock())
+    monkeypatch.setattr(client.EvalClient, "handshake", AsyncMock())
     monkeypatch.setenv("STUDIO_STT_MODEL", "fixture")
 
     async def prepare(_):
@@ -539,7 +538,7 @@ async def test_spoken_timing_stays_with_its_reply(monkeypatch):
     monkeypatch.setattr("agent_studio.providers.transcribe", transcribe)
     bot = Pipecat("ws://localhost", audio=True, listen=True)
     await bot.start()
-    speech = create.call_args.kwargs["bot_stt"]
+    speech = bot.client._bot_stt
     starts = deque()
     client._tag_bot_segments(speech, starts)
 
@@ -582,7 +581,7 @@ async def test_spoken_timing_stays_with_its_reply(monkeypatch):
         await bot.stream.bot_turn_stopped("same")
         await bot.stream.bot_turn_stopped("same")
 
-    fake.play.side_effect = play
+    monkeypatch.setattr(bot.client, "play", play)
     replies = [e async for e in bot.turn("hello")]
     assert [e.text for e in replies] == [
         "first",
@@ -605,3 +604,158 @@ async def test_spoken_timing_stays_with_its_reply(monkeypatch):
     assert all(event.data == {"source": "audio"} for event in replies[2:])
     again = [e async for e in bot.turn("next")]
     assert again[0].data["voice_timing"]["recognition_ms"] >= 25
+
+
+@pytest.mark.parametrize("supported", [True, False])
+async def test_wire_packets_match_the_recognized_clip(monkeypatch, supported):
+    import time
+    from importlib.metadata import version
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from websockets import State
+
+    pytest.importorskip("pipecat")
+    from pipecat.audio.utils import pcm_to_wav
+    from pipecat.evals.client import EvalClient
+    from pipecat.frames.frames import InterruptionFrame, OutputAudioRawFrame, TTSStoppedFrame
+
+    if not supported:
+        monkeypatch.setattr("agent_studio.adapters.version", lambda _: "1.19.1")
+    now = time.monotonic() - 1
+    monkeypatch.setattr("agent_studio.pipecat_timing.monotonic", lambda: now)
+
+    monkeypatch.setattr(EvalClient, "start", AsyncMock())
+    monkeypatch.setattr(EvalClient, "handshake", AsyncMock())
+    monkeypatch.setenv("STUDIO_STT_MODEL", "fixture")
+    monkeypatch.setattr("agent_studio.providers.transcribe", AsyncMock(return_value="Friday"))
+    bot = Pipecat("ws://localhost", audio=True, listen=True)
+    await bot.start()
+    transport = bot.client._transport()
+    output = transport.output()
+    silence = bytes(1280)
+    output._sample_rate = 16000
+    pushed = asyncio.Event()
+
+    @output.event_handler("on_before_push_frame")
+    async def observe(_, frame):
+        if isinstance(frame, OutputAudioRawFrame):
+            pushed.set()
+
+    async def drain(*, failed=False, connected=True, next_input=False):
+        nonlocal now
+
+        async def write(message):
+            if next_input:
+                bot.stream.input_sent()
+                output._pending.extend(last)
+                await output.push_frame(TTSStoppedFrame())
+            if failed:
+                raise OSError()
+
+        send = AsyncMock(side_effect=write)
+        output._session._websocket = SimpleNamespace(
+            send=send, state=State.OPEN if connected else State.CLOSED
+        )
+        output._pending.extend(first)
+        await output.push_frame(TTSStoppedFrame())
+        now += 0.060
+        pushed.clear()
+        output._send_task = asyncio.create_task(output._send_task_handler())
+        try:
+            await asyncio.wait_for(pushed.wait(), 1)
+        finally:
+            output._send_task.cancel()
+            await asyncio.gather(output._send_task, return_exceptions=True)
+        assert output._pending == (last if next_input else b"")
+        assert send.await_count == int(connected)
+
+    first, last = b"\x01\x08" * 640, b"\x02\x09" * 640
+
+    async def packet(data, rate=16000):
+        (frame,) = await transport._params.serializer.deserialize(
+            json.dumps(
+                {
+                    "label": "rtvi-ai",
+                    "type": "eval-bot-audio",
+                    "data": {"audio": base64.b64encode(data).decode(), "sampleRate": rate},
+                }
+            )
+        )
+        return frame.audio
+
+    async def recognize(samples):
+        wav = pcm_to_wav(samples, 16000)
+        async for result in bot.client._bot_stt.run_stt(wav):
+            return result.result
+
+    bot.stream.input_sent()
+    await drain()
+    await packet(silence)
+    now += 0.030
+    await packet(first)
+    now += 0.040
+    await packet(last)
+    now += 0.050
+    await packet(silence)
+    timing = await recognize(silence + first + silence + last + silence)
+    if not supported or version("pipecat-ai") != "1.19.0":
+        assert set(timing) == {"recognition_ms"}
+        return
+    assert timing["caller_end_to_first_audio_ms"] == 30
+    assert timing["reply_packet_span_ms"] == 40
+    assert timing["reply_end_to_recognition_ms"] >= 870
+    assert set(await recognize(silence + first + last)) == {"recognition_ms"}
+
+    bot.stream.input_sent()
+    await packet(first)
+    await packet(last)
+    # A second reply already in the playout buffer makes the first clip ambiguous.
+    assert set(await recognize(first)) == {"recognition_ms"}
+    bot.stream.input_sent()
+    await packet(last)
+    await drain()
+    timing = await recognize(last)
+    assert timing["caller_end_to_first_audio_ms"] is None
+    assert timing["reply_packet_span_ms"] == 0
+
+    bot.stream.input_sent()
+    await packet(first)
+    await output.push_frame(InterruptionFrame())
+    assert set(await recognize(first)) == {"recognition_ms"}
+
+    for failure in ({"failed": True}, {"connected": False}):
+        bot.stream.input_sent()
+        await drain(**failure)
+        now += 0.020
+        await packet(first)
+        assert (await recognize(first)).get("caller_end_to_first_audio_ms") is None
+
+    bot.stream.input_sent()
+    await packet(first)
+    await transport._params.serializer.deserialize(
+        json.dumps({"label": "rtvi-ai", "type": "bot-interrupted", "data": {}})
+    )
+    await packet(last)
+    assert set(await recognize(first + last)) == {"recognition_ms"}
+
+    bot.stream.input_sent()
+    await drain(next_input=True)
+    now += 0.030
+    await packet(first)
+    assert (await recognize(first))["caller_end_to_first_audio_ms"] is None
+
+    # Converting to 16 kHz can spill samples from the reply into a silent packet.
+    bot.stream.input_sent()
+    clip = await packet(b"\0\x15" * 480, 24000)
+    now += 0.020
+    clip += await packet(bytes(960), 24000)
+    assert (await recognize(clip))["reply_packet_span_ms"] == 0
+
+    bot.stream.input_sent()
+    await packet(first)
+    monkeypatch.setattr(
+        "pipecat.evals.serializer.EvalClientSerializer._resample", AsyncMock(return_value=b"")
+    )
+    await packet(last, 24000)
+    assert set(await recognize(first)) == {"recognition_ms"}
