@@ -60,11 +60,13 @@ Restart the [team server](/agent-studio/reference/team-projects/#show-the-publis
 ## Submit a test in the browser
 
 1. Sign in, open **Details** beside **booking / sandbox** and verify the revision. Choose the **booking** suite under **Scenario or suite**.
-2. Choose **Queue test** and then **Copy receipt**. Send the organization, project, environment, selection, version, state, job ID and next step to the worker operator through a trusted channel. Copy before leaving the panel, especially if you cannot read recent jobs. The receipt omits targets and results. If clipboard access fails, use the selected text under **Copy manually**. Keep the organization key and credentials private.
+2. Choose **Queue test** and check for **Job accepted**. A screen reader can read the scope, selection, version and next step when the receipt gets focus. Acceptance alone does not start a test. Use **Copy receipt** to send those details, the state and the full job ID to the worker operator through a trusted channel. Copy before leaving the panel, especially if you cannot read recent jobs. The receipt omits targets and results. If clipboard access fails, use the selected text under **Copy manually**. Keep the organization key and credentials private.
 3. Choose **Refresh queue** to reload the published catalog and see up to 20 recent jobs. For an older request, open **Find a job by ID**, enter the full UUID and choose **Check by ID**. A queued job can have a local scheduled approval. Check with the worker operator before approving it again. **Running** means a worker has claimed it.
 4. After the worker finishes, choose **Check status** on its row. Expect two results showing **completed** and **pass** with the demo target. A finished job can also contain failed or inconclusive evaluations. Check execution and verdict separately.
 
 You need `project.read` and `run.start` to submit, `run.cancel` to cancel, and `project.read` and `evidence.read` to see the environment’s results. A tester can cancel another tester’s queued job in that environment. To withdraw a queued request, open **Review cancellation** in the list or check the ID. Compare the scope, ID, version, selection and state with the receipt before choosing **Confirm cancellation**. If you can cancel without reading evidence, use **Find a job by ID → Review cancellation** and verify the scope and ID with the requester. Studio keeps the selection, version and status private during this review. Only queued jobs can be withdrawn. If a worker claims one first, check with the operator. Cancellation cannot stop an active call.
+
+Studio checks current read access before showing shared job details. If you move to another control during lookup, focus stays there and a screen reader can announce the job state and next step. For a running job, listen for **Check again for results**. For a cancellation without evidence access, listen for **Verify this ID with the requester**. The full ID is separate so you can read or select it when ready.
 
 Use **Refresh access** after permission changes. A finished job without a shared summary has an unknown outcome here. Check retention and sharing with your operator.
 
@@ -284,7 +286,7 @@ INSERT INTO studio.grants VALUES
 Expect one updated environment. Restart as above.
 
 1. As Alice, choose **Check status** on a finished job with a shared summary. Enter `bob` under **Reviewer account label** and choose **Assign reviewer**. Use the part before `@` in the reviewer’s sign-in label. Studio checks that this person can read and grade in the same environment.
-2. Expect **Assigned to bob**. Use **Copy receipt** to pass the job ID to Bob through an approved channel. The receipt omits the assignment and decision.
+2. Expect **Assigned to bob**. A screen reader can announce the current human decision and assignment with the job state. Use **Copy receipt** to pass the job ID to Bob through an approved channel. The copied text omits the assignment and decision.
 3. As Bob, check that job ID and look for **Assigned to you**. Save a review if appropriate. Other readers see the assignment status. Only coordinators can see someone else’s label.
 4. As Alice, check the job again. Enter another eligible label and choose **Change reviewer**, or choose **Unassign**. The decision stays in place.
 

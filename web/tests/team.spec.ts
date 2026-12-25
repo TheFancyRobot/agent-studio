@@ -212,21 +212,60 @@ test("review an older job by ID before a worker wins the race", async ({
   await field.press("Tab");
   await expect(page.getByText(/full job UUID/)).toBeVisible();
   await field.fill(id);
-  await button(page, "Check by ID").click();
-  await expect(page.getByText(/older · v4/)).toBeVisible();
+  const find = page.getByText("Find a job by ID");
+  const notice = page
+    .getByRole("region", { name: "Team queue" })
+    .locator('[aria-live="polite"]');
+  async function delayedLookup(state: string, next: string) {
+    const refresh = Promise.withResolvers<void>();
+    await page.route(
+      "**/recent",
+      async (route) => {
+        await refresh.promise;
+        await route.fallback();
+      },
+      { times: 1 },
+    );
+    const refreshing = page.waitForRequest("**/recent");
+    await button(page, "Check by ID").click();
+    await refreshing;
+    await find.focus();
+    await expect(notice).toBeEmpty();
+    await expect(page.getByText(/older · v4/)).toHaveCount(0);
+    refresh.resolve();
+    const name = "older · v4 · Job " + state;
+    const receipt = page.getByRole("region", { name });
+    await expect(receipt.getByText(next, { exact: true })).toBeVisible();
+    await expect(find).toBeFocused();
+    await expect(notice).toHaveText(name + ". " + next);
+  }
+  await delayedLookup(
+    "queued",
+    "Ask the operator to check for a scheduled approval before starting this job.",
+  );
   const confirm = button(page, "Confirm cancellation");
   await expect(confirm).toBeVisible();
   expect(cancels).toBe(0);
   await field.fill("b".repeat(32));
   await expect(confirm).toHaveCount(0);
+  await expect(notice).toBeEmpty();
   await field.fill(id);
   await field.press("Enter");
   await confirm.press("Enter");
   await expect(page.getByRole("alert")).toContainText("already running");
-  await button(page, "Check by ID").click();
-  await expect(page.getByText(/approved/)).toBeVisible();
+  await delayedLookup(
+    "running",
+    "Worker approved and claimed this job. Check again for results.",
+  );
   await expect(confirm).toHaveCount(0);
   expect(cancels).toBe(1);
+  await page.route("**/recent", (route) =>
+    route.fulfill({ json: { can_read: false, can_cancel: true, jobs: [] } }),
+  );
+  await button(page, "Check by ID").press("Enter");
+  await expect(button(page, "Review cancellation")).toBeEnabled();
+  await expect(page.getByText(/older · v4/)).toHaveCount(0);
+  await expect(button(page, "Copy receipt")).toHaveCount(0);
 });
 
 test("submit-only handoff contains the original scope and no private data", async ({
@@ -234,15 +273,37 @@ test("submit-only handoff contains the original scope and no private data", asyn
   context,
 }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const submitted: string[] = [];
   await page.route("**/submit", (route) => {
+    submitted.push(route.request().postDataJSON().selection);
     expect(route.request().headers()["x-studio-context"]).toBe("first");
     return route.fulfill({ json: { id, state: "accepted", version: 7 } });
   });
   await page.goto("https://studio.test");
   const details = button(page, "Details for demo / dev");
   await details.click();
-  await page.getByLabel("Scenario or suite").selectOption("sample");
+  const selection = page.getByLabel("Scenario or suite");
+  await expect(selection).toHaveAttribute("aria-required", "true");
+  await expect(button(page, "Queue test")).toBeDisabled();
+  await selection.evaluate((el: HTMLSelectElement) => el.form!.requestSubmit());
+  await selection.selectOption("sample");
   await button(page, "Queue test").click();
+  const receipt = page.getByRole("region", {
+    name: "sample · v7 · Job accepted",
+  });
+  await expect(receipt).toBeFocused();
+  expect(submitted).toEqual(["sample"]);
+  await expect(selection).toHaveValue("");
+  await expect(selection).toBeEnabled();
+  await expect(selection.and(page.locator(":invalid"))).toHaveCount(0);
+  await expect(
+    page
+      .getByRole("region", { name: "Team queue" })
+      .locator('[aria-live="polite"]'),
+  ).toBeEmpty();
+  await expect(receipt).toHaveAccessibleDescription(
+    /^north \/ demo \/ dev Ask the operator/,
+  );
   await button(page, "Copy receipt").press("Enter");
   await expect(page.getByText("Copied", { exact: true })).toBeVisible();
   const copied = await page.evaluate(() => navigator.clipboard.readText());
@@ -294,6 +355,7 @@ test("an expired cookie during sign-out offers a session check", async ({
   await page.route("**/session", (route) => route.fulfill({ body: "null" }));
   await button(page, "Sign out").press("Enter");
   await expect(page.getByRole("alert")).toContainText("Sign-out unconfirmed");
+  await expect(page.getByText("Signed out.")).toHaveCount(0);
   await expect(page.getByRole("alert")).toContainText("Retry");
   await expect(button(page, "Sign out")).toBeDisabled();
   await expect(page.getByText("alice@north")).toHaveCount(0);
@@ -328,5 +390,9 @@ test("retry verifies the replacement account before enabling sign-out", async ({
   expect(sent).toEqual(["first"]);
   await logout.click();
   await expect(button(page, "Sign in with a passkey")).toBeEnabled();
+  await expect(page.getByText("Signed out.")).toHaveAttribute(
+    "aria-live",
+    "polite",
+  );
   expect(sent).toEqual(["first", "replacement"]);
 });

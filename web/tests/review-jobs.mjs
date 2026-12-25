@@ -30,7 +30,10 @@ async function signIn(file, name, colorScheme) {
   const input = page.getByLabel("Invitation code");
   await input.fill(readFileSync(file, "utf8"));
   await input.press("Enter");
-  await expect(page.getByRole("status")).toContainText("Passkey saved");
+  await expect(page.getByText(/Passkey saved/)).toHaveAttribute(
+    "aria-live",
+    "polite",
+  );
   await page
     .getByRole("button", { name: "Sign in with a passkey" })
     .press("Enter");
@@ -55,8 +58,8 @@ async function results(page) {
   ).toBeVisible();
   const result = queue.getByRole("region", { name: "Job finished" });
   await expect(result).toBeFocused();
-  await expect(result.getByRole("status")).toContainText(
-    "Human review · No decision",
+  await expect(result).toHaveAccessibleDescription(
+    /Review the shared results in Studio\. Human review · No decision/,
   );
   const view = result.getByRole("button", { name: "View shared trace" });
   await expect(result.getByText("Inspect events")).toHaveCount(0);
@@ -119,6 +122,11 @@ try {
   await expect(
     alice.getByRole("region", { name: "Job finished" }),
   ).toBeFocused();
+  await expect(
+    alice.getByRole("region", { name: "Job finished" }),
+  ).toHaveAccessibleDescription(
+    /Human review · No decision · Assigned to bob$/,
+  );
   await expect(alice.getByText("Human review · No decision")).toBeVisible();
   await check.press("Enter");
   await expect(bob.getByText("Assigned to you")).toBeVisible();
@@ -134,15 +142,38 @@ try {
   const updated = bob.getByRole("region", { name: "Job finished" });
   await expect(updated).toBeFocused();
   await expect(updated.getByText("Inspect events")).toHaveCount(0);
-  await expect(updated.getByRole("status")).toHaveText(
-    "Human review · Needs work · Assigned to you",
+  await expect(updated).toHaveAccessibleDescription(
+    /Human review · Needs work · Assigned to you$/,
   );
   await other.getByLabel("Review outcome").selectOption("pass");
   await other.getByRole("button", { name: "Save review" }).press("Enter");
   await expect(other.getByRole("alert")).toContainText("Check status");
   await expect(recheck).toBeEnabled();
+  const pending = Promise.withResolvers();
+  await other.route(
+    "**/recent",
+    async (route) => {
+      await pending.promise;
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  const checking = other.waitForRequest("**/recent");
   await recheck.press("Enter");
-  await expect(other.getByText("Human review · Needs work")).toBeVisible();
+  await checking;
+  const find = other.getByText("Find a job by ID");
+  await find.focus();
+  const queue = other.getByRole("region", { name: "Team queue" });
+  const notice = queue.locator('[aria-live="polite"]');
+  await expect(notice).toBeEmpty();
+  pending.resolve();
+  await expect(notice).toHaveText(
+    "reschedule · v1 · Job finished. Review the shared results in Studio. Human review · Needs work · Assigned to you",
+  );
+  await expect(find).toBeFocused();
+  await expect(
+    queue.getByRole("region", { name: "Human review" }),
+  ).toContainText("Human review · Needs work");
   await bob.route(
     "**/review",
     async (route) => {

@@ -100,15 +100,14 @@ type Scope = {
   setPending: (request?: Pending) => void;
 };
 
-function ReceiptDetails({
-  receipt,
-  scope,
-}: {
-  receipt: Receipt;
-  scope: string;
-}) {
-  const { id, state, selection, version, summary } = receipt;
-  const next = {
+function receiptTitle({ selection, version, state }: Receipt) {
+  return [selection, version && "v" + version, "Job " + state]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+function receiptNext({ state, summary }: Receipt) {
+  return {
     accepted:
       "Ask the operator to check this ID before approval. Acceptance alone does not start a test.",
     queued:
@@ -119,44 +118,34 @@ function ReceiptDetails({
       : "No shared summary. Check sharing and retention with your operator.",
     cancelled: "No further action needed.",
   }[state];
-  const detail = [
-    scope,
-    selection,
-    version && "v" + version,
-    "Job " + state,
-    id,
-    next,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+}
+
+function ReceiptDetails({
+  receipt,
+  scope,
+  title,
+}: {
+  receipt: Receipt;
+  scope: string;
+  title: string;
+}) {
+  const { id } = receipt;
+  const next = receiptNext(receipt);
+  const detail = [scope, title, id, next].join(" · ");
   return (
     <>
-      <div
-        className="space-y-1"
-        role={receipt.review || receipt.has_trace ? undefined : "status"}
-      >
-        <p>{scope}</p>
-        <p>
-          {selection && selection + " · "}
-          {version && "v" + version + " · "}Job {state}
-        </p>
+      <div className="space-y-1">
+        <p id="receipt-scope">{scope}</p>
+        <p id="receipt-title">{title}</p>
         <code className="select-all">{id}</code>
-        <p>{next}</p>
+        <p id="receipt-next">{next}</p>
       </div>
       <Copy key={detail} label="Copy receipt" value={detail} />
     </>
   );
 }
 
-function JobReview({
-  value,
-  save,
-  assign,
-}: {
-  value: NonNullable<Receipt["review"]>;
-  save: (decision: string) => void;
-  assign: (label: string | null) => void;
-}) {
+function reviewStatus(value: NonNullable<Receipt["review"]>) {
   const { assignment } = value;
   const outcome = value.decision ? decisions[value.decision] : "No decision";
   const reviewer =
@@ -169,13 +158,26 @@ function JobReview({
       unassigned: "No reviewer assigned",
       unavailable: "Assigned reviewer unavailable",
     }[assignment.state];
+  return ["Human review", outcome, reviewer].filter(Boolean).join(" · ");
+}
+
+function JobReview({
+  value,
+  save,
+  assign,
+}: {
+  value: NonNullable<Receipt["review"]>;
+  save: (decision: string) => void;
+  assign: (label: string | null) => void;
+}) {
+  const { assignment } = value;
   return (
     <section
       aria-label="Human review"
       className="space-y-2 border-t border-base-300 pt-3"
     >
-      <p role="status" className="font-medium wrap-anywhere">
-        {["Human review", outcome, reviewer].filter(Boolean).join(" · ")}
+      <p id="review-status" className="font-medium wrap-anywhere">
+        {reviewStatus(value)}
       </p>
       {value.reviewed_at && (
         <p className="muted">
@@ -286,6 +288,7 @@ function TeamQueue({
       lookup,
     );
   const confirmation = useRef<HTMLDivElement>(null);
+  const notice = useRef<HTMLDivElement>(null);
   const [validate, setValidate] = useState(false);
   const [review, setReview] = useState("");
   const [newRequest, setNewRequest] = useState(false);
@@ -302,13 +305,29 @@ function TeamQueue({
     setSelection("");
   }
   const [receipt, setReceipt] = useState<Receipt>();
+  const title = receipt
+    ? receiptTitle(receipt)
+    : review &&
+      `${scope} · Verify this ID with the requester. Job details are private.`;
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
-  useEffect(() => {
-    // A slow refresh must not steal focus from the user's next control.
+  const sharedReview = !busy && receipt?.summary && receipt.review;
+  const announcement = [
+    receipt ? title + ". " + receiptNext(receipt) : title,
+    sharedReview && reviewStatus(sharedReview),
+  ]
+    .filter(Boolean)
+    .join(" ");
+  useLayoutEffect(() => {
+    // Orca can miss a live region mounted with its message.
+    if (notice.current)
+      notice.current.textContent =
+        document.activeElement === document.body ? "" : announcement;
+  }, [announcement]);
+  useLayoutEffect(() => {
+    // Focus the receipt when it appears, unless the user has moved on.
     if (
-      !busy &&
-      (receipt || error || review) &&
+      (receipt || (!busy && (error || review))) &&
       document.activeElement === document.body
     )
       confirmation.current?.focus();
@@ -328,7 +347,7 @@ function TeamQueue({
     value?: string | null,
   ) {
     const operation = action === "download" ? "trace" : action;
-    const reading = operation === "status" || operation === "trace";
+    let shared: Receipt | undefined;
     let file: Trace | undefined;
     const assigning = action === "assign";
     const outcome = (action === "review" || assigning) && receipt?.review;
@@ -377,13 +396,11 @@ function TeamQueue({
               throw new Error("unavailable");
             file = result.trace.file;
           }
-          setReceipt(
-            request
-              ? { ...result, selection: request.spec.selection }
-              : action === "cancel"
-                ? { id: result.id, state: result.state }
-                : result,
-          );
+          if (request)
+            setReceipt({ ...result, selection: request.spec.selection });
+          else if (action === "cancel")
+            setReceipt({ id: result.id, state: result.state });
+          else shared = result;
           confirmed = true;
           if (request || result.id === pending?.id) clearPending();
         } catch (e) {
@@ -425,12 +442,12 @@ function TeamQueue({
       if (!active.current) return;
       const list: Queue = await send(path + "/recent");
       if (!active.current) return;
-      if (
-        (!list.can_read && (reading || outcome)) ||
-        (!list.can_start && action === "submit")
-      )
-        setReceipt(undefined);
-      if (list.can_read && file) downloadTrace(file);
+      if (!list.can_start && request) setReceipt(undefined);
+      // Hold shared evidence until the queue confirms current read access.
+      if (list.can_read && shared) {
+        setReceipt(shared);
+        if (file) downloadTrace(file);
+      }
       setQueue(list);
       if (!list.can_start || list.jobs.some((j) => j.id === pending?.id)) {
         clearPending();
@@ -447,7 +464,6 @@ function TeamQueue({
         unavailable();
         return;
       }
-      if (reading || outcome) setReceipt(undefined);
       if (!request || confirmed) setQueue(undefined);
       setError(
         outcome
@@ -508,6 +524,7 @@ function TeamQueue({
           className="space-y-2"
           onSubmit={(e) => {
             e.preventDefault();
+            if (busy || (!selection && !pending)) return;
             setNewRequest(false);
             void act(
               "submit",
@@ -519,7 +536,7 @@ function TeamQueue({
             Scenario or suite
             <select
               className="select mt-1 w-full"
-              required
+              aria-required="true"
               value={pending?.spec.selection ?? selection}
               disabled={busy || !!pending}
               onChange={(e) => setSelection(e.target.value)}
@@ -618,14 +635,23 @@ function TeamQueue({
           </form>
         </details>
       )}
+      <div
+        className="sr-only"
+        ref={notice}
+        aria-live="polite"
+        aria-atomic="true"
+      />
       {(error || receipt || review) && (
         <div
           ref={confirmation}
-          role={receipt?.review || receipt?.has_trace ? "region" : undefined}
-          aria-label={
-            receipt?.review || receipt?.has_trace
-              ? `Job ${receipt.state}`
-              : undefined
+          role={receipt ? "region" : undefined}
+          aria-labelledby={receipt ? "receipt-title" : undefined}
+          aria-describedby={
+            sharedReview
+              ? "receipt-scope receipt-next review-status"
+              : receipt
+                ? "receipt-scope receipt-next"
+                : undefined
           }
           tabIndex={-1}
           className="space-y-2 rounded-field bg-base-200 p-3"
@@ -636,14 +662,14 @@ function TeamQueue({
             </p>
           )}
           {review && (
-            <p role="status">
-              {scope} · Job <code className="select-all">{review}</code>. Verify
-              this ID with the requester. Job details are private.
+            <p>
+              <span id="verify-job">{title}</span>{" "}
+              <code className="select-all">{review}</code>
             </p>
           )}
           {receipt && (
             <>
-              <ReceiptDetails scope={scope} receipt={receipt} />
+              <ReceiptDetails scope={scope} receipt={receipt} title={title} />
               {receipt.summary && (
                 <>
                   <p>
@@ -687,9 +713,9 @@ function TeamQueue({
                         View shared trace
                       </button>
                     ))}
-                  {receipt.review && !busy && (
+                  {sharedReview && (
                     <JobReview
-                      value={receipt.review}
+                      value={sharedReview}
                       assign={(label) =>
                         void act("assign", receipt.id, false, label)
                       }
@@ -713,6 +739,7 @@ function TeamQueue({
                 {review || receipt?.selection ? (
                   <button
                     className="btn btn-sm"
+                    aria-describedby={review ? "verify-job" : undefined}
                     onClick={() => act("cancel", review || receipt!.id)}
                   >
                     Confirm cancellation
@@ -934,6 +961,7 @@ function Team() {
         tabs.current?.postMessage("changed");
         setContext(undefined);
         setSession(null);
+        setMessage("Signed out.");
         return;
       }
       if (action === "login" || action === "register") {
@@ -1045,12 +1073,14 @@ function Team() {
               ? "Create a passkey"
               : "Sign in to your team"}
         </h1>
+        <div
+          aria-live="polite"
+          aria-atomic="true"
+          className="text-primary mt-3 empty:mt-0"
+        >
+          {message}
+        </div>
         <div className="mt-3 space-y-4">
-          {message && (
-            <p role="status" className="text-primary">
-              {message}
-            </p>
-          )}
           {error && (
             <p role="alert" className="text-error">
               {error}
