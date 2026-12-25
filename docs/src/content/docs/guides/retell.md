@@ -13,6 +13,16 @@ Each attempt can incur charges, invoke tools or trigger webhooks. Use an isolate
 
 **Verification status.** A deployed, user-first conversation flow answered a short fictional audio question using the v3 gateway with aiortc 1.18.0 and PyAV 19.1.0. Separate checks with Wyoming Faster Whisper 3.13.0 and Apple recognition captured the acknowledgment. Both calls ended and returned costs. The live exercise used per-call limits and basic data storage. Normal Studio runs use the selected agent’s settings. Retell LLM agents and agent-first setup have fixture coverage.
 
+## Check audio without a call
+
+From a checkout with the `voice` and `retell` extras and development dependencies installed, run
+
+```sh
+.venv/bin/python -m pytest -q tests/test_retell.py::test_gateway_sends_pcm_and_only_a_session_token
+```
+
+Expect **1 passed**. Two local WebRTC peers exchange a tone over loopback. The test checks for audio in both directions and closes the simulated session. It needs no key, microphone or provider access. A skip means the audio check did not run. A pass still leaves the hosted relay, agent and speech services to verify.
+
 ## Enable voice calls
 
 1. Start Studio with the `voice` and `retell` extras. From a source checkout, run `uv run --locked --extra voice --extra retell ags serve`. Keep any other extras and workspace path you already use.
