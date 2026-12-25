@@ -6,7 +6,7 @@ from collections import Counter
 from math import ceil
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, field_validator
 
 from .schema import Name, Schema, digest
 
@@ -19,6 +19,7 @@ class GatePolicy(Schema):
 
 
 class GitHubApproval(Schema):
+    organization: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_-]{0,62}$")
     repository_id: str = Field(pattern=r"^[1-9][0-9]*$")
     commit: str = Field(pattern=r"^[0-9a-f]{40}([0-9a-f]{24})?$")
     revision: str = Field(pattern=r"^[0-9a-f]{64}$")
@@ -26,6 +27,14 @@ class GitHubApproval(Schema):
     target: Name
     incomplete: Incomplete = "block"
     report: Literal["status", "counts"] = "status"
+
+    @field_validator("organization")
+    @classmethod
+    def explicit_organization(cls, value):
+        # Only a missing field selects local mode. A template can supply null by mistake.
+        if value is None:
+            raise ValueError("Set a team organization or omit the field for local checks.")
+        return value
 
 
 class GateResult(Schema):
@@ -35,6 +44,11 @@ class GateResult(Schema):
     failed: int = Field(ge=0)
     incomplete: int = Field(ge=0)
     pending: int = Field(ge=0)
+
+    def exit_code(self):
+        if self.failed:
+            return 1
+        return 0 if self.decision in ("pass", "warn") else 2
 
 
 def outcome(run):

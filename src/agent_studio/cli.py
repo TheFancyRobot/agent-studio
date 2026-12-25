@@ -592,7 +592,7 @@ def mcp_server():
     return mcp
 
 
-def wait_gate(id, approval=None, size=None):
+def wait_gate(id, approval=None, size=None, ticket=None):
     from .verification import GateResult, decision
 
     while True:
@@ -607,11 +607,14 @@ def wait_gate(id, approval=None, size=None):
         if not result.pending:
             break
         time.sleep(0.35)
-    if not approval or approval.report == "counts":
+    publish = not approval or approval.report == "counts"
+    if ticket:
+        from .team_checks import finish
+
+        publish = finish(ticket, result, publish)
+    if publish:
         print(result.model_dump_json())
-    if result.failed:
-        return 1
-    return 0 if result.decision in ("pass", "warn") else 2
+    return result.exit_code()
 
 
 def github_check():
@@ -645,11 +648,18 @@ def github_check():
     ):
         raise ValueError("Unapproved test definition or gate policy")
     # A rerun keeps the same run ID. Conflicting launch inputs must hit the same key.
-    key = "gha-" + digest([approval.repository_id, workflow, approval.suite])
+    key = digest([approval.repository_id, workflow, approval.suite])
+    ticket = None
+    if approval.organization:
+        from .team_checks import claim
+
+        ticket, saved = claim(approval, key, len(members))
+        if saved is not None:
+            return saved
     launch = run(
         approval.suite,
         target=approval.target,
-        key=key,
+        key="gha-" + key,
         revision=approval.revision,
         commit=approval.commit,
         change=approval.commit,
@@ -664,7 +674,7 @@ def github_check():
         or len(set(ids)) != len(ids)
     ):
         raise ValueError("Invalid launch receipt")
-    return wait_gate(ids[0], approval, len(members))
+    return wait_gate(ids[0], approval, len(members), ticket)
 
 
 def ags():

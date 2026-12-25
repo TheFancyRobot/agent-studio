@@ -121,9 +121,53 @@ Use this step after starting the reviewed service in a job with the protected en
 
 Expect exit 0 on pass or an allowed warning, 1 on a verified failure and 2 for a blocked incomplete evaluation or an unavailable check. On an approval error, verify the repository ID, commit, project revision, suite and policy before retrying. Check the workspace for an existing launch after a lost response.
 
-The [GitHub run ID](https://docs.github.com/en/actions/reference/workflows-and-actions/variables) stays the same across attempts. Studio uses the repository ID, workflow run ID and suite name as the retry key. A repeated request reads the original decision in the same workspace. A changed target or commit conflicts with the saved request. A new workflow run, separate workspace or fresh hosted runner can start new calls. Use one target per suite per workflow run. Keep the reviewed target configuration and credentials stable from approval through dispatch. Studio checks the current integration revision on dispatch. An integration edit between the preflight read and dispatch rejects the request. After a server restart, a rerun reads the current revision and can recover the original receipt without launching again.
+The [GitHub run ID](https://docs.github.com/en/actions/reference/workflows-and-actions/variables) stays the same across attempts. Studio uses the repository ID, workflow run ID and suite name as the retry key. A repeated request reads the original decision in the same workspace. A changed target or commit conflicts with the saved request. By default a new workflow run, separate workspace or fresh hosted runner can start new calls. Use one target per suite per workflow run. Keep the reviewed target configuration and credentials stable from approval through dispatch. Studio checks the current integration revision on dispatch. An integration edit between the preflight read and dispatch rejects the request. After a server restart, a rerun reads the current revision and can recover the original receipt without launching again.
 
 The repository demo automatically supplies the current commit only for an isolated, credential-free target. It verifies that a retry reuses the two original runs. The job then adds a required manual check in the disposable workspace. A stale approval and a policy mismatch each exit 2 without a report or new runs. A separate approval for the revised definition and the suite's `warn` policy exits 0 and reports one pass and one incomplete run. For real approvals, keep the approval and workflow outside the control of the code being tested. Environment values are assertions by the runner. Anyone controlling the runner or local API can bypass this CLI check.
+
+## Reuse a check across runners
+
+Use this optional setup when a retry can land on another trusted runner. Each runner needs a reviewed local Studio service, the same approval, the `team` extra and access to the same PostgreSQL database. A fresh run ID still permits a new launch. Keep one suite and target pairing per workflow run. Never give these credentials to a contributor checkout.
+
+1. Try the [disposable team lab](/agent-studio/reference/passkeys/#try-it-without-a-personal-passkey). It checks two isolated workspaces, concurrent claims, a changed target, withheld counts and revoked access. It simulates the Actions environment locally.
+2. For your own setup, start with [migration 001 and an organization](/agent-studio/reference/team-access/#try-a-grant). Have a database administrator create a dedicated unprivileged login per repository. The schema owner applies migration 011 once and registers the numeric repository ID. Substitute the login, organization and ID for your installation.
+
+```sql
+\set ON_ERROR_STOP on
+\set runner studio_actions
+\i team/011_github_receipts.sql
+INSERT INTO studio.github_policies (repository_id, org, login, enabled)
+  VALUES ('123456','clinic','studio_actions',true);
+```
+
+For each additional repository, use a different login. Grant it `USAGE ON SCHEMA studio` and `EXECUTE ON FUNCTION studio.claim_github_check, studio.finish_github_check`. Insert a policy for that repository and login without reapplying the migration.
+
+3. Put only that runner login in a private [PostgreSQL service file](https://www.postgresql.org/docs/current/libpq-pgservice.html) under `[agent-studio-actions]`. Set `PGSERVICEFILE` to the file’s path. Use a private socket or authenticated TLS with `sslmode=verify-full` and the correct CA. Keep credentials out of repositories and logs.
+4. Add `"organization": "clinic"` to the protected approval from the previous section. Keep it present on **every** attempt. Use the same `github-check` command. The first runner reserves the check before dispatch. A retry after completion returns the original exit code without dispatching. A changed commit, revision, target or gate policy for the same key, unknown scopes, pending checks and database failures exit 2 without a report. There is no fallback to a local launch when shared access fails.
+
+Only omitting the organization field selects local mode. A null or empty value is invalid. The `report` preference may change on retry. The organization defaults to status only. To allow counts, the owner sets `publish_counts=true` for the exact policy row and the approval requests `"report": "counts"`. A retry can return counts only if they were saved on completion and both settings still permit publication. Setting `enabled=false` blocks new reservations, reads and completion writes. It cannot stop a running call.
+
+**Recover a lost response.** Retry the same workflow after the original runner finishes. If no result was committed, check the original workspace and provider logs before approving any new workflow. Reservations never expire automatically. An interrupted check may have made billable calls. Preserve receipt rows and backups. Removing a row, changing to a different database, dropping the organization from the approval or restoring an earlier snapshot can permit duplicate runs.
+
+### Check a fresh runner locally
+
+Use a disposable database and the sample policy above. On a private test network, start two separate encrypted example workspaces with identical definitions. Use only the local demo targets. In each client’s private terminal, set `STUDIO_GITHUB_APPROVAL` to the sample JSON with `"organization": "clinic"` added. Configure the runner service file on each client.
+
+Apply this fictional context only to the local command. Change the run ID and attempt number for the later steps.
+
+```sh
+env GITHUB_ACTIONS=true GITHUB_SERVER_URL=https://github.com \
+  GITHUB_REPOSITORY_ID=123456 GITHUB_SHA=0123456789abcdef0123456789abcdef01234567 \
+  GITHUB_RUN_ID=1 GITHUB_RUN_ATTEMPT=1 .venv/bin/agent-studio github-check
+```
+
+1. Run the command from the first client. With the default organization policy and `demo-fixed`, expect exit 0 and no printed counts. Confirm two booking runs on the first server.
+2. Stop that server. Retry from the second client with the same run ID and an increased `GITHUB_RUN_ATTEMPT`. Expect the same exit code and no new runs on the second server.
+3. Restart the first server. With a new run ID, try both clients at the same time. Only one server should receive a launch. A client arriving while the decision is pending exits 2. Retry it after the first finishes.
+
+This exercise passed with local Linux containers, the example suite, a PostgreSQL 19.0 server and verified TLS. A blocked launch also returned the original counts on a fresh runner when allowed. Disabling count publication hid those counts on the next retry. The exercise does not validate GitHub’s protected environment.
+
+A separate local test stopped the client just after reservation, just before saving the result and just after the database committed it. In the first two cases a fresh runner exited 2 even though only one suite had started. A pending reservation alone cannot tell you whether a call happened. In the third case the fresh runner returned the saved block decision. None of the retries dispatched a suite.
 
 ## Exchange a redacted trace file
 
