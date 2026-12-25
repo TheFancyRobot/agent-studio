@@ -342,6 +342,7 @@ class PcmSocket:
             self.segment = bytearray()
         deadline = time.monotonic() + (10 if greeting else 60)
         silence_until = 0 if greeting else time.monotonic() + 1.2
+        next_silence = 0
         while True:
             self.changed.clear()
             if self.close_window:
@@ -371,13 +372,15 @@ class PcmSocket:
                 and (not self.started or tail)
                 and now < silence_until
             ):
-                try:
-                    await self.send_audio(bytes(self.frame))
-                except ConnectionClosedOK:
-                    # The close may reach the sender before the reader drains the final reply.
-                    await self.reader
-                    continue
-                wake = now + 0.02
+                if now >= next_silence:
+                    try:
+                        await self.send_audio(bytes(self.frame))
+                    except ConnectionClosedOK:
+                        # The close may reach the sender before the reader drains the final reply.
+                        await self.reader
+                        continue
+                    next_silence = time.monotonic() + 0.02
+                wake = next_silence
             if tail and now < silence_until + QUIET:
                 wake = min(wake, silence_until + QUIET)
             elif self.started:

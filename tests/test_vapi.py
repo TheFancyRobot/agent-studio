@@ -661,7 +661,7 @@ async def test_same_ticket_on_pipecat_and_vapi(ticket_server, account, tmp_path,
             await studio.stop()
 
 
-@pytest.mark.parametrize("mode", ["script", "live", "overlap", "after_silence"])
+@pytest.mark.parametrize("mode", ["script", "live", "overlap", "after_silence", "streaming_tail"])
 async def test_interruption_requires_new_reply(monkeypatch, mode):
     from unittest.mock import AsyncMock
 
@@ -677,7 +677,16 @@ async def test_interruption_requires_new_reply(monkeypatch, mode):
                 await ws.send(b"xx" * 320)
             if item.startswith(b"bb"):
                 await ws.send(b"xx" * 320)
-                if mode == "after_silence":
+                if mode == "streaming_tail":
+                    # Each old packet wakes the listener. Silence must still be paced.
+                    loop = asyncio.get_running_loop()
+                    start = loop.time()
+                    for _ in range(10):
+                        assert not any(await ws.recv())
+                        await ws.send(b"xx" * 80)
+                    assert loop.time() - start >= 0.15
+                    await asyncio.sleep(0.35)
+                elif mode == "after_silence":
                     # The old reply ends during the correction. Wait for 800 ms of caller silence.
                     while any(await ws.recv()):
                         pass
