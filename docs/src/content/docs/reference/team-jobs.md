@@ -33,7 +33,11 @@ For [reviewer assignment](#assign-a-reviewer), the 013 backup restored without a
 
 ### Reconcile access before reconnecting
 
-A backup can restore a session, grant, invitation or service key that was revoked later. Compare the restore with a trusted record kept separately from the backup. The restored history ends at the snapshot. Reapply later suspensions, [passkey resets](/agent-studio/reference/passkeys/#recover-a-lost-or-exposed-passkey), key revocations, grant changes and sharing restrictions while isolated. Keep clients, workers and timers disconnected if you cannot confirm the intended access.
+A backup can restore access withdrawn after the snapshot. Compare the restore with a trusted record kept separately from the backup. Include sign-outs, replaced sessions and invitations that were replaced or used. Keep codes and cookies out of that record. If you cannot confirm which sessions or invitations changed or who should have access, keep clients, workers and timers disconnected.
+
+While isolated, reapply later suspensions, [passkey resets](/agent-studio/reference/passkeys/#recover-a-lost-or-exposed-passkey), key revocations, grant changes and sharing restrictions. End restored sessions that were signed out or replaced. Cancel any restored invitation that has since been replaced or used.
+
+[Sign-in history](/agent-studio/reference/passkeys/#inspect-sign-in-history) identifies the account. To clear **all** restored sessions and pending invitations for an affected user, [disable that user](/agent-studio/reference/team-access/#try-a-grant) on the isolated copy. This preserves existing passkeys. Re-enable the user only after confirming their current access and passkeys. Have them sign in again. Issue a fresh invitation only if needed.
 
 Try this with the disposable [reviewer assignment](#assign-a-reviewer) and [shared trace](#share-a-redacted-trace) examples. Use a fictional service with a [test key](/agent-studio/reference/team-access/#rotate-a-service-key-with-the-cli) that can read the sandbox catalog and passes the sandbox `run.start` check.
 
