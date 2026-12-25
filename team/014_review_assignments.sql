@@ -5,10 +5,22 @@ SET LOCAL search_path = pg_catalog, pg_temp;
 ALTER TABLE studio.summary_limits ADD COLUMN assignments boolean NOT NULL DEFAULT false;
 CREATE TABLE studio.job_assignments (
     job_id uuid PRIMARY KEY REFERENCES studio.jobs ON DELETE CASCADE,
-    revision integer NOT NULL CHECK (revision > 0),
+    revision bigint NOT NULL CHECK (revision > 0),
     reviewer uuid REFERENCES studio.accounts(handle) ON DELETE SET NULL
 );
+CREATE INDEX ON studio.job_assignments (reviewer);
 REVOKE ALL ON studio.job_assignments FROM PUBLIC;
+
+-- Account reset clears the foreign key. Reject edits opened before that change too.
+CREATE FUNCTION studio.advance_assignment() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+    NEW.revision := OLD.revision+1;
+    RETURN NEW;
+END $$;
+REVOKE ALL ON FUNCTION studio.advance_assignment FROM PUBLIC;
+CREATE TRIGGER advance_assignment BEFORE UPDATE OF reviewer ON studio.job_assignments
+    FOR EACH ROW EXECUTE FUNCTION studio.advance_assignment();
 
 CREATE OR REPLACE FUNCTION studio.clear_job_review() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
@@ -21,7 +33,7 @@ END $$;
 CREATE FUNCTION studio.review_assignment(
     token bytea, tenant text, proj text, env text, job uuid, original bytea,
     previous integer, target text
-) RETURNS TABLE (can_assign boolean, revision integer, assignment text, label text)
+) RETURNS TABLE (can_assign boolean, revision bigint, assignment text, label text)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
     assigned uuid;
@@ -47,13 +59,13 @@ BEGIN
     IF previous IS NOT NULL THEN
         IF target IS NOT NULL AND eligible IS NULL THEN RETURN; END IF;
         IF previous=0 THEN
-            INSERT INTO studio.job_assignments VALUES (job,1,eligible) ON CONFLICT DO NOTHING;
+            INSERT INTO studio.job_assignments AS r VALUES (job,1,eligible)
+                ON CONFLICT DO NOTHING RETURNING r.revision INTO revision;
         ELSE
-            UPDATE studio.job_assignments r SET revision=r.revision+1,reviewer=eligible
-                WHERE r.job_id=job AND r.revision=previous;
+            UPDATE studio.job_assignments r SET reviewer=eligible
+                WHERE r.job_id=job AND r.revision=previous RETURNING r.revision INTO revision;
         END IF;
         IF NOT FOUND THEN RETURN; END IF;
-        revision := previous+1;
         assigned := eligible;
     END IF;
     assignment := CASE

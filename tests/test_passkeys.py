@@ -445,8 +445,8 @@ def verify_review_policy(keys, reviewer):
             keys, sessions[who], False, env, job, "review" if change else "status", change or {}
         )
 
-    def trace(env=scope):
-        return team_jobs.request(keys, sessions["bob"], False, env, job, "trace", {})
+    def trace(env=scope, who="bob"):
+        return team_jobs.request(keys, sessions[who], False, env, job, "trace", {})
 
     original = request()
     assert original["has_trace"] and "trace" not in original
@@ -546,6 +546,18 @@ def verify_review_policy(keys, reviewer):
     saved = request()
     assert saved["review"]["revision"] == 4 and saved["review"]["decision"] == "pass"
     assert saved["summary"] == original["summary"]
+    team.execute("reset", organization="north", principal=reviewer)
+    assert request() is None
+    assert assign("alice") is None
+    after_reset = request(who="alice")["review"]
+    assert after_reset["assignment"] == {
+        "revision": 4,
+        "can_assign": True,
+        "state": "unassigned",
+        "label": None,
+    }
+    assert after_reset["decision"] == "pass" and after_reset["revision"] == 4
+    assert assign("alice", revision=4)["review"]["assignment"]["state"] == "mine"
     with team.connect("agent-studio") as db:
         db.execute(
             "UPDATE studio.jobs SET expires_at=now()-interval '1 second' WHERE id=%s", (job,)
@@ -553,10 +565,11 @@ def verify_review_policy(keys, reviewer):
         db.execute(
             "INSERT INTO studio.retention_policy(org,clear_expired_summaries) VALUES ('north',true)"
         )
-    assert "review" not in request()
-    assert "has_trace" not in request() and trace() is None
-    assert request({**edit, "revision": 4}) is None
-    assert assign(None) is None
+    expired = request(who="alice")
+    assert "review" not in expired
+    assert "has_trace" not in expired and trace(who="alice") is None
+    assert request({**edit, "revision": 4}, "alice") is None
+    assert assign(None, revision=5) is None
     with team.connect() as db:
         db.execute("SELECT studio.prune_expired_summaries()")
     with team.connect("agent-studio") as db:

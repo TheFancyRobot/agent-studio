@@ -55,7 +55,7 @@ async function results(page) {
   ).toBeVisible();
   const result = queue.getByRole("region", { name: "Job finished" });
   await expect(result).toBeFocused();
-  await expect(result.getByRole("status")).toHaveText(
+  await expect(result.getByRole("status")).toContainText(
     "Human review · No decision",
   );
   const view = result.getByRole("button", { name: "View shared trace" });
@@ -135,7 +135,7 @@ try {
   await expect(updated).toBeFocused();
   await expect(updated.getByText("Inspect events")).toHaveCount(0);
   await expect(updated.getByRole("status")).toHaveText(
-    "Human review · Needs work",
+    "Human review · Needs work · Assigned to you",
   );
   await other.getByLabel("Review outcome").selectOption("pass");
   await other.getByRole("button", { name: "Save review" }).press("Enter");

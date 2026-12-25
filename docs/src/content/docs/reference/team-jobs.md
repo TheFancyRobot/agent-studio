@@ -252,7 +252,7 @@ Expect one updated environment. Restart as above.
 3. As Bob, check that job ID and look for **Assigned to you**. Save a review if appropriate. Other readers see the assignment status. Only coordinators can see someone else’s label.
 4. As Alice, check the job again. Enter another eligible label and choose **Change reviewer**, or choose **Unassign**. The decision stays in place.
 
-If the assignment changed or a reply was lost, refresh the queue and check the same job before trying again. Check the label, passkey and environment permissions with the operator. If a reviewer loses eligibility, Studio hides their label and shows **Assigned reviewer unavailable**. Unassign them to prevent the assignment returning when access is restored.
+If the assignment changed or a reply was lost, refresh the queue and check the same job before trying again. Check the label, passkey and environment permissions with the operator. If a reviewer loses eligibility, Studio hides their label and shows **Assigned reviewer unavailable**. Unassign them to prevent the assignment returning when access is restored. A [passkey reset](/agent-studio/reference/passkeys/#recover-a-lost-or-exposed-passkey) clears their assignments and invalidates pending edits.
 
 Assignments default to off. Setting `assignments=false` or disabling reviews hides them on the next read. Re-enabling can reveal a saved assignment while the summary is available. Removing or replacing the summary deletes its assignment.
 

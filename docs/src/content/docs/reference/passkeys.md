@@ -102,7 +102,7 @@ The warnings cannot identify a person. Do not collect raw requests for diagnosis
 
 ## Recover a lost or exposed passkey
 
-Verify the person independently. The following operator command invalidates **all** their passkeys, unredeemed invitations and sessions in this organization. It retains the principal and its grants. Check the organization and principal before proceeding.
+Verify the person independently. The following operator command invalidates **all** their passkeys, unredeemed invitations and sessions in this organization. It retains the principal, grants and saved review decisions. It clears any [reviewer assignments](/agent-studio/reference/team-jobs/#assign-a-reviewer) to this account. A fresh invitation does not restore those assignments. Check the organization and principal before proceeding.
 
 ```sh
 .venv/bin/agent-studio team reset clinic "$person" --revoke-all

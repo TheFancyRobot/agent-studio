@@ -64,8 +64,9 @@ def arguments(parser):
         elif name == "reset":
             cmd.description = (
                 "Verify the person, organization and principal first. Reset invalidates all "
-                "their passkeys, invitations and sessions in this organization. The principal "
-                "and grants remain. Use team invite to issue a fresh code and confirm sign-in."
+                "their passkeys, invitations and sessions in this organization and clears "
+                "their reviewer assignments. The principal, grants and decisions remain. "
+                "Use team invite to issue a fresh code and confirm sign-in."
             )
             cmd.add_argument("--revoke-all", action="store_true", required=True)
 
@@ -191,7 +192,11 @@ def execute(operation, **args):
                     "DELETE FROM studio.accounts WHERE org=%s AND principal=%s", (org, principal)
                 ).rowcount:
                     raise ValueError("No matching account")
-                print("Revoking all passkeys, invitations and sessions for", org, principal)
+                print(
+                    "Revoking all passkeys, invitations and sessions and clearing reviewer assignments for",
+                    org,
+                    principal,
+                )
                 return
             output = args["output"]
             require_private_location(output)

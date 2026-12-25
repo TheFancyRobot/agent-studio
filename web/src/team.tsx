@@ -158,33 +158,29 @@ function JobReview({
   assign: (label: string | null) => void;
 }) {
   const { assignment } = value;
+  const outcome = value.decision ? decisions[value.decision] : "No decision";
+  const reviewer =
+    assignment &&
+    {
+      mine: "Assigned to you",
+      other: assignment.label
+        ? "Assigned to " + assignment.label
+        : "Assigned to another reviewer",
+      unassigned: "No reviewer assigned",
+      unavailable: "Assigned reviewer unavailable",
+    }[assignment.state];
   return (
     <section
       aria-label="Human review"
       className="space-y-2 border-t border-base-300 pt-3"
     >
-      <p role="status" className="font-medium">
-        Human review ·{" "}
-        {value.decision ? decisions[value.decision] : "No decision"}
+      <p role="status" className="font-medium wrap-anywhere">
+        {["Human review", outcome, reviewer].filter(Boolean).join(" · ")}
       </p>
       {value.reviewed_at && (
         <p className="muted">
           Revision {value.revision} ·{" "}
           {new Date(value.reviewed_at).toLocaleString()}
-        </p>
-      )}
-      {assignment && (
-        <p aria-live="polite" className="wrap-anywhere">
-          {
-            {
-              mine: "Assigned to you",
-              other: assignment.label
-                ? "Assigned to " + assignment.label
-                : "Assigned to another reviewer",
-              unassigned: "No reviewer assigned",
-              unavailable: "Assigned reviewer unavailable",
-            }[assignment.state]
-          }
         </p>
       )}
       {assignment?.can_assign && (
