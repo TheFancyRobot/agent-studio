@@ -80,6 +80,7 @@ for (const colorScheme of ["light", "dark"] as const) {
             page.getByRole("combobox", { name: "Target", exact: true }),
           ).toHaveValue("demo");
         }
+        await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
         await expect(button(page, "Run test")).toBeEnabled();
         await page.reload();
         await expect(button(page, "Run test")).toBeEnabled();

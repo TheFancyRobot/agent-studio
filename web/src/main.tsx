@@ -1755,7 +1755,8 @@ function App() {
     update(next);
     if (!setupChanged && p.integration_revision === next.integration_revision)
       review(next);
-    if (!editAttempts || key !== s?.id) scenario(key);
+    if (key !== current?.id) selectScenario(key);
+    else if (!editAttempts) scenario(key);
   }
 
   function addExamples() {

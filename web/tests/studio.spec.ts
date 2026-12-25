@@ -587,9 +587,17 @@ for (const theme of ["light", "dark"] as const) {
         await turn.fill("Can I book Friday?");
         await btn("Preview").press("Enter");
         const dialog = page.getByRole("dialog", { name: "Preview changes" });
+        const changes = dialog.getByRole("group", { name: "Proposed changes" });
         await expect(
-          dialog.getByRole("group", { name: "Proposed changes" }),
-        ).toContainText("Can I book Friday?");
+          dialog.getByRole("heading", { name: "Change summary" }),
+        ).toBeFocused();
+        await expect(changes).toBeHidden();
+        const lines = dialog.getByText("Line changes in studio.yaml");
+        await page.keyboard.press("Tab");
+        await expect(lines).toBeFocused();
+        await lines.press("Enter");
+        await expect(changes).toBeVisible();
+        await expect(changes).toContainText("Can I book Friday?");
         expect((await read()).revision).toBe(original.revision);
         expect(
           await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth),
@@ -603,7 +611,9 @@ for (const theme of ["light", "dark"] as const) {
         const source = page.getByLabel("Project source");
         await source.fill(original.source + "\n# draft from YAML");
         await btn("Preview").press("Enter");
-        await expect(dialog).toContainText("+# draft from YAML");
+        await expect(dialog).toContainText("Review the file");
+        await lines.press("Enter");
+        await expect(changes).toContainText("+# draft from YAML");
         await expect(dialog).not.toContainText("Can I book Friday?");
         if (theme === "dark") {
           expect(

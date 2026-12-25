@@ -531,6 +531,7 @@ export function Editor({
       null,
       2,
     );
+  const [suite, chooseSuite] = useState("");
   const [source, write] = useState(project.source);
   const [mode, modeSet] = useState("Form");
   const [error, fail] = useState("");
@@ -543,6 +544,7 @@ export function Editor({
   }, [preview, focusAttempts]);
   const form = JSON.stringify([
     s,
+    suite,
     fixture,
     rubric,
     profile,
@@ -768,6 +770,9 @@ export function Editor({
                   rubrics,
                   caller_profiles: callerProfiles,
                   scenarios,
+                  suites: suite
+                    ? { ...d.suites, [suite]: [...d.suites[suite], s.id] }
+                    : d.suites,
                 },
               }
             : { source }),
@@ -808,24 +813,24 @@ export function Editor({
     return (
       <Modal busy={busy} key="preview" title="Preview changes" close={back}>
         <div className="editor-body p-5 space-y-3">
-          <section
-            id="change-summary"
-            tabIndex={-1}
-            className="space-y-2 wrap-anywhere"
-          >
-            <h3>Change summary</h3>
-            {inactive && (
-              <p className="text-warning">
-                Saving {mode} will discard your unsaved {inactive} draft. Go
-                back to keep editing both.
-              </p>
-            )}
-            {mode === "Form" && preview.diff !== "" && (
-              <p>
-                Saving the form reformats studio.yaml
-                {project.source.includes("#") ? " and removes comments" : ""}.
-              </p>
-            )}
+          <section className="space-y-2 wrap-anywhere">
+            <h3 id="change-summary" tabIndex={-1}>
+              Change summary
+            </h3>
+            <div id="save-warnings" className="space-y-2 empty:hidden">
+              {inactive && (
+                <p className="text-warning">
+                  Saving {mode} will discard your unsaved {inactive} draft. Go
+                  back to keep editing both.
+                </p>
+              )}
+              {mode === "Form" && preview.diff !== "" && (
+                <p>
+                  Saving the form reformats studio.yaml
+                  {project.source.includes("#") ? " and removes comments" : ""}.
+                </p>
+              )}
+            </div>
             {preview.summary?.length ? (
               <ul className="list-disc pl-5">
                 {preview.summary.map((line, i) => (
@@ -835,29 +840,24 @@ export function Editor({
             ) : (
               preview.diff !== "" && (
                 <p>
-                  No scenario or shared definition changes detected. Check
-                  formatting and comments below.
+                  No change summary available. Review the file, including
+                  formatting and comments.
                 </p>
               )
             )}
           </section>
-          <details open={preview.diff === null}>
-            <summary>Proposed source</summary>
-            <pre className="text-sm" aria-label="Proposed source">
-              {preview.source}
-            </pre>
-          </details>
           {preview.diff === "" ? (
             <p>No changes to studio.yaml.</p>
           ) : preview.diff === null ? (
-            <>
-              <p>This project is large. Review the proposed file in full.</p>
-            </>
+            <p>
+              This project is large. Expand Proposed source to review the full
+              file.
+            </p>
           ) : (
-            <>
+            <details>
+              <summary>Line changes in studio.yaml</summary>
               <p>
-                Review changes to studio.yaml. <strong>−</strong> Removed ·{" "}
-                <strong>+</strong> Added
+                <strong>−</strong> Removed · <strong>+</strong> Added
               </p>
               <pre
                 className="text-sm"
@@ -892,8 +892,14 @@ export function Editor({
                   );
                 })}
               </pre>
-            </>
+            </details>
           )}
+          <details>
+            <summary>Proposed source</summary>
+            <pre className="text-sm" aria-label="Proposed source">
+              {preview.source}
+            </pre>
+          </details>
         </div>
         <div className="p-4 bg-base-100 border-t border-base-300 flex flex-wrap items-center gap-2">
           {error && (
@@ -906,6 +912,7 @@ export function Editor({
           </button>
           <button
             className="btn btn-primary"
+            aria-describedby="save-warnings"
             disabled={busy || preview.diff === ""}
             onClick={() => save()}
           >
@@ -1072,6 +1079,31 @@ export function Editor({
                 <TargetChoices targets={project.targets} selected={s.target} />
               </select>
             </label>
+            {template && Object.keys(d.suites).length > 0 && (
+              <div>
+                <label className="field">
+                  Add to suite (optional)
+                  <select
+                    className="select"
+                    value={suite}
+                    onChange={(e) => chooseSuite(e.target.value)}
+                  >
+                    <option value="">No suite</option>
+                    {Object.keys(d.suites).map((id) => (
+                      <option key={id} value={id}>
+                        {id}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <p
+                  role="status"
+                  className="muted mt-1 text-sm wrap-anywhere empty:mt-0"
+                >
+                  {suite && `Future runs of ${suite} will include this test.`}
+                </p>
+              </div>
+            )}
             <h3>Caller turns</h3>
             <Shared link={fixture} />
             {linkedTurns ? (
