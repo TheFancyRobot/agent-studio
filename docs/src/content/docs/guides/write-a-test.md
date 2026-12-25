@@ -12,7 +12,7 @@ sidebar:
 
 If a field needs attention, focus moves to **Correct these fields** above the form. Press Tab to reach a correction and Enter to open the affected field, even inside a collapsed check. Corrections clear as you edit.
 
-For a server validation error, expand **Validation details** in the form. In **Project YAML**, open **YAML diagnostics** for the parser details.
+For a server validation error, expand **Validation details** in the form. After choosing **Project YAML**, press Tab to edit **Project source**. If the file is invalid, open **YAML diagnostics** for the parser details.
 
 The [optional examples](/agent-studio/guides/quickstart/#try-the-examples) below use a fictional booking to show how to test an action separately from the spoken reply.
 

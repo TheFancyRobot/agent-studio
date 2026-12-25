@@ -77,7 +77,7 @@ Two [Retell web calls](docs/src/content/docs/guides/retell.md) sent the same fic
 
 - **M4, M5** · [Disclosure tests](web/tests/clutter.spec.ts) cover collapsed checks and Advanced settings in the [scenario editor](docs/src/content/docs/guides/write-a-test.md), corrections that open the affected check, a remembered [run action section](docs/src/content/docs/guides/quickstart.md#navigate-recorded-evidence) and a sidebar capped at 10 recent runs plus the selection. **Set up rerun** creates no run. Failed checks appear first.
 - **M6** · [Settings](web/tests/clutter.spec.ts) explains a missing key once, beside its control in the matching role. Other configuration warnings remain on every Settings section.
-- **Remaining verification** · Fixtures cover both themes, contrast, narrow layouts and 44 px phone controls. Orca announced the correction heading once per submission. Tab and Enter reached the missing check name. [Browser checks](web/tests/studio.spec.ts) also cover saving before the browser reports a collapsed section. Physical phones, other reader combinations and participant tasks remain open.
+- **Remaining verification** · Fixtures cover both themes, contrast, narrow layouts and 44 px phone controls. Orca announced the correction heading once per submission. Tab and Enter reached the missing check name. After an invalid pass rate, Tab reached [Project source](web/tests/workflow.spec.ts) and typing arrived intact in projects with 2 and 100 scenarios. [Browser checks](web/tests/studio.spec.ts) also cover saving before the browser reports a collapsed section. Physical phones, other reader combinations and participant tasks remain open.
 
 ## Review follow-up
 

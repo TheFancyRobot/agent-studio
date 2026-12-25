@@ -377,8 +377,21 @@ test("form previews comment loss and malformed YAML keeps a source location", as
       "Saving the form reformats studio.yaml and removes comments.",
     );
     await button(page, "Back to edit").click();
-    await button(page, "Project YAML").click();
-    await page.getByLabel("Project source").fill("version: [");
+    await openSections(page);
+    await page.getByLabel("Required pass rate (%)").fill("0");
+    await button(page, "Save changes").press("Enter");
+    await expect(page.getByRole("group", { name: /above 0%/ })).toBeFocused();
+    await button(page, "Project YAML").press("Enter");
+    await expect(page.getByText(/^Project source/)).toBeVisible();
+    await page.keyboard.press("Tab");
+    const source = page.getByLabel("Project source");
+    await expect(source).toBeFocused();
+    await expect(source).toHaveAccessibleDescription(
+      /whole file.*Unsaved Form/,
+    );
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.type("version: [");
+    await expect(source).toHaveValue("version: [");
     await button(page, "Preview").click();
     await expect(
       page.getByRole("group", { name: /at line [0-9]/ }),

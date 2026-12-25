@@ -1012,7 +1012,7 @@ export function Editor({
           />
         )}
         {!template && (
-          <p className="muted text-sm">
+          <p className="muted text-sm" id="editor-scope">
             {mode === "Form"
               ? "Form edits one scenario. Saving reformats the project and removes comments."
               : "Project YAML edits the whole file."}{" "}
@@ -1712,15 +1712,16 @@ export function Editor({
             </details>
           </>
         ) : (
-          <>
+          <label className="field">
+            Project source
             <textarea
               className="textarea font-mono w-full h-[55vh]"
-              aria-label="Project source"
+              aria-describedby="editor-scope"
               spellCheck={false}
               value={source}
               onChange={(e) => write(e.target.value)}
             />
-          </>
+          </label>
         )}
       </div>
       <div className="p-4 bg-base-100 border-t border-base-300 flex flex-wrap items-center gap-2">
