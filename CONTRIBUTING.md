@@ -105,7 +105,7 @@ done
 )
 ```
 
-Expect **Linux Secret Service passed** for each provider. Each test verifies that a remembered passphrase unlocks across sessions after simulated terminal consent. It uses a disposable home and separate D-Bus sessions for workspace creation, a fictional booking run and key export. It checks that losing access to the keyring blocks new and existing workspaces, then recovers the original result using the exported key.
+Expect **Linux Secret Service passed** for each provider. Each test verifies that a remembered passphrase unlocks across sessions after simulated terminal consent. It uses a disposable home and separate D-Bus sessions for workspace creation, a fictional booking run, [key rotation](docs/src/content/docs/guides/encryption.md#rotate-the-workspace-key) and key export. It disconnects the keyring, checks that the old recovery file opens only the original history and recovers the saved result with the new file.
 
 The `kwallet` target uses [KWallet 6.13's headless login protocol](https://github.com/KDE/kwallet/blob/v6.13.0/src/runtime/kwalletd/main.cpp) with disposable login data. The `gnome` target starts GNOME Keyring directly. These tests cover service integration. Desktop login prompts and automatic unlock depend on your distribution. To retry, rebuild and rerun the affected target. Keep host directories and the host session bus out of these containers.
 

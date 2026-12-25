@@ -211,8 +211,8 @@ def _unlock(folder, data, startup):
     return _unwrap(data, password), password
 
 
-def _key(root, header):
-    if path := os.environ.get("STUDIO_KEY_FILE"):
+def _key(root, header, path):
+    if path:
         file = Path(path)
         _outside(file, root)
         return MLKEM1024PrivateKey.from_seed_bytes(read_private(file, 65))
@@ -233,14 +233,14 @@ def _write_header(stream, data):
         raise ValueError("Workspace key header verification failed")
 
 
-def _new_secret(root, folder):
-    key = _key(root, None)
+def _new_secret(root, folder, key_file):
+    key = _key(root, None, key_file)
     secret, header = key.public_key().encapsulate()
     data = header
     password = None
     store = os.getenv("STUDIO_KEY_STORE", DEFAULT_STORE)
-    if os.getenv("STUDIO_KEY_FILE"):
-        key = _key(root, header)
+    if key_file:
+        key = _key(root, header, key_file)
     elif store == "passphrase":
         data, password = _wrap(key, header)
     elif store == "keyring":
@@ -248,13 +248,20 @@ def _new_secret(root, folder):
             _keyring().set_password(
                 SERVICE, hashlib.sha256(header).hexdigest(), key.private_bytes_raw().hex()
             )
+            key = _key(root, header, None)
         except Exception:  # noqa: BLE001 - never expose OS key store errors
-            raise ValueError("Unlock the OS key store or use keygen and STUDIO_KEY_FILE") from None
-        key = _key(root, header)
+            raise ValueError(
+                "Could not confirm the new key in the OS key store. Unlock it and retry. "
+                "For rotate-key, keep the original unlock settings and use --new-key-file. "
+                "For init or encrypt, use keygen and STUDIO_KEY_FILE."
+            ) from None
     else:
         raise ValueError("Choose passphrase or keyring for STUDIO_KEY_STORE")
     if key.decapsulate(header) != secret:
-        raise ValueError("Workspace key verification failed")
+        raise ValueError(
+            "Workspace key verification failed. For rotate-key, keep the original unlock "
+            "settings and retry with --new-key-file at a fresh path."
+        )
     with (folder / HEADER).open("xb") as f:
         _write_header(f, data)
     return "x'" + secret.hex() + "'", (key, data), password
@@ -331,7 +338,7 @@ def _open(root, folder, created_key=None, *, startup=False):
         elif len(data) == WRAPPED_SIZE and not os.getenv("STUDIO_KEY_FILE"):
             key, password = _unlock(folder, data, startup)
         else:
-            key = _key(root, data)
+            key = _key(root, data, os.getenv("STUDIO_KEY_FILE"))
         raw = "x'" + key.decapsulate(data[-HEADER_SIZE:]).hex() + "'"
     try:
         db = _connect(path, raw)
@@ -361,7 +368,11 @@ def staged_history(root, *, plaintext=False):
     stage = root / STAGING
     stage.mkdir(mode=0o700)
     try:
-        raw, key, password = (None, None, None) if plaintext else _new_secret(root, stage)
+        raw, key, password = (
+            (None, None, None)
+            if plaintext
+            else _new_secret(root, stage, os.getenv("STUDIO_KEY_FILE"))
+        )
         with closing(_connect(stage / DATABASE, raw)) as db:
             db.execute("CREATE TABLE runs(id TEXT PRIMARY KEY, body TEXT NOT NULL)")
             if raw:
@@ -427,6 +438,14 @@ def backup_key(root, output):
             write_private(output, key.private_bytes_raw())
 
 
+def _verify_recording(original, audio):
+    while chunk := original.read(65536):
+        if audio.read(len(chunk)) != chunk:
+            raise ValueError("Recording verification failed")
+    if audio.tell() != len(audio):
+        raise ValueError("Recording size changed during migration")
+
+
 def _verify(source, dest, files):
     _authenticate(dest)
     if dest.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
@@ -446,28 +465,46 @@ def _verify(source, dest, files):
             "integrations",
             "change_reviews",
             "redacted_traces",
+            "team_schedule",
+            "team_expiry",
+            "recordings",
         }:
             raise ValueError("Unexpected history schema")
-        query = f"SELECT rowid,* FROM {name} ORDER BY rowid"
-        if any(a != b for a, b in zip_longest(source.execute(query), dest.execute(query))):
-            raise ValueError("History verification failed")
+        fields = "name" if name == "recordings" else "*"
+        query = f"SELECT rowid,{fields} FROM {name} ORDER BY rowid"
+        for a, b in zip_longest(source.execute(query), dest.execute(query)):
+            if a != b:
+                raise ValueError("History verification failed")
+            if name == "recordings":
+                with (
+                    source.open_blob(name, "audio", a[0], True) as original,
+                    dest.open_blob(name, "audio", a[0], True) as audio,
+                ):
+                    _verify_recording(original, audio)
     for file in files:
         row = dest.execute("SELECT rowid FROM recordings WHERE name=?", (file.name,)).fetchone()
         if not row:
             raise ValueError("Missing encrypted recording")
         with dest.open_blob("recordings", "audio", row[0], True) as audio, file.open("rb") as wav:
-            while chunk := wav.read(65536):
-                if audio.read(len(chunk)) != chunk:
-                    raise ValueError("Recording verification failed")
-            if audio.tell() != len(audio):
-                raise ValueError("Recording size changed during migration")
+            _verify_recording(wav, audio)
 
 
 def encrypt(root, backup):
+    _migrate(root, backup, rotate=False, key_file=os.getenv("STUDIO_KEY_FILE"))
+
+
+def rotate_key(root, backup, new_key_file=None):
+    # STUDIO_KEY_FILE unlocks the original only. Never reuse it for the replacement.
+    _migrate(root, backup, rotate=True, key_file=new_key_file)
+
+
+def _migrate(root, backup, *, rotate, key_file):
     """Publish only after reopening the copy and comparing it to the locked original."""
     _outside(backup, root)
     with locked(root) as folder:
-        if (folder / HEADER).exists():
+        if (folder / HEADER).exists() != rotate:
+            if rotate:
+                raise ValueError("Use encrypt to protect a plaintext workspace")
             raise ValueError("Workspace already encrypted")
         if not (root / "studio.yaml").is_file() or not (folder / DATABASE).is_file():
             raise ValueError("No existing workspace history")
@@ -475,8 +512,10 @@ def encrypt(root, backup):
         for file in folder.iterdir():
             if file.is_symlink() or not file.is_file():
                 raise ValueError("Unexpected item in evidence directory")
+            if rotate and file.name in (HEADER, REMEMBERED, NO_PROMPT):
+                continue
             if file.name != DATABASE:
-                if not re.fullmatch(r"[0-9a-f]{32}-[1-9][0-9]*\.wav", file.name):
+                if rotate or not re.fullmatch(r"[0-9a-f]{32}-[1-9][0-9]*\.wav", file.name):
                     raise ValueError(
                         "Unexpected evidence file. Stop Studio and check the directory."
                     )
@@ -486,6 +525,8 @@ def encrypt(root, backup):
         with closing(source):
             source.execute("PRAGMA locking_mode=EXCLUSIVE")
             source.execute("BEGIN EXCLUSIVE")
+            if rotate:
+                _authenticate(source)
             if source.execute("""
                 SELECT 1 FROM runs WHERE json_extract(body,'$.busy')=1
                 OR json_extract(body,'$.deleting_recording') IS NOT NULL
@@ -498,18 +539,30 @@ def encrypt(root, backup):
                 WHERE json_extract(part.value, '$.recording')='available'
             """)
             for run_id, number in missing:
-                if folder / f"{run_id}-{number}.wav" not in files:
-                    raise ValueError("Restore missing recordings before encrypting")
+                name = f"{run_id}-{number}.wav"
+                if rotate:
+                    if source.execute("SELECT 1 FROM recordings WHERE name=?", (name,)).fetchone():
+                        continue
+                elif folder / name in files:
+                    continue
+                raise ValueError("Restore missing recordings before migration")
             if backup.exists():
                 raise ValueError("Choose a new backup directory")
             if backup.parent.stat().st_dev != folder.stat().st_dev:
                 raise ValueError("Choose a backup on the same filesystem")
             stage.mkdir(mode=0o700)
             try:
-                raw, key, password = _new_secret(root, stage)
+                if rotate and key_file:
+                    _outside(key_file, root)
+                    keygen(key_file)
+                    sync_directory(key_file.parent)
+                raw, key, password = _new_secret(root, stage, key_file)
+                if rotate and (folder / NO_PROMPT).exists():
+                    write_private(stage / NO_PROMPT, b"")
                 source.execute("ATTACH DATABASE ? AS vault KEY ?", (str(stage / DATABASE), raw))
                 source.execute("SELECT sqlcipher_export('vault')")
-                source.execute(AUDIO.format("vault."))
+                if not rotate:
+                    source.execute(AUDIO.format("vault."))
                 for file in files:
                     row = source.execute(
                         "INSERT INTO vault.recordings VALUES (?,zeroblob(?))",
@@ -525,13 +578,23 @@ def encrypt(root, backup):
                 dest, _ = _open(root, stage, key)
                 with closing(dest):
                     _verify(source, dest, files)
+                sync_directory(stage)
                 backup.mkdir(mode=0o700)
+                sync_directory(backup.parent)
                 folder.rename(backup / ".agent-studio")
                 try:
+                    sync_directory(backup)
                     stage.rename(folder)
                 except OSError:
                     (backup / ".agent-studio").rename(folder)
                     raise
+                try:
+                    sync_directory(root)
+                except OSError:
+                    raise ValueError(
+                        "New encrypted history installed but directory sync failed. "
+                        "Preserve all keys and verify both copies before restarting."
+                    ) from None
                 _offer(folder, key[1], password)
             finally:
                 if stage.exists() and folder.exists():

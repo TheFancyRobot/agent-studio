@@ -80,7 +80,7 @@ def main():
         os.chdir(home)
         os.environ["HOME"] = home
         Path("login").write_bytes(os.urandom(56))
-        for step in ("init", "demo", "backup"):
+        for step in ("init", "demo", "rotate", "backup"):
             with tempfile.TemporaryDirectory() as runtime:
                 subprocess.run(
                     ["dbus-run-session", "--", sys.executable, __file__, step],
@@ -93,6 +93,18 @@ def main():
             result = subprocess.run(["agent-studio", *args], check=False, capture_output=True)
             assert result.returncode == 2 and b"STUDIO_KEY_FILE" in result.stderr
         assert not Path("offline/.agent-studio").exists() and not Path("unexpected").exists()
+
+        assert Path("before.key").read_bytes() != Path("recovery.key").read_bytes()
+        os.environ["STUDIO_KEY_FILE"] = str(Path(home) / "before.key")
+        result = subprocess.run(
+            ["agent-studio", "backup-key", "lab", "--output", "unexpected"],
+            check=False,
+            capture_output=True,
+        )
+        assert result.returncode == 2 and b"Cannot open history" in result.stderr
+        assert not Path("unexpected").exists()
+        with storage(Path("previous")) as (db, encrypted):
+            assert encrypted and db.execute("SELECT count(*) FROM runs").fetchone()[0] == 1
 
         os.environ["STUDIO_KEY_FILE"] = str(Path(home) / "recovery.key")
         studio = Workspace(LAB)
@@ -128,6 +140,13 @@ if __name__ == "__main__":
                 ):
                     init(REMEMBERED)
                     consent.assert_called_once()
+            elif sys.argv[1] == "rotate":
+                subprocess.run(
+                    ["agent-studio", "backup-key", "lab", "--output", "before.key"], check=True
+                )
+                subprocess.run(
+                    ["agent-studio", "rotate-key", "lab", "--backup", "previous"], check=True
+                )
             else:
                 subprocess.run(
                     ["agent-studio", "backup-key", "lab", "--output", "recovery.key"], check=True

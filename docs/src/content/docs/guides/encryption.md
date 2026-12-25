@@ -51,7 +51,7 @@ Changing a passphrase and exporting a recovery key still require manual unlock i
 
 Stop Studio, keep a [recovery key](#back-up-and-recover) separately and run `agent-studio set-passphrase ../booking-lab`. Unlock using the existing passphrase, OS store or original private key file, then enter the new passphrase twice. Unset `STUDIO_KEY_FILE` before restarting to test the new passphrase. This replaces the protected key header atomically and leaves the database intact. Older clients cannot open the new header.
 
-The underlying key stays the same. Existing recovery files, OS entries and older header copies can still unlock matching data. Changing the passphrase cannot revoke a compromised key. Keep older copies protected. If you lose both passphrase and recovery key, Studio cannot reset them.
+The underlying key stays the same. Existing recovery files, OS entries and older header copies can still unlock matching data. To replace a compromised workspace key, [rotate the key](#rotate-the-workspace-key). Keep older copies protected. If you lose both passphrase and recovery key, Studio cannot reset them.
 
 ### Linux desktops and servers
 
@@ -101,6 +101,34 @@ Expect **Encrypted and verified** before restarting. Studio copies history and s
 
 In another terminal, check `project`, open an earlier run, check the pinned comparison and play a saved call. **Back up your key** before retiring the originals. The rollback copy still contains plaintext, including any recordings you subsequently delete in Studio. Retain or dispose of it according to your data policy. Migration cannot erase earlier filesystem snapshots or backups.
 
+## Rotate the workspace key
+
+Use `rotate-key` on a stopped, encrypted workspace to give its history and recordings a fresh key. Use [`set-passphrase`](#change-the-passphrase-or-switch-from-a-keychain) to change just the passphrase.
+
+1. Stop Studio, workers and scheduled dispatch. [Back up the original key](#back-up-and-recover) separately. Keep a verified copy of the whole workspace, including `studio.yaml`. Allow space for a full encrypted copy. Choose a new backup directory outside the workspace and Git on the same filesystem.
+2. Unlock the **current** workspace as usual. Keep `STUDIO_KEY_FILE` set to the old key for this command if you use one. Passphrase users must enter the current passphrase manually, even if it was remembered.
+3. Choose **one** replacement method. The default prompts for a new passphrase twice. Choose a unique one. To store the new key directly in your OS key store, set `STUDIO_KEY_STORE=keyring` for the command instead.
+
+```sh
+.venv/bin/agent-studio rotate-key ../booking-lab --backup ../booking-before-rotation
+```
+
+For a new private file, use this alternative. Studio creates the file and refuses to overwrite an existing one. Choose a private location outside workspaces, backups and repositories.
+
+```sh
+mkdir -p -m 700 "$HOME/.studio-keys"
+.venv/bin/agent-studio rotate-key ../booking-lab --backup ../booking-before-rotation \
+  --new-key-file "$HOME/.studio-keys/booking-next.key"
+```
+
+If Studio cannot confirm the new key in the OS store, it stops before replacing the original history. Reopen the original with the same unlock settings. Check that your default keyring is unlocked. If the problem persists, stop Studio and retry with `--new-key-file` as shown above. If you already use `STUDIO_KEY_FILE`, keep it pointing to the original key until rotation succeeds. A failed write can leave an unused entry in the keyring. Keep your recovery copy.
+
+Wait for **Key rotated and verified**. Studio authenticates the original and uses [SQLCipher export](https://www.zetetic.net/sqlcipher/sqlcipher-api/#sqlcipher_export) to build a separate encrypted copy. It reopens that copy, checks integrity and compares the rows and recording bytes before installing it. The original evidence moves to `../booking-before-rotation/.agent-studio/`. Your YAML stays in place. If the command fails, preserve both directories and any newly created key file until you have [checked which copy opens](#if-something-goes-wrong).
+
+- For a new key file, run `export STUDIO_KEY_FILE="$HOME/.studio-keys/booking-next.key"` after success. Otherwise run `unset STUDIO_KEY_FILE` to use the new passphrase or OS key store. Update any worker configuration before restarting.
+- Back up the new key separately. Reopen a saved run, play an existing recording and check pins. Inspect pending [worker approvals](/agent-studio/reference/team-jobs/#schedule-one-worker-approval) before resuming dispatch. To roll back, restore the entire original evidence directory with its matching YAML and old key.
+- The old key still opens the original backup. Studio leaves previous keychain entries and copies alone. Rotation preserves saved provider credentials. If anyone else could have read them, replace those credentials with the providers too.
+
 ## Back up and recover
 
 When changing application versions, [rehearse the upgrade and rollback](/agent-studio/guides/upgrade/) with separate copies.
@@ -117,10 +145,11 @@ To test recovery, restore the directory and definition into a separate workspace
 ## If something goes wrong
 
 - **Workspace in use** or **interrupted runs** — stop Studio. For unfinished runs or an interrupted audio deletion, start Studio once to recover, then shut it down and retry the migration. If the WAV still exists, Studio keeps it. If the file was removed during a recorded deletion, Studio marks the audio deleted and keeps the run.
-- **Restore missing recordings** — Studio found a recording with no WAV and no pending deletion. Restore the matching file from a backup before migrating.
+- **Restore missing recordings** — An attempt refers to absent audio. Restore the matching WAV for a plaintext lab or recover a complete encrypted backup before rotating.
 - **Missing recording** or **unexpected file** — restore the original WAVs first. Inspect unknown files, links and SQLite sidecars. Never discard a journal to force migration.
 - **Evidence authentication failed** — Studio stopped before serving damaged evidence. Preserve the files and recover from a known good backup.
 - **Cannot open history** — check the selected account and key file. Restore the matching header and database together. Preserve the damaged directory for recovery.
+- **New encrypted history installed but directory sync failed** — the replacement moved into place, but the filesystem did not confirm the change. Keep Studio stopped. Preserve both copies and all keys, check the storage device and verify each copy with its matching key and project definition before restarting. Avoid retrying rotation against an unknown copy.
 - **Interrupted migration** — stop all writers and preserve both directories. If the original `.agent-studio/` is still present, move `.agent-studio-staging/` to a safe location outside the project. If the original has moved, first restore the backup's entire `.agent-studio/` directory to its original name while Studio is stopped. Move staging aside, verify the original history and retry with a new backup name. Never initialize over a partial restore.
 
 ## Related controls
