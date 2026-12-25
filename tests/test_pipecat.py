@@ -610,7 +610,10 @@ async def test_spoken_timing_stays_with_its_reply(monkeypatch):
 async def test_wire_packets_match_the_recognized_clip(monkeypatch, supported):
     import time
     from importlib.metadata import version
+    from types import SimpleNamespace
     from unittest.mock import AsyncMock
+
+    from websockets import State
 
     pytest.importorskip("pipecat")
     from pipecat.audio.utils import pcm_to_wav
@@ -631,7 +634,33 @@ async def test_wire_packets_match_the_recognized_clip(monkeypatch, supported):
     transport = bot.client._transport()
     output = transport.output()
     silence = bytes(1280)
-    frame = OutputAudioRawFrame(audio=silence, sample_rate=16000, num_channels=1)
+    output._sample_rate = 16000
+    pushed = asyncio.Event()
+
+    @output.event_handler("on_before_push_frame")
+    async def observe(_, frame):
+        if isinstance(frame, OutputAudioRawFrame):
+            pushed.set()
+
+    async def drain(*, failed=False, connected=True):
+        nonlocal now
+        send = AsyncMock(side_effect=OSError() if failed else None)
+        output._session._websocket = SimpleNamespace(
+            send=send, state=State.OPEN if connected else State.CLOSED
+        )
+        output._pending.extend(first)
+        await output.push_frame(TTSStoppedFrame())
+        now += 0.060
+        pushed.clear()
+        output._send_task = asyncio.create_task(output._send_task_handler())
+        try:
+            await asyncio.wait_for(pushed.wait(), 1)
+        finally:
+            output._send_task.cancel()
+            await asyncio.gather(output._send_task, return_exceptions=True)
+        assert not output._pending
+        assert send.await_count == int(connected)
+
     first, last = b"\x01\x08" * 640, b"\x02\x09" * 640
 
     async def packet(data):
@@ -651,11 +680,7 @@ async def test_wire_packets_match_the_recognized_clip(monkeypatch, supported):
             return result.result
 
     bot.stream.input_sent()
-    output._pending.extend(first)
-    await output.push_frame(TTSStoppedFrame())
-    now += 0.060
-    output._pending.clear()
-    await output.push_frame(frame)
+    await drain()
     await packet(silence)
     now += 0.030
     await packet(first)
@@ -679,11 +704,7 @@ async def test_wire_packets_match_the_recognized_clip(monkeypatch, supported):
     assert set(await recognize(first)) == {"recognition_ms"}
     bot.stream.input_sent()
     await packet(last)
-    output._pending.extend(first)
-    await output.push_frame(TTSStoppedFrame())
-    now += 0.030
-    output._pending.clear()
-    await output.push_frame(frame)
+    await drain()
     timing = await recognize(last)
     assert timing["caller_end_to_first_audio_ms"] is None
     assert timing["reply_packet_span_ms"] == 0
@@ -692,3 +713,18 @@ async def test_wire_packets_match_the_recognized_clip(monkeypatch, supported):
     await packet(first)
     await output.push_frame(InterruptionFrame())
     assert set(await recognize(first)) == {"recognition_ms"}
+
+    for failure in ({"failed": True}, {"connected": False}):
+        bot.stream.input_sent()
+        await drain(**failure)
+        now += 0.020
+        await packet(first)
+        assert (await recognize(first)).get("caller_end_to_first_audio_ms") is None
+
+    bot.stream.input_sent()
+    await packet(first)
+    await transport._params.serializer.deserialize(
+        json.dumps({"label": "rtvi-ai", "type": "bot-interrupted", "data": {}})
+    )
+    await packet(last)
+    assert set(await recognize(first + last)) == {"recognition_ms"}

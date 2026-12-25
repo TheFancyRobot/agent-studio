@@ -1,5 +1,6 @@
 """Observe one Pipecat 1.19.0 speech reply before transport gap filling."""
 
+import asyncio
 import wave
 from array import array
 from hashlib import sha256
@@ -10,8 +11,8 @@ from pipecat.audio.utils import is_silence
 from pipecat.evals.serializer import EVAL_STT_SAMPLE_RATE, EvalClientSerializer
 from pipecat.frames.frames import (
     InputAudioRawFrame,
+    InputTransportMessageFrame,
     InterruptionFrame,
-    OutputAudioRawFrame,
     TTSStoppedFrame,
 )
 
@@ -30,22 +31,43 @@ class ReplyPackets(EvalClientSerializer):
         self.draining = False
         self.caller_end = self.first = None
 
-    async def sent(self, output, frame):
-        if not self.active:
-            return
-        if isinstance(frame, InterruptionFrame):
-            self.active = False
-        elif isinstance(frame, TTSStoppedFrame):
-            # The clip is queued. Only the paced output can confirm the final send.
-            self.draining = bool(output._pending)
-        elif self.draining and isinstance(frame, OutputAudioRawFrame) and not output._pending:
-            self.caller_end = monotonic()
-            self.draining = False
+    def observe(self, output):
+        @output.event_handler("on_before_push_frame")
+        async def queued(_, frame):
+            if isinstance(frame, InterruptionFrame):
+                self.active = False
+            elif isinstance(frame, TTSStoppedFrame):
+                self.draining = bool(output._pending)
+
+        # Pipecat pushes the paced frame even when the socket write failed.
+        send = output._session.send
+
+        async def observed(message):
+            final = (
+                self.active
+                and self.draining
+                and asyncio.current_task() is output._send_task
+                and not output._pending
+            )
+            sent = await send(message)
+            if not sent:
+                self.active = False
+            elif final and self.active and self.draining:
+                self.caller_end = monotonic()
+                self.draining = False
+            return sent
+
+        output._session.send = observed
 
     async def deserialize(self, data):
         arrived = monotonic()
         frames = await super().deserialize(data)
         for frame in frames:
+            if (
+                isinstance(frame, InputTransportMessageFrame)
+                and frame.message.get("type") == "bot-interrupted"
+            ):
+                self.active = False
             if not self.active or not isinstance(frame, InputAudioRawFrame) or not frame.audio:
                 continue
             if frame.sample_rate != EVAL_STT_SAMPLE_RATE or len(frame.audio) % 2:

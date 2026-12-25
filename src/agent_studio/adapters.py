@@ -266,7 +266,7 @@ class Pipecat:
                 def _transport(self):
                     transport = super()._transport()
                     transport._params.serializer = packets
-                    transport.output().add_event_handler("on_before_push_frame", packets.sent)
+                    packets.observe(transport.output())
                     return transport
 
             client = TimedClient
