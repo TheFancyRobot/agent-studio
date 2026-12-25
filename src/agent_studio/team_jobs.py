@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import time
+from contextlib import nullcontext, suppress
 from pathlib import Path
 from typing import Literal
 from uuid import UUID
@@ -33,6 +34,12 @@ class Summary(Schema):
     revision: str = Field(pattern="^[0-9a-f]{64}$")
     target: Name
     results: list[Outcome] = Field(min_length=1, max_length=100)
+
+
+class Review(Schema):
+    revision: int = Field(ge=0, lt=2**31)
+    evidence: str = Field(pattern="^[0-9a-f]{64}$")
+    decision: Literal["pass", "needs_work", "inconclusive", "cleared"]
 
 
 class Receipt(Schema):
@@ -107,6 +114,36 @@ def unseal(cipher, scope, job, version, model, payload):
         raise ValueError("Cannot verify the job. Check the organization key and scope.") from None
 
 
+def job_review(db, cipher, token, scope, job, version, encrypted, change):
+    if not db.execute(
+        "SELECT to_regprocedure('studio.job_review(bytea,text,text,text,uuid,bytea,integer,bytea)') IS NOT NULL"
+    ).fetchone()[0]:
+        return None
+    evidence = digest([job.hex, version, encrypted.hex()])
+    previous = payload = None
+    if change is not None:
+        if change.evidence != evidence or change.revision == 2**31 - 1:
+            return None
+        previous = change.revision
+        payload = seal(
+            cipher, scope, job, version, change.model_copy(update={"revision": previous + 1})
+        )
+    row = db.execute(
+        "SELECT * FROM studio.job_review(%s,%s,%s,%s,%s,%s,%s,%s)",
+        (token, *scope, job, encrypted, previous, payload),
+    ).fetchone()
+    if not row:
+        return None
+    allowed, revision, saved, data = row
+    result = {"can_review": allowed, "revision": revision, "evidence": evidence}
+    if data is not None:
+        review = unseal(cipher, scope, job, version, Review, data)
+        if review.evidence != evidence or review.revision != revision:
+            raise ValueError("Review does not match this result.")
+        result.update(decision=review.decision, reviewed_at=saved.isoformat())
+    return result
+
+
 def request(keys, token, service, scope, job, action, body):
     cipher = keys.get(scope[0])
     if cipher is None:
@@ -166,9 +203,17 @@ def request(keys, token, service, scope, job, action, body):
         if not saved or unseal(cipher, scope, job, spec.version, Submission, saved) != spec:
             return None
         return Receipt(id=job.hex, version=spec.version, state="accepted")
-    if action not in ("status", "cancel") or body:
+    change = None
+    conflict = nullcontext()
+    if action == "review" and not service:
+        from psycopg.errors import SerializationFailure
+
+        change = Review.model_validate(body)
+        conflict = suppress(SerializationFailure)
+    elif action not in ("status", "cancel") or body:
         return None
-    with connect() as db:
+    # Roll back a competing save before returning the same rejection as a stale revision.
+    with conflict, connect() as db:
         if action == "cancel":
             cancelled = db.execute(
                 "SELECT state FROM studio.job_status(%s,%s,%s,%s,%s,%s,true)", params
@@ -182,6 +227,8 @@ def request(keys, token, service, scope, job, action, body):
             return Cancellation(
                 id=job.hex, state=cancelled[0], version=visible[0] if visible else None
             )
+        # Read the result and all review permissions from a single grant snapshot.
+        db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         # Older queue installations still support status while awaiting migration 007.
         if (
             not service
@@ -196,19 +243,25 @@ def request(keys, token, service, scope, job, action, body):
             row = db.execute(
                 "SELECT * FROM studio.job_status(%s,%s,%s,%s,%s,%s,false)", params
             ).fetchone()
-    if not row:
-        return None
-    state, version, encrypted, *preview = row
-    summary = (
-        unseal(cipher, scope, job, version, Summary, encrypted)
-        if state == "finished" and encrypted is not None
-        else None
-    )
-    receipt = Receipt(id=job.hex, version=version, state=state, summary=summary)
-    if preview:
+        if not row:
+            return None
+        state, version, encrypted, *preview = row
+        summary = (
+            unseal(cipher, scope, job, version, Summary, encrypted)
+            if state == "finished" and encrypted is not None
+            else None
+        )
+        receipt = Receipt(id=job.hex, version=version, state=state, summary=summary)
+        if not preview:
+            return None if change else receipt
         selection = unseal(cipher, scope, job, version, Submission, preview[0]).selection
-        return {**receipt.model_dump(), "selection": selection}
-    return receipt
+        result = {**receipt.model_dump(), "selection": selection}
+        review = summary and job_review(db, cipher, token, scope, job, version, encrypted, change)
+        if review:
+            result["review"] = review
+        elif change:
+            return None
+        return result
 
 
 def work(workspace, **args):

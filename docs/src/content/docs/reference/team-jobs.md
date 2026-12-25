@@ -23,6 +23,10 @@ For a queue already on 006, record the counts and IDs of queued and completed jo
 
 In a PostgreSQL 19.0 exercise with fictional data, applying 007 through 010 preserved one queued job, one encrypted result, an existing test session and two saved worker runs. Both the 006 and 010 dumps restored into fresh databases. Restoring 006 and reapplying the migrations preserved the same data. An environment limit of zero hid the saved result on the upgraded schema.
 
+For an installation with [shared reviews](#review-a-shared-result), check one previously reviewed result after restoration. Compare its job ID, version, original outcomes and review revision. Check a queued job too. A fresh copy of migration 012 leaves reviews disabled in every environment. Restoring a database that already had 012 also restores its sharing settings. Review those settings before opening access.
+
+In a separate PostgreSQL 19.0 rehearsal, the 010 backup restored without a human decision. The 012 backup restored the saved decision next to the same original results. The earlier server code could still read the results with 012 installed. Clearing the stored summary removed the decision.
+
 ## Prepare the queue
 
 Start with the [published booking catalog](/agent-studio/reference/team-projects/#show-the-published-catalog) and a separate database login named `studio_worker` without privileged memberships. Use different identities for provisioning, the HTTPS server and the worker. Stop the server. Run this once in `psql` as the schema owner from the repository root.
@@ -170,6 +174,39 @@ Expect `2` with the seven-day example. With no organization policy there is no r
 
 Zero hides summaries immediately on subsequent reads, including the browser’s receipt lookup. A positive change leaves existing expiry dates intact. Removing the limit restores the organization setting and can reveal unexpired summaries again. Status, the selected test and queue metadata remain visible to authorized readers. If the deployment needs these restrictions, keep the service stopped during rollback to a schema without them.
 
+## Review a shared result
+
+This optional browser workflow lets two signed-in people review the same finished job. The decision applies only to that job and the results it shared. It leaves the worker’s grades, release gates and [local change reviews](/agent-studio/guides/changes/#record-an-optional-human-review) alone.
+
+### Enable one environment
+
+Start with the [queue](#prepare-the-queue), the seven-day organization policy and the [two-day sandbox limit](#limit-an-environments-summaries) above. Stop the team server and workers and back up the database. Run migration 012 once after 010 in `psql` as the schema owner. The independent GitHub receipt migration 011 is optional.
+
+```sql
+\set ON_ERROR_STOP on
+\set runtime studio_runtime
+\i team/012_job_reviews.sql
+UPDATE studio.summary_limits SET reviews=true
+ WHERE (org,project,environment)=('clinic','booking','sandbox');
+INSERT INTO studio.principals (org,id,kind)
+ VALUES ('clinic','00000000-0000-0000-0000-000000000004','user');
+INSERT INTO studio.grants VALUES
+ ('clinic','00000000-0000-0000-0000-000000000004','reviewer','booking','sandbox');
+```
+
+Expect one updated environment. No updated row means you still need an environment limit. Restart with the same project key and `--jobs`. [Invite the reviewer](/agent-studio/reference/passkeys/#invite-a-user) with the ID ending in `004` and label `bob`. Use separate browser profiles for Bob and Alice.
+
+### Check the decision
+
+1. In each profile, open **Details** for the sandbox and choose **Check status** on the same finished booking job. Compare the full job ID, target, version, revision and results. Initially expect **Human review · No decision**.
+2. As Bob, choose **Needs work** under **Review outcome** and select **Save review**. Saving replaces the current decision.
+3. As Alice, choose **Check status** again. Expect **Human review · Needs work** beside the original results. The default tester can read this decision. Saving also requires `evaluation.grade`. The [reviewer role](/agent-studio/reference/team-access/) has both read permissions and can save. Service clients cannot read or write human decisions.
+4. Optionally, as Bob, choose **Clear decision** and select **Save review**. Check the status again as Alice. Expect **Human review · Cleared** with the latest revision and time.
+
+If two reviewers save the same revision, only one decision is recorded. Choose **Check status** on that job before deciding whether to change it. If access changed or the response was lost, refresh the queue and check the same job ID. Studio never retries a save automatically. A human decision never starts another test.
+
+Reviews are off by default. Setting `reviews=false` hides decisions on later requests. A decision is also hidden whenever the summary is unavailable. Restoring the settings can reveal an unexpired decision. [Removing the summary](#remove-expired-summaries-manually) also removes the decision. Protect any backups and copies.
+
 ## Remove expired summaries manually
 
 An expired summary becomes unreadable through the server. To clear stored ciphertext, first check the affected rows as the schema owner. Confirm the organization and backup before running the update.
@@ -201,6 +238,17 @@ INSERT INTO studio.retention_policy (org, clear_expired_summaries) VALUES ('clin
 ```
 
 Start the team server with both `--jobs` and `--retention`. The server clears up to 1,000 expired summaries per pass, earliest expiry first, in a separate transaction from request cleanup. The runtime can also invoke the function directly. Repeat the count to verify progress. For `Team summary cleanup failed`, check migration 009, role grants and database availability. The next pass retries. Set `clear_expired_summaries=false` to disable future clearing. Switching off sharing alone leaves unexpired ciphertext in place.
+
+## Retire a dedicated worker workspace
+
+The server’s summary policy does not delete transcripts, recordings or approvals in the worker workspace. For a short retention window, dedicate a workspace and a private workspace key to one job. Keep them available until the server confirms the result and your retention period ends.
+
+1. Stop new approvals and dispatch on this worker. Confirm no process is still running. Check `team scheduled --workspace "$worker/workspace"` for remaining approvals.
+2. Check each job ID on the server. Keep the original workspace, key and login for any unconfirmed or running job. [Recover it](#recover-without-repeating-a-call) before retirement. Reconcile provider actions separately.
+3. Once the jobs are finished or cancelled and no approvals remain, follow your organization’s disposal policy for the dedicated workspace, its own key and backup copies. Keep the shared organization key and the queue records. Other jobs and their retry checks still need them.
+4. Recheck the finished job by ID. A shared summary and its human review remain available until their own policy hides or clears them. Local evidence cannot be recovered from a summary.
+
+A local exercise used three isolated Linux workers on one machine with separate logins and encrypted workspaces. Two competed for one approval. Only one ran it. After retiring that worker’s temporary storage, resubmitting the same request ID preserved the result and review. The other worker could not run the job again. A separate environment with sharing off uploaded no summary.
 
 ## Recover without repeating a call
 

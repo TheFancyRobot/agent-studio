@@ -127,6 +127,8 @@ Expand **Share review summary** to preview the exact text before copying. It inc
 
 To hand off a review on the same trusted workstation, open **Changes** in a second browser window and select the same reference. Under **Human review**, choose **Open evidence run** to inspect the cited run. Use **Back to Changes** to return and record the next outcome. In the first window choose **Refresh results** to see it. Review history is local. Both windows have full workspace access. Each window must choose which details to copy.
 
+For two different team accounts, [review the outcome of a shared job](/agent-studio/reference/team-jobs/#review-a-shared-result) instead. The team preview cannot open this local workspace or its review history.
+
 Teams may skip this step. Human review outcomes are recorded separately from test verdicts, coverage counts and CI gates. Use `GET /api/change-review?change=REF` to read the current revision, then `POST /api/change-review` with `change`, `revision` and `decision` to record a local outcome. The matching CLI and MCP commands are `change_review` and `save_change_review`.
 
 ## Compare release trends

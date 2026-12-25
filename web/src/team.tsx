@@ -8,6 +8,7 @@ import {
 import { createRoot } from "react-dom/client";
 import { Fingerprint } from "lucide-react";
 import { Copy } from "./Evidence";
+import { decisions, type ReviewDecision } from "./ChangeReview";
 import "./style.css";
 
 type Session = {
@@ -64,6 +65,13 @@ type Receipt = {
   state: "queued" | "accepted" | "running" | "finished" | "cancelled";
   selection?: string;
   version?: number;
+  review?: {
+    revision: number;
+    evidence: string;
+    can_review: boolean;
+    decision?: ReviewDecision;
+    reviewed_at?: string;
+  };
   summary?: {
     selection: string;
     target: string;
@@ -114,7 +122,7 @@ function ReceiptDetails({
     .join(" · ");
   return (
     <>
-      <div className="space-y-1" role="status">
+      <div className="space-y-1" role={receipt.review ? undefined : "status"}>
         <p>{scope}</p>
         <p>
           {selection && selection + " · "}
@@ -125,6 +133,66 @@ function ReceiptDetails({
       </div>
       <Copy key={detail} label="Copy receipt" value={detail} />
     </>
+  );
+}
+
+function JobReview({
+  value,
+  save,
+}: {
+  value: NonNullable<Receipt["review"]>;
+  save: (decision: string) => void;
+}) {
+  return (
+    <section
+      aria-label="Human review"
+      className="space-y-2 border-t border-base-300 pt-3"
+    >
+      <p role="status" className="font-medium">
+        Human review ·{" "}
+        {value.decision ? decisions[value.decision] : "No decision"}
+      </p>
+      {value.reviewed_at && (
+        <p className="muted">
+          Revision {value.revision} ·{" "}
+          {new Date(value.reviewed_at).toLocaleString()}
+        </p>
+      )}
+      {value.can_review && (
+        <form
+          className="space-y-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            save(String(new FormData(event.currentTarget).get("decision")));
+          }}
+        >
+          <p className="muted">
+            Team members who can read this summary will see the latest decision.
+            Saving replaces it and leaves the test results unchanged.
+          </p>
+          <label className="block font-medium">
+            Review outcome
+            <select
+              name="decision"
+              required
+              defaultValue=""
+              className="select mt-1 w-full"
+            >
+              <option value="" disabled>
+                Choose an outcome
+              </option>
+              <option value="pass">Pass</option>
+              <option value="needs_work">Needs work</option>
+              <option value="inconclusive">Inconclusive</option>
+              {value.decision && value.decision !== "cleared" && (
+                <option value="cleared">Clear decision</option>
+              )}
+            </select>
+          </label>
+          <button className="btn btn-sm btn-primary">Save review</button>
+        </form>
+      )}
+    </section>
   );
 }
 
@@ -177,10 +245,13 @@ function TeamQueue({
       confirmation.current?.focus();
   }, [busy, receipt, error, review]);
   async function act(
-    action: "submit" | "status" | "cancel" | "recent",
+    action: "submit" | "status" | "cancel" | "recent" | "review",
     id = "",
     refresh = false,
+    decision?: string,
   ) {
+    const outcome = action === "review" && receipt?.review;
+    if (outcome) setLookup(id);
     setBusy(true);
     setError("");
     setReview("");
@@ -204,7 +275,14 @@ function TeamQueue({
         try {
           const result: Receipt = await send(
             path + "/" + (request?.id ?? id) + "/" + action,
-            request?.spec ?? {},
+            request?.spec ??
+              (outcome
+                ? {
+                    revision: outcome.revision,
+                    evidence: outcome.evidence,
+                    decision,
+                  }
+                : {}),
           );
           if (!active.current) return;
           setReceipt(
@@ -225,9 +303,11 @@ function TeamQueue({
             throw e;
           if (!request) {
             setError(
-              action === "cancel"
-                ? "Cancellation unconfirmed. The job may be unavailable or already running. Check its status with your operator."
-                : "Job unavailable. Check the ID, scope and access.",
+              outcome
+                ? "Review unavailable or changed. Check status and permissions before saving again."
+                : action === "cancel"
+                  ? "Cancellation unconfirmed. The job may be unavailable or already running. Check its status with your operator."
+                  : "Job unavailable. Check the ID, scope and access.",
             );
           } else {
             // A rejection on retry says nothing about the original attempt.
@@ -250,7 +330,7 @@ function TeamQueue({
       const list: Queue = await send(path + "/recent");
       if (!active.current) return;
       if (
-        (!list.can_read && action === "status") ||
+        (!list.can_read && (action === "status" || outcome)) ||
         (!list.can_start && action === "submit")
       )
         setReceipt(undefined);
@@ -270,14 +350,16 @@ function TeamQueue({
         unavailable();
         return;
       }
-      if (action === "status") setReceipt(undefined);
+      if (action === "status" || outcome) setReceipt(undefined);
       if (!request || confirmed) setQueue(undefined);
       setError(
-        rejected
-          ? "Test was not queued. Refresh the queue to load the current catalog."
-          : request && !confirmed
-            ? "Submission unconfirmed. Check the request ID with your operator before retrying."
-            : "Can’t confirm job status. Check your connection and refresh access.",
+        outcome
+          ? "Review unconfirmed. Refresh the queue and check status before saving again."
+          : rejected
+            ? "Test was not queued. Refresh the queue to load the current catalog."
+            : request && !confirmed
+              ? "Submission unconfirmed. Check the request ID with your operator before retrying."
+              : "Can’t confirm job status. Check your connection and refresh access.",
       );
     } finally {
       setBusy(false);
@@ -441,6 +523,8 @@ function TeamQueue({
       {(error || receipt || review) && (
         <div
           ref={confirmation}
+          role={receipt?.review ? "region" : undefined}
+          aria-label={receipt?.review && `Job ${receipt.state}`}
           tabIndex={-1}
           className="space-y-2 rounded-field bg-base-200 p-3"
         >
@@ -474,6 +558,14 @@ function TeamQueue({
                       {r.scenario} · {r.execution} · {r.verdict}
                     </p>
                   ))}
+                  {receipt.review && !busy && (
+                    <JobReview
+                      value={receipt.review}
+                      save={(decision) =>
+                        void act("review", receipt.id, false, decision)
+                      }
+                    />
+                  )}
                 </>
               )}
             </>
