@@ -123,6 +123,44 @@ def test_encrypted_account_lifecycle(tmp_path, requests):
         )
 
 
+@pytest.mark.parametrize(
+    "ids", [{"org_id": "second-org", "assistant_id": "other"}, {"assistant_id": ""}]
+)
+def test_replacing_explicit_targets_keeps_the_saved_organization(
+    tmp_path, monkeypatch, requests, ids
+):
+    init(tmp_path)
+    with serve(tmp_path) as client:
+        saved = client.post("/api/accounts", json=VAPI).json()
+        ref = {k: saved[k] for k in ("provider", "name", "revision")}
+        lookups = []
+
+        async def second_account(self, request):
+            assert (
+                request.method == "GET" and request.headers["authorization"] == "Bearer second-key"
+            )
+            lookups.append(request.url.path)
+            agent = {"orgId": "second-org", "id": "other", "name": "Reception"}
+            replies = {"/assistant/other": agent, "/assistant": [agent], "/squad": []}
+            return httpx.Response(200, json=replies[request.url.path])
+
+        with monkeypatch.context() as patch:
+            patch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", second_account)
+            response = client.post("/api/accounts", json={**ref, **ids, "key": "second-key"})
+        assert response.status_code == 422 and "organization" in response.text
+        assert "second-key" not in response.text and "second-org" not in response.text
+        assert lookups == ([] if ids["assistant_id"] else ["/assistant"])
+    with serve(tmp_path) as client:
+        assert client.get("/api/project").json()["accounts"] == [saved]
+        retained = dict(VAPI, key="", revision=saved["revision"])
+        requests.clear()
+        assert client.post("/api/accounts", json=retained).is_success
+        assert requests == [
+            ("GET", "/assistant/private-id", "Bearer " + VAPI["key"]),
+            ("GET", "/squad/private-team", "Bearer " + VAPI["key"]),
+        ]
+
+
 def test_first_catalog_discovery_preserves_launch_until_account_edit(tmp_path, monkeypatch):
     async def catalog(client, kind):
         yield {"id": VAPI[f"{kind}_id"], "orgId": VAPI["org_id"], "name": kind}

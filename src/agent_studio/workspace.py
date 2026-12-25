@@ -677,19 +677,20 @@ class Workspace:
         explicit = bool({"assistant_id", "squad_id", "agent_id"} & account.model_fields_set)
         if account.revision:
             previous = self._saved_account(account)
-            if not account.key.get_secret_value():
-                account = account.model_copy(update={"key": previous.key})
-            if not explicit:
-                if account.org_id and previous.org_id and account.org_id != previous.org_id:
-                    raise ValueError(
-                        "Use a separate account profile for a different Vapi organization."
-                    )
-                account = account.model_copy(
-                    update={
-                        name: getattr(previous, name) or getattr(account, name)
-                        for name in ("org_id", "assistant_id", "squad_id", "agent_id")
-                    }
+            if account.org_id and previous.org_id and account.org_id != previous.org_id:
+                raise ValueError(
+                    "Use a separate account profile for a different Vapi organization."
                 )
+            keep: dict[str, object] = {"org_id": previous.org_id or account.org_id}
+            if not account.key.get_secret_value():
+                keep["key"] = previous.key
+            if not explicit:
+                keep.update(
+                    assistant_id=previous.assistant_id,
+                    squad_id=previous.squad_id,
+                    agent_id=previous.agent_id,
+                )
+            account = account.model_copy(update=keep)
         legacy = account.assistant_id or account.squad_id or account.agent_id
         if explicit and legacy:
             await account.verify()
