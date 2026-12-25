@@ -123,6 +123,8 @@ For the optional WebRTC round trip, use a disposable [local LiveKit server](http
 
 To test the SIP guard without dialing, repeat the local exercise with a synthetic agent token. In the local test issuer set the [participant kind](https://github.com/livekit/protocol/blob/main/auth/grants.go) to `sip` at the top level alongside `video`. Keep the microphone and room grants in `video`. Set the top-level `attributes` to `{"sip.callID": "test-call", "sip.callStatus": "active"}`. Set `STUDIO_TEST_LIVEKIT_SIP=1` for the test process. Use only a disposable local server without dispatch or carrier credentials. Expect the same audio and mute outcomes. This checks the room contract only.
 
+For the separate [local bridge exercise](docs/src/content/docs/guides/livekit.md#rehearse-a-local-sip-bridge), use a disposable SIP gateway and a second room. Check both the negotiated media and the received speech. This manual exercise uses no carrier account.
+
 ## Verify raw WebSocket audio
 
 With the voice extra installed, run `.venv/bin/python -m pytest -q tests/test_pcm.py tests/test_vapi.py` to exercise the shared transport on loopback. Run `cd web && npx playwright test websocket.spec.ts` after the web build for a synthetic greeting and two spoken answers. The fixture sends a conflicting transcript so the test can detect accidental use of server text. See [the wire format](docs/src/content/docs/guides/websocket.md) before connecting an external server.

@@ -67,6 +67,18 @@ LiveKit controls these attributes. Check the phone number, answered destination 
 
 Local tests on LiveKit Server 1.14.1 and the Python RTC SDK 1.4.0 used synthetic SIP participants and real WebRTC media. The worker received a complete reply and rejected a reply muted mid-sentence. The fixture used a local transcription stub. Setting the SIP attributes alone on a standard participant did not qualify it as a SIP participant. Direct dialing and live phone verification remain open.
 
+### Rehearse a local SIP bridge
+
+To exercise the SIP gateway without a phone service, use **two disposable rooms**. The source room holds Studio and the outbound SIP participant. The answer room holds the inbound SIP participant and a test client that plays a recorded reply. Only the operator sets up the bridge.
+
+1. Run [LiveKit Server, Redis and LiveKit SIP](https://docs.livekit.io/transport/self-hosting/sip-server/) in an isolated network with no external route, published ports, provider credentials or existing trunks. Use fresh test keys, a short call limit and fictional clips. Stop if the gateway can reach a carrier.
+2. With the [SIP API](https://docs.livekit.io/reference/telephony/sip-api/), restrict an inbound trunk to loopback and one pair of test extensions. Route it directly to the answer room. Set the outbound trunk address to the gateway's loopback listener in the same network namespace. For [secure trunking](https://docs.livekit.io/telephony/features/secure-trunking/), use a certificate valid for that address, trust it only inside the test, select TLS and require SRTP.
+3. Have the answer client publish an unmuted microphone and subscribe to the caller. Use `CreateSIPParticipant` in the source room with the local trunk and test extension. Wait for both legs to become active. Confirm the negotiated codec and media protection on both legs. Configure Studio as above with a participant token limited to the source room, the outbound participant identity and **that participant's** `sip.callID`. Omit carrier credentials.
+4. First try a deliberately incorrect call ID in a disposable workspace. Expect an inconclusive error before synthesis. Restart Studio with the verified ID. Run one scripted turn with an **Agent says** check for “hear” and have the client respond “Can you hear me clearly?” Verify the caller audio at the far end and the citation to event 2 in Studio. If you enabled recording, restart Studio on the same workspace and rejudge. The recording and citation should survive without sending audio again.
+5. Check for a still-active call after Studio leaves. End it from the operator side and confirm both legs closed. On a fresh bridge, close the disposable answer room during speech. Expect an inconclusive error with no graded reply. Always check both legs and remove the test rooms, trunks, rule and credentials, including after a failure.
+
+A local exercise with LiveKit SIP 1.30.0 used PCMU, PCMA and G.722 over both UDP with RTP and TLS with SRTP. On-device speech recognition checked the received clips. All six complete replies passed. All six disconnects stopped before reply recognition. This checks the bridge only. Verify carrier access and hangup separately.
+
 ## Check the carrier before joining
 
 Add this optional check to **livekit-sip** to catch stale or mismatched test calls before sending audio. Use a dedicated account with permission to read the designated call. Inject the settings for exactly one carrier into the Studio server environment through your secret manager. Keep all identifiers and keys out of project files, terminal history and screenshots. Keep HTTP transport debug logging off. A carrier can echo sensitive identifiers in response headers even when Studio rejects a redirect.
