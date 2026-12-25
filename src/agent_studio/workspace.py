@@ -49,7 +49,7 @@ from .verification import (
     voice_measurements,
     voice_timing_comparison,
 )
-from .voice_worker import CallTransportError, HostedCall, PcmCall, VapiCall
+from .voice_worker import CallTransportError, HostedCall, PcmCall, VapiCall, VoiceProcess
 
 MAX_AUDIO_BYTES = 128 * 1024 * 1024
 ACCOUNT_CATALOG = TypeAdapter(list[CatalogEntry])
@@ -2125,7 +2125,7 @@ class Workspace:
                         json.dumps(data, ensure_ascii=False).encode("utf-8")
                         if event.kind == "agent":
                             received = True
-                            if isinstance(session, PcmCall):
+                            if isinstance(session, VoiceProcess) and session.listen:
                                 evidence_id = str(len(events) + 1)
                                 if timing := data["data"].pop("voice_timing", None):
                                     attempt.setdefault("voice_timing", {})[evidence_id] = timing

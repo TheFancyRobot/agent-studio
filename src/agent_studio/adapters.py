@@ -17,6 +17,7 @@ from .evaluation import InferenceError
 from .plugins import check_plugin, entry_points, load_role
 from .providers import hosted, profile_names, recognition_service, speak, synthesize
 from .sdk import MAX_EVENT_SIZE, SDK_VERSION, Adapter, Event, Inference
+from .verification import VOICE_TIMING_CLOCK, VOICE_TIMING_DEFINITION
 
 
 class Demo:
@@ -254,13 +255,34 @@ class Pipecat:
 
         audio = self.audio
         results = self.results
+        speech = recognition_service() if self.listen else None
 
         class StudioStream(EvalEventStream):
             last_final = None
+            segments = 0
 
             def input_sent(self):
                 self.last_final = None
+                self.segments = 0
                 super().input_sent()
+
+            def recognized(self, service, frame):
+                # Pipecat tags transcripts with the audio start, even when STT runs later.
+                start = getattr(frame, "segment_started_at", None)
+                if start is not None and start >= max(
+                    self.input_sent_at, self.talked_over_until or 0
+                ):
+                    self.segments += 1
+                    self.sample = (frame.text.strip(), frame.result["recognition_ms"])
+
+            async def append(self, event):
+                # More than one pending segment makes later matches ambiguous until the next send.
+                if event["type"] == "response" and self.segments == 1:
+                    text, ms = self.sample
+                    if text == event["text"].strip():
+                        event["recognition_ms"] = ms
+                        self.segments = 0
+                await super().append(event)
 
             def rtvi_message_to_event(self, message):
                 match message:
@@ -294,6 +316,8 @@ class Pipecat:
 
         trace = EvalTrace()
         self.stream = StudioStream(bot_audio=self.listen, trace=trace)
+        if speech:
+            speech.add_event_handler("on_before_push_frame", self.stream.recognized)
         self.client = EvalClient(
             self.url,
             session_params=EvalSessionParams(record_path=self.record_path),
@@ -303,7 +327,7 @@ class Pipecat:
                 bot_audio=self.listen,
                 capture_bot_audio=self.listen,
             ),
-            bot_stt=recognition_service() if self.listen else None,
+            bot_stt=speech,
             stream=self.stream,
             trace=trace,
         )
@@ -328,7 +352,7 @@ class Pipecat:
             await self.stream.append({"type": "studio_live", "window": self.window})
 
     async def turn(self, text):
-        followup = None
+        followup = prepare_ms = None
         delay = 0
         if self.audio:
             if isinstance(text, dict) and "interrupt" in text:
@@ -336,7 +360,7 @@ class Pipecat:
                 followup = await synthesize(text["interrupt"])
                 delay = text["after_ms"] / 1000
                 text = text["text"]
-            await speak(self.client, text, self.boundary)
+            prepare_ms = await speak(self.client, text, self.boundary)
         else:
             self.boundary()
             await self.client.send_text(text)
@@ -414,6 +438,7 @@ class Pipecat:
                     await self.client.play(followup)
                 followup = None
                 interruptions += 1
+                prepare_ms = None
                 answered = False
                 awaiting_report = overlap
                 quiet_at = None
@@ -509,7 +534,19 @@ class Pipecat:
                 and event["text"].strip()
             ):
                 answered = True
-                yield Event(kind="agent", text=event["text"], data={"source": "audio"})
+                data = {"source": "audio"}
+                if "recognition_ms" in event:
+                    data["voice_timing"] = {
+                        "definition": VOICE_TIMING_DEFINITION,
+                        "clock": VOICE_TIMING_CLOCK,
+                        "caller_prepare_ms": prepare_ms,
+                        "caller_end_to_first_audio_ms": None,
+                        "reply_packet_span_ms": None,
+                        "reply_end_to_recognition_ms": None,
+                        "recognition_ms": event["recognition_ms"],
+                    }
+                prepare_ms = None
+                yield Event(kind="agent", text=event["text"], data=data)
                 quiet_at = time.monotonic() + 0.8
 
 

@@ -510,3 +510,98 @@ async def test_tool_can_finish_after_the_only_reply(completion, tool_only):
     async with asyncio.timeout(3):
         kinds = [event.kind async for event in bot.turn("Remind me")]
     assert kinds == ["agent", "tool"] + (["result"] if completion else [])
+
+
+async def test_spoken_timing_stays_with_its_reply(monkeypatch):
+    import time
+    from collections import deque
+    from unittest.mock import AsyncMock, Mock
+
+    pytest.importorskip("pipecat")
+    from pipecat.evals import client
+
+    fake = AsyncMock()
+    create = Mock(spec=client.EvalClient, return_value=fake)
+    monkeypatch.setattr(client, "EvalClient", create)
+    monkeypatch.setenv("STUDIO_STT_MODEL", "fixture")
+
+    async def prepare(_):
+        await asyncio.sleep(0.02)
+        return BytesIO()
+
+    async def transcribe(segment):
+        if segment == b"interrupted":
+            bot.stream.input_sent()
+        await asyncio.sleep(0.03)
+        return segment.decode()
+
+    monkeypatch.setattr("agent_studio.providers.synthesize", prepare)
+    monkeypatch.setattr("agent_studio.providers.transcribe", transcribe)
+    bot = Pipecat("ws://localhost", audio=True, listen=True)
+    await bot.start()
+    speech = create.call_args.kwargs["bot_stt"]
+    starts = deque()
+    client._tag_bot_segments(speech, starts)
+
+    async def recognize(text, started=None):
+        starts.append(started if started is not None else time.monotonic())
+        async for frame in speech.run_stt(text.encode()):
+            await speech.push_frame(frame)
+
+    async def report(kind):
+        await bot.stream.append(bot.stream.rtvi_message_to_event({"type": kind}))
+
+    async def play(_):
+        # The interrupt happens during recognition or before a queued clip reaches STT.
+        await recognize("interrupted")
+        assert not bot.stream.segments
+        await report("bot-started-speaking")
+        previous = time.monotonic()
+        bot.stream.input_sent()
+        tail = time.monotonic()
+        await report("bot-stopped-speaking")
+        await report("bot-started-speaking")
+        await report("bot-stopped-speaking")
+        # Pipecat discards both before they can become a response.
+        await recognize("first", previous)
+        await recognize("first", tail)
+        assert not bot.stream.segments
+        # Queue all replies before the caller sees any of them.
+        for text in ("stale", "first", "second", "third and fourth"):
+            if text == "first":
+                await report("bot-llm-started")
+            for part in text.split(" and "):
+                await recognize(part)
+            await bot.stream.bot_turn_stopped(text)
+        # Two in-flight recognitions with the same words have no unique timing.
+        for _ in range(2):
+            await recognize("same")
+        await bot.stream.bot_turn_stopped("same")
+        # Recognition 3 can finish before Pipecat closes the second reply.
+        await recognize("same")
+        await bot.stream.bot_turn_stopped("same")
+        await bot.stream.bot_turn_stopped("same")
+
+    fake.play.side_effect = play
+    replies = [e async for e in bot.turn("hello")]
+    assert [e.text for e in replies] == [
+        "first",
+        "second",
+        "third and fourth",
+        "same",
+        "same",
+        "same",
+    ]
+    first, second = [e.data["voice_timing"] for e in replies[:2]]
+    assert first["caller_prepare_ms"] >= 15
+    assert second["caller_prepare_ms"] is None
+    for timing in (first, second):
+        assert timing["definition"] == "pcm-observed-v1"
+        assert timing["clock"] == "worker-monotonic"
+        assert timing["recognition_ms"] >= 25
+        assert timing["caller_end_to_first_audio_ms"] is None
+        assert timing["reply_packet_span_ms"] is None
+        assert timing["reply_end_to_recognition_ms"] is None
+    assert all(event.data == {"source": "audio"} for event in replies[2:])
+    again = [e async for e in bot.turn("next")]
+    assert again[0].data["voice_timing"]["recognition_ms"] >= 25
