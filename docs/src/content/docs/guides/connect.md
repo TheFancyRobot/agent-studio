@@ -142,7 +142,9 @@ For Wyoming, set `STUDIO_STT_URL` to the recognition server, for example `wyomin
 
 For HTTP, set `STUDIO_STT_URL` to the base URL of your compatible transcription service and `STUDIO_STT_MODEL` to its model name. Optionally supply `STUDIO_STT_KEY`. Studio posts WAV segments to `/audio/transcriptions`. For [hosted recognition](/agent-studio/guides/speech-profiles/#transcribe-replies-with-a-hosted-service), choose Deepgram, ElevenLabs or OpenAI. Each receives audio and can incur charges.
 
-The bot must support bidirectional audio and forward its synthesized output through the eval transport. Studio labels the LLM draft **Generated reply** and the separately recognized speech **Agent · transcribed audio**. Agent text checks use the latter. Recognition errors can change a verdict. Missing audio does not fall back to the generated draft. Recognition and tool activity can extend a turn. Long pauses can still split an utterance.
+The bot must support bidirectional audio and forward its synthesized output through the eval transport. Studio labels the LLM draft **Generated reply** and the separately recognized speech **Agent · transcribed audio**. Agent text checks use the latter. Recognition errors can change a verdict. Missing audio does not fall back to the generated draft.
+
+A long pause can split one reply into several transcript events. Studio waits while the bot reports that it is speaking, while recognition or a tool is pending and, with Pipecat 1.19.0, while the input buffer still contains nonzero audio. The turn deadline still applies. If your bot pauses before a correction, keep the speaking signal active through the pause. Confirm that both phrases appear on the same turn and that a check for the correction cites the later event.
 
 ### Review call audio
 

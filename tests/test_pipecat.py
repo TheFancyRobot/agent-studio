@@ -606,6 +606,38 @@ async def test_spoken_timing_stays_with_its_reply(monkeypatch):
     assert again[0].data["voice_timing"]["recognition_ms"] >= 25
 
 
+async def test_pause_in_a_spoken_reply(monkeypatch):
+    from importlib.metadata import version
+    from unittest.mock import AsyncMock
+
+    pytest.importorskip("pipecat")
+    from pipecat.evals.client import EvalClient
+
+    monkeypatch.setattr(EvalClient, "start", AsyncMock())
+    monkeypatch.setattr(EvalClient, "handshake", AsyncMock())
+    monkeypatch.setattr("agent_studio.adapters.speak", AsyncMock())
+    bot = Pipecat("ws://localhost", audio=True, listen=True)
+    await bot.start()
+    transport = bot.client._transport()
+
+    def replies():
+        bot.stream.rtvi_message_to_event({"type": "bot-started-speaking"})
+        yield {"type": "response", "text": "Friday"}
+        yield TimeoutError()
+        bot.stream.rtvi_message_to_event({"type": "bot-stopped-speaking"})
+        if version("pipecat-ai") == "1.19.0":
+            # The stop message can arrive ahead of the paced correction.
+            queued = transport.input()._bot_pcm
+            queued.extend(bytes(1280) + b"\x01\x08" * 640)
+            yield TimeoutError()
+            queued[:] = bytes(1280)
+        yield {"type": "response", "text": "Correction, Monday"}
+        yield TimeoutError()
+
+    bot.stream.next_any = AsyncMock(side_effect=replies())
+    assert [e.text async for e in bot.turn("When?")] == ["Friday", "Correction, Monday"]
+
+
 @pytest.mark.parametrize("supported", [True, False])
 async def test_wire_packets_match_the_recognized_clip(monkeypatch, supported):
     import time

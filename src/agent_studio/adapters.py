@@ -266,6 +266,7 @@ class Pipecat:
                 def _transport(self):
                     transport = super()._transport()
                     transport._params.serializer = packets
+                    self._stream.queued_audio = transport.input()._bot_pcm
                     packets.observe(transport.output())
                     return transport
 
@@ -275,6 +276,15 @@ class Pipecat:
         class StudioStream(EvalEventStream):
             last_final = None
             segments = 0
+            queued_audio = b""
+
+            @property
+            def bot_transcribed(self):
+                # The recognizer can finish a phrase while the bot is still speaking
+                # or Pipecat is pacing the rest of a buffered reply into recognition.
+                return (
+                    super().bot_transcribed and not self.bot_speaking and not any(self.queued_audio)
+                )
 
             def input_sent(self):
                 self.last_final = None
@@ -443,6 +453,7 @@ class Pipecat:
                     or quiet_at is None
                     or quiet_at > time.monotonic()
                     or self.stream.bot_speaking
+                    or (self.listen and not self.stream.bot_transcribed)
                 ):
                     continue
                 elapsed = round((time.monotonic() - started) * 1000) if overlap else None
