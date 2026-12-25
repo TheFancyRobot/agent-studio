@@ -31,6 +31,8 @@ Expect **1 passed**. Two local WebRTC peers exchange a tone over loopback. The t
 4. Select a scenario with one attempt and one short fictional turn. In **Test setup → Target**, choose the agent under the correct account and check the **Voice** label. A chat agent can have the same name.
 5. Start the test. Studio checks the selected agent and its response engine to learn who speaks first. It requests that agent version and verifies the web call before sending audio. A greeting appears separately. Check the transcribed reply and cited evidence. A local send alone cannot prove that the agent heard an interruption or executed a tool.
 
+If a test cuts off the first reply, check the next answer and the interruption separately. **Inconclusive** on the interruption can appear alongside a passing answer. If an older installation loses the answer after overlapping speech, check for the [interrupted reply fix](https://github.com/TheFancyRobot/agent-studio/pull/101) before starting another paid test. An [upgrade](/agent-studio/guides/upgrade/) preserves the original result. It cannot recover audio that was never recorded.
+
 For automation, [import the named account](/agent-studio/guides/accounts/#automate-setup) with `save_account retell qa --voice`. Read the complete `retell-voice.qa.…` key from `project.targets`. The server environment alias `retell.qa` continues to select chat. You can also [send a WAV file](/agent-studio/guides/automation/#send-a-wav-file) during an interactive run.
 
 ## Check the agent version
