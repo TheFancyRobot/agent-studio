@@ -24,6 +24,7 @@ def _samples(pcm):
 
 class ReplyPackets(EvalClientSerializer):
     active = False
+    audio = None
 
     def begin(self, overlap):
         self.active = not overlap
@@ -43,6 +44,7 @@ class ReplyPackets(EvalClientSerializer):
         send = output._session.send
 
         async def observed(message):
+            turn = self.audio
             final = (
                 self.active
                 and self.draining
@@ -50,6 +52,8 @@ class ReplyPackets(EvalClientSerializer):
                 and not output._pending
             )
             sent = await send(message)
+            if turn is not self.audio:
+                return sent
             if not sent:
                 self.active = False
             elif final and self.active and self.draining:
@@ -60,8 +64,11 @@ class ReplyPackets(EvalClientSerializer):
         output._session.send = observed
 
     async def deserialize(self, data):
+        turn = self.audio
         arrived = monotonic()
         frames = await super().deserialize(data)
+        if turn is not self.audio:
+            return frames
         for frame in frames:
             if (
                 isinstance(frame, InputTransportMessageFrame)
@@ -81,11 +88,9 @@ class ReplyPackets(EvalClientSerializer):
         return frames
 
     def timing(self, wav, start):
-        if not self.active or self.first is None:
+        if not self.active or self.first is None or self.last > start:
             return {}
         self.active = False
-        if self.last > start:
-            return {}
         with wave.open(BytesIO(wav)) as clip:
             pcm = clip.readframes(clip.getnframes())
         if self.audio.digest() != sha256(_samples(pcm)).digest():

@@ -642,9 +642,18 @@ async def test_wire_packets_match_the_recognized_clip(monkeypatch, supported):
         if isinstance(frame, OutputAudioRawFrame):
             pushed.set()
 
-    async def drain(*, failed=False, connected=True):
+    async def drain(*, failed=False, connected=True, next_input=False):
         nonlocal now
-        send = AsyncMock(side_effect=OSError() if failed else None)
+
+        async def write(message):
+            if next_input:
+                bot.stream.input_sent()
+                output._pending.extend(last)
+                await output.push_frame(TTSStoppedFrame())
+            if failed:
+                raise OSError()
+
+        send = AsyncMock(side_effect=write)
         output._session._websocket = SimpleNamespace(
             send=send, state=State.OPEN if connected else State.CLOSED
         )
@@ -658,7 +667,7 @@ async def test_wire_packets_match_the_recognized_clip(monkeypatch, supported):
         finally:
             output._send_task.cancel()
             await asyncio.gather(output._send_task, return_exceptions=True)
-        assert not output._pending
+        assert output._pending == (last if next_input else b"")
         assert send.await_count == int(connected)
 
     first, last = b"\x01\x08" * 640, b"\x02\x09" * 640
@@ -728,3 +737,9 @@ async def test_wire_packets_match_the_recognized_clip(monkeypatch, supported):
     )
     await packet(last)
     assert set(await recognize(first + last)) == {"recognition_ms"}
+
+    bot.stream.input_sent()
+    await drain(next_input=True)
+    now += 0.030
+    await packet(first)
+    assert (await recognize(first))["caller_end_to_first_audio_ms"] is None
