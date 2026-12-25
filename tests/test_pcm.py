@@ -113,13 +113,16 @@ async def test_acoustic_launch_rejects_unsupported_targets_before_dispatch(tmp_p
         (24000, True, None),
         (48000, True, None),
         (16000, False, None),
+        (8000, True, {"fixture": "narrowband"}),
         (16000, True, {"fixture": "noise", "seed": 19}),
+        (24000, True, {"fixture": "quiet"}),
+        (48000, True, {"fixture": "noise", "seed": 23}),
     ],
 )
 async def test_pcm_rate_and_recording(rate, chapters, acoustics, tmp_path, monkeypatch):
     if not chapters:
         monkeypatch.setattr(pcm, "version", lambda _: "1.20.0")
-    data = base64.b64encode(b"ab" * 1600).decode()
+    data = base64.b64encode((b"ab" * 8 + b"cd" * 8) * 100).decode()
     sent = []
 
     async def bot(ws):
@@ -158,16 +161,26 @@ async def test_pcm_rate_and_recording(rate, chapters, acoustics, tmp_path, monke
     assert 120 <= timing["recognition_ms"] <= 370
     assert timing["reply_packet_span_ms"] == 0
     assert list(map(len, sent)) == [rate * 2 // 50] * 5
-    if acoustics:
-        fixture = pcm.AcousticCondition.model_validate(acoustics)
-        assert b"".join(sent) == pcm.apply_acoustics(b"ab" * 1600, rate, fixture)
+    caller = b"".join(sent)
+    fixture = pcm.AcousticCondition.model_validate(acoustics) if acoustics else None
+    resampled = await pcm.caller_audio({"pcm": data}, rate)
+    assert caller == pcm.apply_acoustics(resampled, rate, fixture)
+    assert (caller == resampled) == (fixture is None or fixture.fixture == "quiet")
     offset = events[0].data.get("recording_offset_ms")
     with wave.open(path, "rb") as wav:
         assert wav.getframerate() == rate
         assert wav.getsampwidth() == 2 and wav.getnframes() > 0
         pcm_bytes = wav.readframes(wav.getnframes())
-        frame = pcm_bytes.index(b"xy" * 16) // 2
+        end = 0
+        for packet in sent:
+            start = pcm_bytes.index(packet, end)
+            # The recorder fills gaps between delayed packets with silence.
+            assert start % 2 == 0 and not any(pcm_bytes[end:start])
+            end = start + len(packet)
+        reply = pcm_bytes.index(b"xy" * 16)
+        assert reply % 2 == 0 and end <= reply and not any(pcm_bytes[end:reply])
         if chapters:
+            frame = reply // 2
             assert abs(offset - frame * 1000 / rate) <= 40
         else:
             assert offset is None

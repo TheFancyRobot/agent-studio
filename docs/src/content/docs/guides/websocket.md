@@ -93,8 +93,24 @@ acoustics:
   seed: 19
 ```
 
-Select the local **websocket** target in **Scripted** mode. The setup and saved run show the fixture version and seed. Studio adds deterministic, bounded sample noise after synthesis and resampling. Use `quiet` for unchanged caller audio or `narrowband` for a simple voice-band filter. Only noise uses the seed. The same input PCM, rate and seed reproduce the changed samples. A synthesizer may produce different input audio across runs.
+Studio adds bounded noise after synthesis and resampling. The same input PCM, rate and seed reproduce the changed samples. A synthesizer may produce different input audio across runs.
 
-This pilot works with the raw WebSocket adapter on a loopback host. Studio rejects interactive mode and other targets before starting the run. Change the fixture or remove `acoustics` in the YAML to return to ordinary caller audio. Scripted interruptions use the same fixture. Agent audio and checks remain independent.
+After saving each change, select the local **websocket** target in **Scripted** mode and check the speech profiles. Keep the profiles and rate fixed. To compare recordings, enable **Save call audio** before each run.
+
+1. Use two short fictional turns with a check for each reply. For a clean reference, set `fixture: quiet`, remove the `seed` line and run the test.
+2. Run the same turns with the noise example above. Look for **noise · pcm-v1 · seed 19** on the saved run. To try the voice-band filter, set `fixture: narrowband`, remove the seed and run again. To isolate the effect, each run needs identical synthesized samples for each line.
+3. If you recorded the calls, play each recording from the start to hear the caller. Then select a check and [seek to its cited reply](/agent-studio/guides/connect/#seek-to-a-reply-in-saved-call-audio) to hear the echo. If you cannot confirm matching input, synthesis could explain differences between recordings. Use the [fixed input check](#compare-received-packets-with-the-recording) below.
+
+This pilot works with the raw WebSocket adapter on a loopback host. Studio rejects interactive mode and other targets before starting the run. Remove `acoustics` to return to ordinary caller audio. Scripted interruptions use the same fixture. Studio applies the effect only to caller audio. An echo server sends that changed audio back to you.
 
 Studio retains a completed reply when a peer closes the socket while Studio is sending trailing silence. A close before speech or before a provider’s required completion marker still reports an execution error.
+
+### Compare received packets with the recording
+
+From the repository root with the voice extra installed, run this check. It starts its own loopback server and uses a fixed clip without speech services.
+
+```sh
+.venv/bin/python -m pytest -q tests/test_pcm.py::test_pcm_rate_and_recording
+```
+
+Expect nine passes. The server captures five 20 ms caller packets per test and sends a distinct reply. At 8, 16, 24 and 48 kHz the test compares the received samples with the expected audio after resampling and any selected effect. It opens the saved WAV and checks that those packets appear byte for byte in order before the reply. Only silent padding may fill gaps. A failure in the first comparison points to the outgoing audio. A failure in the second points to the recording.
