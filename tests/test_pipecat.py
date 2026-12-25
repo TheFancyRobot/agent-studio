@@ -631,6 +631,8 @@ async def test_pause_in_a_spoken_reply(monkeypatch):
             queued.extend(bytes(1280) + b"\x01\x08" * 640)
             yield TimeoutError()
             queued[:] = bytes(1280)
+            # The input task has dequeued the audio. VAD has not opened the segment yet.
+            yield TimeoutError()
         yield {"type": "response", "text": "Correction, Monday"}
         yield TimeoutError()
 

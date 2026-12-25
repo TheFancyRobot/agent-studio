@@ -398,6 +398,7 @@ class Pipecat:
         # An LLM stop is only an inference boundary. A short quiet window
         # collects follow-ups, but never expires while a known tool is running.
         quiet_at = None
+        draining = False
         answered = False
         pending = {}
         interruptions = 0
@@ -413,9 +414,16 @@ class Pipecat:
                 if wake == deadline:
                     raise
                 if interrupt_at is None:
+                    if self.listen and not self.stream.bot_transcribed:
+                        draining = True
+                    elif draining:
+                        # The last frame leaves the buffer before voice detection sees it.
+                        draining = False
+                        quiet_at = time.monotonic() + 0.8
+                        continue
                     if (
                         pending
-                        or (self.listen and not self.stream.bot_transcribed)
+                        or draining
                         or ((followup is not None or self.live) and self.stream.bot_speaking)
                     ):
                         quiet_at = time.monotonic() + 0.25
@@ -448,12 +456,14 @@ class Pipecat:
                         or self.stream.latest_event_times.get("bot_started_speaking") != started
                     ):
                         continue
+                elif self.listen and not self.stream.bot_transcribed:
+                    draining = True
+                    continue
                 elif (
                     pending
                     or quiet_at is None
                     or quiet_at > time.monotonic()
                     or self.stream.bot_speaking
-                    or (self.listen and not self.stream.bot_transcribed)
                 ):
                     continue
                 elapsed = round((time.monotonic() - started) * 1000) if overlap else None
@@ -575,6 +585,7 @@ class Pipecat:
                     }
                 prepare_ms = None
                 yield Event(kind="agent", text=event["text"], data=data)
+                draining = False
                 quiet_at = time.monotonic() + 0.8
 
 
