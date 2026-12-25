@@ -11,6 +11,26 @@ export type Trace = {
 
 type Preview = { file: Trace; revision: string; duplicate: boolean };
 
+export type TraceSource = {
+  trace: string;
+  revision: string;
+  event: Trace["events"][number];
+};
+
+function eventLabel(event: TraceSource["event"], withParent = true) {
+  const parent =
+    withParent && event.parent !== null ? " · parent #" + event.parent : "";
+  return `#${event.id} · turn ${event.turn} · ${event.kind}${parent}`;
+}
+
+export function TraceCitation({ source }: { source: TraceSource }) {
+  return (
+    <p className="muted wrap-anywhere">
+      Imported trace <code>{source.trace}</code> · {eventLabel(source.event)}
+    </p>
+  );
+}
+
 export function TraceFields({ trace }: { trace: Trace }) {
   return (
     <>
@@ -24,10 +44,7 @@ export function TraceFields({ trace }: { trace: Trace }) {
         <summary>Inspect events</summary>
         <ul className="space-y-1 mt-2">
           {trace.events.map((event) => (
-            <li key={event.id}>
-              #{event.id} · turn {event.turn} · {event.kind}
-              {event.parent !== null && " · parent #" + event.parent}
-            </li>
+            <li key={event.id}>{eventLabel(event)}</li>
           ))}
         </ul>
       </details>
@@ -45,7 +62,13 @@ export function downloadTrace(trace: Trace) {
   setTimeout(() => URL.revokeObjectURL(link.href), 30000);
 }
 
-export function TraceFiles({ close }: { close: () => void }) {
+export function TraceFiles({
+  close,
+  stage,
+}: {
+  close: () => void;
+  stage?: (source: TraceSource) => void;
+}) {
   const [file, select] = useState<File>();
   const [preview, show] = useState<Preview>();
   const [status, setStatus] = useState("");
@@ -126,6 +149,54 @@ export function TraceFiles({ close }: { close: () => void }) {
             </button>
           )}
         </div>
+        {preview &&
+          status &&
+          (stage ? (
+            <form
+              className="space-y-2 border-t border-base-300 pt-3"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const id = Number(new FormData(e.currentTarget).get("event"));
+                const event = preview.file.events.find(
+                  (item) => item.id === id,
+                );
+                if (event)
+                  stage({
+                    trace: preview.file.trace,
+                    revision: preview.revision,
+                    event,
+                  });
+              }}
+            >
+              <label className="field">
+                Event to cite privately
+                <select
+                  className="select w-full"
+                  name="event"
+                  required
+                  defaultValue=""
+                >
+                  <option value="" disabled>
+                    Choose an event
+                  </option>
+                  {preview.file.events.map((event) => (
+                    <option key={event.id} value={event.id}>
+                      {eventLabel(event, false)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <p className="muted">
+                This trace has no grade. Choose an event for reference, then
+                write fictional inputs and expectations before saving.
+              </p>
+              <button className="btn btn-sm">Stage dataset case</button>
+            </form>
+          ) : (
+            <p>
+              20 cases staged. Save or remove a case in Curate failures first.
+            </p>
+          ))}
       </div>
     </Modal>
   );

@@ -7,6 +7,7 @@ import {
 } from "react";
 import { api, ApiError, type Project, type Run } from "./types";
 import { Modal, Seg } from "./editor";
+import { TraceCitation } from "./TraceFiles";
 import {
   FailureCases,
   type FailureSource,
@@ -231,7 +232,9 @@ function DatasetLibrary({
   const [format, setFormat] = useState("csv");
   const [source, setSource] = useState("");
   const [loaded, setSaved] = useState<Dataset>();
-  const [sources, setSources] = useState<Record<string, FailureSource>>({});
+  const [sources, setSources] = useState<
+    Record<string, StagedFailure["source"]>
+  >({});
   const saved = withCuratedRevision(loaded, curated, true);
   useEffect(() => {
     if (saved !== loaded) setSaved(saved);
@@ -242,11 +245,12 @@ function DatasetLibrary({
     setSources({});
     if (!savedName || !savedRevision) return;
     const controller = new AbortController();
-    api<Record<string, FailureSource>>(
+    api<Record<string, StagedFailure["source"]>>(
       "datasets/" +
         encodeURIComponent(savedName) +
         "/sources?revision=" +
-        savedRevision,
+        savedRevision +
+        "&traces=true",
       undefined,
       "GET",
       false,
@@ -369,16 +373,25 @@ function DatasetLibrary({
               <ul>
                 {Object.entries(sources).map(([id, source]) => (
                   <li key={id}>
-                    <button
-                      type="button"
-                      className="linkbtn"
-                      onClick={() => openSource(source)}
-                    >
-                      {id} · grade v{source.grade}, attempt {source.attempt}
-                    </button>
-                    <p className="muted">
-                      Cited checks · {source.checks.join(", ")}
-                    </p>
+                    {"trace" in source ? (
+                      <>
+                        <strong>{id}</strong>
+                        <TraceCitation source={source} />
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          className="linkbtn"
+                          onClick={() => openSource(source)}
+                        >
+                          {id} · grade v{source.grade}, attempt {source.attempt}
+                        </button>
+                        <p className="muted">
+                          Cited checks · {source.checks.join(", ")}
+                        </p>
+                      </>
+                    )}
                   </li>
                 ))}
               </ul>

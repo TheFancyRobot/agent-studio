@@ -263,8 +263,8 @@ def create_app(root: Path, *, created_key=None):
         return w.datasets.curate_commit(name, body, w.valid_case_source)
 
     @app.get("/api/datasets/{name}/sources")
-    async def case_sources(name: Name, revision: CaseRevision):
-        return w.datasets.sources(name, revision)
+    async def case_sources(name: Name, revision: CaseRevision, traces: bool = False):
+        return w.datasets.sources(name, revision, traces=traces)
 
     async def account_body(request, model, *, stores_credentials=False):
         # FastAPI's default validation responses can echo a rejected key or request.

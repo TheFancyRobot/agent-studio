@@ -10,6 +10,7 @@ from pydantic import Field, ValidationError, model_validator
 
 from .evaluation import now
 from .schema import Name, Scenario, Schema, Text, digest
+from .traces import TraceEvent, TraceId
 
 CaseFormat = Literal["csv", "jsonl"]
 CaseRevision = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
@@ -42,9 +43,15 @@ class FailureSource(Schema):
     checks: list[Text] = Field(min_length=1, max_length=50)
 
 
+class TraceSource(Schema):
+    trace: TraceId
+    revision: CaseRevision
+    event: TraceEvent
+
+
 class CuratedCase(Schema):
     case: Case
-    source: FailureSource
+    source: FailureSource | TraceSource
 
 
 class Curation(Schema):
@@ -191,6 +198,13 @@ class Datasets:
                 request TEXT UNIQUE, PRIMARY KEY(name, revision)
             )
         """)
+        # Earlier readers treat every entry in case_sources as a graded run.
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS case_trace_sources(
+                name TEXT NOT NULL, revision TEXT NOT NULL, body TEXT NOT NULL,
+                PRIMARY KEY(name, revision)
+            )
+        """)
 
     def list(self):
         return [
@@ -261,7 +275,7 @@ class Datasets:
         changed = set(draft["changed"]) | set(draft["removed"])
         links = {
             id: source
-            for id, source in self.sources(name, draft["previous"]).items()
+            for id, source in self.sources(name, draft["previous"], traces=True).items()
             if id not in changed
         }
         links.update(sources or {})
@@ -274,17 +288,31 @@ class Datasets:
                 json.dumps(draft["cases"], ensure_ascii=False),
             ),
         )
+        traces = {key: item for key, item in links.items() if "trace" in item}
+        if traces:
+            self.db.execute(
+                "INSERT INTO case_trace_sources VALUES(?,?,?)",
+                (name, revision, json.dumps(traces)),
+            )
+            links = {key: item for key, item in links.items() if key not in traces}
         if links or request:
             self.db.execute(
                 "INSERT INTO case_sources VALUES(?,?,?,?)",
                 (name, revision, json.dumps(links, ensure_ascii=False), request),
             )
 
-    def sources(self, name, revision):
+    def sources(self, name, revision, traces=False):
         row = self.db.execute(
             "SELECT body FROM case_sources WHERE name=? AND revision=?", (name, revision)
         ).fetchone()
-        return json.loads(row[0]) if row else {}
+        links = json.loads(row[0]) if row else {}
+        if traces:
+            row = self.db.execute(
+                "SELECT body FROM case_trace_sources WHERE name=? AND revision=?", (name, revision)
+            ).fetchone()
+            if row:
+                links.update(json.loads(row[0]))
+        return links
 
     def curate_preview(self, name, body, validate_source):
         earlier = self._current(name, body.previous)
@@ -308,9 +336,12 @@ class Datasets:
                     {"line": line, "message": "Enter fictional input and expected values."}
                 )
             elif not validate_source(item.source):
-                errors.append(
-                    {"line": line, "message": "Choose checks from a saved failed attempt."}
+                message = (
+                    "Choose an event from a trace imported in this workspace."
+                    if isinstance(item.source, TraceSource)
+                    else "Choose checks from a saved failed attempt."
                 )
+                errors.append({"line": line, "message": message})
             else:
                 cases.append(case)
                 ids.add(case["id"])

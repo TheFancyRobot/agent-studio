@@ -344,6 +344,78 @@ def test_curate_five_failures_saves_only_reviewed_fictional_cases(tmp_path):
         assert "private-token" not in (tmp_path / "studio.yaml").read_text()
 
 
+def test_imported_event_citation_requires_saved_trace_and_stays_private(tmp_path):
+    root = tmp_path / "studio"
+    init(root, plaintext=True)
+    trace = {
+        "version": 1,
+        "scope": "workspace",
+        "trace": "a" * 32,
+        "events": [
+            {"id": 2, "turn": 1, "kind": "caller"},
+            {"id": 4, "turn": 1, "parent": 2, "kind": "agent"},
+        ],
+    }
+    path = "/api/datasets/booking"
+    with TestClient(create_app(root), base_url="http://127.0.0.1") as client:
+        draft = client.post("/api/trace-files/preview", json=trace).json()
+        citation = {
+            "trace": trace["trace"],
+            "revision": draft["revision"],
+            "event": trace["events"][1],
+        }
+
+        def rows(**changes):
+            return {"rows": [{"case": records(1)[0], "source": {**citation, **changes}}]}
+
+        preview = path + "/curation/preview"
+        assert client.post(preview, json=rows()).json()["preview"] is None
+        assert client.put(
+            "/api/trace-files", params={"revision": draft["revision"]}, json=trace
+        ).is_success
+        assert client.post(preview, json=rows(revision="b" * 64)).json()["errors"]
+        assert client.post(preview, json=rows(event={**citation["event"], "kind": "tool"})).json()[
+            "errors"
+        ]
+        assert (
+            client.post(
+                preview, json=rows(event={**citation["event"], "text": "private"})
+            ).status_code
+            == 422
+        )
+        review = client.post(preview, json=rows()).json()
+        assert review["preview"] and review["cases"] == records(1)
+        wrong = {**rows(event=trace["events"][0]), "preview": review["preview"]}
+        assert client.post(path + "/curation", json=wrong).status_code == 422
+        assert client.get("/api/datasets").json() == []
+        body = {**rows(), "preview": review["preview"]}
+        saved = client.post(path + "/curation", json=body)
+        assert saved.is_success and trace["trace"] not in saved.text
+        revision = saved.json()["revision"]
+        assert client.get(path + "/sources", params={"revision": revision}).json() == {}
+        assert client.get("/api/runs").json() == []
+
+    encrypt(root, tmp_path / "backup")
+    with TestClient(create_app(root), base_url="http://127.0.0.1") as client:
+
+        def links(rev):
+            return client.get(path + "/sources", params={"revision": rev, "traces": True}).json()
+
+        def replace(previous, cases):
+            data = {"previous": previous, "format": "jsonl", "source": source(cases)}
+            new = client.post(path + "/preview", json=data).json()["revision"]
+            assert client.put(path, json={**data, "revision": new}).is_success
+            return new
+
+        extended = replace(revision, records(2))
+        changed = replace(extended, records(2, "Monday"))
+        assert links(revision) == links(extended) == {"booking-00": citation}
+        assert links(changed) == {}
+        assert client.post(path + "/curation", json=body).json()["revision"] == revision
+        assert client.get(path).json()["revisions"] == [changed, extended, revision]
+        assert client.get("/api/runs").json() == []
+
+
 async def test_release_trends_keep_original_counts_and_separate_definition_changes(tmp_path):
     init(tmp_path, examples=True)
     w = Workspace(tmp_path)

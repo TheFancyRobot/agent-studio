@@ -458,6 +458,7 @@ def _verify(source, dest, files):
             "datasets",
             "launch_plans",
             "case_sources",
+            "case_trace_sources",
             "plaintext_consent",
             "accounts",
             "account_catalogs",

@@ -1,5 +1,6 @@
 import { useState, type Dispatch, type SetStateAction } from "react";
 import { api } from "./types";
+import { TraceCitation, type TraceSource } from "./TraceFiles";
 import type { Case, Dataset, DatasetSummary } from "./CasePlans";
 
 export type FailureSource = {
@@ -10,7 +11,7 @@ export type FailureSource = {
 };
 
 export type StagedFailure = {
-  source: FailureSource;
+  source: FailureSource | TraceSource;
   selected: string[];
   id: string;
   inputKey: string;
@@ -19,7 +20,8 @@ export type StagedFailure = {
   expected: string;
 };
 
-export function failureKey(source: FailureSource) {
+export function failureKey(source: StagedFailure["source"]) {
+  if ("trace" in source) return source.trace + "-" + source.event.id;
   return source.run + "-" + source.grade + "-" + source.attempt;
 }
 
@@ -60,9 +62,12 @@ export function FailureCases({
         id: row.id,
         inputs: { [row.inputKey]: row.input },
         expected: { [row.expectedKey]: row.expected },
-        tags: ["failure"],
+        tags: "run" in row.source ? ["failure"] : [],
       },
-      source: { ...row.source, checks: row.selected },
+      source:
+        "run" in row.source
+          ? { ...row.source, checks: row.selected }
+          : row.source,
     }));
     try {
       if (commit && preview?.preview) {
@@ -74,7 +79,9 @@ export function FailureCases({
         await saved(result);
         change((current) => current.filter((row) => !staged.includes(row)));
         setPreview(undefined);
-        fail("Saved " + rows.length + " cases to " + result.name + ".");
+        fail(
+          `Saved ${rows.length} ${rows.length === 1 ? "case" : "cases"} to ${result.name}.`,
+        );
       } else {
         // Read the current destination even if another client edited it.
         const revision =
@@ -106,15 +113,17 @@ export function FailureCases({
       <p>
         Open a failed attempt and choose{" "}
         <strong>Create test from failure</strong>, then{" "}
-        <strong>Stage dataset case</strong>. Staged cases stay in this browser
-        tab until you save them.
+        <strong>Stage dataset case</strong>. You can also stage an event after
+        importing a redacted trace. Staged cases stay in this browser tab until
+        you save them.
       </p>
       {staged.length > 0 && (
         <>
           <fieldset disabled={busy} className="space-y-2">
             <legend className="mb-2">Cases to review</legend>
             {staged.map((row, index) => {
-              const key = failureKey(row.source);
+              const { source } = row;
+              const key = failureKey(source);
               const fields = [
                 ["id", "Case ID"],
                 ["inputKey", "Input field"],
@@ -132,17 +141,23 @@ export function FailureCases({
               return (
                 <fieldset key={key} className="cardline p-3 space-y-3">
                   <legend>
-                    Case {index + 1} · {row.source.run.slice(0, 8)}
+                    Case {index + 1} ·{" "}
+                    {"run" in source
+                      ? source.run.slice(0, 8)
+                      : "Trace event #" + source.event.id}
                   </legend>
                   <div className="flex gap-2 flex-wrap">
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      onClick={() => open(row.source)}
-                    >
-                      Open grade v{row.source.grade}, attempt{" "}
-                      {row.source.attempt}
-                    </button>
+                    {"run" in source ? (
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() => open(source)}
+                      >
+                        Open grade v{source.grade}, attempt {source.attempt}
+                      </button>
+                    ) : (
+                      <TraceCitation source={source} />
+                    )}
                     <button
                       type="button"
                       className="btn btn-sm btn-ghost"
@@ -173,26 +188,30 @@ export function FailureCases({
                       </label>
                     ))}
                   </div>
-                  <fieldset className="space-y-1">
-                    <legend>Failed checks to cite privately</legend>
-                    {row.source.checks.map((check) => (
-                      <label key={check} className="flex gap-2 items-start">
-                        <input
-                          type="checkbox"
-                          className="checkbox checkbox-sm"
-                          checked={row.selected.includes(check)}
-                          onChange={(e) =>
-                            update({
-                              selected: e.target.checked
-                                ? [...row.selected, check]
-                                : row.selected.filter((item) => item !== check),
-                            })
-                          }
-                        />
-                        {check}
-                      </label>
-                    ))}
-                  </fieldset>
+                  {"run" in source && (
+                    <fieldset className="space-y-1">
+                      <legend>Failed checks to cite privately</legend>
+                      {source.checks.map((check) => (
+                        <label key={check} className="flex gap-2 items-start">
+                          <input
+                            type="checkbox"
+                            className="checkbox checkbox-sm"
+                            checked={row.selected.includes(check)}
+                            onChange={(e) =>
+                              update({
+                                selected: e.target.checked
+                                  ? [...row.selected, check]
+                                  : row.selected.filter(
+                                      (item) => item !== check,
+                                    ),
+                              })
+                            }
+                          />
+                          {check}
+                        </label>
+                      ))}
+                    </fieldset>
+                  )}
                 </fieldset>
               );
             })}
@@ -226,7 +245,10 @@ export function FailureCases({
           </p>
           <button
             className="btn btn-sm"
-            disabled={busy || staged.some((row) => !row.selected.length)}
+            disabled={
+              busy ||
+              staged.some((row) => "run" in row.source && !row.selected.length)
+            }
           >
             Preview curated cases
           </button>
