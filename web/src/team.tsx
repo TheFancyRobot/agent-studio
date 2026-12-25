@@ -8,6 +8,7 @@ import {
 import { createRoot } from "react-dom/client";
 import { Fingerprint } from "lucide-react";
 import { Copy } from "./Evidence";
+import { TraceFields, downloadTrace, type Trace } from "./TraceFiles";
 import { decisions, type ReviewDecision } from "./ChangeReview";
 import "./style.css";
 
@@ -65,6 +66,8 @@ type Receipt = {
   state: "queued" | "accepted" | "running" | "finished" | "cancelled";
   selection?: string;
   version?: number;
+  has_trace?: boolean;
+  trace?: { scenario: string; attempt: number; file: Trace };
   review?: {
     revision: number;
     evidence: string;
@@ -122,7 +125,10 @@ function ReceiptDetails({
     .join(" · ");
   return (
     <>
-      <div className="space-y-1" role={receipt.review ? undefined : "status"}>
+      <div
+        className="space-y-1"
+        role={receipt.review || receipt.has_trace ? undefined : "status"}
+      >
         <p>{scope}</p>
         <p>
           {selection && selection + " · "}
@@ -245,11 +251,21 @@ function TeamQueue({
       confirmation.current?.focus();
   }, [busy, receipt, error, review]);
   async function act(
-    action: "submit" | "status" | "cancel" | "recent" | "review",
+    action:
+      | "submit"
+      | "status"
+      | "trace"
+      | "download"
+      | "cancel"
+      | "recent"
+      | "review",
     id = "",
     refresh = false,
     decision?: string,
   ) {
+    const operation = action === "download" ? "trace" : action;
+    const reading = operation === "status" || operation === "trace";
+    let file: Trace | undefined;
     const outcome = action === "review" && receipt?.review;
     if (outcome) setLookup(id);
     setBusy(true);
@@ -274,7 +290,7 @@ function TeamQueue({
         if (request) setPending(request);
         try {
           const result: Receipt = await send(
-            path + "/" + (request?.id ?? id) + "/" + action,
+            path + "/" + (request?.id ?? id) + "/" + operation,
             request?.spec ??
               (outcome
                 ? {
@@ -285,6 +301,15 @@ function TeamQueue({
                 : {}),
           );
           if (!active.current) return;
+          if (action === "download") {
+            if (
+              result.id !== id ||
+              !result.trace ||
+              JSON.stringify(result.trace) !== JSON.stringify(receipt?.trace)
+            )
+              throw new Error("unavailable");
+            file = result.trace.file;
+          }
           setReceipt(
             request
               ? { ...result, selection: request.spec.selection }
@@ -307,7 +332,9 @@ function TeamQueue({
                 ? "Review unavailable or changed. Check status and permissions before saving again."
                 : action === "cancel"
                   ? "Cancellation unconfirmed. The job may be unavailable or already running. Check its status with your operator."
-                  : "Job unavailable. Check the ID, scope and access.",
+                  : operation === "trace"
+                    ? "Trace unavailable. Check status and sharing with your operator."
+                    : "Job unavailable. Check the ID, scope and access.",
             );
           } else {
             // A rejection on retry says nothing about the original attempt.
@@ -330,10 +357,11 @@ function TeamQueue({
       const list: Queue = await send(path + "/recent");
       if (!active.current) return;
       if (
-        (!list.can_read && (action === "status" || outcome)) ||
+        (!list.can_read && (reading || outcome)) ||
         (!list.can_start && action === "submit")
       )
         setReceipt(undefined);
+      if (list.can_read && file) downloadTrace(file);
       setQueue(list);
       if (!list.can_start || list.jobs.some((j) => j.id === pending?.id)) {
         clearPending();
@@ -350,7 +378,7 @@ function TeamQueue({
         unavailable();
         return;
       }
-      if (action === "status" || outcome) setReceipt(undefined);
+      if (reading || outcome) setReceipt(undefined);
       if (!request || confirmed) setQueue(undefined);
       setError(
         outcome
@@ -523,8 +551,12 @@ function TeamQueue({
       {(error || receipt || review) && (
         <div
           ref={confirmation}
-          role={receipt?.review ? "region" : undefined}
-          aria-label={receipt?.review && `Job ${receipt.state}`}
+          role={receipt?.review || receipt?.has_trace ? "region" : undefined}
+          aria-label={
+            receipt?.review || receipt?.has_trace
+              ? `Job ${receipt.state}`
+              : undefined
+          }
           tabIndex={-1}
           className="space-y-2 rounded-field bg-base-200 p-3"
         >
@@ -558,6 +590,33 @@ function TeamQueue({
                       {r.scenario} · {r.execution} · {r.verdict}
                     </p>
                   ))}
+                  {receipt.has_trace &&
+                    !busy &&
+                    (receipt.trace ? (
+                      <section
+                        className="space-y-2 border-t border-base-300 pt-3"
+                        aria-label="Shared trace"
+                      >
+                        <p className="font-medium">
+                          Redacted trace · {receipt.trace.scenario} · attempt{" "}
+                          {receipt.trace.attempt}
+                        </p>
+                        <TraceFields trace={receipt.trace.file} />
+                        <button
+                          className="btn btn-sm"
+                          onClick={() => act("download", receipt.id)}
+                        >
+                          Download redacted trace
+                        </button>
+                      </section>
+                    ) : (
+                      <button
+                        className="btn btn-sm"
+                        onClick={() => act("trace", receipt.id)}
+                      >
+                        View shared trace
+                      </button>
+                    ))}
                   {receipt.review && !busy && (
                     <JobReview
                       value={receipt.review}

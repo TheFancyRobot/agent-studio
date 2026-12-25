@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Modal } from "./editor";
 import { api } from "./types";
 
-type Trace = {
+export type Trace = {
   version: number;
   scope: "workspace";
   trace: string;
@@ -11,7 +11,7 @@ type Trace = {
 
 type Preview = { file: Trace; revision: string; duplicate: boolean };
 
-function Fields({ trace }: { trace: Trace }) {
+export function TraceFields({ trace }: { trace: Trace }) {
   return (
     <>
       <p className="muted">
@@ -35,7 +35,7 @@ function Fields({ trace }: { trace: Trace }) {
   );
 }
 
-function download(trace: Trace) {
+export function downloadTrace(trace: Trace) {
   const link = document.createElement("a");
   link.download = "redacted-trace-" + trace.trace.slice(0, 8) + ".json";
   link.href = URL.createObjectURL(
@@ -102,7 +102,7 @@ export function TraceFiles({ close }: { close: () => void }) {
         </label>
         {error && <p role="alert">{error}</p>}
         {status && <p role="status">{status}</p>}
-        {preview && <Fields trace={preview.file} />}
+        {preview && <TraceFields trace={preview.file} />}
         <div className="flex flex-wrap gap-2">
           <button
             className="btn"
@@ -121,7 +121,7 @@ export function TraceFiles({ close }: { close: () => void }) {
             </button>
           )}
           {preview && status && (
-            <button className="btn" onClick={() => download(preview.file)}>
+            <button className="btn" onClick={() => downloadTrace(preview.file)}>
               Download redacted trace
             </button>
           )}
@@ -155,8 +155,11 @@ export function TraceExport({ id, attempt }: { id: string; attempt: number }) {
       {trace && (
         <Modal title="Trace export" close={() => show(undefined)}>
           <div className="p-4 space-y-3">
-            <Fields trace={trace} />
-            <button className="btn btn-primary" onClick={() => download(trace)}>
+            <TraceFields trace={trace} />
+            <button
+              className="btn btn-primary"
+              onClick={() => downloadTrace(trace)}
+            >
               Download redacted trace
             </button>
           </div>

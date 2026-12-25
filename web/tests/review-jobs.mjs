@@ -58,6 +58,30 @@ async function results(page) {
   await expect(result.getByRole("status")).toHaveText(
     "Human review · No decision",
   );
+  const view = result.getByRole("button", { name: "View shared trace" });
+  await expect(result.getByText("Inspect events")).toHaveCount(0);
+  await view.press("Enter");
+  const trace = result.getByRole("region", { name: "Shared trace" });
+  await expect(trace).toContainText("reschedule · attempt 1");
+  await expect(result).toBeFocused();
+  await trace.getByText("Inspect events").press("Enter");
+  await expect(trace.getByText("#1 · turn 1 · caller")).toBeVisible();
+  const downloading = page.waitForEvent("download");
+  await trace
+    .getByRole("button", { name: "Download redacted trace" })
+    .press("Enter");
+  const file = JSON.parse(
+    readFileSync(await (await downloading).path(), "utf8"),
+  );
+  expect(file).toEqual({
+    version: 1,
+    scope: "workspace",
+    trace: expect.stringMatching(/^[a-f0-9]{32}$/),
+    events: [{ id: 1, turn: 1, parent: null, kind: "caller" }],
+  });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
+    360,
+  );
   return check;
 }
 
@@ -68,6 +92,24 @@ try {
   await expect(alice.getByText("Human review · No decision")).toBeVisible();
   await expect(alice.getByLabel("Review outcome")).toHaveCount(0);
   const check = await results(bob);
+  await alice.route("**/trace", (route) => route.fulfill({ status: 404 }), {
+    times: 1,
+  });
+  const downloads = [];
+  alice.on("download", (file) => downloads.push(file));
+  await alice
+    .getByRole("button", { name: "Download redacted trace" })
+    .press("Enter");
+  await expect(alice.getByRole("alert")).toContainText("Trace unavailable");
+  await expect(alice.getByText("Inspect events")).toHaveCount(0);
+  expect(downloads).toEqual([]);
+  await expect(refresh).toBeEnabled();
+  await refresh.press("Enter");
+  await expect(alice.getByText("Human review · No decision")).toBeVisible();
+  await expect(
+    alice.getByText("reschedule · error · inconclusive"),
+  ).toBeVisible();
+  await expect(alice.getByText("Inspect events")).toHaveCount(0);
   await expect(bob.getByRole("button", { name: "Queue test" })).toHaveCount(0);
   const other = await bob.context().newPage();
   await other.goto(url);
@@ -78,6 +120,7 @@ try {
   await save.press("Enter");
   const updated = bob.getByRole("region", { name: "Job finished" });
   await expect(updated).toBeFocused();
+  await expect(updated.getByText("Inspect events")).toHaveCount(0);
   await expect(updated.getByRole("status")).toHaveText(
     "Human review · Needs work",
   );

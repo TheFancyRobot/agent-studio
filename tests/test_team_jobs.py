@@ -291,3 +291,37 @@ async def test_first_grade_after_interruption_is_a_regrade_for_retention(tmp_pat
         assert w.get(run_id)["verdict"] == "pass"
     finally:
         await w.stop()
+
+
+def test_worker_trace_uses_one_original_attempt_from_the_published_launch(tmp_path, monkeypatch):
+    key = tmp_path / "secret"
+    storage.keygen(key)
+    monkeypatch.setenv("STUDIO_KEY_FILE", str(key))
+    path = tmp_path / "worker"
+    init(path, examples=True)
+    w = Workspace(path)
+    try:
+        scope, job = ("north", "demo", "dev"), uuid4()
+        spec = team_jobs.Submission(
+            version=2, revision=w.project()["revision"], selection="booking"
+        )
+        launch = team_jobs.launch_key(scope, job, spec.version, spec.revision)
+        summary = asyncio.run(team_jobs.execute(w, launch, spec, "demo-fixed", False, lambda: None))
+        first, second = w.launch_ids(launch)
+        monkeypatch.setattr(w, "launch", lambda *a, **kw: pytest.fail("trace dispatched"))
+        read = team_jobs.worker_trace
+        trace = read(w, scope, job, 2, summary, "confirm", 1)
+        assert trace.file.model_dump() == w.trace_report(second, 1)
+        assert trace.file.model_dump() != w.trace_report(first, 1)
+        assert second not in trace.model_dump_json()
+        with pytest.raises(ValueError):
+            read(w, scope, job, 2, summary, "confirm", 2)
+        with pytest.raises(ValueError):
+            read(w, scope, job, 1, summary, "confirm", 1)
+        with pytest.raises(ValueError):
+            read(w, ("north", "demo", "prod"), job, 2, summary, "confirm", 1)
+        for change in ({"target": "other"}, {"results": summary.results[::-1]}):
+            with pytest.raises(ValueError):
+                read(w, scope, job, 2, summary.model_copy(update=change), "confirm", 1)
+    finally:
+        w.resources.close()

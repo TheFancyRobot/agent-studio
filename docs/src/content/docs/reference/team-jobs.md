@@ -27,6 +27,8 @@ For an installation with [shared reviews](#review-a-shared-result), check one pr
 
 In a separate PostgreSQL 19.0 rehearsal, the 010 backup restored without a human decision. The 012 backup restored the saved decision next to the same original results. The earlier server code could still read the results with 012 installed. Clearing the stored summary removed the decision.
 
+In the same lab, a migration 012 backup with a decision restored without trace sharing. Applying 013 left it off. After an operator [shared a trace](#share-a-redacted-trace), restoring the 013 backup preserved the trace, decision, original summary and queued job. The previous server could read the summary and decision on the new schema. Check sharing settings after a restore. Clearing the summary removes both attachments.
+
 ## Prepare the queue
 
 Start with the [published booking catalog](/agent-studio/reference/team-projects/#show-the-published-catalog) and a separate database login named `studio_worker` without privileged memberships. Use different identities for provisioning, the HTTPS server and the worker. Stop the server. Run this once in `psql` as the schema owner from the repository root.
@@ -162,6 +164,7 @@ For [team MCP](/agent-studio/reference/team-access/#check-a-service-over-https),
 | `recent_jobs` | None | `recent` with `{}` |
 | `submit_job` | `job`, `selection`, `version`, `revision` | `{job}/submit` with selection, version and revision as JSON |
 | `job_status` | `job` | `{job}/status` with `{}` |
+| [`job_trace`](#share-a-redacted-trace) | `job` | `{job}/trace` with `{}` |
 | `cancel_job` | `job` | `{job}/cancel` with `{}` |
 
 ## Set an organization’s sharing policy
@@ -222,6 +225,55 @@ Expect one updated environment. No updated row means you still need an environme
 If two reviewers save the same revision, only one decision is recorded. Choose **Check status** on that job before deciding whether to change it. If access changed or the response was lost, refresh the queue and check the same job ID. Studio never retries a save automatically. A human decision never starts another test.
 
 Reviews are off by default. Setting `reviews=false` hides decisions on later requests. A decision is also hidden whenever the summary is unavailable. Restoring the settings can reveal an unexpired decision. [Removing the summary](#remove-expired-summaries-manually) also removes the decision. Protect any backups and copies.
+
+## Share a redacted trace
+
+A worker operator can attach one [redacted trace file](/agent-studio/guides/verification/#exchange-a-redacted-trace-file) to a finished job with a shared summary. Use it to inspect event order and turn boundaries. The file omits conversations, audio, tool names and values, grades and local run IDs. The trace ID can link copies of the same file. The job identifies the scenario and attempt. Check that this information is appropriate for **every** user and service with both `project.read` and `evidence.read` in the environment.
+
+### Allow trace sharing in one environment
+
+Leave this off unless you want operators to share traces. Start with the [queue](#prepare-the-queue) and a positive [environment limit](#limit-an-environments-summaries). Stop the team server and workers. Back up the database and keep the organization key separately. As schema owner in `psql`, apply migration 013 once after 010. It works with or without shared reviews.
+
+```sql
+\set ON_ERROR_STOP on
+\set runtime studio_runtime
+\set worker studio_worker
+\i team/013_job_traces.sql
+UPDATE studio.summary_limits SET traces=true
+ WHERE (org,project,environment)=('clinic','booking','sandbox');
+```
+
+Expect one updated row. If none changed, check the environment limit. Restart the server with the same project key and `--jobs`. No trace is attached automatically.
+
+### Preview one attempt and confirm
+
+Use the [original worker](#approve-a-job-on-the-worker) with the same encrypted workspace, job ID and keys. Use the finished `booking` suite in this example. Check the full scope, version, job ID, scenario, attempt and event list in the private terminal.
+
+```sh
+"$studio" team share-trace "$job" --workspace "$worker/workspace" \
+  --organization clinic --project booking --environment sandbox \
+  --scenario confirm --attempt 1
+```
+
+Expect `shared` to be false and a top-level `revision`. To share that exact preview, repeat the command with `--confirm` followed by the 64-character preview revision. Expect `shared` to be true. A retry with the same file returns the same result. A different trace cannot replace it. Neither step starts a test. Only a recorded attempt with events can be shared.
+
+If confirmation fails or the reply is lost, preview the same job again. Check the worker assignment, local history, summary expiry and policy. A changed result requires a fresh preview. After local cleanup ask an authorized reader to check the job instead of starting another run.
+
+### Inspect the shared events
+
+Choose **Check status** on the job, then **View shared trace** and **Inspect events**. Expect event numbers, types, turns and parent links. **Download redacted trace** checks access again and saves only the file. The ordinary receipt, service status response and human review omit the file.
+
+If access changes while the preview is open, the download can fail with **Trace unavailable**. The preview closes. Once the queue refreshes, choose **Check status** on the same job. If only trace sharing was disabled, the summary and any permitted review are still available. You do not need another run.
+
+For a [service client](#submit-from-a-service), use the same job ID and key file.
+
+```sh
+"$studio" team trace clinic booking sandbox "$job" --origin "$origin" --file "$file"
+```
+
+Expect `id`, `scenario`, `attempt` and `file`. Only the `file` object is a valid workspace import. An unavailable attachment, missing access or expired summary returns exit 2. Check access and status before retrying.
+
+Set `traces=false` on the same environment row to hide attachments on subsequent requests. Removing either read grant also stops new reads. The summary’s expiry applies even if the trace was attached later. Re-enabling access can reveal unexpired files. [Clearing the summary](#clear-expired-summaries) deletes the attachment. Existing previews, downloads, independent workspace imports and backups can outlive access. Protect those copies separately.
 
 ## Remove expired summaries manually
 
