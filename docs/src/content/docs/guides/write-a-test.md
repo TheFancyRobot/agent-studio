@@ -10,7 +10,9 @@ sidebar:
 3. Under **Caller turns**, enter the first message. For example, ask a test agent to say “hello”. Add an **Agent says** check for `hello` to verify the reply.
 4. Choose **Preview** and review the proposed changes. Save the scenario. Review the target and any external tools in **Test setup** before choosing **Run test**.
 
-If a field needs attention, select a correction above the form to focus that field. Corrections clear as you edit. For a server validation error, expand **Validation details** in the form. In **Project YAML**, open **YAML diagnostics** for the parser details.
+If a field needs attention, focus moves to **Correct these fields** above the form. Press Tab to reach a correction and Enter to open the affected field, even inside a collapsed check. Corrections clear as you edit.
+
+For a server validation error, expand **Validation details** in the form. In **Project YAML**, open **YAML diagnostics** for the parser details.
 
 The [optional examples](/agent-studio/guides/quickstart/#try-the-examples) below use a fictional booking to show how to test an action separately from the spoken reply.
 

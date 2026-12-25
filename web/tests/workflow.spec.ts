@@ -78,7 +78,7 @@ test("empty form has one linked correction per field on a phone", async ({
   await button(page, "New scenario").click();
   await page.setViewportSize({ width: 375, height: 740 });
   await button(page, "Save changes").click();
-  const summary = page.getByRole("alert");
+  const summary = page.getByRole("group", { name: "Correct these fields" });
   await expect(summary).toBeFocused();
   await expect(summary.getByRole("button")).toHaveCount(3);
   for (const [name, value] of [
@@ -380,7 +380,9 @@ test("form previews comment loss and malformed YAML keeps a source location", as
     await button(page, "Project YAML").click();
     await page.getByLabel("Project source").fill("version: [");
     await button(page, "Preview").click();
-    await expect(page.getByRole("alert")).toContainText(/at line [0-9]/);
+    await expect(
+      page.getByRole("group", { name: /at line [0-9]/ }),
+    ).toBeFocused();
     await expect(page.getByText("YAML diagnostics")).toBeVisible();
   } finally {
     await restore(p.source);
@@ -455,7 +457,7 @@ test("form errors name the invalid check and accept Unicode at the server limit"
     .first()
     .fill("51");
   await button(page, "Preview").click();
-  const corrections = page.getByRole("alert");
+  const corrections = page.getByRole("group", { name: "Correct these fields" });
   await expect(corrections.getByRole("button")).toHaveCount(3);
   await expect(corrections).toContainText("unique check name");
   await expect(corrections).toContainText("milliseconds");
@@ -480,9 +482,11 @@ test("a stale YAML edit shows the revision conflict directly and retains the sou
   const text = (await source.inputValue()) + "\n# my edits";
   await source.fill(text);
   await button(page, "Preview").click();
-  await expect(page.getByRole("alert")).toHaveText(
-    "The file changed. Reload before saving.",
-  );
+  await expect(
+    page.getByRole("group", {
+      name: "The file changed. Reload before saving.",
+    }),
+  ).toBeFocused();
   await expect(source).toHaveValue(text);
 });
 

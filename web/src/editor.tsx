@@ -192,12 +192,16 @@ function Shared({ link }: { link: Link }) {
 }
 
 // Browsers cannot focus a field inside a closed disclosure.
-function reveal(field: HTMLElement | null) {
+function openDisclosures(field: HTMLElement | null) {
   let parent = field?.closest("details");
   while (parent) {
     parent.open = true;
     parent = parent.parentElement?.closest("details");
   }
+}
+
+function reveal(field: HTMLElement | null) {
+  openDisclosures(field);
   field?.focus();
 }
 
@@ -585,11 +589,12 @@ export function Editor({
     mode === "Form" ? yamlDirty && "Project YAML" : formDirty && "Form";
   const [leaving, ask] = useState(false);
   const leave = () => (dirty ? ask(true) : close());
-  const [validate, showIssues] = useState(false);
+  const [submissions, setSubmissions] = useState(0);
+  const validate = submissions > 0;
   const summary = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    if (!busy && (error || validate)) summary.current?.focus();
-  }, [error, busy, validate]);
+    if (!busy && submissions) summary.current?.focus();
+  }, [error, busy, submissions]);
   const issues =
     mode === "Form"
       ? corrections(
@@ -620,6 +625,7 @@ export function Editor({
   }, [dirty]);
   useImperativeHandle(dirtyDraft, () => (busy && preview ? "saving" : dirty));
   const [removing, remove] = useState<number>();
+  const advancedSection = useRef<HTMLDetailsElement>(null);
   const [advanced, setAdvanced] = useState(
     !!(
       s.mocks ||
@@ -665,20 +671,12 @@ export function Editor({
   async function save(previewOnly = false) {
     fail("");
     diagnose("");
-    showIssues(true);
+    setSubmissions((n) => n + 1);
     const invalid = Object.keys(issues);
     if (invalid.length) {
-      setOpenChecks(
-        s.checks.map(
-          (_, i) =>
-            openChecks[i] ||
-            invalid.some(
-              (key) => /^(?!turn-).*-(\d+)$/.exec(key)?.[1] === "" + i,
-            ),
-        ),
-      );
-      if (issues.attempts) setAdvanced(true);
-      summary.current?.focus();
+      // The browser may still be waiting to report a just-closed disclosure.
+      for (const key of invalid)
+        openDisclosures(document.getElementById("edit-" + key));
       return;
     }
     if (mode === "Form" && s.interrupt) {
@@ -735,7 +733,7 @@ export function Editor({
       threshold = Number(`${digits}e${Number(exponent) - 2}`);
     }
     if (mode === "Form" && !(threshold > 0 && threshold <= 1)) {
-      setAdvanced(true);
+      openDisclosures(advancedSection.current);
       fail("Enter a pass rate above 0% and up to 100%.");
       return;
     }
@@ -752,7 +750,7 @@ export function Editor({
           link.source === "+" &&
           (!validId.test(link.name) || Object.hasOwn(items, link.name))
         ) {
-          setAdvanced(true);
+          openDisclosures(advancedSection.current);
           fail(
             Object.hasOwn(items, link.name)
               ? "Choose a new " + kind + " ID. This one is already in use."
@@ -1009,7 +1007,7 @@ export function Editor({
             choose={(value) => {
               modeSet(value);
               fail("");
-              showIssues(false);
+              setSubmissions(0);
             }}
           />
         )}
@@ -1026,14 +1024,15 @@ export function Editor({
         )}
         {(error || (validate && Object.keys(issues).length > 0)) && (
           <div
-            role="alert"
+            role="group"
+            aria-labelledby="edit-feedback"
             ref={summary}
             tabIndex={-1}
             className="bg-error/10 p-3 space-y-1 wrap-anywhere rounded-box"
           >
             {error ? (
               <>
-                <p>{error}</p>
+                <p id="edit-feedback">{error}</p>
                 {diagnostic && (
                   <details>
                     <summary>
@@ -1047,7 +1046,7 @@ export function Editor({
               </>
             ) : (
               <>
-                <strong>Correct these fields</strong>
+                <strong id="edit-feedback">Correct these fields</strong>
                 {Object.entries(issues).map(([key, text]) => (
                   <button
                     key={key}
@@ -1516,6 +1515,7 @@ export function Editor({
             )}
             <details
               className="cardline"
+              ref={advancedSection}
               open={advanced}
               onToggle={(event) => setAdvanced(event.currentTarget.open)}
             >

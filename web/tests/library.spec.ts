@@ -47,9 +47,10 @@ for (const colorScheme of ["light", "dark"] as const)
         await fixture.selectOption("+");
         await page.getByLabel("New fixture ID").fill("status");
         await btn("Preview").click();
-        await expect(page.getByRole("alert")).toContainText("new fixture ID");
+        const error = dialog.getByRole("group", { name: /new fixture ID/ });
+        await expect(error).toBeFocused();
         await fixture.selectOption("status");
-        await expect(page.getByRole("alert")).toHaveCount(0);
+        await expect(error).toHaveCount(0);
         await rubric.selectOption("date");
         await expect(dialog).toContainText("When is my next appointment?");
         await expect(dialog).toContainText("Give the date and time");
@@ -246,7 +247,9 @@ test("a focused turn stays visible when the open editor rotates", async ({
       await page.setViewportSize(portrait);
       await page.getByLabel("Name", { exact: true }).fill("");
       await page.getByRole("button", { name: "Save changes" }).click();
-      await expect(page.getByRole("alert")).toBeVisible();
+      await expect(
+        page.getByRole("group", { name: "Correct these fields" }),
+      ).toBeVisible();
     }
     await turn.focus();
     await expect(turn).toBeInViewport({ ratio: 1 });
@@ -301,7 +304,9 @@ for (const [width, height, colorScheme] of [
       await dialog.getByLabel("Turn 1", { exact: true }).fill("");
       await dialog.getByLabel("Turn 2", { exact: true }).fill("");
       await save.click();
-      await expect(dialog.getByRole("alert")).toBeVisible();
+      await expect(
+        dialog.getByRole("group", { name: "Correct these fields" }),
+      ).toBeVisible();
       await walk(true);
       await walk(false);
     },
