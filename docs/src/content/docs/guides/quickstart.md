@@ -97,6 +97,7 @@ Commit `studio.yaml` to your project. Leave `.agent-studio/` private. It holds t
 
 - **Browser build failed**. Install Node 26 with npm and verify the checkout can reach your package registry. Read the build error and retry. If you started with the original `agent-studio serve` command from source, use `ags serve` to prepare the browser app.
 - **Port in use**. Set `STUDIO_PORT=8766` in the environment of the server and every client. Visit the corresponding local port.
+- **Unsafe default workspace location**. Inspect the directory named in the error. Check ownership, group and other permissions, and any symbolic links. Studio leaves an existing directory unchanged. A stricter `umask` affects newly created directories only.
 - **Project already exists**. The initialization command refuses to overwrite a definition. Start the server with the existing directory.
 - **Invalid project**. Correct `studio.yaml` in your text editor. Check the [schema guide](/agent-studio/reference/definitions/) for required fields.
 

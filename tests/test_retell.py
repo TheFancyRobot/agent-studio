@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from array import array
 
 import httpx
 import pytest
@@ -194,7 +195,8 @@ async def test_gateway_sends_pcm_and_only_a_session_token(monkeypatch):
 
     monkeypatch.setattr(retell_audio, "RTCPeerConnection", loopback)
     audio = retell_audio.RetellAudio(RELAY)
-    gateway.addTrack(retell_audio.Caller())
+    reply = retell_audio.Caller()
+    gateway.addTrack(reply)
     caller = asyncio.Future()
     control = asyncio.Future()
     gateway.on("track", caller.set_result)
@@ -253,9 +255,21 @@ async def test_gateway_sends_pcm_and_only_a_session_token(monkeypatch):
         async with asyncio.timeout(10):
             await audio.start("call_demo", "ephemeral-ticket")
             stream = aiter(audio)
-            await audio.send(bytes(1920))
-            assert len(await anext(stream)) == 1920
-            assert (await (await caller).recv()).sample_rate == 48000
+            track = await caller
+            # Send a 1 kHz pulse in each direction. WebRTC can start with silent frames.
+            pulse = array("h", ([6000] * 24 + [-6000] * 24) * 20).tobytes()
+            sent = received = False
+            for _ in range(50):
+                await audio.send(pulse)
+                await reply.pending.put(pulse)
+                frame = await track.recv()
+                packet = await anext(stream)
+                assert frame.sample_rate == 48000 and len(packet) == 1920
+                sent |= max(memoryview(frame.planes[0]).cast("h")[: frame.samples]) > 1000
+                received |= max(memoryview(packet).cast("h")) > 1000
+                if sent and received:
+                    break
+            assert sent and received
             channel = await control
             assert channel.label == "control"
             channel.send('{"type":"status","state":"ended"}')

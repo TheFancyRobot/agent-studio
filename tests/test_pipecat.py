@@ -641,6 +641,8 @@ async def test_wire_packets_match_the_recognized_clip(monkeypatch, supported):
     async def observe(_, frame):
         if isinstance(frame, OutputAudioRawFrame):
             pushed.set()
+            # Hold the sender here until drain cancels it, before its next tick.
+            await asyncio.Future()
 
     async def drain(*, failed=False, connected=True, next_input=False):
         nonlocal now

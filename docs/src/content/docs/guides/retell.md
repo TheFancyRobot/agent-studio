@@ -13,6 +13,16 @@ Each attempt can incur charges, invoke tools or trigger webhooks. Use an isolate
 
 **Verification status.** A deployed, user-first conversation flow answered a short fictional audio question using the v3 gateway with aiortc 1.18.0 and PyAV 19.1.0. Separate checks with Wyoming Faster Whisper 3.13.0 and Apple recognition captured the acknowledgment. Both calls ended and returned costs. The live exercise used per-call limits and basic data storage. Normal Studio runs use the selected agent’s settings. Retell LLM agents and agent-first setup have fixture coverage.
 
+## Check audio without a call
+
+From a checkout with the `voice` and `retell` extras and development dependencies installed, run
+
+```sh
+.venv/bin/python -m pytest -q tests/test_retell.py::test_gateway_sends_pcm_and_only_a_session_token
+```
+
+Expect **1 passed**. Two local WebRTC peers exchange a tone over loopback. The test checks for audio in both directions and closes the simulated session. It needs no key, microphone or provider access. A skip means the audio check did not run. A pass still leaves the hosted relay, agent and speech services to verify.
+
 ## Enable voice calls
 
 1. Start Studio with the `voice` and `retell` extras. From a source checkout, run `uv run --locked --extra voice --extra retell ags serve`. Keep any other extras and workspace path you already use.
@@ -20,6 +30,8 @@ Each attempt can incur charges, invoke tools or trigger webhooks. Use an isolate
 3. Configure [Caller voice and Reply transcription](/agent-studio/guides/speech-profiles/). Check Settings for missing roles, keys or installation steps. Use **Refresh targets** in **Test setup** after changing agents in Retell.
 4. Select a scenario with one attempt and one short fictional turn. In **Test setup → Target**, choose the agent under the correct account and check the **Voice** label. A chat agent can have the same name.
 5. Start the test. Studio checks the selected agent and its response engine to learn who speaks first. It requests that agent version and verifies the web call before sending audio. A greeting appears separately. Check the transcribed reply and cited evidence. A local send alone cannot prove that the agent heard an interruption or executed a tool.
+
+If a test cuts off the first reply, check the next answer and the interruption separately. **Inconclusive** on the interruption can appear alongside a passing answer. If an older installation loses the answer after overlapping speech, check for the [interrupted reply fix](https://github.com/TheFancyRobot/agent-studio/pull/101) before starting another paid test. An [upgrade](/agent-studio/guides/upgrade/) preserves the original result. It cannot recover audio that was never recorded.
 
 For automation, [import the named account](/agent-studio/guides/accounts/#automate-setup) with `save_account retell qa --voice`. Read the complete `retell-voice.qa.…` key from `project.targets`. The server environment alias `retell.qa` continues to select chat. You can also [send a WAV file](/agent-studio/guides/automation/#send-a-wav-file) during an interactive run.
 
