@@ -157,3 +157,37 @@ async def test_shared_caller_profile_has_a_revision_and_preserves_previous_runs(
             parse(yaml.safe_dump(definition))
     finally:
         await w.stop()
+
+
+@pytest.mark.parametrize(
+    ("generated", "delivered"),
+    [
+        ("[END]", []),
+        ("My ticket number is six one eight. [END]", ["My ticket number is six one eight."]),
+        ("When is my appointment?\n[END]", ["When is my appointment?"]),
+        ("Is [END] a marker?", ["Is [END] a marker?"]),
+    ],
+)
+async def test_only_a_final_caller_marker_ends_the_conversation(tmp_path, generated, delivered):
+    from unittest.mock import AsyncMock, Mock
+
+    definition = shared_project()
+    opening = "When does this end? [END]"
+    definition["scenarios"][0].update(turns=[opening], persona="Check my ticket.", max_turns=4)
+    init(tmp_path)
+    w = Workspace(tmp_path)
+    try:
+        w.caller = Mock()
+        w.caller.identity.return_value = {"model": "fixture"}
+        w.caller.complete = AsyncMock(side_effect=[generated, "[END]"])
+        w.save(w.project()["revision"], None, definition)
+        (rid,) = w.launch("first", "", None, False, None)
+        await w.jobs[rid]
+        run = w.get(rid)
+        assert run["execution"] == "completed"
+        events = run["attempts"][0]["events"]
+        assert [e["text"] for e in events if e["kind"] == "caller"] == [opening, *delivered]
+        assert events[-1]["kind"] == "agent" and events[-1]["turn"] == 1 + len(delivered)
+        assert w.caller.complete.await_count == (1 if generated.endswith("[END]") else 2)
+    finally:
+        await w.stop()

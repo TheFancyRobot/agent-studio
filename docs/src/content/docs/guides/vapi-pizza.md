@@ -63,6 +63,15 @@ Use **Track a pickup** to ask the same question and grade the same answer locall
 5. [Compare the two launches](/agent-studio/guides/regressions/). Expect **Setup changed** for two completed passing runs because only the deployed target used speech profiles. Compare the answers directly. The different setups preclude a timing comparison.
 6. Add a required **Tool called** check for `check_status` to **Track a pickup** and save. [Rejudge both launches together](/agent-studio/guides/regressions/#rejudge-both-launches-together). Pipecat should pass with a citation to the tool request. Direct audio carries no tool event, so the new voice grade should be **Inconclusive** with the original reply check still passing. Confirm the original grades and call ID are unchanged. Remove the extra check when finished and stop the local example.
 
+## Check a generated ticket number
+
+This optional exercise makes two billable web calls. First [test the caller profile locally](/agent-studio/guides/write-a-test/#check-a-caller-profile-over-audio). Use a separate test workspace, the verified fictional squad above and a known spending limit. Leave the four example scenarios unchanged.
+
+1. Create two scenarios with the same opening, “Can I check the status of my order using my ticket number?” Give them one shared **Brevity** profile with a two-turn limit. Ask the caller to reply with only “My ticket number is four one seven.” For the first scenario check for `oven` in reply two. For the second check for `delivery` in reply two.
+2. Choose the squad voice target and run only the first scenario. Check that the host asks for the number, the generated line gives 417 and the spoken reply mentions the oven.
+3. Edit the shared profile to **Correction** and change the number to “six one eight.” Preview the effect on both scenarios. Save, then run only the second scenario. Check that the generated line gives 618 and the answer mentions delivery. Model output can vary. A separate `[END]` at the end of a [generated reply](/agent-studio/guides/inference/) stays out of the caller audio.
+4. Refresh each call to check termination and cost. Verify the ticket passed to `check_status` and the handoff from Host to Kitchen in the Vapi record. In Studio, open the original grades and compare the caller profile revisions. Rejudge both saved runs and check that their call IDs and original answers stay unchanged.
+
 ## Check the quote
 
 In Vapi, open the finished call and find the `price_pizza` result. For the delivery above, expect $18 for the pizza, $5 for garlic knots and $4 for delivery. The tool returns amounts in cents and an estimate in minutes.

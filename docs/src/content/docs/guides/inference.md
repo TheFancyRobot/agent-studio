@@ -45,7 +45,9 @@ Add this scenario to the existing `scenarios` list in the YAML editor. Keep one 
       expect: The agent asks which time works.
 ```
 
-Run **Ask for a time**. The first caller line is scripted. Look for a question from the agent, a generated caller reply, then a second agent answer. The check is scoped to the first exchange. With Ollama 0.24.0 and Qwen 2.5 7B, we observed both turns and a passing judgment citing the first agent answer. Model output varies. A caller that returns `[END]` can stop early. Give the caller an unfinished task if it stops after the first turn.
+Run **Ask for a time**. The first caller line is scripted. Look for a question from the agent, a generated caller reply, then a second agent answer. The check is scoped to the first exchange. With Ollama 0.24.0 and Qwen 2.5 7B, we observed both turns and a passing judgment citing the first agent answer.
+
+If the caller model returns only `[END]`, Studio sends nothing more. If it returns `Friday at 2 PM please. [END]`, Studio sends the sentence, waits for the agent’s answer and finishes. The marker stays out of the spoken line and transcript. Give the caller an unfinished task if it stops after the first turn.
 
 ## Configure each role
 

@@ -139,6 +139,8 @@ Start the [local PCM echo server](/agent-studio/guides/websocket/#start-a-local-
 3. Change the profile to **Correction**. Preview both affected scenarios, save and run the second scenario. Check the new profile revision and inspect what the model actually said. Wording can vary.
 4. Count the **Turn received** lines before rejudging. Expect four for two complete two-turn runs. Keep the echo server running. Restart Studio and rejudge both runs. Check that the line count stays the same and that both saved revisions, audio timing and original grades remain intact. If recognition or generation differed, inspect the matching caller and reply events before changing the checks.
 
+One local run of this exercise used Ollama `qwen2.5:7b`, the macOS Samantha voice and on-device Apple recognition in English. Both checks passed in each run. For an authorized hosted exercise, see [Check a generated ticket number](/agent-studio/guides/vapi-pizza/#check-a-generated-ticket-number).
+
 ## Create a test from a failed attempt
 
 Run **Reschedule an appointment** on **demo**. Select the failed attempt and grading version you want to reproduce, then choose **Create test from failure** below the checks in **Evaluation**. The button appears when the attempt has at least one failed check, including an optional check.
