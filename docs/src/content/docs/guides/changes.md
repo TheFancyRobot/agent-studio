@@ -54,6 +54,24 @@ For a single-file agent you control, you can check which source you launched. Ke
 
 A local check served the [Pipecat booking example](/agent-studio/guides/local-verification/) and a one-line fix from two clean Git commits at the same URL. Event 4 requested Thursday before the fix and Friday afterward. The comparison showed **Recovered**. Reusing the second launch’s key with a different commit failed. Restarting Studio and rejudging with the agent offline preserved both original outcomes and commit IDs. A remote deployment needs its own evidence linking the running build to source.
 
+### Check a deployed file against a commit
+
+For a single-file deployment, get the full commit ID from the reviewed release and a read-only copy of the file used by the running process. Run both commands in a trusted checkout that contains the commit. Replace the example commit, repository path and deployed copy with your own.
+
+```sh
+commit=ce18e76b6eeb0d9bbe5f5c8e90ebbd125e817b682be8d9a1312c13c601a13f20
+git rev-parse --verify "${commit}:examples/pipecat/booking.py"
+git hash-object --no-filters /path/to/deployed/booking.py
+```
+
+Both commands must succeed and print the same **file** ID. Record the **commit** ID in Studio. If the file differs, investigate before marking the checkout clean. Check the running image, launch command, dependencies and configuration separately. A matching source file alone cannot establish which process answered the request.
+
+In a local test, Studio on macOS ran the same [pickup test](/agent-studio/guides/vapi-pizza/#compare-a-ticket-lookup-with-pipecat) against two successive Linux deployments. We compared the file in each container with its GitHub revision. The [earlier build](https://github.com/TheFancyRobot/agent-studio/blob/ab9797b7f62140d3d9e3a663b4b24d15c17a6539245e79532ab48218b29a5146/examples/pipecat/booking.py) lacked `/tickets`. The [later build](https://github.com/TheFancyRobot/agent-studio/blob/ce18e76b6eeb0d9bbe5f5c8e90ebbd125e817b682be8d9a1312c13c601a13f20/examples/pipecat/booking.py) looked up ticket 417 at event 2 and answered at event 4.
+
+The same comparison also ran on three Ubuntu virtual machines on one Mac. Studio connected to the two agents over secure WebSockets. Each agent received one request, including retries with the same launch key. The files on both hosts still matched their Git revisions after the test. The CLI, REST and MCP results agreed after restart and rejudging.
+
+The comparison showed **Incomplete** and **0 of 1 comparable**. The first launch produced no answer to grade. A later pass needs a conclusive earlier failure to count as a recovery. In the [exported comparison](/agent-studio/guides/regressions/#automate-a-comparison), match each full `provenance.commit` and deployment label against the release records before drawing conclusions. Keep the file private.
+
 ## Triage a run
 
 Open a finished run, then open **Triage, reports and baseline** below the checks and find **Run triage**. Select the latest grading version, then **Add triage note**. Enter a team or owner label, choose a disposition and record the evidence behind your decision. For example, “Event 5 saved Thursday after the caller asked for Friday.” Choose **Save note**. Find the run again by searching for the owner or disposition in **Search workspace**. This search covers the 100 most recent runs. Choose **Search all runs** to find older matches by the latest owner or disposition. The search excludes note text.
