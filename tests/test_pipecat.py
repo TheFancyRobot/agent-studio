@@ -606,6 +606,156 @@ async def test_spoken_timing_stays_with_its_reply(monkeypatch):
     assert again[0].data["voice_timing"]["recognition_ms"] >= 25
 
 
+@pytest.fixture
+async def speaking_bot(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    pytest.importorskip("pipecat")
+    from pipecat.evals.client import EvalClient
+
+    monkeypatch.setattr(EvalClient, "start", AsyncMock())
+    monkeypatch.setattr(EvalClient, "handshake", AsyncMock())
+    monkeypatch.setattr("agent_studio.adapters.speak", AsyncMock())
+    bot = Pipecat("ws://localhost", audio=True, listen=True)
+    await bot.start()
+    return bot, bot.client._transport().input()
+
+
+async def queue_audio(inbound, sample=b"\x01\x08"):
+    from importlib.metadata import version
+
+    from pipecat.frames.frames import InputAudioRawFrame
+
+    if version("pipecat-ai") != "1.19.0":
+        pytest.skip("The buffer observer is specific to Pipecat 1.19.0")
+    await inbound.push_audio_frame(InputAudioRawFrame(sample * 640, 16000, 1))
+
+
+async def test_quiet_packets_do_not_extend_the_turn(speaking_bot):
+    bot, inbound = speaking_bot
+    first = True
+
+    async def next_event(_):
+        nonlocal first
+        if first:
+            first = False
+            return {"type": "response", "text": "Friday"}
+        assert not inbound._bot_pcm, "A quiet packet extended the turn"
+        await queue_audio(inbound, b"\x04\x00")
+        raise TimeoutError
+
+    bot.stream.next_any = next_event
+    assert [e.text async for e in bot.turn("When?")] == ["Friday"]
+
+
+@pytest.mark.parametrize("pause", ["speaking", "buffered", "between_polls"])
+async def test_pause_in_a_spoken_reply(pause, speaking_bot):
+    bot, inbound = speaking_bot
+
+    async def replies():
+        if pause == "speaking":
+            bot.stream.rtvi_message_to_event({"type": "bot-started-speaking"})
+        yield {"type": "response", "text": "Friday"}
+        if pause == "speaking":
+            yield None
+            bot.stream.rtvi_message_to_event({"type": "bot-stopped-speaking"})
+        else:
+            # The stop message can arrive ahead of the paced correction.
+            await queue_audio(inbound)
+            if pause == "buffered":
+                inbound._bot_pcm[:0] = bytes(96_000)  # Three quiet seconds before speech.
+                yield None
+            inbound._bot_pcm[:] = bytes(1280)
+        # The last frame has left the buffer but voice detection has not caught up.
+        yield None
+        yield {"type": "response", "text": "Correction, Monday"}
+        yield None
+
+    events = replies()
+
+    async def next_event(_):
+        if (event := await anext(events)) is None:
+            raise TimeoutError
+        return event
+
+    bot.stream.next_any = next_event
+    assert [e.text async for e in bot.turn("When?")] == ["Friday", "Correction, Monday"]
+
+
+@pytest.mark.parametrize(
+    ("mode", "stop"),
+    [
+        ("spoken", None),
+        ("restart", None),
+        ("draft", None),
+        ("draft", "early"),
+        ("draft", "before_dispatch"),
+        ("draft", "after_dispatch"),
+    ],
+)
+async def test_queued_correction_precedes_missed_interruption(
+    speaking_bot, monkeypatch, mode, stop
+):
+    from unittest.mock import AsyncMock
+
+    bot, inbound = speaking_bot
+    append = bot.stream.append
+
+    async def speech(state):
+        await append(bot.stream.rtvi_message_to_event({"type": f"bot-{state}-speaking"}))
+
+    if stop:
+        await append({"type": "llm_started"})
+        await speech("started")
+    await append({"type": "response", "text": "Friday"})
+
+    async def finish_speaking():
+        await asyncio.sleep(0.25)
+        await speech("stopped")
+        await append({"type": "response", "text": "Correction, Monday"})
+
+    async def correction():
+        if mode != "spoken":
+            await append({"type": "llm_started"})
+        if mode == "restart":
+            await speech("started")
+            tasks.create_task(finish_speaking())
+        else:
+            kind = "llm_response" if mode == "draft" else "response"
+            await append({"type": kind, "text": "Correction, Monday"})
+
+    async def dispatch(event):
+        if event["type"] == "studio_dispatch" and stop == "before_dispatch":
+            await speech("stopped")
+        await append(event)
+        if event["type"] == "studio_dispatch":
+            bot.stream.append = append
+            if stop == "after_dispatch":
+                await speech("stopped")
+            await queue_audio(inbound)
+            inbound._bot_pcm.clear()
+            await correction()
+
+    async def play(_):
+        await append({"type": "response", "text": "Understood"})
+
+    if stop == "early":
+        await speech("stopped")
+        await correction()
+    else:
+        bot.stream.append = dispatch
+    bot.client.play = AsyncMock(side_effect=play)
+    monkeypatch.setattr("agent_studio.adapters.synthesize", AsyncMock(return_value=b"follow-up"))
+    pair = {"text": "When?", "interrupt": "Thanks", "after_ms": 100}
+    async with asyncio.timeout(5), asyncio.TaskGroup() as tasks:
+        events = [e async for e in bot.turn(pair)]
+    bot.client.play.assert_awaited_once_with(b"follow-up")
+    expected = "generated" if mode == "draft" else "agent"
+    assert [e.kind for e in events] == ["agent", expected, "interruption", "agent"]
+    assert events[1].text == "Correction, Monday"
+    assert events[2].data["status"] == "missed"
+
+
 @pytest.mark.parametrize("supported", [True, False])
 async def test_wire_packets_match_the_recognized_clip(monkeypatch, supported):
     import time

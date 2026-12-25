@@ -128,7 +128,9 @@ When you [remove a caller turn](/agent-studio/guides/write-a-test/#remove-a-call
 
 Studio prepares both lines with the selected caller voice before the first send. The measured delay runs from the target’s speech signal to local playback dispatch. Network and audio buffering can change when the bot hears the caller. The first turn’s latency includes preparation of both lines.
 
-If the bot finishes first or supplies a reply without a speech signal, Studio sends the line as a regular turn and marks the window missed. Try a shorter delay or a longer first reply. If the report is missing, check that the bot sends `bot-started-speaking` after `bot-llm-started` and reports `bot-interrupted` before starting the next inference. A normal speech stop alone leaves the check **Inconclusive**. If the first reply itself never arrives, inspect the execution error.
+If the bot finishes first or supplies a reply without a speech signal, Studio sends the line as a regular turn and marks the window missed. Once Studio queues that regular turn for Pipecat, a new draft cannot cancel it or open another interruption window. Studio waits for any further speech to finish. Try a shorter delay or a longer first reply to test an overlap.
+
+If the report is missing, check that the bot sends `bot-started-speaking` after `bot-llm-started` and reports `bot-interrupted` before starting the next inference. A normal speech stop alone leaves the check **Inconclusive**. If the first reply itself never arrives, inspect the execution error.
 
 To check where speech stopped, use **pipecat-speech** and [save call audio](#review-call-audio) with permission. A recording can include part of a word that never appears in the transcript. Compare the audio with **Generated reply**, then check that the correction cites the next **Agent · transcribed audio** event. Rejudging uses the saved events and cannot recover a missing word.
 
@@ -142,7 +144,11 @@ For Wyoming, set `STUDIO_STT_URL` to the recognition server, for example `wyomin
 
 For HTTP, set `STUDIO_STT_URL` to the base URL of your compatible transcription service and `STUDIO_STT_MODEL` to its model name. Optionally supply `STUDIO_STT_KEY`. Studio posts WAV segments to `/audio/transcriptions`. For [hosted recognition](/agent-studio/guides/speech-profiles/#transcribe-replies-with-a-hosted-service), choose Deepgram, ElevenLabs or OpenAI. Each receives audio and can incur charges.
 
-The bot must support bidirectional audio and forward its synthesized output through the eval transport. Studio labels the LLM draft **Generated reply** and the separately recognized speech **Agent · transcribed audio**. Agent text checks use the latter. Recognition errors can change a verdict. Missing audio does not fall back to the generated draft. Recognition and tool activity can extend a turn. Long pauses can still split an utterance.
+The bot must support bidirectional audio and forward its synthesized output through the eval transport. Studio labels the LLM draft **Generated reply** and the separately recognized speech **Agent · transcribed audio**. Agent text checks use the latter. Recognition errors can change a verdict. Missing audio does not fall back to the generated draft.
+
+A long pause can split one reply into several transcript events. Studio waits for the bot to stop speaking, for recognition to finish and for outstanding tools to return. With Pipecat 1.19.0 it also waits for buffered audio above Pipecat’s silence threshold. If a turn times out after the last words, check the bot’s stop signal and any continuing background audio.
+
+For a spoken correction, keep the speaking signal active through the pause. Confirm that both phrases appear on the same turn and that a check for the correction cites the later event.
 
 ### Review call audio
 

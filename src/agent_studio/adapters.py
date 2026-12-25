@@ -248,6 +248,7 @@ class Pipecat:
         self.client = None
 
     async def start(self):
+        from pipecat.audio.utils import is_silence
         from pipecat.evals.client import EvalClient, EvalClientParams
         from pipecat.evals.events import EvalEventStream
         from pipecat.evals.results import EvalTrace
@@ -257,6 +258,12 @@ class Pipecat:
         results = self.results
         packets = None
         client = EvalClient
+
+        def has_speech(pcm):
+            # Pipecat allocates two int32 arrays per check. Bound them for buffered replies.
+            block = 64 * 1024
+            return any(not is_silence(pcm[i : i + block]) for i in range(0, len(pcm), block))
+
         if self.listen and version("pipecat-ai") == "1.19.0":
             from .pipecat_timing import ReplyPackets
 
@@ -266,6 +273,17 @@ class Pipecat:
                 def _transport(self):
                     transport = super()._transport()
                     transport._params.serializer = packets
+                    inbound = transport.input()
+                    self._stream.queued_audio = inbound._bot_pcm
+                    push = inbound.push_audio_frame
+
+                    async def received(frame):
+                        # A short correction can enter and leave the queue between quiet checks.
+                        if has_speech(frame.audio):
+                            self._stream.draining = True
+                        await push(frame)
+
+                    inbound.push_audio_frame = received
                     packets.observe(transport.output())
                     return transport
 
@@ -275,6 +293,17 @@ class Pipecat:
         class StudioStream(EvalEventStream):
             last_final = None
             segments = 0
+            queued_audio = b""
+
+            @property
+            def bot_transcribed(self):
+                # The recognizer can finish a phrase while the bot is still speaking
+                # or Pipecat is pacing the rest of a buffered reply into recognition.
+                return (
+                    super().bot_transcribed
+                    and not self.bot_speaking
+                    and not has_speech(self.queued_audio)
+                )
 
             def input_sent(self):
                 self.last_final = None
@@ -388,11 +417,13 @@ class Pipecat:
         # An LLM stop is only an inference boundary. A short quiet window
         # collects follow-ups, but never expires while a known tool is running.
         quiet_at = None
+        self.stream.draining = False
         answered = False
         pending = {}
         interruptions = 0
         seen_calls = set()
         started = interrupt_at = dispatch = None
+        followup_scheduled = False
         responding = False
         awaiting_report = False
         while True:
@@ -403,9 +434,16 @@ class Pipecat:
                 if wake == deadline:
                     raise
                 if interrupt_at is None:
+                    if self.listen and not self.stream.bot_transcribed:
+                        self.stream.draining = True
+                    elif self.stream.draining:
+                        # The last frame leaves the buffer before voice detection sees it.
+                        self.stream.draining = False
+                        quiet_at = time.monotonic() + 0.8
+                        continue
                     if (
                         pending
-                        or (self.listen and not self.stream.bot_transcribed)
+                        or self.stream.draining
                         or ((followup is not None or self.live) and self.stream.bot_speaking)
                     ):
                         quiet_at = time.monotonic() + 0.25
@@ -413,6 +451,7 @@ class Pipecat:
                     if followup is None:
                         self.window = self.clip = None
                         return
+                    followup_scheduled = True
                 # Drain earlier replies and tool events on their original turn, even at 0 ms.
                 dispatch = {"type": "studio_dispatch"}
                 await self.stream.append(dispatch)
@@ -438,6 +477,9 @@ class Pipecat:
                         or self.stream.latest_event_times.get("bot_started_speaking") != started
                     ):
                         continue
+                elif self.listen and (self.stream.draining or not self.stream.bot_transcribed):
+                    self.stream.draining = True
+                    continue
                 elif (
                     pending
                     or quiet_at is None
@@ -457,6 +499,7 @@ class Pipecat:
                     self.stream.input_sent()
                     await self.client.play(followup)
                 followup = None
+                followup_scheduled = False
                 interruptions += 1
                 prepare_ms = None
                 answered = False
@@ -480,8 +523,9 @@ class Pipecat:
                 kind == "bot_started_speaking"
                 and responding
                 and followup is not None
-                and started is None
+                and not followup_scheduled
             ):
+                followup_scheduled = True
                 started = self.stream.latest_event_times[kind]
                 interrupt_at = started + delay
             elif kind in ("bot_stopped_speaking", "bot_interrupted", "user_started_speaking"):
@@ -529,8 +573,8 @@ class Pipecat:
             elif kind == "llm_started":
                 responding = True
                 awaiting_report = False
-                # A new inference alone must not cancel an already queued regular turn.
-                if dispatch is None:
+                # A scheduled interruption still needs its quiet fallback if speech stops.
+                if not followup_scheduled:
                     quiet_at = None
             elif kind == "user_transcription" and event.get("transcript"):
                 yield Event(kind="recognition", text=event["transcript"])
@@ -563,6 +607,7 @@ class Pipecat:
                         **event["timing"],
                     }
                 prepare_ms = None
+                self.stream.draining = not self.stream.bot_transcribed
                 yield Event(kind="agent", text=event["text"], data=data)
                 quiet_at = time.monotonic() + 0.8
 
