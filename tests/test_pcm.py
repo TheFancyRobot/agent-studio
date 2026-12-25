@@ -162,11 +162,10 @@ async def test_pcm_rate_and_recording(rate, chapters, acoustics, tmp_path, monke
     assert timing["reply_packet_span_ms"] == 0
     assert list(map(len, sent)) == [rate * 2 // 50] * 5
     caller = b"".join(sent)
-    if acoustics:
-        fixture = pcm.AcousticCondition.model_validate(acoustics)
-        resampled = await pcm.caller_audio({"pcm": data}, rate)
-        assert caller == pcm.apply_acoustics(resampled, rate, fixture)
-        assert (caller == resampled) == (fixture.fixture == "quiet")
+    fixture = pcm.AcousticCondition.model_validate(acoustics) if acoustics else None
+    resampled = await pcm.caller_audio({"pcm": data}, rate)
+    assert caller == pcm.apply_acoustics(resampled, rate, fixture)
+    assert (caller == resampled) == (fixture is None or fixture.fixture == "quiet")
     offset = events[0].data.get("recording_offset_ms")
     with wave.open(path, "rb") as wav:
         assert wav.getframerate() == rate
@@ -178,8 +177,10 @@ async def test_pcm_rate_and_recording(rate, chapters, acoustics, tmp_path, monke
             # The recorder fills gaps between delayed packets with silence.
             assert start % 2 == 0 and not any(pcm_bytes[end:start])
             end = start + len(packet)
-        frame = pcm_bytes.index(b"xy" * 16) // 2
+        reply = pcm_bytes.index(b"xy" * 16)
+        assert reply % 2 == 0 and end <= reply and not any(pcm_bytes[end:reply])
         if chapters:
+            frame = reply // 2
             assert abs(offset - frame * 1000 / rate) <= 40
         else:
             assert offset is None
