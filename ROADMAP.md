@@ -49,6 +49,8 @@ The [default workspace test](tests/test_startup.py) now creates a private direct
 
 On macOS arm64, fresh wheel installations on Python 3.11 through 3.14 retained both runs and three grades across a refused startup and a restart with private permissions. The [keyboard quickstart](docs/src/content/docs/guides/quickstart.md) worked at desktop and phone widths. Python 3.11 used PyAV 18.1.1 and the others used 19.1.0. Two offline Debian containers on the same Mac used emulated x86-64, Python 3.11.18 and 3.14.11. Each passed the installed extension check, 80 startup, account and Retell tests, 59 PCM tests and a separate two-way audio comparison. Native x86-64 devices and other operator environments still need validation.
 
+**M2 · Pipecat packet timing.** On Python 3.11 the [packet test](tests/test_pipecat.py) sometimes counted an extra frame before cancellation. Holding the sender at the first frame let the same checks pass on macOS and emulated Linux. The change affects the test only.
+
 ## Competitive audit follow-up
 
 - **M4, M9 · CA-01.** [Versioned case datasets](docs/src/content/docs/guides/write-a-test.md#run-a-versioned-set-of-cases) support CSV and JSONL preview, explicit revision saves, literal substitution and pinned run snapshots. [Workspace tests](tests/test_cases.py) check 50-row imports, row diagnostics, conflicting revisions, old case history and original grades after rejudging, and verification of populated datasets and launch receipts during plaintext-to-encrypted conversion. [Local upgrade and rollback](#m11--local-release-acceptance) preserved populated dataset revisions, provenance and accepted receipts without starting additional runs.
