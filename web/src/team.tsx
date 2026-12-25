@@ -100,6 +100,12 @@ type Scope = {
   setPending: (request?: Pending) => void;
 };
 
+function receiptStatus(node: HTMLDivElement | null) {
+  // When focus will move to the receipt, avoid a second live announcement.
+  if (node && document.activeElement === document.body)
+    node.setAttribute("aria-live", "off");
+}
+
 function ReceiptDetails({
   receipt,
   scope,
@@ -119,29 +125,26 @@ function ReceiptDetails({
       : "No shared summary. Check sharing and retention with your operator.",
     cancelled: "No further action needed.",
   }[state];
-  const detail = [
-    scope,
-    selection,
-    version && "v" + version,
-    "Job " + state,
-    id,
-    next,
-  ]
+  const selected = [selection, version && "v" + version]
+    .filter(Boolean)
+    .join(" · ");
+  const detail = [scope, selected, "Job " + state, id, next]
     .filter(Boolean)
     .join(" · ");
   return (
     <>
       <div
         className="space-y-1"
+        ref={receiptStatus}
         role={receipt.review || receipt.has_trace ? undefined : "status"}
       >
-        <p>{scope}</p>
+        <p id="receipt-scope">{scope}</p>
         <p>
-          {selection && selection + " · "}
-          {version && "v" + version + " · "}Job {state}
+          <span id="receipt-selection">{selected}</span>
+          {selected && " · "}Job {state}
         </p>
         <code className="select-all">{id}</code>
-        <p>{next}</p>
+        <p id="receipt-next">{next}</p>
       </div>
       <Copy key={detail} label="Copy receipt" value={detail} />
     </>
@@ -621,11 +624,10 @@ function TeamQueue({
       {(error || receipt || review) && (
         <div
           ref={confirmation}
-          role={receipt?.review || receipt?.has_trace ? "region" : undefined}
-          aria-label={
-            receipt?.review || receipt?.has_trace
-              ? `Job ${receipt.state}`
-              : undefined
+          role={receipt ? "region" : undefined}
+          aria-label={receipt ? `Job ${receipt.state}` : undefined}
+          aria-describedby={
+            receipt ? "receipt-scope receipt-selection receipt-next" : undefined
           }
           tabIndex={-1}
           className="space-y-2 rounded-field bg-base-200 p-3"
@@ -934,6 +936,7 @@ function Team() {
         tabs.current?.postMessage("changed");
         setContext(undefined);
         setSession(null);
+        setMessage("Signed out.");
         return;
       }
       if (action === "login" || action === "register") {

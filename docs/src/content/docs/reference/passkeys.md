@@ -61,7 +61,7 @@ The command confirms issuance without printing the code. Deliver the file privat
 
 1. Choose **Use an invitation code**, enter the private code, and choose **Create passkey**. Check that the device prompt identifies the expected site and `alice@clinic`. Complete device verification within two minutes.
 2. After **Passkey saved**, choose **Sign in with a passkey**. Expect **Team access** with only `booking / sandbox`. Choose **Refresh access** after a grant changes. A user without project read permission sees no environments. Operators can enable [Details for published projects](/agent-studio/reference/team-projects/#show-the-published-catalog) separately.
-3. Choose **Sign out**, then reload to confirm the session ended. Sign-in times out after eight hours. To add a backup, issue another invitation with the same label and enroll a different authenticator.
+3. Choose **Sign out**. Wait for **Signed out** and reload to confirm the session ended. Sign-in times out after eight hours. To add a backup, issue another invitation with the same label and enroll a different authenticator.
 
 Open **Can’t use your passkey?** before starting if you lost a device. Try a backup passkey or ask your operator for [verified recovery](#recover-a-lost-or-exposed-passkey). For an expired or used invitation, ask for a fresh code. A sign-in change in another tab clears open team details.
 

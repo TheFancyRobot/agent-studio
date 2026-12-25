@@ -231,6 +231,11 @@ try {
     await expect(queue.getByRole("status")).toContainText(
       "reschedule · v1 · Job queued",
     );
+    await expect(
+      queue.getByRole("region", { name: "Job queued" }),
+    ).toHaveAccessibleDescription(
+      /^north \/ demo \/ dev reschedule · v1 Ask the operator/,
+    );
     await expect(button("Confirm cancellation")).toBeEnabled();
     await button("Confirm cancellation").press("Enter");
     await expect(queue.getByRole("status")).toContainText("Job cancelled");
@@ -319,6 +324,11 @@ try {
     await expect(review).not.toContainText(/confirm|v1/);
     await button("Confirm cancellation").click();
     await expect(queue.getByRole("status")).toContainText("Job cancelled");
+    await expect(
+      queue.getByRole("region", { name: "Job cancelled" }),
+    ).toHaveAccessibleDescription(
+      "north / demo / dev No further action needed.",
+    );
     await details.focus();
     refresh.resolve();
     await expect(button("Refresh queue")).toBeEnabled();
@@ -358,6 +368,7 @@ try {
   await expect(login).toHaveCount(0);
   await button("Sign out").click();
   await expect(login).toBeEnabled();
+  await expect(page.getByRole("status")).toHaveText("Signed out.");
   await page.context().addCookies([cookie]);
   await page.reload();
   await expect(login).toBeEnabled();

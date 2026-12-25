@@ -186,19 +186,21 @@ test("review an older job by ID before a worker wins the race", async ({
   page,
 }) => {
   let cancels = 0;
+  const lookup = Promise.withResolvers<void>();
   await page.route("**/recent", (route) =>
     route.fulfill({ json: { can_read: true, can_cancel: true, jobs: [] } }),
   );
-  await page.route("**/status", (route) =>
-    route.fulfill({
+  await page.route("**/status", async (route) => {
+    await lookup.promise;
+    return route.fulfill({
       json: {
         id,
         state: cancels ? "running" : "queued",
         version: 4,
         selection: "older",
       },
-    }),
-  );
+    });
+  });
   await page.route("**/cancel", (route) => {
     cancels++;
     return route.fulfill({ status: 404 });
@@ -213,7 +215,16 @@ test("review an older job by ID before a worker wins the race", async ({
   await expect(page.getByText(/full job UUID/)).toBeVisible();
   await field.fill(id);
   await button(page, "Check by ID").click();
+  const find = page.getByText("Find a job by ID");
+  await find.focus();
+  lookup.resolve();
   await expect(page.getByText(/older · v4/)).toBeVisible();
+  await expect(find).toBeFocused();
+  const queued = page.getByRole("region", { name: "Job queued" });
+  await expect(queued.getByRole("status")).not.toHaveAttribute(
+    "aria-live",
+    "off",
+  );
   const confirm = button(page, "Confirm cancellation");
   await expect(confirm).toBeVisible();
   expect(cancels).toBe(0);
@@ -243,6 +254,12 @@ test("submit-only handoff contains the original scope and no private data", asyn
   await details.click();
   await page.getByLabel("Scenario or suite").selectOption("sample");
   await button(page, "Queue test").click();
+  const receipt = page.getByRole("region", { name: "Job accepted" });
+  await expect(receipt).toBeFocused();
+  await expect(receipt.getByRole("status")).toHaveAttribute("aria-live", "off");
+  await expect(receipt).toHaveAccessibleDescription(
+    /^north \/ demo \/ dev sample · v7 Ask the operator/,
+  );
   await button(page, "Copy receipt").press("Enter");
   await expect(page.getByText("Copied", { exact: true })).toBeVisible();
   const copied = await page.evaluate(() => navigator.clipboard.readText());
@@ -294,6 +311,7 @@ test("an expired cookie during sign-out offers a session check", async ({
   await page.route("**/session", (route) => route.fulfill({ body: "null" }));
   await button(page, "Sign out").press("Enter");
   await expect(page.getByRole("alert")).toContainText("Sign-out unconfirmed");
+  await expect(page.getByText("Signed out.")).toHaveCount(0);
   await expect(page.getByRole("alert")).toContainText("Retry");
   await expect(button(page, "Sign out")).toBeDisabled();
   await expect(page.getByText("alice@north")).toHaveCount(0);
@@ -328,5 +346,6 @@ test("retry verifies the replacement account before enabling sign-out", async ({
   expect(sent).toEqual(["first"]);
   await logout.click();
   await expect(button(page, "Sign in with a passkey")).toBeEnabled();
+  await expect(page.getByRole("status")).toHaveText("Signed out.");
   expect(sent).toEqual(["first", "replacement"]);
 });
