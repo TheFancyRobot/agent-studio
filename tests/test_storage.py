@@ -766,3 +766,35 @@ def test_rotate_key_reports_installed_copy_on_final_sync_error(root, monkeypatch
     monkeypatch.setenv("STUDIO_KEY_FILE", str(after))
     with storage.storage(root) as (_, encrypted):
         assert encrypted
+
+
+@pytest.mark.parametrize("failure", ["write", "readback"])
+def test_unconfirmed_rotation_leaves_original_usable(root, monkeypatch, key_store, failure):
+    original = root.parent / "original.key"
+    backup = root.parent / "backup"
+    replacement = root.parent / "next.key"
+    storage.keygen(original)
+    monkeypatch.setenv("STUDIO_KEY_FILE", str(original))
+    init(root, examples=True)
+    folder = root / ".agent-studio"
+    header = (folder / storage.HEADER).read_bytes()
+
+    def unavailable(*args):
+        raise RuntimeError("private backend detail")
+
+    method = "set_password" if failure == "write" else "get_password"
+    monkeypatch.setattr(storage._keyring, method, unavailable)
+    with pytest.raises(ValueError) as error:
+        storage.rotate_key(root, backup)
+    assert "private backend detail" not in str(error.value)
+    assert not backup.exists() and not (root / storage.STAGING).exists()
+    assert (folder / storage.HEADER).read_bytes() == header
+    with storage.storage(root) as (_, encrypted):
+        assert encrypted
+    assert "--new-key-file" in str(error.value)
+    storage.rotate_key(root, backup, replacement)
+    with storage.storage(backup) as (_, encrypted):
+        assert encrypted
+    monkeypatch.setenv("STUDIO_KEY_FILE", str(replacement))
+    with storage.storage(root) as (_, encrypted):
+        assert encrypted

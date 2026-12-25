@@ -248,9 +248,13 @@ def _new_secret(root, folder, key_file):
             _keyring().set_password(
                 SERVICE, hashlib.sha256(header).hexdigest(), key.private_bytes_raw().hex()
             )
+            key = _key(root, header, None)
         except Exception:  # noqa: BLE001 - never expose OS key store errors
-            raise ValueError("Unlock the OS key store or use keygen and STUDIO_KEY_FILE") from None
-        key = _key(root, header, None)
+            raise ValueError(
+                "Could not confirm the new key in the OS key store. Unlock it and retry. "
+                "For rotate-key, keep the original unlock settings and use --new-key-file. "
+                "For init or encrypt, use keygen and STUDIO_KEY_FILE."
+            ) from None
     else:
         raise ValueError("Choose passphrase or keyring for STUDIO_KEY_STORE")
     if key.decapsulate(header) != secret:

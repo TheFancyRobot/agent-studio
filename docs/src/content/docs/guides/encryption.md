@@ -121,6 +121,8 @@ mkdir -p -m 700 "$HOME/.studio-keys"
   --new-key-file "$HOME/.studio-keys/booking-next.key"
 ```
 
+If Studio cannot confirm the new key in the OS store, it stops before replacing the original history. Reopen the original with the same unlock settings. Check that your default keyring is unlocked. If the problem persists, stop Studio and retry with `--new-key-file` as shown above. If you already use `STUDIO_KEY_FILE`, keep it pointing to the original key until rotation succeeds. A failed write can leave an unused entry in the keyring. Keep your recovery copy.
+
 Wait for **Key rotated and verified**. Studio authenticates the original and uses [SQLCipher export](https://www.zetetic.net/sqlcipher/sqlcipher-api/#sqlcipher_export) to build a separate encrypted copy. It reopens that copy, checks integrity and compares the rows and recording bytes before installing it. The original evidence moves to `../booking-before-rotation/.agent-studio/`. Your YAML stays in place. If the command fails, preserve both directories and any newly created key file until you have [checked which copy opens](#if-something-goes-wrong).
 
 - For a new key file, run `export STUDIO_KEY_FILE="$HOME/.studio-keys/booking-next.key"` after success. Otherwise run `unset STUDIO_KEY_FILE` to use the new passphrase or OS key store. Update any worker configuration before restarting.
