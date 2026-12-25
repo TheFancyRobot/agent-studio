@@ -394,10 +394,13 @@ def test_team_passkey_lifecycle():
             db.execute("""
                 INSERT INTO studio.principals (org,id,kind)
                   VALUES ('north','00000000-0000-0000-0000-000000000003','user');
+                INSERT INTO studio.roles VALUES ('north','coordinator','{access.manage}');
                 INSERT INTO studio.grants VALUES
                   ('north','00000000-0000-0000-0000-000000000001','tester','demo','dev'),
+                  ('north','00000000-0000-0000-0000-000000000001','coordinator','demo','dev'),
                   ('north','00000000-0000-0000-0000-000000000003','reviewer','demo','dev');
-                UPDATE studio.summary_limits SET reviews=true WHERE org='north' AND environment='dev';
+                UPDATE studio.summary_limits SET reviews=true,assignments=true
+                  WHERE org='north' AND environment='dev';
             """)
         invite("tester")
         invite("reviewer", reviewer, label="bob")
@@ -420,6 +423,8 @@ def verify_review_policy(keys, reviewer):
             db.execute("SELECT * FROM studio.job_reviews")
         with pytest.raises(psycopg.errors.InsufficientPrivilege), team.connect(service) as db:
             db.execute("SELECT * FROM studio.job_traces")
+        with pytest.raises(psycopg.errors.InsufficientPrivilege), team.connect(service) as db:
+            db.execute("SELECT * FROM studio.job_assignments")
     with team.connect("agent-studio") as db:
         [(job, author, revision, sealed)] = db.execute(
             "SELECT job_id,reviewer,revision,outcome FROM studio.job_reviews"
@@ -453,13 +458,46 @@ def verify_review_policy(keys, reviewer):
     edit = {"decision": "pass", "revision": 3, "evidence": original["review"]["evidence"]}
     assert request(edit, "alice") is None
 
+    assignment = original["review"]["assignment"]
+    assert assignment == {"can_assign": False, "revision": 3, "state": "mine", "label": None}
+    assert request(who="alice")["review"]["assignment"] == {
+        **assignment,
+        "can_assign": True,
+        "state": "other",
+        "label": "bob",
+    }
+
+    def assign(label, who="alice", env=scope, **changes):
+        body = {"reviewer": label, "revision": 3, "evidence": edit["evidence"], **changes}
+        return team_jobs.request(keys, sessions[who], False, env, job, "assign", body)
+
+    assert assign(None, "bob") is None
+    assert assign(None, revision=2) is None
+    assert assign("alice") is None
+    assert assign("unknown") is None
+    assert assign("bob", env=("south", "demo", "dev")) is None
+    assert assign("bob", env=("north", "demo", "prod")) is None
+    assert assign("bob", evidence="0" * 64) is None
+    assert team_jobs.request(keys, sessions["alice"], True, scope, job, "assign", {}) is None
+    with pytest.raises(ValueError):
+        assign("bob@north")
+    with pytest.raises(ValueError):
+        assign("bob", decision="pass")
+    with pytest.raises(ValueError):
+        team_jobs.Assignment.model_validate({"revision": 3, "evidence": edit["evidence"]})
+    with team.connect("agent-studio") as db:
+        db.execute("UPDATE studio.summary_limits SET assignments=false WHERE org='north'")
+    assert "assignment" not in request()["review"] and assign(None) is None
+    with team.connect("agent-studio") as db:
+        db.execute("UPDATE studio.summary_limits SET assignments=true WHERE org='north'")
+
     # A grant change between reading the result and saving applies on the next request.
     review = team_jobs.job_review
 
     def promote(*args):
         with team.connect("agent-studio") as db:
             db.execute(
-                "UPDATE studio.grants SET role='reviewer' WHERE org='north' AND principal=%s",
+                "UPDATE studio.grants SET role='reviewer' WHERE org='north' AND principal=%s AND role='tester'",
                 (USER,),
             )
         return review(*args)
@@ -477,7 +515,7 @@ def verify_review_policy(keys, reviewer):
     assert request()["review"] == original["review"]
     with team.connect("agent-studio") as db:
         db.execute("UPDATE studio.summary_limits SET reviews=false WHERE org='north'")
-    assert "review" not in request() and request(edit) is None
+    assert "review" not in request() and request(edit) is None and assign("bob") is None
     with team.connect("agent-studio") as db:
         db.execute("UPDATE studio.summary_limits SET reviews=true,days=0 WHERE org='north'")
     hidden = request()
@@ -487,6 +525,12 @@ def verify_review_policy(keys, reviewer):
         db.execute("UPDATE studio.summary_limits SET days=1 WHERE org='north'")
         db.execute("UPDATE studio.grants SET role='viewer' WHERE principal=%s", (reviewer,))
     assert request() is None and request(edit) is None and trace() is None
+    assert assign("bob") is None
+    assert request(who="alice")["review"]["assignment"] == {
+        **assignment,
+        "state": "unavailable",
+        "can_assign": True,
+    }
     with team.connect("agent-studio") as db:
         db.execute("UPDATE studio.grants SET role='reviewer' WHERE principal=%s", (reviewer,))
 
@@ -512,6 +556,7 @@ def verify_review_policy(keys, reviewer):
     assert "review" not in request()
     assert "has_trace" not in request() and trace() is None
     assert request({**edit, "revision": 4}) is None
+    assert assign(None) is None
     with team.connect() as db:
         db.execute("SELECT studio.prune_expired_summaries()")
     with team.connect("agent-studio") as db:
@@ -519,6 +564,9 @@ def verify_review_policy(keys, reviewer):
             None,
         )
         assert not db.execute("SELECT FROM studio.job_reviews WHERE job_id=%s", (job,)).fetchall()
+        assert not db.execute(
+            "SELECT FROM studio.job_assignments WHERE job_id=%s", (job,)
+        ).fetchall()
         assert not db.execute("SELECT FROM studio.job_traces WHERE job_id=%s", (job,)).fetchall()
 
 

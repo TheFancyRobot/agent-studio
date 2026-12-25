@@ -90,8 +90,10 @@ try {
   const bob = await signIn(reviewer, "bob", "light");
   const refresh = await results(alice);
   await expect(alice.getByText("Human review · No decision")).toBeVisible();
+  await expect(alice.getByText("No reviewer assigned")).toBeVisible();
   await expect(alice.getByLabel("Review outcome")).toHaveCount(0);
   const check = await results(bob);
+  await expect(bob.getByLabel("Reviewer account label")).toHaveCount(0);
   await alice.route("**/trace", (route) => route.fulfill({ status: 404 }), {
     times: 1,
   });
@@ -110,6 +112,17 @@ try {
     alice.getByText("reschedule · error · inconclusive"),
   ).toBeVisible();
   await expect(alice.getByText("Inspect events")).toHaveCount(0);
+  const label = alice.getByLabel("Reviewer account label");
+  await label.fill("bob");
+  await label.press("Enter");
+  await expect(alice.getByText("Assigned to bob")).toBeVisible();
+  await expect(
+    alice.getByRole("region", { name: "Job finished" }),
+  ).toBeFocused();
+  await expect(alice.getByText("Human review · No decision")).toBeVisible();
+  await check.press("Enter");
+  await expect(bob.getByText("Assigned to you")).toBeVisible();
+  await expect(bob.getByRole("button", { name: "Unassign" })).toHaveCount(0);
   await expect(bob.getByRole("button", { name: "Queue test" })).toHaveCount(0);
   const other = await bob.context().newPage();
   await other.goto(url);
@@ -168,6 +181,35 @@ try {
   await save.press("Enter");
   await expect(bob.getByText("Human review · Cleared")).toBeVisible();
   await refresh.press("Enter");
+  await expect(alice.getByText("Human review · Cleared")).toBeVisible();
+  await expect(alice.getByText("Assigned to bob")).toBeVisible();
+  await alice.route(
+    "**/assign",
+    async (route) => {
+      expect((await route.fetch()).ok()).toBe(true);
+      await route.abort();
+    },
+    { times: 1 },
+  );
+  await alice.getByRole("button", { name: "Unassign" }).press("Enter");
+  await expect(alice.getByRole("alert")).toContainText(
+    "Assignment unconfirmed",
+  );
+  await alice.getByRole("button", { name: "Refresh queue" }).press("Enter");
+  await expect(refresh).toBeEnabled();
+  await refresh.press("Enter");
+  await expect(alice.getByText("No reviewer assigned")).toBeVisible();
+  await label.fill("alice");
+  await label.press("Enter");
+  await expect(alice.getByRole("alert")).toContainText(
+    "Assignment unavailable",
+  );
+  await expect(refresh).toBeEnabled();
+  await refresh.press("Enter");
+  await expect(alice.getByText("No reviewer assigned")).toBeVisible();
+  await label.fill("bob");
+  await label.press("Enter");
+  await expect(alice.getByText("Assigned to bob")).toBeVisible();
   await expect(alice.getByText("Human review · Cleared")).toBeVisible();
 } finally {
   await browser.close();
