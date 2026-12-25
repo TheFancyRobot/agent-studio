@@ -186,21 +186,20 @@ test("review an older job by ID before a worker wins the race", async ({
   page,
 }) => {
   let cancels = 0;
-  const lookup = Promise.withResolvers<void>();
+  const refresh = Promise.withResolvers<void>();
   await page.route("**/recent", (route) =>
     route.fulfill({ json: { can_read: true, can_cancel: true, jobs: [] } }),
   );
-  await page.route("**/status", async (route) => {
-    await lookup.promise;
-    return route.fulfill({
+  await page.route("**/status", (route) =>
+    route.fulfill({
       json: {
         id,
         state: cancels ? "running" : "queued",
         version: 4,
         selection: "older",
       },
-    });
-  });
+    }),
+  );
   await page.route("**/cancel", (route) => {
     cancels++;
     return route.fulfill({ status: 404 });
@@ -214,10 +213,21 @@ test("review an older job by ID before a worker wins the race", async ({
   await field.press("Tab");
   await expect(page.getByText(/full job UUID/)).toBeVisible();
   await field.fill(id);
+  await page.route(
+    "**/recent",
+    async (route) => {
+      await refresh.promise;
+      await route.fallback();
+    },
+    { times: 1 },
+  );
+  const refreshing = page.waitForRequest("**/recent");
   await button(page, "Check by ID").click();
+  await refreshing;
   const find = page.getByText("Find a job by ID");
   await find.focus();
-  lookup.resolve();
+  await expect(page.getByText(/older · v4/)).toHaveCount(0);
+  refresh.resolve();
   await expect(page.getByText(/older · v4/)).toBeVisible();
   await expect(find).toBeFocused();
   const queued = page.getByRole("region", { name: "Job queued" });
@@ -238,6 +248,13 @@ test("review an older job by ID before a worker wins the race", async ({
   await expect(page.getByText(/approved/)).toBeVisible();
   await expect(confirm).toHaveCount(0);
   expect(cancels).toBe(1);
+  await page.route("**/recent", (route) =>
+    route.fulfill({ json: { can_read: false, can_cancel: true, jobs: [] } }),
+  );
+  await button(page, "Check by ID").press("Enter");
+  await expect(button(page, "Review cancellation")).toBeEnabled();
+  await expect(page.getByText(/older · v4/)).toHaveCount(0);
+  await expect(button(page, "Copy receipt")).toHaveCount(0);
 });
 
 test("submit-only handoff contains the original scope and no private data", async ({

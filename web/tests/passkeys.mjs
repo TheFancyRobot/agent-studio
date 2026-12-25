@@ -324,9 +324,9 @@ try {
     await expect(review).not.toContainText(/confirm|v1/);
     await button("Confirm cancellation").click();
     await expect(queue.getByRole("status")).toContainText("Job cancelled");
-    await expect(
-      queue.getByRole("region", { name: "Job cancelled" }),
-    ).toHaveAccessibleDescription(
+    const cancelled = queue.getByRole("region", { name: "Job cancelled" });
+    await expect(cancelled).toBeFocused();
+    await expect(cancelled).toHaveAccessibleDescription(
       "north / demo / dev No further action needed.",
     );
     await details.focus();

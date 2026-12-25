@@ -307,11 +307,10 @@ function TeamQueue({
   const [receipt, setReceipt] = useState<Receipt>();
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
-  useEffect(() => {
-    // A slow refresh must not steal focus from the user's next control.
+  useLayoutEffect(() => {
+    // Focus the receipt when it appears, unless the user has moved on.
     if (
-      !busy &&
-      (receipt || error || review) &&
+      (receipt || (!busy && (error || review))) &&
       document.activeElement === document.body
     )
       confirmation.current?.focus();
@@ -331,7 +330,7 @@ function TeamQueue({
     value?: string | null,
   ) {
     const operation = action === "download" ? "trace" : action;
-    const reading = operation === "status" || operation === "trace";
+    let shared: Receipt | undefined;
     let file: Trace | undefined;
     const assigning = action === "assign";
     const outcome = (action === "review" || assigning) && receipt?.review;
@@ -380,13 +379,11 @@ function TeamQueue({
               throw new Error("unavailable");
             file = result.trace.file;
           }
-          setReceipt(
-            request
-              ? { ...result, selection: request.spec.selection }
-              : action === "cancel"
-                ? { id: result.id, state: result.state }
-                : result,
-          );
+          if (request)
+            setReceipt({ ...result, selection: request.spec.selection });
+          else if (action === "cancel")
+            setReceipt({ id: result.id, state: result.state });
+          else shared = result;
           confirmed = true;
           if (request || result.id === pending?.id) clearPending();
         } catch (e) {
@@ -428,12 +425,12 @@ function TeamQueue({
       if (!active.current) return;
       const list: Queue = await send(path + "/recent");
       if (!active.current) return;
-      if (
-        (!list.can_read && (reading || outcome)) ||
-        (!list.can_start && action === "submit")
-      )
-        setReceipt(undefined);
-      if (list.can_read && file) downloadTrace(file);
+      if (!list.can_start && request) setReceipt(undefined);
+      // Hold shared evidence until the queue confirms current read access.
+      if (list.can_read && shared) {
+        setReceipt(shared);
+        if (file) downloadTrace(file);
+      }
       setQueue(list);
       if (!list.can_start || list.jobs.some((j) => j.id === pending?.id)) {
         clearPending();
@@ -450,7 +447,6 @@ function TeamQueue({
         unavailable();
         return;
       }
-      if (reading || outcome) setReceipt(undefined);
       if (!request || confirmed) setQueue(undefined);
       setError(
         outcome
