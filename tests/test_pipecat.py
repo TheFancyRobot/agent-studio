@@ -515,14 +515,13 @@ async def test_tool_can_finish_after_the_only_reply(completion, tool_only):
 async def test_spoken_timing_stays_with_its_reply(monkeypatch):
     import time
     from collections import deque
-    from unittest.mock import AsyncMock, Mock
+    from unittest.mock import AsyncMock
 
     pytest.importorskip("pipecat")
     from pipecat.evals import client
 
-    fake = AsyncMock()
-    create = Mock(spec=client.EvalClient, return_value=fake)
-    monkeypatch.setattr(client, "EvalClient", create)
+    monkeypatch.setattr(client.EvalClient, "start", AsyncMock())
+    monkeypatch.setattr(client.EvalClient, "handshake", AsyncMock())
     monkeypatch.setenv("STUDIO_STT_MODEL", "fixture")
 
     async def prepare(_):
@@ -539,7 +538,7 @@ async def test_spoken_timing_stays_with_its_reply(monkeypatch):
     monkeypatch.setattr("agent_studio.providers.transcribe", transcribe)
     bot = Pipecat("ws://localhost", audio=True, listen=True)
     await bot.start()
-    speech = create.call_args.kwargs["bot_stt"]
+    speech = bot.client._bot_stt
     starts = deque()
     client._tag_bot_segments(speech, starts)
 
@@ -582,7 +581,7 @@ async def test_spoken_timing_stays_with_its_reply(monkeypatch):
         await bot.stream.bot_turn_stopped("same")
         await bot.stream.bot_turn_stopped("same")
 
-    fake.play.side_effect = play
+    monkeypatch.setattr(bot.client, "play", play)
     replies = [e async for e in bot.turn("hello")]
     assert [e.text for e in replies] == [
         "first",
@@ -605,3 +604,91 @@ async def test_spoken_timing_stays_with_its_reply(monkeypatch):
     assert all(event.data == {"source": "audio"} for event in replies[2:])
     again = [e async for e in bot.turn("next")]
     assert again[0].data["voice_timing"]["recognition_ms"] >= 25
+
+
+@pytest.mark.parametrize("supported", [True, False])
+async def test_wire_packets_match_the_recognized_clip(monkeypatch, supported):
+    import time
+    from importlib.metadata import version
+    from unittest.mock import AsyncMock
+
+    pytest.importorskip("pipecat")
+    from pipecat.audio.utils import pcm_to_wav
+    from pipecat.evals.client import EvalClient
+    from pipecat.frames.frames import InterruptionFrame, OutputAudioRawFrame, TTSStoppedFrame
+
+    if not supported:
+        monkeypatch.setattr("agent_studio.adapters.version", lambda _: "1.19.1")
+    now = time.monotonic() - 1
+    monkeypatch.setattr("agent_studio.pipecat_timing.monotonic", lambda: now)
+
+    monkeypatch.setattr(EvalClient, "start", AsyncMock())
+    monkeypatch.setattr(EvalClient, "handshake", AsyncMock())
+    monkeypatch.setenv("STUDIO_STT_MODEL", "fixture")
+    monkeypatch.setattr("agent_studio.providers.transcribe", AsyncMock(return_value="Friday"))
+    bot = Pipecat("ws://localhost", audio=True, listen=True)
+    await bot.start()
+    transport = bot.client._transport()
+    output = transport.output()
+    silence = bytes(1280)
+    frame = OutputAudioRawFrame(audio=silence, sample_rate=16000, num_channels=1)
+    first, last = b"\x01\x08" * 640, b"\x02\x09" * 640
+
+    async def packet(data):
+        await transport._params.serializer.deserialize(
+            json.dumps(
+                {
+                    "label": "rtvi-ai",
+                    "type": "eval-bot-audio",
+                    "data": {"audio": base64.b64encode(data).decode(), "sampleRate": 16000},
+                }
+            )
+        )
+
+    async def recognize(samples):
+        wav = pcm_to_wav(samples, 16000)
+        async for result in bot.client._bot_stt.run_stt(wav):
+            return result.result
+
+    bot.stream.input_sent()
+    output._pending.extend(first)
+    await output.push_frame(TTSStoppedFrame())
+    now += 0.060
+    output._pending.clear()
+    await output.push_frame(frame)
+    await packet(silence)
+    now += 0.030
+    await packet(first)
+    now += 0.040
+    await packet(last)
+    now += 0.050
+    await packet(silence)
+    timing = await recognize(silence + first + silence + last + silence)
+    if not supported or version("pipecat-ai") != "1.19.0":
+        assert set(timing) == {"recognition_ms"}
+        return
+    assert timing["caller_end_to_first_audio_ms"] == 30
+    assert timing["reply_packet_span_ms"] == 40
+    assert timing["reply_end_to_recognition_ms"] >= 870
+    assert set(await recognize(silence + first + last)) == {"recognition_ms"}
+
+    bot.stream.input_sent()
+    await packet(first)
+    await packet(last)
+    # A second reply already in the playout buffer makes the first clip ambiguous.
+    assert set(await recognize(first)) == {"recognition_ms"}
+    bot.stream.input_sent()
+    await packet(last)
+    output._pending.extend(first)
+    await output.push_frame(TTSStoppedFrame())
+    now += 0.030
+    output._pending.clear()
+    await output.push_frame(frame)
+    timing = await recognize(last)
+    assert timing["caller_end_to_first_audio_ms"] is None
+    assert timing["reply_packet_span_ms"] == 0
+
+    bot.stream.input_sent()
+    await packet(first)
+    await output.push_frame(InterruptionFrame())
+    assert set(await recognize(first)) == {"recognition_ms"}

@@ -622,7 +622,7 @@ async def transcribe(audio, transport=None):
         return result.json()["text"]
 
 
-def recognition_service():
+def recognition_service(packets=None):
     from pipecat.frames.frames import TranscriptionFrame
     from pipecat.services.settings import STTSettings
     from pipecat.services.stt_service import SegmentedSTTService
@@ -633,10 +633,10 @@ def recognition_service():
             start = time.monotonic()
             text = await transcribe(audio)
             if text.strip():
-                ms = round((time.monotonic() - start) * 1000)
-                yield TranscriptionFrame(
-                    text, "agent", time_now_iso8601(), result={"recognition_ms": ms}
-                )
+                result = {"recognition_ms": round((time.monotonic() - start) * 1000)}
+                if packets:
+                    result.update(packets.timing(audio, start))
+                yield TranscriptionFrame(text, "agent", time_now_iso8601(), result=result)
 
     model = os.getenv("STUDIO_STT_MODEL")
     settings = (
