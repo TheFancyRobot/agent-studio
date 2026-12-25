@@ -157,9 +157,9 @@ def test_quickstart_and_legacy_explicit_paths(tmp_path, monkeypatch):
 def test_existing_default_workspace_must_be_private(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
-    root = tmp_path / "data" / "agent-studio" / "workspace"
-    root.mkdir(parents=True, mode=0o750)
-    init(root)
+    root, _ = startup.workspace_directory()
+    assert root.samefile(tmp_path / "data" / "agent-studio" / "workspace")
+    root.chmod(0o750)
     evidence = (root / "studio.yaml").read_bytes()
     with pytest.raises(ValueError, match="Unsafe default workspace location"):
         startup.workspace_directory()
