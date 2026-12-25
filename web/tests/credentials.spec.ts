@@ -75,6 +75,13 @@ test("manage and remove actions identify the account and explain affected tests"
   const overridden = button(page, "Remove vapi.prod");
   await overridden.click();
   await expect(page.getByText(/server connection stays active/i)).toBeVisible();
+  await expect(button(page, "Cancel")).toHaveAccessibleDescription(
+    /only the inactive saved copy.*server connection stays active/i,
+  );
+  const confirm = button(page, "Remove account");
+  await expect(confirm).toHaveAccessibleDescription(
+    /server connection stays active.*provider key remains valid/i,
+  );
   await button(page, "Cancel").click();
   await expect(overridden).toBeFocused();
   await button(page, "Remove vapi.qa").click();
@@ -82,7 +89,15 @@ test("manage and remove actions identify the account and explain affected tests"
   await expect(form).toContainText(project.definition.scenarios[0].name);
   await expect(form).toContainText("booking");
   await expect(button(page, "Cancel")).toBeFocused();
-  await button(page, "Remove account").click();
+  await expect(button(page, "Cancel")).toHaveAccessibleDescription(
+    /targets unavailable.*Affected scenario defaults: 1\. Affected suites: 1\./,
+  );
+  await page.keyboard.press("Tab");
+  await expect(confirm).toBeFocused();
+  await expect(confirm).toHaveAccessibleDescription(
+    /Affected scenario defaults: 1\. Affected suites: 1\..*provider key remains valid/,
+  );
+  await confirm.press("Enter");
   await expect(overridden).toBeFocused();
   await overridden.press("Enter");
   await button(page, "Remove account").press("Enter");
