@@ -661,7 +661,7 @@ async def test_same_ticket_on_pipecat_and_vapi(ticket_server, account, tmp_path,
             await studio.stop()
 
 
-@pytest.mark.parametrize("mode", ["script", "live", "overlap"])
+@pytest.mark.parametrize("mode", ["script", "live", "overlap", "after_silence"])
 async def test_interruption_requires_new_reply(monkeypatch, mode):
     from unittest.mock import AsyncMock
 
@@ -675,9 +675,17 @@ async def test_interruption_requires_new_reply(monkeypatch, mode):
             if item == b"aa" * 320:
                 await asyncio.sleep(0.05)
                 await ws.send(b"xx" * 320)
-            if item == b"bb" * 320:
+            if item.startswith(b"bb"):
                 await ws.send(b"xx" * 320)
-                await asyncio.sleep(0.1 if mode == "overlap" else 0.35)
+                if mode == "after_silence":
+                    # The old reply ends during the correction. Wait for 800 ms of caller silence.
+                    while any(await ws.recv()):
+                        pass
+                    for _ in range(39):
+                        assert not any(await ws.recv())
+                    await asyncio.sleep(0.6)
+                else:
+                    await asyncio.sleep(0.1 if mode == "overlap" else 0.35)
                 await ws.send(b"yy" * 320)
 
     async def recognize(wav):
@@ -686,11 +694,12 @@ async def test_interruption_requires_new_reply(monkeypatch, mode):
         assert (b"xx" * 20 in wav) == (mode == "overlap") and b"yy" * 20 in wav
         return "New reply"
 
+    correction = b"bb" * (24000 if mode == "after_silence" else 320)
     monkeypatch.setattr(pcm, "transcribe", recognize)
     monkeypatch.setattr(
         pcm,
         "caller_audio",
-        AsyncMock(side_effect=lambda t, rate: b"aa" * 320 if t == "first" else b"bb" * 320),
+        AsyncMock(side_effect=lambda t, rate: b"aa" * 320 if t == "first" else correction),
     )
     async with serve(bot, "127.0.0.1", 0) as ws:
         session = pcm.PcmSocket(

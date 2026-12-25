@@ -77,6 +77,7 @@ Wait for **Echo ready**. In the Studio terminal, unset `STUDIO_WEBSOCKET_KEY` an
 
 - Use the same rate in both directions. Choose 8000, 16000 (default), 24000 or 48000 Hz. Send mono signed 16-bit little-endian PCM in binary messages of at most 64,000 bytes each. Omit WAV headers. There is no setup message or codec negotiation.
 - Studio sends roughly 20 ms per packet and up to 1.2 seconds of trailing silence. Studio starts collecting the reply when it sends the first caller packet. Avoid idle prompts during caller speech because raw audio has no turn identifiers. Stream speech at playback speed. Studio uses about 800 ms of quiet to end a reply. Long pauses can split a turn. A response must complete within 60 seconds.
+- After an [interruption](/agent-studio/guides/connect/#test-an-interruption), the end of the previous reply can arrive during the correction. Studio still sends trailing silence and allows about two seconds from the end of the correction to hear a separate reply if speech overlaps. Leave a break of at least 200 ms between replies. Studio excludes unresolved overlap from grading.
 - A higher or lower pitch than expected typically means a rate mismatch. For a timeout, check speaker order, path, speech detection and authentication. A server requiring JSON-wrapped audio, a custom handshake or continuous silence needs its own adapter.
 - Text messages must be JSON objects. Studio recognizes an `error` type as a failure and `end-call` or `hangup` as termination. Other types are ignored.
 

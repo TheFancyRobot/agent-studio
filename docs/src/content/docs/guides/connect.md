@@ -122,6 +122,8 @@ Can a caller correct a date while the bot is still talking? Choose a bot that sp
 3. Choose **Add check**, enter a name and select **Target reports interruption**. Set **Turn** to **2**. Add a separate **Agent says** check for “Friday” on turn 2 to verify the correction.
 4. Save changes and launch a **Scripted** run. Select the interruption check to highlight the send and the target report in the transcript.
 
+On raw WebSocket, Vapi voice, LiveKit and Retell voice calls, Studio listens for a distinct reply even if the previous speech continues into the correction. A gap of at least 200 ms separates the two. If they stay mixed, review the interruption event. Studio excludes ambiguous speech from grading. With no separate reply, the attempt can end with a missing response.
+
 When you [remove a caller turn](/agent-studio/guides/write-a-test/#remove-a-caller-turn), review the affected checks and interruption. Reassign or remove any interruption that loses its line or moves to turn 1.
 
 Studio prepares both lines with the selected caller voice before the first send. The measured delay runs from the target’s speech signal to local playback dispatch. Network and audio buffering can change when the bot hears the caller. The first turn’s latency includes preparation of both lines.
