@@ -113,13 +113,16 @@ async def test_acoustic_launch_rejects_unsupported_targets_before_dispatch(tmp_p
         (24000, True, None),
         (48000, True, None),
         (16000, False, None),
+        (8000, True, {"fixture": "narrowband"}),
         (16000, True, {"fixture": "noise", "seed": 19}),
+        (24000, True, {"fixture": "quiet"}),
+        (48000, True, {"fixture": "noise", "seed": 23}),
     ],
 )
 async def test_pcm_rate_and_recording(rate, chapters, acoustics, tmp_path, monkeypatch):
     if not chapters:
         monkeypatch.setattr(pcm, "version", lambda _: "1.20.0")
-    data = base64.b64encode(b"ab" * 1600).decode()
+    data = base64.b64encode((b"ab" * 8 + b"cd" * 8) * 100).decode()
     sent = []
 
     async def bot(ws):
@@ -158,14 +161,18 @@ async def test_pcm_rate_and_recording(rate, chapters, acoustics, tmp_path, monke
     assert 120 <= timing["recognition_ms"] <= 370
     assert timing["reply_packet_span_ms"] == 0
     assert list(map(len, sent)) == [rate * 2 // 50] * 5
+    caller = b"".join(sent)
     if acoustics:
         fixture = pcm.AcousticCondition.model_validate(acoustics)
-        assert b"".join(sent) == pcm.apply_acoustics(b"ab" * 1600, rate, fixture)
+        resampled = await pcm.caller_audio({"pcm": data}, rate)
+        assert caller == pcm.apply_acoustics(resampled, rate, fixture)
+        assert (caller == resampled) == (fixture.fixture == "quiet")
     offset = events[0].data.get("recording_offset_ms")
     with wave.open(path, "rb") as wav:
         assert wav.getframerate() == rate
         assert wav.getsampwidth() == 2 and wav.getnframes() > 0
         pcm_bytes = wav.readframes(wav.getnframes())
+        assert pcm_bytes.startswith(caller)
         frame = pcm_bytes.index(b"xy" * 16) // 2
         if chapters:
             assert abs(offset - frame * 1000 / rate) <= 40

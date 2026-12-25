@@ -93,8 +93,12 @@ acoustics:
   seed: 19
 ```
 
-Select the local **websocket** target in **Scripted** mode. The setup and saved run show the fixture version and seed. Studio adds deterministic, bounded sample noise after synthesis and resampling. Use `quiet` for unchanged caller audio or `narrowband` for a simple voice-band filter. Only noise uses the seed. The same input PCM, rate and seed reproduce the changed samples. A synthesizer may produce different input audio across runs.
+Select the local **websocket** target in **Scripted** mode. Studio adds bounded noise after synthesis and resampling. The same input PCM, rate and seed reproduce the changed samples. A synthesizer may produce different input audio across runs.
 
-This pilot works with the raw WebSocket adapter on a loopback host. Studio rejects interactive mode and other targets before starting the run. Change the fixture or remove `acoustics` in the YAML to return to ordinary caller audio. Scripted interruptions use the same fixture. Agent audio and checks remain independent.
+1. Use two short fictional turns with a check for each reply. For a clean reference, set `fixture: quiet` and remove the `seed` line.
+2. Run the same turns with the noise example above. Look for **noise · pcm-v1 · seed 19** on the saved run. For the voice-band filter, set `fixture: narrowband` and remove the seed again. Keep the sample rate and speech profiles fixed.
+3. To listen to the differences, enable **Save call audio** before each run. Select a check, then [seek to its cited reply](/agent-studio/guides/connect/#seek-to-a-reply-in-saved-call-audio). Press play to hear the echo. A passing transcript alone cannot tell you how the audio changed.
+
+This pilot works with the raw WebSocket adapter on a loopback host. Studio rejects interactive mode and other targets before starting the run. Remove `acoustics` to return to ordinary caller audio. Scripted interruptions use the same fixture. Studio applies the effect only to caller audio. An echo server sends that changed audio back to you.
 
 Studio retains a completed reply when a peer closes the socket while Studio is sending trailing silence. A close before speech or before a provider’s required completion marker still reports an execution error.
