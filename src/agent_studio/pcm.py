@@ -342,6 +342,7 @@ class PcmSocket:
             self.segment = bytearray()
         deadline = time.monotonic() + (10 if greeting else 60)
         silence_until = 0 if greeting else time.monotonic() + 1.2
+        next_silence = 0
         while True:
             self.changed.clear()
             if self.close_window:
@@ -362,16 +363,27 @@ class PcmSocket:
             if not ended and now >= deadline:
                 raise TimeoutError("No complete spoken reply")
             wake = deadline
-            # Send trailing silence so the remote detector can close the caller turn.
-            if not self.realtime and not self.retell and not self.started and now < silence_until:
-                try:
-                    await self.send_audio(bytes(self.frame))
-                except ConnectionClosedOK:
-                    # The close may reach the sender before the reader drains the final reply.
-                    await self.reader
-                    continue
-                wake = now + 0.02
-            if self.started:
+            # Unmarked audio may still be the interrupted reply. Let the detector close
+            # the caller turn and allow one quiet interval for a distinct response.
+            tail = self.ambiguous and self.settling and not (ended or self.settings or self.eleven)
+            if (
+                not self.realtime
+                and not self.retell
+                and (not self.started or tail)
+                and now < silence_until
+            ):
+                if now >= next_silence:
+                    try:
+                        await self.send_audio(bytes(self.frame))
+                    except ConnectionClosedOK:
+                        # The close may reach the sender before the reader drains the final reply.
+                        await self.reader
+                        continue
+                    next_silence = time.monotonic() + 0.02
+                wake = next_silence
+            if tail and now < silence_until + QUIET:
+                wake = min(wake, silence_until + QUIET)
+            elif self.started:
                 if self.overlap_until is not None:
                     if ended or now >= self.overlap_until:
                         self.audio_done = True
