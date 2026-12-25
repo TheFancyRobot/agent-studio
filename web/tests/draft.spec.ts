@@ -67,6 +67,12 @@ for (const theme of ["light", "dark"] as const)
         expect((await read()).source).toBe(project.source);
         await btn("Save changes").press("Enter");
         await expect(dialog).toBeHidden();
+        const heading = page.getByRole("heading", {
+          level: 1,
+          name: "Verify Tuesday instead",
+        });
+        await expect(heading).toBeFocused();
+        await expect(heading).toBeInViewport();
         const { definition } = await read();
         const saved = definition.scenarios.at(-1);
         expect(definition.suites).toEqual(

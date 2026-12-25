@@ -813,12 +813,10 @@ export function Editor({
     return (
       <Modal busy={busy} key="preview" title="Preview changes" close={back}>
         <div className="editor-body p-5 space-y-3">
-          <section
-            id="change-summary"
-            tabIndex={-1}
-            className="space-y-2 wrap-anywhere"
-          >
-            <h3>Change summary</h3>
+          <section className="space-y-2 wrap-anywhere">
+            <h3 id="change-summary" tabIndex={-1}>
+              Change summary
+            </h3>
             {inactive && (
               <p className="text-warning">
                 Saving {mode} will discard your unsaved {inactive} draft. Go
@@ -840,29 +838,24 @@ export function Editor({
             ) : (
               preview.diff !== "" && (
                 <p>
-                  No scenario or shared definition changes detected. Check
-                  formatting and comments below.
+                  No change summary available. Review the file, including
+                  formatting and comments.
                 </p>
               )
             )}
           </section>
-          <details open={preview.diff === null}>
-            <summary>Proposed source</summary>
-            <pre className="text-sm" aria-label="Proposed source">
-              {preview.source}
-            </pre>
-          </details>
           {preview.diff === "" ? (
             <p>No changes to studio.yaml.</p>
           ) : preview.diff === null ? (
-            <>
-              <p>This project is large. Review the proposed file in full.</p>
-            </>
+            <p>
+              This project is large. Expand Proposed source to review the full
+              file.
+            </p>
           ) : (
-            <>
+            <details>
+              <summary>Line changes in studio.yaml</summary>
               <p>
-                Review changes to studio.yaml. <strong>−</strong> Removed ·{" "}
-                <strong>+</strong> Added
+                <strong>−</strong> Removed · <strong>+</strong> Added
               </p>
               <pre
                 className="text-sm"
@@ -897,8 +890,14 @@ export function Editor({
                   );
                 })}
               </pre>
-            </>
+            </details>
           )}
+          <details>
+            <summary>Proposed source</summary>
+            <pre className="text-sm" aria-label="Proposed source">
+              {preview.source}
+            </pre>
+          </details>
         </div>
         <div className="p-4 bg-base-100 border-t border-base-300 flex flex-wrap items-center gap-2">
           {error && (

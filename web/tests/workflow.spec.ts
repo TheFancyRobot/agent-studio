@@ -46,6 +46,25 @@ test("two editor drafts survive a cancelled exit and only reviewed YAML is saved
   await expect(preview).toHaveCount(0);
   expect(written).toEqual({ revision: p.revision, source: revised });
 });
+test("large preview keeps raw project text behind the source disclosure", async ({
+  page,
+}) => {
+  const draft =
+    "# line\n".repeat(4001) + "version: 1\nproject: Demo\nscenarios: []\n";
+  await page.route("**/api/project/preview", (r) =>
+    r.fulfill({ json: { source: draft, diff: null } }),
+  );
+  await page.goto("/");
+  await button(page, "Edit").click();
+  await button(page, "Preview").click();
+  const preview = page.getByRole("dialog", { name: "Preview changes" });
+  await expect(preview.getByText(/This project is large/)).toBeVisible();
+  const proposed = preview.getByLabel("Proposed source", { exact: true });
+  await expect(proposed).toBeHidden();
+  await preview.getByText("Proposed source", { exact: true }).press("Enter");
+  await expect(proposed).toBeVisible();
+  await expect(proposed).toHaveText(draft, { useInnerText: false });
+});
 test("empty form has one linked correction per field on a phone", async ({
   page,
 }) => {
