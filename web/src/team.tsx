@@ -100,20 +100,22 @@ type Scope = {
   setPending: (request?: Pending) => void;
 };
 
-function receiptStatus(node: HTMLParagraphElement | null) {
-  // When focus will move to the receipt, avoid a second live announcement.
-  if (node && document.activeElement === document.body)
-    node.setAttribute("aria-live", "off");
+function receiptTitle({ selection, version, state }: Receipt) {
+  return [selection, version && "v" + version, "Job " + state]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 function ReceiptDetails({
   receipt,
   scope,
+  title,
 }: {
   receipt: Receipt;
   scope: string;
+  title: string;
 }) {
-  const { id, state, selection, version, summary } = receipt;
+  const { id, state, summary } = receipt;
   const next = {
     accepted:
       "Ask the operator to check this ID before approval. Acceptance alone does not start a test.",
@@ -125,21 +127,12 @@ function ReceiptDetails({
       : "No shared summary. Check sharing and retention with your operator.",
     cancelled: "No further action needed.",
   }[state];
-  const title = [selection, version && "v" + version, "Job " + state]
-    .filter(Boolean)
-    .join(" · ");
   const detail = [scope, title, id, next].join(" · ");
   return (
     <>
       <div className="space-y-1">
         <p id="receipt-scope">{scope}</p>
-        <p
-          id="receipt-title"
-          ref={receiptStatus}
-          role={receipt.review || receipt.has_trace ? undefined : "status"}
-        >
-          {title}
-        </p>
+        <p id="receipt-title">{title}</p>
         <code className="select-all">{id}</code>
         <p id="receipt-next">{next}</p>
       </div>
@@ -286,6 +279,7 @@ function TeamQueue({
       lookup,
     );
   const confirmation = useRef<HTMLDivElement>(null);
+  const notice = useRef<HTMLDivElement>(null);
   const [validate, setValidate] = useState(false);
   const [review, setReview] = useState("");
   const [newRequest, setNewRequest] = useState(false);
@@ -302,8 +296,18 @@ function TeamQueue({
     setSelection("");
   }
   const [receipt, setReceipt] = useState<Receipt>();
+  const title = receipt
+    ? receiptTitle(receipt)
+    : review &&
+      `${scope} · Verify this ID with the requester. Job details are private.`;
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
+  useLayoutEffect(() => {
+    // Orca can miss a live region mounted with its message.
+    if (notice.current)
+      notice.current.textContent =
+        document.activeElement === document.body ? "" : title;
+  }, [title]);
   useLayoutEffect(() => {
     // Focus the receipt when it appears, unless the user has moved on.
     if (
@@ -504,6 +508,7 @@ function TeamQueue({
           className="space-y-2"
           onSubmit={(e) => {
             e.preventDefault();
+            if (busy || (!selection && !pending)) return;
             setNewRequest(false);
             void act(
               "submit",
@@ -515,7 +520,7 @@ function TeamQueue({
             Scenario or suite
             <select
               className="select mt-1 w-full"
-              required
+              aria-required="true"
               value={pending?.spec.selection ?? selection}
               disabled={busy || !!pending}
               onChange={(e) => setSelection(e.target.value)}
@@ -614,6 +619,12 @@ function TeamQueue({
           </form>
         </details>
       )}
+      <div
+        className="sr-only"
+        ref={notice}
+        aria-live="polite"
+        aria-atomic="true"
+      />
       {(error || receipt || review) && (
         <div
           ref={confirmation}
@@ -630,15 +641,13 @@ function TeamQueue({
           )}
           {review && (
             <p>
-              <span role="status" id="verify-job">
-                {`${scope} · Verify this ID with the requester. Job details are private.`}
-              </span>{" "}
+              <span id="verify-job">{title}</span>{" "}
               <code className="select-all">{review}</code>
             </p>
           )}
           {receipt && (
             <>
-              <ReceiptDetails scope={scope} receipt={receipt} />
+              <ReceiptDetails scope={scope} receipt={receipt} title={title} />
               {receipt.summary && (
                 <>
                   <p>
@@ -1042,12 +1051,14 @@ function Team() {
               ? "Create a passkey"
               : "Sign in to your team"}
         </h1>
+        <div
+          aria-live="polite"
+          aria-atomic="true"
+          className="text-primary mt-3 empty:mt-0"
+        >
+          {message}
+        </div>
         <div className="mt-3 space-y-4">
-          {message && (
-            <p role="status" className="text-primary">
-              {message}
-            </p>
-          )}
           {error && (
             <p role="alert" className="text-error">
               {error}

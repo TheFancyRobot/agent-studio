@@ -30,7 +30,10 @@ async function signIn(file, name, colorScheme) {
   const input = page.getByLabel("Invitation code");
   await input.fill(readFileSync(file, "utf8"));
   await input.press("Enter");
-  await expect(page.getByRole("status")).toContainText("Passkey saved");
+  await expect(page.getByText(/Passkey saved/)).toHaveAttribute(
+    "aria-live",
+    "polite",
+  );
   await page
     .getByRole("button", { name: "Sign in with a passkey" })
     .press("Enter");

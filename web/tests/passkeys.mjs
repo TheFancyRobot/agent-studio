@@ -60,7 +60,11 @@ try {
     await expect(page.getByRole("alert")).toContainText("Sign in first");
     await expect(field).toHaveCount(0);
     await expect(login).toBeEnabled();
-  } else await expect(page.getByRole("status")).toContainText("Passkey saved");
+  } else
+    await expect(page.getByText(/Passkey saved/)).toHaveAttribute(
+      "aria-live",
+      "polite",
+    );
   const {
     credentials: [{ credentialId }],
   } = await cdp.send("WebAuthn.getCredentials", { authenticatorId });
@@ -220,7 +224,9 @@ try {
     await queue.getByText("Find a job by ID").click();
     await queue.getByLabel("Job ID").fill(submittedId);
     await button("Check by ID").click();
-    await expect(queue.getByRole("status")).toContainText("Job queued");
+    await expect(
+      queue.getByRole("region", { name: "Job queued" }),
+    ).toBeVisible();
     await expect(button("Retry same request")).toHaveCount(0);
     await queue.getByText("Find a job by ID").click();
     await button("Refresh queue").click();
@@ -228,15 +234,14 @@ try {
     await expect(cancel).toHaveCount(1);
     await expect(select).toHaveValue("");
     await cancel.click();
-    await expect(queue.getByRole("status")).toContainText(
-      "reschedule · v1 · Job queued",
-    );
     await expect(
       queue.getByRole("region", { name: "reschedule · v1 · Job queued" }),
     ).toHaveAccessibleDescription(/^north \/ demo \/ dev Ask the operator/);
     await expect(button("Confirm cancellation")).toBeEnabled();
     await button("Confirm cancellation").press("Enter");
-    await expect(queue.getByRole("status")).toContainText("Job cancelled");
+    await expect(
+      queue.getByRole("region", { name: "Job cancelled" }),
+    ).toBeVisible();
     await expect(cancel).toHaveCount(0);
     await queue
       .locator("p")
@@ -286,7 +291,9 @@ try {
     await expect(queue.getByText("booking on demo-fixed")).toBeVisible();
     await select.selectOption("confirm");
     await button("Queue test").click();
-    await expect(queue.getByRole("status")).toContainText("Job accepted");
+    await expect(
+      queue.getByRole("region", { name: "Job accepted" }),
+    ).toBeVisible();
     await expect(button("Refresh queue")).toBeEnabled();
     const savedId = await queue
       .getByRole("region", { name: "Job accepted" })
@@ -321,7 +328,7 @@ try {
       { times: 1 },
     );
     await button("Review cancellation").click();
-    const review = queue.getByRole("status");
+    const review = queue.locator('[aria-live="polite"]');
     const instruction =
       "north / demo / dev · Verify this ID with the requester. Job details are private.";
     await expect(review).toHaveText(instruction);
@@ -330,7 +337,7 @@ try {
       instruction,
     );
     await button("Confirm cancellation").click();
-    await expect(queue.getByRole("status")).toContainText("Job cancelled");
+    await expect(review).toBeEmpty();
     const cancelled = queue.getByRole("region", {
       name: "Job cancelled",
       exact: true,
@@ -378,7 +385,10 @@ try {
   await expect(login).toHaveCount(0);
   await button("Sign out").click();
   await expect(login).toBeEnabled();
-  await expect(page.getByRole("status")).toHaveText("Signed out.");
+  await expect(page.getByText("Signed out.")).toHaveAttribute(
+    "aria-live",
+    "polite",
+  );
   await page.context().addCookies([cookie]);
   await page.reload();
   await expect(login).toBeEnabled();

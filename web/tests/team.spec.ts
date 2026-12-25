@@ -226,23 +226,23 @@ test("review an older job by ID before a worker wins the race", async ({
   await refreshing;
   const find = page.getByText("Find a job by ID");
   await find.focus();
+  const notice = page
+    .getByRole("region", { name: "Team queue" })
+    .locator('[aria-live="polite"]');
+  await expect(notice).toBeEmpty();
   await expect(page.getByText(/older · v4/)).toHaveCount(0);
   refresh.resolve();
-  await expect(page.getByText(/older · v4/)).toBeVisible();
+  await expect(
+    page.getByRole("region", { name: "older · v4 · Job queued" }),
+  ).toBeVisible();
   await expect(find).toBeFocused();
-  const queued = page.getByRole("region", { name: "Job queued" });
-  await expect(queued.getByRole("status")).toHaveText(
-    "older · v4 · Job queued",
-  );
-  await expect(queued.getByRole("status")).not.toHaveAttribute(
-    "aria-live",
-    "off",
-  );
+  await expect(notice).toHaveText("older · v4 · Job queued");
   const confirm = button(page, "Confirm cancellation");
   await expect(confirm).toBeVisible();
   expect(cancels).toBe(0);
   await field.fill("b".repeat(32));
   await expect(confirm).toHaveCount(0);
+  await expect(notice).toBeEmpty();
   await field.fill(id);
   await field.press("Enter");
   await confirm.press("Enter");
@@ -265,20 +265,34 @@ test("submit-only handoff contains the original scope and no private data", asyn
   context,
 }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const submitted: string[] = [];
   await page.route("**/submit", (route) => {
+    submitted.push(route.request().postDataJSON().selection);
     expect(route.request().headers()["x-studio-context"]).toBe("first");
     return route.fulfill({ json: { id, state: "accepted", version: 7 } });
   });
   await page.goto("https://studio.test");
   const details = button(page, "Details for demo / dev");
   await details.click();
-  await page.getByLabel("Scenario or suite").selectOption("sample");
+  const selection = page.getByLabel("Scenario or suite");
+  await expect(selection).toHaveAttribute("aria-required", "true");
+  await expect(button(page, "Queue test")).toBeDisabled();
+  await selection.evaluate((el: HTMLSelectElement) => el.form!.requestSubmit());
+  await selection.selectOption("sample");
   await button(page, "Queue test").click();
   const receipt = page.getByRole("region", {
     name: "sample · v7 · Job accepted",
   });
   await expect(receipt).toBeFocused();
-  await expect(receipt.getByRole("status")).toHaveAttribute("aria-live", "off");
+  expect(submitted).toEqual(["sample"]);
+  await expect(selection).toHaveValue("");
+  await expect(selection).toBeEnabled();
+  await expect(selection.and(page.locator(":invalid"))).toHaveCount(0);
+  await expect(
+    page
+      .getByRole("region", { name: "Team queue" })
+      .locator('[aria-live="polite"]'),
+  ).toBeEmpty();
   await expect(receipt).toHaveAccessibleDescription(
     /^north \/ demo \/ dev Ask the operator/,
   );
@@ -368,6 +382,9 @@ test("retry verifies the replacement account before enabling sign-out", async ({
   expect(sent).toEqual(["first"]);
   await logout.click();
   await expect(button(page, "Sign in with a passkey")).toBeEnabled();
-  await expect(page.getByRole("status")).toHaveText("Signed out.");
+  await expect(page.getByText("Signed out.")).toHaveAttribute(
+    "aria-live",
+    "polite",
+  );
   expect(sent).toEqual(["first", "replacement"]);
 });

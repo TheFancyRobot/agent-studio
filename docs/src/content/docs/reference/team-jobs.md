@@ -66,7 +66,9 @@ Restart the [team server](/agent-studio/reference/team-projects/#show-the-publis
 
 You need `project.read` and `run.start` to submit, `run.cancel` to cancel, and `project.read` and `evidence.read` to see the environment’s results. A tester can cancel another tester’s queued job in that environment. To withdraw a queued request, open **Review cancellation** in the list or check the ID. Compare the scope, ID, version, selection and state with the receipt before choosing **Confirm cancellation**. If you can cancel without reading evidence, use **Find a job by ID → Review cancellation** and verify the scope and ID with the requester. Studio keeps the selection, version and status private during this review. Only queued jobs can be withdrawn. If a worker claims one first, check with the operator. Cancellation cannot stop an active call.
 
-Studio checks current read access before showing shared job details. If you move to another control during lookup, focus stays there. Use **Refresh access** after permission changes. A finished job without a shared summary has an unknown outcome here. Check retention and sharing with your operator.
+Studio checks current read access before showing shared job details. If you move to another control during lookup, focus stays there and a screen reader can announce the job state. For a cancellation without evidence access, listen for **Verify this ID with the requester**. The full ID is separate so you can read or select it when ready.
+
+Use **Refresh access** after permission changes. A finished job without a shared summary has an unknown outcome here. Check retention and sharing with your operator.
 
 ## Approve a job on the worker
 
