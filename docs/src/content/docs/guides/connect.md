@@ -130,6 +130,8 @@ Studio prepares both lines with the selected caller voice before the first send.
 
 If the bot finishes first or supplies a reply without a speech signal, Studio sends the line as a regular turn and marks the window missed. Try a shorter delay or a longer first reply. If the report is missing, check that the bot sends `bot-started-speaking` after `bot-llm-started` and reports `bot-interrupted` before starting the next inference. A normal speech stop alone leaves the check **Inconclusive**. If the first reply itself never arrives, inspect the execution error.
 
+To check where speech stopped, use **pipecat-speech** and [save call audio](#review-call-audio) with permission. A recording can include part of a word that never appears in the transcript. Compare the audio with **Generated reply**, then check that the correction cites the next **Agent · transcribed audio** event. Rejudging uses the saved events and cannot recover a missing word.
+
 Use [the YAML example](/agent-studio/reference/definitions/#scripted-interruptions) to run the same test from automation.
 
 ### Grade the audio response
