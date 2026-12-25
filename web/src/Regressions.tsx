@@ -160,6 +160,14 @@ export function Regressions({
   const total = report?.rows.length ?? 0;
   const unmatchedCount =
     report?.rows.filter((row) => !row.before || !row.after).length ?? 0;
+  const counts = report
+    ? [
+        `${report.rows.filter((row) => row.status === "regressed").length} regressed`,
+        `${report.rows.filter((row) => row.status === "recovered").length} recovered`,
+        `${report.coverage.comparable} of ${report.coverage.total} comparable`,
+        `${unmatchedCount} unmatched`,
+      ].join(" · ")
+    : "Loading results…";
   const rows = (report?.rows ?? []).filter(
     (row) =>
       (!status ||
@@ -182,28 +190,20 @@ export function Regressions({
         Compare the original results of two launches. Rejudging and pinned
         grades do not change this report.
       </p>
-      <div>
-        {report && !changed && (
-          <p>
-            Baseline {report.baseline.slice(0, 8)} → Current{" "}
-            {report.current.slice(0, 8)}
-          </p>
-        )}
-        <div aria-live={announce ? "polite" : "off"} aria-atomic="true">
-          {report && !changed && (
-            <h3 ref={summary} tabIndex={-1}>
-              <span className="sr-only">Launch comparison summary&nbsp;</span>
-              {
-                report.rows.filter((row) => row.status === "regressed").length
-              }{" "}
-              regressed ·{" "}
-              {report.rows.filter((row) => row.status === "recovered").length}{" "}
-              recovered · {report.coverage.comparable} of{" "}
-              {report.coverage.total} comparable · {unmatchedCount} unmatched
-            </h3>
+      {!changed && !error && (
+        <div>
+          {report && (
+            <p>
+              Baseline {report.baseline.slice(0, 8)} → Current{" "}
+              {report.current.slice(0, 8)}
+            </p>
           )}
+          <h3 ref={summary} tabIndex={-1}>
+            <span className="sr-only">Launch comparison summary&nbsp;</span>
+            <span aria-live={announce ? "polite" : undefined}>{counts}</span>
+          </h3>
         </div>
-      </div>
+      )}
       {report?.voice_timing && !changed && (
         <ComparedVoiceTiming cohorts={report.voice_timing} />
       )}
@@ -270,7 +270,6 @@ export function Regressions({
         <p className="muted">Choose Compare to apply the new baseline.</p>
       )}
       {error && <p role="alert">{error}</p>}
-      {!report && !error && <p>Loading results…</p>}
       {report && !changed && (
         <>
           <div className="flex flex-wrap items-center justify-between gap-2">

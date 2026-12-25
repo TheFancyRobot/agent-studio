@@ -206,16 +206,19 @@ for (const theme of ["light", "dark"] as const) {
       "**/api/runs/*/regressions?*",
       async (route) => {
         await input.focus();
-        await expect(announcement).toBeEmpty();
+        await expect(announcement).toHaveText("Loading results…");
         await route.continue();
       },
       { times: 1 },
     );
     await page.getByRole("button", { name: "Compare launches" }).press("Enter");
     await expect(dialog.getByText("regressed", { exact: true })).toBeVisible();
-    await expect(
-      announcement.getByRole("heading", { name: /^Launch comparison summary/ }),
-    ).toContainText("1 regressed · 0 recovered · 2 of 2 comparable");
+    await expect(announcement).toHaveText(
+      "1 regressed · 0 recovered · 2 of 2 comparable · 0 unmatched",
+    );
+    expect(await announcement.evaluate((node) => node.childNodes.length)).toBe(
+      1,
+    );
     await expect(input).toBeFocused();
     const download = page.waitForEvent("download");
     const exportButton = dialog.getByRole("button", { name: "Export JSON" });
@@ -456,7 +459,7 @@ test("find regressions in a large launch and return to the selected original res
     ),
   ).toBeVisible();
   await expect(summary).toBeFocused();
-  await expect(summary.locator("..")).toHaveAttribute("aria-live", "off");
+  await expect(summary.locator("[aria-live]")).toHaveCount(0);
   const count = review.getByText(/^Showing \d+ of 100 scenarios$/);
   await expect(count).toHaveAttribute("aria-live", "off");
   const matched = review
