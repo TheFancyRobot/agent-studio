@@ -128,7 +128,9 @@ When you [remove a caller turn](/agent-studio/guides/write-a-test/#remove-a-call
 
 Studio prepares both lines with the selected caller voice before the first send. The measured delay runs from the target’s speech signal to local playback dispatch. Network and audio buffering can change when the bot hears the caller. The first turn’s latency includes preparation of both lines.
 
-If the bot finishes first or supplies a reply without a speech signal, Studio sends the line as a regular turn and marks the window missed. Try a shorter delay or a longer first reply. If the report is missing, check that the bot sends `bot-started-speaking` after `bot-llm-started` and reports `bot-interrupted` before starting the next inference. A normal speech stop alone leaves the check **Inconclusive**. If the first reply itself never arrives, inspect the execution error.
+If the bot finishes first or supplies a reply without a speech signal, Studio sends the line as a regular turn and marks the window missed. Once Studio queues that regular turn for Pipecat, a new draft cannot cancel it or open another interruption window. Studio waits for any further speech to finish. Try a shorter delay or a longer first reply to test an overlap.
+
+If the report is missing, check that the bot sends `bot-started-speaking` after `bot-llm-started` and reports `bot-interrupted` before starting the next inference. A normal speech stop alone leaves the check **Inconclusive**. If the first reply itself never arrives, inspect the execution error.
 
 To check where speech stopped, use **pipecat-speech** and [save call audio](#review-call-audio) with permission. A recording can include part of a word that never appears in the transcript. Compare the audio with **Generated reply**, then check that the correction cites the next **Agent · transcribed audio** event. Rejudging uses the saved events and cannot recover a missing word.
 

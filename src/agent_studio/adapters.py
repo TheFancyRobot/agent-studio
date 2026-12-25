@@ -423,6 +423,7 @@ class Pipecat:
         interruptions = 0
         seen_calls = set()
         started = interrupt_at = dispatch = None
+        regular_pending = False
         responding = False
         awaiting_report = False
         while True:
@@ -450,6 +451,8 @@ class Pipecat:
                     if followup is None:
                         self.window = self.clip = None
                         return
+                    # A deferred send stays a regular turn even if another inference starts.
+                    regular_pending = True
                 # Drain earlier replies and tool events on their original turn, even at 0 ms.
                 dispatch = {"type": "studio_dispatch"}
                 await self.stream.append(dispatch)
@@ -497,6 +500,7 @@ class Pipecat:
                     self.stream.input_sent()
                     await self.client.play(followup)
                 followup = None
+                regular_pending = False
                 interruptions += 1
                 prepare_ms = None
                 answered = False
@@ -520,6 +524,7 @@ class Pipecat:
                 kind == "bot_started_speaking"
                 and responding
                 and followup is not None
+                and not regular_pending
                 and started is None
             ):
                 started = self.stream.latest_event_times[kind]
@@ -569,8 +574,7 @@ class Pipecat:
             elif kind == "llm_started":
                 responding = True
                 awaiting_report = False
-                # A new inference alone must not cancel an already queued regular turn.
-                if dispatch is None:
+                if dispatch is None and not regular_pending:
                     quiet_at = None
             elif kind == "user_transcription" and event.get("transcript"):
                 yield Event(kind="recognition", text=event["transcript"])
