@@ -3,8 +3,8 @@ import { expect, test } from "@playwright/test";
 for (const theme of ["light", "dark"] as const) {
   test(
     "record an optional change outcome without changing the gate in " + theme,
-    async ({ page, request }) => {
-      const change = "review-fixture-" + theme;
+    async ({ page, request, browser, baseURL }) => {
+      const change = `review-fixture-${theme}-${test.info().repeatEachIndex}`;
       const launch = await request.post("/api/runs", {
         data: { selection: "reschedule", target: "demo", change },
       });
@@ -121,11 +121,45 @@ for (const theme of ["light", "dark"] as const) {
       await dialog
         .getByLabel("Review note (optional)")
         .fill("Draft after opening evidence");
-      await expect(
-        await request.post("/api/change-review", {
-          data: { change, revision: 2, decision: "inconclusive" },
-        }),
-      ).toBeOK();
+      const peer = await browser.newPage({ baseURL, colorScheme: theme });
+      try {
+        await peer.goto("/");
+        await peer
+          .getByRole("button", { name: "Changes", exact: true })
+          .press("Enter");
+        const review = peer.getByRole("dialog", { name: "Changes" });
+        await review
+          .getByRole("group", { name: change, exact: true })
+          .getByRole("button", { name: new RegExp(change) })
+          .press("Enter");
+        await review
+          .locator("summary")
+          .filter({ hasText: "Human review · Pass" })
+          .press("Enter");
+        await review
+          .getByText("Share review summary", { exact: true })
+          .press("Enter");
+        await expect(
+          review.getByLabel("Include review note in copied summary"),
+        ).not.toBeChecked();
+        await review
+          .getByRole("button", { name: /Open evidence run/ })
+          .press("Enter");
+        await expect(peer).toHaveURL(new RegExp(id + "$"));
+        await peer
+          .getByRole("button", { name: "Back to Changes", exact: true })
+          .press("Enter");
+        await review.getByLabel("Review outcome").selectOption("inconclusive");
+        await review
+          .getByRole("button", { name: "Save review outcome" })
+          .press("Enter");
+        await expect(
+          review.getByText("Review outcome recorded."),
+        ).toBeVisible();
+        expect(await (await request.get(gate)).json()).toEqual(before);
+      } finally {
+        await peer.close();
+      }
       await dialog
         .getByRole("button", { name: "Refresh results" })
         .press("Enter");

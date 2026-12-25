@@ -40,7 +40,9 @@ agent-studio run booking --change fix-17 --commit "$(git rev-parse HEAD)" --edit
 
 MCP `run` and REST `POST /api/runs` accept optional `commit`, `edits` (`clean` or `modified`) and `deployment` strings. Omit unknown values. Reusing a request key requires matching details. Read `provenance` in `show` or the launch comparison. Older runs may omit this field.
 
-These are statements supplied by the launcher. Studio never checks out code or queries the deployment to verify them. The project revision still identifies the test definition. Version labels do not affect verdicts or authorize a merge. Keep secrets and customer identifiers out of these fields. They appear in plain text in downloaded comparisons.
+For a [Retell web call](/agent-studio/guides/retell/), enter `retell-v2` if you expect agent version 2. Use the decimal version number without leading zeros, including `retell-v0` for version zero. Studio requests the active version and reads the resulting call record. The label never selects a version or prevents a call. Compare **Provider version** with **Reported version** on each attempt. A difference means you tested another version. Other labels such as `staging-42` have no automatic comparison.
+
+The provider number identifies the selected agent version at call setup. It cannot establish which commit was deployed or whether an editable version changed. The project revision still identifies the test definition. Version labels do not affect verdicts or authorize a merge. Keep secrets and customer identifiers out of these fields. They appear in plain text in downloaded comparisons.
 
 ## Triage a run
 
@@ -122,6 +124,8 @@ Both lists return up to 100 entries, newest first. Use **Next** or increment `of
 Open a change reference in **Changes** and expand **Human review**. You can record **Pass**, **Needs work** or **Inconclusive**. Add an optional reviewer label, a short note and up to ten evidence run IDs from that change. The reviewer label is supplied by the person recording the outcome. Choose **Clear current outcome** to remove the current label. The previous decisions stay in local review history. A review can record work done outside Studio without a run link.
 
 Expand **Share review summary** to preview the exact text before copying. It includes the decision and time. Choose separately whether to include the note and whether to include the change reference, reviewer label and evidence run IDs. Run data and private transcript evidence remain in the workspace. If two clients update the same review, Studio asks the second client to load the latest outcome before applying its draft.
+
+To hand off a review on the same trusted workstation, open **Changes** in a second browser window and select the same reference. Under **Human review**, choose **Open evidence run** to inspect the cited run. Use **Back to Changes** to return and record the next outcome. In the first window choose **Refresh results** to see it. Review history is local. Both windows have full workspace access. Each window must choose which details to copy.
 
 Teams may skip this step. Human review outcomes are recorded separately from test verdicts, coverage counts and CI gates. Use `GET /api/change-review?change=REF` to read the current revision, then `POST /api/change-review` with `change`, `revision` and `decision` to record a local outcome. The matching CLI and MCP commands are `change_review` and `save_change_review`.
 

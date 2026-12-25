@@ -221,6 +221,8 @@ If grading is cancelled, `grading_error` explains the interruption in both `runs
 
 For Pipecat audio, Vapi voice or Retell voice, pass [speech profile names](/agent-studio/guides/speech-profiles/) as `tts` and, for two-way speech, `stt`.
 
+For [Retell web calls](/agent-studio/guides/retell/#check-the-agent-version), read `attempts[].deployment_check` in the run. For example, a call on version 2 with `deployment` set to `retell-v1` returns `{"observed":"retell-v2","matches":false}`. Omitted `matches` means no comparable label. A missing check means no recorded version.
+
 Use a new key for each intended launch. Reusing a key with the original parameters returns the same IDs, even after restart. Different parameters return a validation error. After losing a turn response, inspect history before resending. Only launches support idempotency keys. The recorded actor identifies the client interface and is self-reported.
 
 ```sh

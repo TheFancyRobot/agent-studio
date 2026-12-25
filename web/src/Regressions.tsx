@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Copy } from "./Evidence";
-import { api, type Run, type Summary } from "./types";
-import { AgentVersion } from "./Provenance";
+import { api, type DeploymentCheck, type Run, type Summary } from "./types";
+import { AgentVersion, ObservedDeployment } from "./Provenance";
 import { ComparedVoiceTiming, type VoiceTimingCohort } from "./VoiceTiming";
 
 type Choice = Pick<Summary, "id" | "started" | "target" | "change">;
@@ -11,6 +11,7 @@ type Member = {
   outcome: string;
   project_revision: string;
   provenance: Run["provenance"];
+  deployment_checks?: (DeploymentCheck | null)[];
   planned: number;
   attempts: string[] | null;
   case?: { id: string; revision: string };
@@ -393,6 +394,13 @@ export function Regressions({
                                     value={member.provenance}
                                     short
                                   />
+                                  {member.deployment_checks?.map((check, i) => (
+                                    <ObservedDeployment
+                                      key={i}
+                                      check={check}
+                                      attempt={i + 1}
+                                    />
+                                  ))}
                                   <div className="muted">
                                     Project{" "}
                                     {member.project_revision.slice(0, 8)}
