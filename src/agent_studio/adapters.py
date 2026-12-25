@@ -259,21 +259,29 @@ class Pipecat:
 
         class StudioStream(EvalEventStream):
             last_final = None
+            segments = 0
 
             def input_sent(self):
                 self.last_final = None
+                self.segments = 0
                 super().input_sent()
-                if speech:
-                    speech.sent_at = self.input_sent_at
-                    speech.segments = 0
+
+            def recognized(self, service, frame):
+                # Pipecat tags transcripts with the audio start, even when STT runs later.
+                start = getattr(frame, "segment_started_at", None)
+                if start is not None and start >= max(
+                    self.input_sent_at, self.talked_over_until or 0
+                ):
+                    self.segments += 1
+                    self.sample = (frame.text.strip(), frame.result["recognition_ms"])
 
             async def append(self, event):
                 # More than one pending segment makes later matches ambiguous until the next send.
-                if speech and event["type"] == "response" and speech.segments == 1:
-                    text, ms = speech.sample
+                if event["type"] == "response" and self.segments == 1:
+                    text, ms = self.sample
                     if text == event["text"].strip():
                         event["recognition_ms"] = ms
-                        speech.segments = 0
+                        self.segments = 0
                 await super().append(event)
 
             def rtvi_message_to_event(self, message):
@@ -308,6 +316,8 @@ class Pipecat:
 
         trace = EvalTrace()
         self.stream = StudioStream(bot_audio=self.listen, trace=trace)
+        if speech:
+            speech.add_event_handler("on_before_push_frame", self.stream.recognized)
         self.client = EvalClient(
             self.url,
             session_params=EvalSessionParams(record_path=self.record_path),

@@ -513,6 +513,8 @@ async def test_tool_can_finish_after_the_only_reply(completion, tool_only):
 
 
 async def test_spoken_timing_stays_with_its_reply(monkeypatch):
+    import time
+    from collections import deque
     from unittest.mock import AsyncMock, Mock
 
     pytest.importorskip("pipecat")
@@ -538,30 +540,45 @@ async def test_spoken_timing_stays_with_its_reply(monkeypatch):
     bot = Pipecat("ws://localhost", audio=True, listen=True)
     await bot.start()
     speech = create.call_args.kwargs["bot_stt"]
+    starts = deque()
+    client._tag_bot_segments(speech, starts)
+
+    async def recognize(text, started=None):
+        starts.append(started if started is not None else time.monotonic())
+        async for frame in speech.run_stt(text.encode()):
+            await speech.push_frame(frame)
+
+    async def report(kind):
+        await bot.stream.append(bot.stream.rtvi_message_to_event({"type": kind}))
 
     async def play(_):
-        # Pipecat drops this previous turn's transcript after the caller interrupts.
-        async for frame in speech.run_stt(b"interrupted"):
-            assert frame.text == "interrupted"
-        assert not speech.segments
+        # The interrupt happens during recognition or before a queued clip reaches STT.
+        await recognize("interrupted")
+        assert not bot.stream.segments
+        await report("bot-started-speaking")
+        previous = time.monotonic()
+        bot.stream.input_sent()
+        tail = time.monotonic()
+        await report("bot-stopped-speaking")
+        await report("bot-started-speaking")
+        await report("bot-stopped-speaking")
+        # Pipecat discards both before they can become a response.
+        await recognize("first", previous)
+        await recognize("first", tail)
+        assert not bot.stream.segments
         # Queue all replies before the caller sees any of them.
         for text in ("stale", "first", "second", "third and fourth"):
             if text == "first":
-                await bot.stream.append(
-                    bot.stream.rtvi_message_to_event({"type": "bot-llm-started"})
-                )
+                await report("bot-llm-started")
             for part in text.split(" and "):
-                async for frame in speech.run_stt(part.encode()):
-                    assert frame.text == part
+                await recognize(part)
             await bot.stream.bot_turn_stopped(text)
         # Two in-flight recognitions with the same words have no unique timing.
         for _ in range(2):
-            async for _ in speech.run_stt(b"same"):
-                pass
+            await recognize("same")
         await bot.stream.bot_turn_stopped("same")
         # Recognition 3 can finish before Pipecat closes the second reply.
-        async for _ in speech.run_stt(b"same"):
-            pass
+        await recognize("same")
         await bot.stream.bot_turn_stopped("same")
         await bot.stream.bot_turn_stopped("same")
 

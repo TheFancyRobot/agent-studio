@@ -629,18 +629,14 @@ def recognition_service():
     from pipecat.utils.time import time_now_iso8601
 
     class Recognition(SegmentedSTTService):
-        sample = None
-        segments = 0
-        sent_at = 0
-
         async def run_stt(self, audio):
             start = time.monotonic()
             text = await transcribe(audio)
             if text.strip():
-                if start >= self.sent_at:
-                    self.segments += 1
-                    self.sample = (text.strip(), round((time.monotonic() - start) * 1000))
-                yield TranscriptionFrame(text, "agent", time_now_iso8601())
+                ms = round((time.monotonic() - start) * 1000)
+                yield TranscriptionFrame(
+                    text, "agent", time_now_iso8601(), result={"recognition_ms": ms}
+                )
 
     model = os.getenv("STUDIO_STT_MODEL")
     settings = (
