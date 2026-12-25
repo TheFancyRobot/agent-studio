@@ -100,7 +100,7 @@ type Scope = {
   setPending: (request?: Pending) => void;
 };
 
-function receiptStatus(node: HTMLDivElement | null) {
+function receiptStatus(node: HTMLParagraphElement | null) {
   // When focus will move to the receipt, avoid a second live announcement.
   if (node && document.activeElement === document.body)
     node.setAttribute("aria-live", "off");
@@ -125,23 +125,20 @@ function ReceiptDetails({
       : "No shared summary. Check sharing and retention with your operator.",
     cancelled: "No further action needed.",
   }[state];
-  const selected = [selection, version && "v" + version]
+  const title = [selection, version && "v" + version, "Job " + state]
     .filter(Boolean)
     .join(" · ");
-  const detail = [scope, selected, "Job " + state, id, next]
-    .filter(Boolean)
-    .join(" · ");
+  const detail = [scope, title, id, next].join(" · ");
   return (
     <>
-      <div
-        className="space-y-1"
-        ref={receiptStatus}
-        role={receipt.review || receipt.has_trace ? undefined : "status"}
-      >
+      <div className="space-y-1">
         <p id="receipt-scope">{scope}</p>
-        <p>
-          <span id="receipt-selection">{selected}</span>
-          {selected && " · "}Job {state}
+        <p
+          id="receipt-title"
+          ref={receiptStatus}
+          role={receipt.review || receipt.has_trace ? undefined : "status"}
+        >
+          {title}
         </p>
         <code className="select-all">{id}</code>
         <p id="receipt-next">{next}</p>
@@ -621,10 +618,8 @@ function TeamQueue({
         <div
           ref={confirmation}
           role={receipt ? "region" : undefined}
-          aria-label={receipt ? `Job ${receipt.state}` : undefined}
-          aria-describedby={
-            receipt ? "receipt-scope receipt-selection receipt-next" : undefined
-          }
+          aria-labelledby={receipt ? "receipt-title" : undefined}
+          aria-describedby={receipt ? "receipt-scope receipt-next" : undefined}
           tabIndex={-1}
           className="space-y-2 rounded-field bg-base-200 p-3"
         >
@@ -634,9 +629,11 @@ function TeamQueue({
             </p>
           )}
           {review && (
-            <p role="status">
-              {scope} · Job <code className="select-all">{review}</code>. Verify
-              this ID with the requester. Job details are private.
+            <p>
+              <span role="status" id="verify-job">
+                {`${scope} · Verify this ID with the requester. Job details are private.`}
+              </span>{" "}
+              <code className="select-all">{review}</code>
             </p>
           )}
           {receipt && (
@@ -711,6 +708,7 @@ function TeamQueue({
                 {review || receipt?.selection ? (
                   <button
                     className="btn btn-sm"
+                    aria-describedby={review ? "verify-job" : undefined}
                     onClick={() => act("cancel", review || receipt!.id)}
                   >
                     Confirm cancellation

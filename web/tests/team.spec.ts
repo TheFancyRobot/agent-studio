@@ -231,6 +231,9 @@ test("review an older job by ID before a worker wins the race", async ({
   await expect(page.getByText(/older · v4/)).toBeVisible();
   await expect(find).toBeFocused();
   const queued = page.getByRole("region", { name: "Job queued" });
+  await expect(queued.getByRole("status")).toHaveText(
+    "older · v4 · Job queued",
+  );
   await expect(queued.getByRole("status")).not.toHaveAttribute(
     "aria-live",
     "off",
@@ -271,11 +274,13 @@ test("submit-only handoff contains the original scope and no private data", asyn
   await details.click();
   await page.getByLabel("Scenario or suite").selectOption("sample");
   await button(page, "Queue test").click();
-  const receipt = page.getByRole("region", { name: "Job accepted" });
+  const receipt = page.getByRole("region", {
+    name: "sample · v7 · Job accepted",
+  });
   await expect(receipt).toBeFocused();
   await expect(receipt.getByRole("status")).toHaveAttribute("aria-live", "off");
   await expect(receipt).toHaveAccessibleDescription(
-    /^north \/ demo \/ dev sample · v7 Ask the operator/,
+    /^north \/ demo \/ dev Ask the operator/,
   );
   await button(page, "Copy receipt").press("Enter");
   await expect(page.getByText("Copied", { exact: true })).toBeVisible();

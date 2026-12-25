@@ -232,10 +232,8 @@ try {
       "reschedule · v1 · Job queued",
     );
     await expect(
-      queue.getByRole("region", { name: "Job queued" }),
-    ).toHaveAccessibleDescription(
-      /^north \/ demo \/ dev reschedule · v1 Ask the operator/,
-    );
+      queue.getByRole("region", { name: "reschedule · v1 · Job queued" }),
+    ).toHaveAccessibleDescription(/^north \/ demo \/ dev Ask the operator/);
     await expect(button("Confirm cancellation")).toBeEnabled();
     await button("Confirm cancellation").press("Enter");
     await expect(queue.getByRole("status")).toContainText("Job cancelled");
@@ -267,7 +265,9 @@ try {
       .filter({ hasNotText: caseJob })
       .getByRole("button", { name: /Check status/ })
       .click();
-    await expect(queue.getByRole("status")).toContainText("No shared summary");
+    await expect(
+      queue.getByRole("region", { name: "Job finished" }),
+    ).toContainText("No shared summary");
     const finished = queue
       .locator("p")
       .filter({ hasText: "booking · v1 · finished" });
@@ -288,7 +288,10 @@ try {
     await button("Queue test").click();
     await expect(queue.getByRole("status")).toContainText("Job accepted");
     await expect(button("Refresh queue")).toBeEnabled();
-    const savedId = await queue.getByRole("status").locator("code").innerText();
+    const savedId = await queue
+      .getByRole("region", { name: "Job accepted" })
+      .locator("code")
+      .innerText();
     await page.route(
       "**/jobs/**/recent",
       (route) =>
@@ -319,12 +322,19 @@ try {
     );
     await button("Review cancellation").click();
     const review = queue.getByRole("status");
-    await expect(review).toContainText("north / demo / dev");
-    await expect(review).toContainText(savedId);
-    await expect(review).not.toContainText(/confirm|v1/);
+    const instruction =
+      "north / demo / dev · Verify this ID with the requester. Job details are private.";
+    await expect(review).toHaveText(instruction);
+    await expect(queue.getByText(savedId, { exact: true })).toBeVisible();
+    await expect(button("Confirm cancellation")).toHaveAccessibleDescription(
+      instruction,
+    );
     await button("Confirm cancellation").click();
     await expect(queue.getByRole("status")).toContainText("Job cancelled");
-    const cancelled = queue.getByRole("region", { name: "Job cancelled" });
+    const cancelled = queue.getByRole("region", {
+      name: "Job cancelled",
+      exact: true,
+    });
     await expect(cancelled).toBeFocused();
     await expect(cancelled).toHaveAccessibleDescription(
       "north / demo / dev No further action needed.",
