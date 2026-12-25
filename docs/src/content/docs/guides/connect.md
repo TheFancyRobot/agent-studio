@@ -190,6 +190,16 @@ These are experimental client integrations tested against HTTP fixtures. For sav
 
 Use chat-capable agents. A phone-only configuration may reject a chat. Studio does not provision a phone number or make a phone call. If a request fails after submission, inspect provider logs before retrying. Repeated attempts create new sessions.
 
+### Check a Retell chat tool call
+
+Use a designated chat agent with a harmless test tool. Run one fictional conversation and open the saved transcript. When a [chat completion](https://docs.retellai.com/api-references/create-chat-completion) includes a `tool_call_invocation`, Studio records the tool name and JSON arguments at that point in the turn. The arguments become part of the transcript and can reach a judge. Keep them free of secrets.
+
+For an argument check, try tool `reschedule`, field `day` and expected value `Friday`. Open the check to inspect its cited event. Tool and field names in checks must start with an ASCII letter or digit and can include underscores, dots and hyphens. Each name can have up to 80 characters. You can still read other names in the transcript.
+
+Studio skips raw tool replies, call identifiers and provider reasoning metadata from these messages. An observed invocation does not prove that the tool succeeded. Missing tool evidence leaves checks for unobserved calls inconclusive. Invalid invocation arguments can stop the run. Studio still requests [End Chat](https://docs.retellai.com/api-references/end-chat) after an error if it has the chat ID.
+
+**If Studio cannot confirm that the chat ended**, check the Retell dashboard at the time of the indicated attempt before retrying. Cancelling during creation can leave Studio without a chat ID. Studio accepts HTTP 200 or 204 from End Chat. A [202 response](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.3.3) means processing is pending. An unconfirmed end stops further attempts. A passing answer grade can remain alongside an execution error. The [launch gate](/agent-studio/guides/verification/) counts that run as incomplete.
+
 ### Use separate hosted accounts
 
 Give each test account a short name such as `qa`. Anyone who can run a scenario on this server can use **every configured target**. For separate access permissions, start separate instances with only the credentials each one needs. Choose names safe to show in YAML and run history. Use a new name if you change which account a target represents.

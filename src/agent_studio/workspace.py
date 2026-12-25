@@ -33,7 +33,7 @@ from .cases import Datasets, materialize
 from .evaluation import InferenceError, calibration, evaluate, now, score
 from .integrations import Integration, managed_roles
 from .plugins import RolePlugin, load_role
-from .providers import Account, CatalogEntry, HostedTargetError, profile_names
+from .providers import Account, CatalogEntry, Hosted, HostedTargetError, profile_names
 from .schema import Project, Scenario, digest, parse
 from .sdk import MAX_EVENT_SIZE, Event
 from .storage import keychain_prompt, locked, staged_history, storage, sync_directory, unlock_mode
@@ -2121,6 +2121,8 @@ class Workspace:
                                 raise ValueError("Invalid tool result turn")
                         if len(json.dumps(data)) > MAX_EVENT_SIZE or len(events) >= 500:
                             raise ValueError("Event limit reached")
+                        # Escaped surrogates can pass the size check but make the saved run unreadable.
+                        json.dumps(data, ensure_ascii=False).encode("utf-8")
                         if event.kind == "agent":
                             received = True
                             if isinstance(session, PcmCall):
@@ -2175,6 +2177,8 @@ class Workspace:
                 if attempt["execution"] == "completed":
                     raise
             finally:
+                if isinstance(session, Hosted) and session.chat_pending:
+                    attempt["chat_end_unconfirmed"] = True
                 if isinstance(session, HostedCall):
                     if session.call_id:
                         attempt["call_id"] = session.call_id
@@ -2212,6 +2216,14 @@ class Workspace:
                 execution="error",
                 error=f"{type(exc).__name__} during execution. Check the target and caller settings.",
             )
+        if run["attempts"] and run["attempts"][-1].get("chat_end_unconfirmed"):
+            warning = (
+                f"Could not confirm that the Retell chat ended on attempt {len(run['attempts'])}. "
+                "Check the Retell dashboard before retrying."
+            )
+            if run["attempts"][-1]["execution"] == "error":
+                warning = f"{run['error']} {warning}"
+            run["error"] = warning
         run["ended"] = now()
         self.store(run)
         await self.grade(run, s)

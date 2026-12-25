@@ -45,6 +45,7 @@ class Hosted:
         self.agent = {field: agent}
         self.lookup = lookup
         self.session = None
+        self.chat_pending = False
         self.client = httpx.AsyncClient(
             base_url=f"https://api.{provider}.com"
             if provider == "retellai"
@@ -84,7 +85,12 @@ class Hosted:
         if self.lookup:
             await self.verify(*self.lookup)
         if self.provider == "retellai":
-            self.session = (await self.post("/create-chat", self.agent))["chat_id"]
+            # A cancelled request may have created a chat without returning its ID.
+            self.chat_pending = True
+            chat = (await self.post("/create-chat", self.agent))["chat_id"]
+            if not isinstance(chat, str) or not chat.strip() or chat in {".", ".."}:
+                raise HostedTargetError("Retell did not return a usable chat ID.")
+            self.session = chat
 
     async def turn(self, text):
         if self.provider == "retellai":
@@ -100,6 +106,11 @@ class Hosted:
             self.session = response["id"]
             messages = response["output"]
         for message in messages:
+            if self.provider == "retellai" and message.get("role") == "tool_call_invocation":
+                yield Event(
+                    kind="tool", name=message["name"], data=json.loads(message["arguments"])
+                )
+                continue
             for call in message.get("tool_calls") or []:
                 fn = call["function"]
                 args = fn.get("arguments", {})
@@ -114,6 +125,10 @@ class Hosted:
             if self.provider == "retellai" and self.session:
                 response = await self.client.patch("/end-chat/" + quote(self.session, safe=""))
                 response.raise_for_status()
+                if response.status_code not in (200, 204):
+                    # A 202 only acknowledges the request. Do not start another paid attempt.
+                    raise HostedTargetError("Retell did not confirm the End Chat request.")
+                self.chat_pending = False
         finally:
             await self.client.aclose()
 
