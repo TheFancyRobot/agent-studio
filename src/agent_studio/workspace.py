@@ -2078,6 +2078,7 @@ class Workspace:
             limit = 50 if run["manual"] else (s.max_turns if s.persona else len(s.turns))
             turns = iter(range(1, limit + 1))
             for turn in turns:
+                finish_after_reply = False
                 if run["manual"]:
                     run["execution"] = "waiting"
                     self.store(run)
@@ -2110,8 +2111,12 @@ class Workspace:
                             },
                         ]
                     )
-                    if text == "[END]":
-                        break
+                    parts = text.rsplit(maxsplit=1)
+                    if parts[-1] == "[END]":
+                        if len(parts) == 1:
+                            break
+                        text = parts[0]
+                        finish_after_reply = True
                 _caller(events, turn, text)
                 self.store(run)
                 start = time.monotonic()
@@ -2168,6 +2173,8 @@ class Workspace:
                         self.store(run)
                 if pair or not received:
                     raise ValueError("Missing agent response")
+                if finish_after_reply:
+                    break
             if not any(event["kind"] == "agent" for event in events):
                 raise asyncio.CancelledError()
             attempt["execution"] = "completed"
