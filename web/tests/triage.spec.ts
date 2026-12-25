@@ -25,8 +25,8 @@ for (const colorScheme of ["light", "dark"] as const)
       await section.getByRole("button", { name: "Cancel" }).press("Enter");
       await expect(btn("Add triage note")).toBeFocused();
       await page.keyboard.press("Enter");
-      await expect(owner).toBeFocused();
       await page.keyboard.type("Booking team");
+      await expect(owner).toBeFocused();
       await expect(owner).toHaveValue("Booking team");
       await note.fill("The tool saved Thursday instead of Friday.");
       await status.selectOption("confirmed");

@@ -603,11 +603,12 @@ test("Form keeps server validation details available", async ({ page }) => {
   await page.goto("/");
   await button(page, "Edit").click();
   await button(page, "Preview").click();
-  const alert = page.getByRole("alert");
-  await alert
-    .getByText("Validation details", { exact: true })
-    .click({ timeout: 3000 });
-  await expect(alert.getByText(/100 items/)).toBeVisible();
+  const feedback = page.getByRole("group", {
+    name: /Check the scenario fields/,
+  });
+  await expect(feedback).toBeFocused();
+  await feedback.getByText("Validation details", { exact: true }).click();
+  await expect(feedback.getByText(/100 items/)).toBeVisible();
 });
 
 test("interim speech follows the latest line and a stale poll still adds other runs", async ({

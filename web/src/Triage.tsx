@@ -29,18 +29,25 @@ export function Triage({
   const wasEditing = useRef(false);
   const editing = !!draft;
   useLayoutEffect(() => {
-    if (wasEditing.current && !editing) toggle.current?.focus();
+    if (loading) return;
+    if (
+      wasEditing.current &&
+      !editing &&
+      document.activeElement === document.body
+    )
+      toggle.current?.focus();
     wasEditing.current = editing;
     if (editing) {
       // Expose the form before focusing its input. Respect any intervening Tab.
       let frame = requestAnimationFrame(() => {
         frame = requestAnimationFrame(() => {
-          if (document.activeElement === document.body) owner.current?.focus();
+          if (document.activeElement === toggle.current?.form)
+            owner.current?.focus();
         });
       });
       return () => cancelAnimationFrame(frame);
     }
-  }, [editing]);
+  }, [editing, loading]);
   useLayoutEffect(() => {
     onEditing(editing);
     return () => onEditing(false);
@@ -92,7 +99,13 @@ export function Triage({
       )}
       {(draft || (!run.busy && !historical)) && (
         <form
+          tabIndex={-1}
           className="space-y-2"
+          onKeyDown={(event) => {
+            // Early typing should land in Owner even before the next paint.
+            if (event.target === event.currentTarget && event.key.length === 1)
+              owner.current?.focus();
+          }}
           onSubmit={(e) => {
             e.preventDefault();
             if (!draft || stale || historical || run.busy || loading) return;
@@ -181,10 +194,11 @@ export function Triage({
               ref={toggle}
               type="button"
               className={draft ? "btn btn-sm btn-ghost" : "btn btn-sm"}
-              disabled={!!draft && loading}
+              disabled={loading}
               onClick={(event) => {
                 // Avoid announcing Cancel as the user enters the form.
-                if (!draft) event.currentTarget.blur();
+                if (!draft)
+                  event.currentTarget.form?.focus({ preventScroll: true });
                 edit(draft ? undefined : current);
               }}
             >
