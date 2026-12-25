@@ -198,7 +198,7 @@ For an argument check, try tool `reschedule`, field `day` and expected value `Fr
 
 Studio skips raw tool replies, call identifiers and provider reasoning metadata from these messages. An observed invocation does not prove that the tool succeeded. Missing tool evidence leaves checks for unobserved calls inconclusive. Invalid invocation arguments can stop the run. Studio still requests [End Chat](https://docs.retellai.com/api-references/end-chat) after an error if it has the chat ID.
 
-**If Studio cannot confirm that the chat ended**, check the Retell dashboard for an active chat at the time of the attempt before retrying. Cancelling during creation can leave Studio without a chat ID. A failed end request can leave a passing answer grade alongside an execution error. The [launch gate](/agent-studio/guides/verification/) counts that run as incomplete.
+**If Studio cannot confirm that the chat ended**, check the Retell dashboard at the time of the indicated attempt before retrying. Cancelling during creation can leave Studio without a chat ID. Studio accepts HTTP 200 or 204 from End Chat. A [202 response](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.3.3) means processing is pending. An unconfirmed end stops further attempts. A passing answer grade can remain alongside an execution error. The [launch gate](/agent-studio/guides/verification/) counts that run as incomplete.
 
 ### Use separate hosted accounts
 

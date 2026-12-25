@@ -2121,6 +2121,8 @@ class Workspace:
                                 raise ValueError("Invalid tool result turn")
                         if len(json.dumps(data)) > MAX_EVENT_SIZE or len(events) >= 500:
                             raise ValueError("Event limit reached")
+                        # Escaped surrogates can pass the size check but make the saved run unreadable.
+                        json.dumps(data, ensure_ascii=False).encode("utf-8")
                         if event.kind == "agent":
                             received = True
                             if isinstance(session, PcmCall):
@@ -2215,8 +2217,13 @@ class Workspace:
                 error=f"{type(exc).__name__} during execution. Check the target and caller settings.",
             )
         if run["attempts"] and run["attempts"][-1].get("chat_end_unconfirmed"):
-            warning = "Could not confirm the Retell chat ended. Check the Retell dashboard before retrying."
-            run["error"] = f"{run.get('error', '')} {warning}".strip()
+            warning = (
+                f"Could not confirm that the Retell chat ended on attempt {len(run['attempts'])}. "
+                "Check the Retell dashboard before retrying."
+            )
+            if run["attempts"][-1]["execution"] == "error":
+                warning = f"{run['error']} {warning}"
+            run["error"] = warning
         run["ended"] = now()
         self.store(run)
         await self.grade(run, s)

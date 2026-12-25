@@ -125,6 +125,9 @@ class Hosted:
             if self.provider == "retellai" and self.session:
                 response = await self.client.patch("/end-chat/" + quote(self.session, safe=""))
                 response.raise_for_status()
+                if response.status_code not in (200, 204):
+                    # A 202 only acknowledges the request. Do not start another paid attempt.
+                    raise HostedTargetError("Retell did not confirm the End Chat request.")
                 self.chat_pending = False
         finally:
             await self.client.aclose()
