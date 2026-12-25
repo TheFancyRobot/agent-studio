@@ -167,6 +167,8 @@ env GITHUB_ACTIONS=true GITHUB_SERVER_URL=https://github.com \
 
 This exercise passed with local Linux containers, the example suite, a PostgreSQL 19.0 server and verified TLS. A blocked launch also returned the original counts on a fresh runner when allowed. Disabling count publication hid those counts on the next retry. The exercise does not validate GitHub’s protected environment.
 
+A separate local test stopped the client just after reservation, just before saving the result and just after the database committed it. In the first two cases a fresh runner exited 2 even though only one suite had started. A pending reservation alone cannot tell you whether a call happened. In the third case the fresh runner returned the saved block decision. None of the retries dispatched a suite.
+
 ## Exchange a redacted trace file
 
 Open a finished run and select an attempt. Choose **Preview trace export**, inspect the included event types and select **Download redacted trace**. The JSON file contains a standalone trace ID, event kinds, turn numbers and parent links. It omits transcripts, audio, tool names and values, target details, change references and workspace run IDs.
