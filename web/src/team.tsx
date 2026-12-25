@@ -106,17 +106,8 @@ function receiptTitle({ selection, version, state }: Receipt) {
     .join(" · ");
 }
 
-function ReceiptDetails({
-  receipt,
-  scope,
-  title,
-}: {
-  receipt: Receipt;
-  scope: string;
-  title: string;
-}) {
-  const { id, state, summary } = receipt;
-  const next = {
+function receiptNext({ state, summary }: Receipt) {
+  return {
     accepted:
       "Ask the operator to check this ID before approval. Acceptance alone does not start a test.",
     queued:
@@ -127,6 +118,19 @@ function ReceiptDetails({
       : "No shared summary. Check sharing and retention with your operator.",
     cancelled: "No further action needed.",
   }[state];
+}
+
+function ReceiptDetails({
+  receipt,
+  scope,
+  title,
+}: {
+  receipt: Receipt;
+  scope: string;
+  title: string;
+}) {
+  const { id } = receipt;
+  const next = receiptNext(receipt);
   const detail = [scope, title, id, next].join(" · ");
   return (
     <>
@@ -308,9 +312,12 @@ function TeamQueue({
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
   const sharedReview = !busy && receipt?.summary && receipt.review;
-  const announcement = sharedReview
-    ? title + ". " + reviewStatus(sharedReview)
-    : title;
+  const announcement = [
+    receipt ? title + ". " + receiptNext(receipt) : title,
+    sharedReview && reviewStatus(sharedReview),
+  ]
+    .filter(Boolean)
+    .join(" ");
   useLayoutEffect(() => {
     // Orca can miss a live region mounted with its message.
     if (notice.current)

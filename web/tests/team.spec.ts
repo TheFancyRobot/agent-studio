@@ -186,7 +186,6 @@ test("review an older job by ID before a worker wins the race", async ({
   page,
 }) => {
   let cancels = 0;
-  const refresh = Promise.withResolvers<void>();
   await page.route("**/recent", (route) =>
     route.fulfill({ json: { can_read: true, can_cancel: true, jobs: [] } }),
   );
@@ -213,30 +212,37 @@ test("review an older job by ID before a worker wins the race", async ({
   await field.press("Tab");
   await expect(page.getByText(/full job UUID/)).toBeVisible();
   await field.fill(id);
-  await page.route(
-    "**/recent",
-    async (route) => {
-      await refresh.promise;
-      await route.fallback();
-    },
-    { times: 1 },
-  );
-  const refreshing = page.waitForRequest("**/recent");
-  await button(page, "Check by ID").click();
-  await refreshing;
   const find = page.getByText("Find a job by ID");
-  await find.focus();
   const notice = page
     .getByRole("region", { name: "Team queue" })
     .locator('[aria-live="polite"]');
-  await expect(notice).toBeEmpty();
-  await expect(page.getByText(/older · v4/)).toHaveCount(0);
-  refresh.resolve();
-  await expect(
-    page.getByRole("region", { name: "older · v4 · Job queued" }),
-  ).toBeVisible();
-  await expect(find).toBeFocused();
-  await expect(notice).toHaveText("older · v4 · Job queued");
+  async function delayedLookup(state: string, next: string) {
+    const refresh = Promise.withResolvers<void>();
+    await page.route(
+      "**/recent",
+      async (route) => {
+        await refresh.promise;
+        await route.fallback();
+      },
+      { times: 1 },
+    );
+    const refreshing = page.waitForRequest("**/recent");
+    await button(page, "Check by ID").click();
+    await refreshing;
+    await find.focus();
+    await expect(notice).toBeEmpty();
+    await expect(page.getByText(/older · v4/)).toHaveCount(0);
+    refresh.resolve();
+    const name = "older · v4 · Job " + state;
+    const receipt = page.getByRole("region", { name });
+    await expect(receipt.getByText(next, { exact: true })).toBeVisible();
+    await expect(find).toBeFocused();
+    await expect(notice).toHaveText(name + ". " + next);
+  }
+  await delayedLookup(
+    "queued",
+    "Ask the operator to check for a scheduled approval before starting this job.",
+  );
   const confirm = button(page, "Confirm cancellation");
   await expect(confirm).toBeVisible();
   expect(cancels).toBe(0);
@@ -247,8 +253,10 @@ test("review an older job by ID before a worker wins the race", async ({
   await field.press("Enter");
   await confirm.press("Enter");
   await expect(page.getByRole("alert")).toContainText("already running");
-  await button(page, "Check by ID").click();
-  await expect(page.getByText(/approved/)).toBeVisible();
+  await delayedLookup(
+    "running",
+    "Worker approved and claimed this job. Check again for results.",
+  );
   await expect(confirm).toHaveCount(0);
   expect(cancels).toBe(1);
   await page.route("**/recent", (route) =>

@@ -168,7 +168,7 @@ try {
   await expect(notice).toBeEmpty();
   pending.resolve();
   await expect(notice).toHaveText(
-    "reschedule · v1 · Job finished. Human review · Needs work · Assigned to you",
+    "reschedule · v1 · Job finished. Review the shared results in Studio. Human review · Needs work · Assigned to you",
   );
   await expect(find).toBeFocused();
   await expect(
