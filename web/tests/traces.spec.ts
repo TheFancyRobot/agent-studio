@@ -127,7 +127,9 @@ test("cite an imported event without grading it or sending the trace to a target
   await preview
     .getByRole("button", { name: "Save curated revision" })
     .press("Enter");
-  await expect(dialog.getByRole("status")).toContainText("Saved 1 case");
+  await expect(dialog.getByRole("status")).toHaveText(
+    `Saved 1 case to ${name}.`,
+  );
   const dataset = await (await request.get("/api/datasets/" + name)).json();
   expect(JSON.stringify(dataset)).not.toContain(trace);
   expect(dataset.cases[0].tags).toEqual([]);

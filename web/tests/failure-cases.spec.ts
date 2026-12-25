@@ -190,7 +190,9 @@ test("refresh a curated library and keep a historical revision selected", async 
   await dialog.getByLabel("Book the requested day").uncheck();
   await tab("Preview curated cases").press("Enter");
   await tab("Save curated revision").press("Enter");
-  await expect(dialog.getByRole("status")).toContainText("Saved 1 case");
+  await expect(dialog.getByRole("status")).toHaveText(
+    `Saved 1 case to ${dataset}.`,
+  );
   const third = (await (await request.get(path)).json()).revision;
   await tab("Launch plan").press("Enter");
   await expect(planRevision).toHaveValue(first);
@@ -253,10 +255,13 @@ test("a delayed dataset summary keeps a newly curated revision", async ({
     await dialog.getByLabel("Destination dataset").fill(dataset);
     await button("Preview curated cases").press("Enter");
     await button("Save curated revision").press("Enter");
-    await expect(dialog.getByRole("status")).toContainText("Saved 1 case");
+    await expect(dialog.getByRole("status")).toHaveText(
+      `Saved 1 case to ${dataset}.`,
+    );
     await button("Datasets").press("Enter");
     const summary = dialog.getByRole("option", {
       name: `${dataset} · 1 case`,
+      exact: true,
     });
     await expect(summary).toHaveCount(1);
     const completed = page.waitForResponse((response) =>
@@ -355,7 +360,9 @@ test("a late curation receipt keeps a newer imported summary", async ({
 
     release();
     await button("Curate failures").press("Enter");
-    await expect(dialog.getByRole("status")).toContainText("Saved 1 case");
+    await expect(dialog.getByRole("status")).toHaveText(
+      `Saved 1 case to ${dataset}.`,
+    );
     await button("Datasets").press("Enter");
     await expect(summary).toHaveCount(1);
     await expect(dialog.getByText("Inspect 3 cases")).toBeVisible();
