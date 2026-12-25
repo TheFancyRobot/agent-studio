@@ -6,7 +6,7 @@ license-files = ["LICENSE", "THIRD_PARTY.md"]
 description = "Local-first tests for existing voice agents"
 requires-python = ">=3.11,<3.15"
 dependencies = [
-  "fastapi>=0.168.3,<1",
+  "fastapi>=0.168.4,<1",
   "httpx>=0.29.0,<1",
   "pydantic>=2.14.4,<3",
   "pyyaml>=6.0.5,<7",
