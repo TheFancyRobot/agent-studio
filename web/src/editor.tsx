@@ -591,7 +591,7 @@ export function Editor({
   const leave = () => (dirty ? ask(true) : close());
   const [submissions, setSubmissions] = useState(0);
   const validate = submissions > 0;
-  const summary = useRef<HTMLDivElement>(null);
+  const summary = useRef<HTMLHeadingElement>(null);
   useLayoutEffect(() => {
     if (!busy && submissions) summary.current?.focus();
   }, [error, busy, submissions]);
@@ -669,6 +669,8 @@ export function Editor({
     });
   }
   async function save(previewOnly = false) {
+    // Keep the trigger focused during the request so readers don't repeat the dialog.
+    if (busy) return;
     fail("");
     diagnose("");
     setSubmissions((n) => n + 1);
@@ -1026,41 +1028,32 @@ export function Editor({
           <div
             role="group"
             aria-labelledby="edit-feedback"
-            ref={summary}
-            tabIndex={-1}
             className="bg-error/10 p-3 space-y-1 wrap-anywhere rounded-box"
           >
-            {error ? (
-              <>
-                <p id="edit-feedback">{error}</p>
-                {diagnostic && (
-                  <details>
-                    <summary>
-                      {mode === "Project YAML"
-                        ? "YAML diagnostics"
-                        : "Validation details"}
-                    </summary>
-                    <pre>{diagnostic}</pre>
-                  </details>
-                )}
-              </>
-            ) : (
-              <>
-                <strong id="edit-feedback">Correct these fields</strong>
-                {Object.entries(issues).map(([key, text]) => (
-                  <button
-                    key={key}
-                    className="block link text-left"
-                    id={"issue-" + key}
-                    onClick={() =>
-                      reveal(document.getElementById("edit-" + key))
-                    }
-                  >
-                    {text}
-                  </button>
-                ))}
-              </>
+            <h3 id="edit-feedback" tabIndex={-1} ref={summary}>
+              {error || "Correct these fields"}
+            </h3>
+            {error && diagnostic && (
+              <details>
+                <summary>
+                  {mode === "Project YAML"
+                    ? "YAML diagnostics"
+                    : "Validation details"}
+                </summary>
+                <pre>{diagnostic}</pre>
+              </details>
             )}
+            {!error &&
+              Object.entries(issues).map(([key, text]) => (
+                <button
+                  key={key}
+                  className="block link text-left"
+                  id={"issue-" + key}
+                  onClick={() => reveal(document.getElementById("edit-" + key))}
+                >
+                  {text}
+                </button>
+              ))}
           </div>
         )}
         {mode === "Form" ? (
@@ -1727,8 +1720,8 @@ export function Editor({
       <div className="p-4 bg-base-100 border-t border-base-300 flex flex-wrap items-center gap-2">
         {!template && (
           <button
-            className="linkbtn"
-            disabled={busy}
+            className="linkbtn aria-disabled:cursor-not-allowed"
+            aria-disabled={busy}
             onClick={() => save(true)}
           >
             Preview
@@ -1738,7 +1731,7 @@ export function Editor({
           Cancel
         </button>
         <button
-          disabled={busy}
+          aria-disabled={busy}
           className="btn btn-primary"
           onClick={() => save(!!template)}
         >

@@ -10,9 +10,11 @@ sidebar:
 3. Under **Caller turns**, enter the first message. For example, ask a test agent to say “hello”. Add an **Agent says** check for `hello` to verify the reply.
 4. Choose **Preview** and review the proposed changes. Save the scenario. Review the target and any external tools in **Test setup** before choosing **Run test**.
 
-If a field needs attention, focus moves to **Correct these fields** above the form. Press Tab to reach a correction and Enter to open the affected field, even inside a collapsed check. Corrections clear as you edit.
+If a field needs attention, Studio focuses **Correct these fields** above the form. Press Tab to reach a correction and Enter to open the affected field. If your screen reader moves to a newly expanded section, Tab goes into that section. Corrections clear as you edit.
 
 For a server validation error, expand **Validation details** in the form. After choosing **Project YAML**, press Tab to edit **Project source**. If the file is invalid, open **YAML diagnostics** for the parser details.
+
+If Orca treats letters as navigation commands, return to the text field and listen for **Focus mode**. Use [Orca modifier + A](https://help.gnome.org/orca/commands_reading.html) to switch from browse mode. Check the draft before saving.
 
 The [optional examples](/agent-studio/guides/quickstart/#try-the-examples) below use a fictional booking to show how to test an action separately from the spoken reply.
 

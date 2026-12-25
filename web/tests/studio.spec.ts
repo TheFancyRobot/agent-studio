@@ -552,7 +552,7 @@ test("the editor keeps the saved target and fractional pass rate visible", async
         false;
       button.click();
     });
-    const error = dialog.getByRole("group", { name: /above 0%/ });
+    const error = dialog.getByRole("heading", { name: /above 0%/ });
     await expect(error).toBeFocused();
     await save.press("Enter");
     await expect(error).toBeFocused();

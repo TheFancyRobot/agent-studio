@@ -79,7 +79,7 @@ test("empty form has one linked correction per field on a phone", async ({
   await page.setViewportSize({ width: 375, height: 740 });
   await button(page, "Save changes").click();
   const summary = page.getByRole("group", { name: "Correct these fields" });
-  await expect(summary).toBeFocused();
+  await expect(summary.getByRole("heading")).toBeFocused();
   await expect(summary.getByRole("button")).toHaveCount(3);
   for (const [name, value] of [
     ["Name", "A scenario"],
@@ -380,7 +380,7 @@ test("form previews comment loss and malformed YAML keeps a source location", as
     await openSections(page);
     await page.getByLabel("Required pass rate (%)").fill("0");
     await button(page, "Save changes").press("Enter");
-    await expect(page.getByRole("group", { name: /above 0%/ })).toBeFocused();
+    await expect(page.getByRole("heading", { name: /above 0%/ })).toBeFocused();
     await button(page, "Project YAML").press("Enter");
     await expect(page.getByText(/^Project source/)).toBeVisible();
     await page.keyboard.press("Tab");
@@ -394,7 +394,7 @@ test("form previews comment loss and malformed YAML keeps a source location", as
     await expect(source).toHaveValue("version: [");
     await button(page, "Preview").click();
     await expect(
-      page.getByRole("group", { name: /at line [0-9]/ }),
+      page.getByRole("heading", { name: /at line [0-9]/ }),
     ).toBeFocused();
     await expect(page.getByText("YAML diagnostics")).toBeVisible();
   } finally {
@@ -482,24 +482,38 @@ test("form errors name the invalid check and accept Unicode at the server limit"
 test("a stale YAML edit shows the revision conflict directly and retains the source", async ({
   page,
 }) => {
-  await page.route("**/api/project/preview", (r) =>
-    r.fulfill({
+  let requests = 0;
+  const pending = Promise.withResolvers<void>();
+  await page.route("**/api/project/preview", async (r) => {
+    requests++;
+    await pending.promise;
+    await r.fulfill({
       status: 422,
       json: { detail: "The file changed. Reload before saving." },
-    }),
-  );
+    });
+  });
   await page.goto("/");
   await button(page, "Edit").click();
   await button(page, "Project YAML").click();
   const source = page.getByLabel("Project source");
   const text = (await source.inputValue()) + "\n# my edits";
   await source.fill(text);
-  await button(page, "Preview").click();
+  const preview = button(page, "Preview");
+  await preview.press("Enter");
+  try {
+    await expect(preview).toBeDisabled();
+    await expect(preview).toBeFocused();
+    await expect(button(page, "Save changes")).toBeDisabled();
+    await page.keyboard.press("Enter");
+  } finally {
+    pending.resolve();
+  }
   await expect(
-    page.getByRole("group", {
+    page.getByRole("heading", {
       name: "The file changed. Reload before saving.",
     }),
   ).toBeFocused();
+  expect(requests).toBe(1);
   await expect(source).toHaveValue(text);
 });
 
@@ -619,7 +633,7 @@ test("Form keeps server validation details available", async ({ page }) => {
   const feedback = page.getByRole("group", {
     name: /Check the scenario fields/,
   });
-  await expect(feedback).toBeFocused();
+  await expect(feedback.getByRole("heading")).toBeFocused();
   await feedback.getByText("Validation details", { exact: true }).click();
   await expect(feedback.getByText(/100 items/)).toBeVisible();
 });

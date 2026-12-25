@@ -47,7 +47,7 @@ for (const colorScheme of ["light", "dark"] as const)
         await fixture.selectOption("+");
         await page.getByLabel("New fixture ID").fill("status");
         await btn("Preview").click();
-        const error = dialog.getByRole("group", { name: /new fixture ID/ });
+        const error = dialog.getByRole("heading", { name: /new fixture ID/ });
         await expect(error).toBeFocused();
         await fixture.selectOption("status");
         await expect(error).toHaveCount(0);

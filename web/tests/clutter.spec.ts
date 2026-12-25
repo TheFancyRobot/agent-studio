@@ -163,7 +163,8 @@ test("saving opens a collapsed check that needs a correction", async ({
   const corrections = dialog.getByRole("group", {
     name: "Correct these fields",
   });
-  await expect(corrections).toBeFocused();
+  const heading = corrections.getByRole("heading");
+  await expect(heading).toBeFocused();
   const first = corrections.getByRole("button").first();
   await page.keyboard.press("Tab");
   await expect(first).toBeFocused();
@@ -173,7 +174,7 @@ test("saving opens a collapsed check that needs a correction", async ({
     button.focus();
     button.click();
   });
-  await expect(corrections).toBeFocused();
+  await expect(heading).toBeFocused();
   await expect(names.first()).toBeVisible();
   await summary.press("Enter");
   await expect(names.first()).toBeHidden();
