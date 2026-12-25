@@ -29,7 +29,7 @@ from .adapters import (
     speech_profiles,
     voice_requirements,
 )
-from .cases import Datasets, materialize
+from .cases import Datasets, TraceSource, materialize
 from .evaluation import InferenceError, calibration, evaluate, now, score
 from .integrations import Integration, managed_roles
 from .plugins import RolePlugin, load_role
@@ -2370,6 +2370,12 @@ class Workspace:
 
     def valid_case_source(self, source):
         try:
+            if isinstance(source, TraceSource):
+                trace = self.saved_trace(source.trace)
+                return (
+                    digest(trace) == source.revision
+                    and source.event.model_dump() in trace["events"]
+                )
             run = self.get(source.run)
             if run["busy"] or run["execution"] != "completed":
                 return False

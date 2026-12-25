@@ -69,7 +69,11 @@ import { Triage } from "./Triage";
 import { Baseline, Copy, readEvidence, evidenceHash } from "./Evidence";
 import { Changes, type Investigation } from "./Changes";
 import { CasePlans } from "./CasePlans";
-import { failureKey, type StagedFailure } from "./FailureCases";
+import {
+  failureKey,
+  type FailureSource,
+  type StagedFailure,
+} from "./FailureCases";
 import {
   TargetChoices,
   describeProfile,
@@ -1200,7 +1204,7 @@ function App() {
     setFollow(false);
     show(key, "", destination, returnTo);
   }
-  function openCuratedSource(source: StagedFailure["source"]) {
+  function openCuratedSource(source: FailureSource) {
     const hash = evidenceHash(source.run, source.grade, source.attempt);
     if (window.location.hash !== hash) window.history.pushState(null, "", hash);
     selectRun(source.run, undefined, readEvidence());
@@ -1213,8 +1217,10 @@ function App() {
       .filter((check) => check.outcome === "fail")
       .map((check) => check.name);
     if (!checks?.length) return;
-    const source = { run: run.id, ...saved, checks };
-    const id = "failure-" + crypto.randomUUID();
+    stageCase({ run: run.id, ...saved, checks });
+  }
+  function stageCase(source: StagedFailure["source"]) {
+    const id = ("run" in source ? "failure-" : "case-") + crypto.randomUUID();
     setStagedFailures((current) =>
       current.some((row) => failureKey(row.source) === failureKey(source)) ||
       current.length >= 20
@@ -1223,7 +1229,7 @@ function App() {
             ...current,
             {
               source,
-              selected: checks,
+              selected: "run" in source ? source.checks : [],
               id,
               inputKey: "request",
               input: "",
@@ -3827,7 +3833,12 @@ function App() {
           }}
         />
       )}
-      {dialog === "trace-files" && <TraceFiles close={() => modal("")} />}
+      {dialog === "trace-files" && (
+        <TraceFiles
+          close={() => modal("")}
+          stage={stagedFailures.length < 20 ? stageCase : undefined}
+        />
+      )}
       {confirmStop && run?.busy && (
         <Modal
           title={

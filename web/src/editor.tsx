@@ -43,6 +43,30 @@ export function Seg({
     </div>
   );
 }
+
+function focusResult(result: HTMLElement | null) {
+  // Disabling the submit button drops focus. Respect a move during the request.
+  if (!result || document.activeElement !== document.body) return;
+  // Focusing a live region can make Orca announce the result twice.
+  result.setAttribute("aria-live", "off");
+  result.focus();
+  return () => result.removeAttribute("aria-live");
+}
+
+export function FormResult({
+  children,
+  role = "status",
+}: {
+  children: ReactNode;
+  role?: "status" | "alert";
+}) {
+  return (
+    <div role={role} tabIndex={-1} ref={focusResult}>
+      {children}
+    </div>
+  );
+}
+
 export function Modal({
   title,
   close,

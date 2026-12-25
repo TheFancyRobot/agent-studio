@@ -7,8 +7,10 @@ import {
 } from "react";
 import { api, ApiError, type Project, type Run } from "./types";
 import { Modal, Seg } from "./editor";
+import { TraceCitation } from "./TraceFiles";
 import {
   FailureCases,
+  caseCount,
   type FailureSource,
   type StagedFailure,
 } from "./FailureCases";
@@ -231,7 +233,9 @@ function DatasetLibrary({
   const [format, setFormat] = useState("csv");
   const [source, setSource] = useState("");
   const [loaded, setSaved] = useState<Dataset>();
-  const [sources, setSources] = useState<Record<string, FailureSource>>({});
+  const [sources, setSources] = useState<
+    Record<string, StagedFailure["source"]>
+  >({});
   const saved = withCuratedRevision(loaded, curated, true);
   useEffect(() => {
     if (saved !== loaded) setSaved(saved);
@@ -242,11 +246,12 @@ function DatasetLibrary({
     setSources({});
     if (!savedName || !savedRevision) return;
     const controller = new AbortController();
-    api<Record<string, FailureSource>>(
+    api<Record<string, StagedFailure["source"]>>(
       "datasets/" +
         encodeURIComponent(savedName) +
         "/sources?revision=" +
-        savedRevision,
+        savedRevision +
+        "&traces=true",
       undefined,
       "GET",
       false,
@@ -337,7 +342,7 @@ function DatasetLibrary({
           <option value="">New dataset</option>
           {summaries.map((item) => (
             <option key={item.name} value={item.name}>
-              {item.name} · {item.count} cases
+              {item.name} · {caseCount(item.count)}
             </option>
           ))}
         </select>
@@ -369,16 +374,25 @@ function DatasetLibrary({
               <ul>
                 {Object.entries(sources).map(([id, source]) => (
                   <li key={id}>
-                    <button
-                      type="button"
-                      className="linkbtn"
-                      onClick={() => openSource(source)}
-                    >
-                      {id} · grade v{source.grade}, attempt {source.attempt}
-                    </button>
-                    <p className="muted">
-                      Cited checks · {source.checks.join(", ")}
-                    </p>
+                    {"trace" in source ? (
+                      <>
+                        <strong>{id}</strong>
+                        <TraceCitation source={source} />
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          className="linkbtn"
+                          onClick={() => openSource(source)}
+                        >
+                          {id} · grade v{source.grade}, attempt {source.attempt}
+                        </button>
+                        <p className="muted">
+                          Cited checks · {source.checks.join(", ")}
+                        </p>
+                      </>
+                    )}
                   </li>
                 ))}
               </ul>
@@ -501,10 +515,9 @@ function DatasetLibrary({
           ) : (
             <>
               <p role="status">
-                {preview.cases.length}{" "}
-                {preview.cases.length === 1 ? "case" : "cases"} ·{" "}
-                {preview.added.length} added · {preview.changed.length} changed
-                · {preview.removed.length} removed
+                {caseCount(preview.cases.length)} · {preview.added.length} added
+                · {preview.changed.length} changed · {preview.removed.length}{" "}
+                removed
               </p>
               {preview.removed.length > 0 && (
                 <p>Removed from this revision · {preview.removed.join(", ")}</p>
@@ -528,7 +541,9 @@ function DatasetLibrary({
 function CaseList({ cases }: { cases: Case[] }) {
   return (
     <details className="cardline p-3">
-      <summary className="cursor-pointer">Inspect {cases.length} cases</summary>
+      <summary className="cursor-pointer">
+        Inspect {caseCount(cases.length)}
+      </summary>
       <ul className="divide-y divide-base-300">
         {cases.map((item) => (
           <li key={item.id} className="py-2">
@@ -1022,7 +1037,7 @@ function LaunchPlan({
             <strong>{preview.planned} planned attempts</strong> · {preview.mode}
           </p>
           <p className="muted">
-            {preview.cases.length} cases · {preview.attempts} per case per
+            {caseCount(preview.cases.length)} · {preview.attempts} per case per
             target · Project {preview.project_revision.slice(0, 8)}
           </p>
           <ul className="list-disc pl-5">
