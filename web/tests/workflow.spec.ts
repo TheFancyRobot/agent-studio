@@ -30,6 +30,9 @@ test("two editor drafts survive a cancelled exit and only reviewed YAML is saved
   await b("Save changes").click();
   const preview = page.getByRole("dialog", { name: "Preview changes" });
   await expect(preview).toContainText(/discard.*Project YAML/i);
+  await expect(b("Save changes")).toHaveAccessibleDescription(
+    /discard.*Project YAML draft.*reformats studio.yaml/,
+  );
   await expect(
     preview.getByRole("heading", { name: "Change summary" }),
   ).toBeVisible();
@@ -38,6 +41,9 @@ test("two editor drafts survive a cancelled exit and only reviewed YAML is saved
   await b("Project YAML").click();
   await b("Save changes").click();
   await expect(preview).toContainText(/discard.*Form/i);
+  await expect(b("Save changes")).toHaveAccessibleDescription(
+    "Saving Project YAML will discard your unsaved Form draft. Go back to keep editing both.",
+  );
   await preview.getByText("Proposed source", { exact: true }).click();
   await expect(
     preview.getByLabel("Proposed source", { exact: true }),
@@ -367,6 +373,9 @@ test("form previews comment loss and malformed YAML keeps a source location", as
     await page.getByLabel("Name", { exact: true }).fill("A new name");
     await button(page, "Save changes").click();
     await expect(page.getByRole("dialog")).toContainText("removes comments");
+    await expect(button(page, "Save changes")).toHaveAccessibleDescription(
+      "Saving the form reformats studio.yaml and removes comments.",
+    );
     await button(page, "Back to edit").click();
     await button(page, "Project YAML").click();
     await page.getByLabel("Project source").fill("version: [");

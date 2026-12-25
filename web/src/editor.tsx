@@ -817,18 +817,20 @@ export function Editor({
             <h3 id="change-summary" tabIndex={-1}>
               Change summary
             </h3>
-            {inactive && (
-              <p className="text-warning">
-                Saving {mode} will discard your unsaved {inactive} draft. Go
-                back to keep editing both.
-              </p>
-            )}
-            {mode === "Form" && preview.diff !== "" && (
-              <p>
-                Saving the form reformats studio.yaml
-                {project.source.includes("#") ? " and removes comments" : ""}.
-              </p>
-            )}
+            <div id="save-warnings" className="space-y-2 empty:hidden">
+              {inactive && (
+                <p className="text-warning">
+                  Saving {mode} will discard your unsaved {inactive} draft. Go
+                  back to keep editing both.
+                </p>
+              )}
+              {mode === "Form" && preview.diff !== "" && (
+                <p>
+                  Saving the form reformats studio.yaml
+                  {project.source.includes("#") ? " and removes comments" : ""}.
+                </p>
+              )}
+            </div>
             {preview.summary?.length ? (
               <ul className="list-disc pl-5">
                 {preview.summary.map((line, i) => (
@@ -910,6 +912,7 @@ export function Editor({
           </button>
           <button
             className="btn btn-primary"
+            aria-describedby="save-warnings"
             disabled={busy || preview.diff === ""}
             onClick={() => save()}
           >
