@@ -161,6 +161,18 @@ Use separate jobs on `demo-fixed` in a disposable team and encrypted worker work
 
 Expect zero new local runs in all five cases. Cancel any leftover queued jobs on the server. Then approve a fresh job and dispatch within the window. Check that only one suite ran and a second dispatch reports **No job due.** With [summary sharing](#limit-an-environments-summaries) disabled before pickup, only the worker has the result. After restoring a worker backup, inspect `team scheduled` and remove old approvals before enabling dispatch.
 
+### Check recovery on separate hosts
+
+Use an isolated test queue and the `demo-fixed` target. Back up the encrypted workspace. Protect the worker and organization keys separately. Stop the original worker before using a restored copy. Check the server’s job state and compare the ID, revision and approval window with the worker’s records before dispatch. Restoring an old queue alone can make completed work look eligible again.
+
+In a local rehearsal, a PostgreSQL 19 queue and two workers ran on separate Ubuntu virtual machines on one Mac. Each used a separate disk. The workers verified the database certificate. The test used a private 12-row dataset with eight expected passes and four deliberate failures.
+
+- **Worker restart.** The worker refused early dispatch. Its virtual machine stalled on restart. A copy of the stopped disk retained the scheduled approval and zero runs. With the original worker offline, the restored worker dispatched once inside the window. Another dispatch and repeated approval added no runs.
+- **Database outage.** PostgreSQL stopped after the second worker claimed a job. When the database returned, the server showed **Running**. Recovery rejected another worker and an incorrect dataset revision. The original worker recovered all 12 results. Its 24 run IDs across two jobs stayed the same. Local expiry for the interrupted job began only after confirmation.
+- **Older backup.** An isolated database restore returned two finished jobs and the interrupted job as **Queued**. The queued ID was ineligible for `--recover`. The test checked the prior run IDs and repeated the exact mock approval on a copy of the original workspace. All three receipts matched and no new runs appeared.
+
+For a paid or external target, stop if you cannot reconcile the queue, worker history and provider record. A queued ID in an older backup is insufficient evidence that the call never started.
+
 ## Submit from a service
 
 Use a current [service credential](/agent-studio/reference/team-access/#rotate-a-service-key-with-the-cli) in the client terminal. Pause the rotation exercise after issuing the first key and before revoking it, or substitute another active key file below. Keep the origin and key file under operator control. Replace the version and revision with the current catalog values. Generate **one** new job UUID for each deliberately new test.
