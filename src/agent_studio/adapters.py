@@ -258,6 +258,12 @@ class Pipecat:
         results = self.results
         packets = None
         client = EvalClient
+
+        def has_speech(pcm):
+            # Pipecat allocates two int32 arrays per check. Bound them for buffered replies.
+            block = 64 * 1024
+            return any(not is_silence(pcm[i : i + block]) for i in range(0, len(pcm), block))
+
         if self.listen and version("pipecat-ai") == "1.19.0":
             from .pipecat_timing import ReplyPackets
 
@@ -273,7 +279,7 @@ class Pipecat:
 
                     async def received(frame):
                         # A short correction can enter and leave the queue between quiet checks.
-                        if frame.audio and not is_silence(frame.audio):
+                        if has_speech(frame.audio):
                             self._stream.draining = True
                         await push(frame)
 
@@ -296,7 +302,7 @@ class Pipecat:
                 return (
                     super().bot_transcribed
                     and not self.bot_speaking
-                    and (not self.queued_audio or is_silence(self.queued_audio))
+                    and not has_speech(self.queued_audio)
                 )
 
             def input_sent(self):

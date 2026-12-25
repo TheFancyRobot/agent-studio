@@ -663,6 +663,7 @@ async def test_pause_in_a_spoken_reply(pause, speaking_bot):
             # The stop message can arrive ahead of the paced correction.
             await queue_audio(inbound)
             if pause == "buffered":
+                inbound._bot_pcm[:0] = bytes(96_000)  # Three quiet seconds before speech.
                 yield None
             inbound._bot_pcm[:] = bytes(1280)
         # The last frame has left the buffer but voice detection has not caught up.
