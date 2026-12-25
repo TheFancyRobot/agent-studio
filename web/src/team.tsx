@@ -141,15 +141,7 @@ function ReceiptDetails({
   );
 }
 
-function JobReview({
-  value,
-  save,
-  assign,
-}: {
-  value: NonNullable<Receipt["review"]>;
-  save: (decision: string) => void;
-  assign: (label: string | null) => void;
-}) {
+function reviewStatus(value: NonNullable<Receipt["review"]>) {
   const { assignment } = value;
   const outcome = value.decision ? decisions[value.decision] : "No decision";
   const reviewer =
@@ -162,13 +154,26 @@ function JobReview({
       unassigned: "No reviewer assigned",
       unavailable: "Assigned reviewer unavailable",
     }[assignment.state];
+  return ["Human review", outcome, reviewer].filter(Boolean).join(" · ");
+}
+
+function JobReview({
+  value,
+  save,
+  assign,
+}: {
+  value: NonNullable<Receipt["review"]>;
+  save: (decision: string) => void;
+  assign: (label: string | null) => void;
+}) {
+  const { assignment } = value;
   return (
     <section
       aria-label="Human review"
       className="space-y-2 border-t border-base-300 pt-3"
     >
-      <p role="status" className="font-medium wrap-anywhere">
-        {["Human review", outcome, reviewer].filter(Boolean).join(" · ")}
+      <p id="review-status" className="font-medium wrap-anywhere">
+        {reviewStatus(value)}
       </p>
       {value.reviewed_at && (
         <p className="muted">
@@ -302,12 +307,16 @@ function TeamQueue({
       `${scope} · Verify this ID with the requester. Job details are private.`;
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
+  const sharedReview = !busy && receipt?.summary && receipt.review;
+  const announcement = sharedReview
+    ? title + ". " + reviewStatus(sharedReview)
+    : title;
   useLayoutEffect(() => {
     // Orca can miss a live region mounted with its message.
     if (notice.current)
       notice.current.textContent =
-        document.activeElement === document.body ? "" : title;
-  }, [title]);
+        document.activeElement === document.body ? "" : announcement;
+  }, [announcement]);
   useLayoutEffect(() => {
     // Focus the receipt when it appears, unless the user has moved on.
     if (
@@ -630,7 +639,13 @@ function TeamQueue({
           ref={confirmation}
           role={receipt ? "region" : undefined}
           aria-labelledby={receipt ? "receipt-title" : undefined}
-          aria-describedby={receipt ? "receipt-scope receipt-next" : undefined}
+          aria-describedby={
+            sharedReview
+              ? "receipt-scope receipt-next review-status"
+              : receipt
+                ? "receipt-scope receipt-next"
+                : undefined
+          }
           tabIndex={-1}
           className="space-y-2 rounded-field bg-base-200 p-3"
         >
@@ -691,9 +706,9 @@ function TeamQueue({
                         View shared trace
                       </button>
                     ))}
-                  {receipt.review && !busy && (
+                  {sharedReview && (
                     <JobReview
-                      value={receipt.review}
+                      value={sharedReview}
                       assign={(label) =>
                         void act("assign", receipt.id, false, label)
                       }

@@ -286,7 +286,7 @@ INSERT INTO studio.grants VALUES
 Expect one updated environment. Restart as above.
 
 1. As Alice, choose **Check status** on a finished job with a shared summary. Enter `bob` under **Reviewer account label** and choose **Assign reviewer**. Use the part before `@` in the reviewer’s sign-in label. Studio checks that this person can read and grade in the same environment.
-2. Expect **Assigned to bob**. Use **Copy receipt** to pass the job ID to Bob through an approved channel. The receipt omits the assignment and decision.
+2. Expect **Assigned to bob**. A screen reader can announce the current human decision and assignment with the job state. Use **Copy receipt** to pass the job ID to Bob through an approved channel. The copied text omits the assignment and decision.
 3. As Bob, check that job ID and look for **Assigned to you**. Save a review if appropriate. Other readers see the assignment status. Only coordinators can see someone else’s label.
 4. As Alice, check the job again. Enter another eligible label and choose **Change reviewer**, or choose **Unassign**. The decision stays in place.
 
