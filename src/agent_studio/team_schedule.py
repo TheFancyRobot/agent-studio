@@ -94,7 +94,7 @@ def prune(w, apply):
     return {"eligible": len(batch), "removed": len(batch) if apply else 0, "held": len(held)}
 
 
-def schedule(w, job, scope, spec, target, at, until, retain_days=None):
+def schedule(w, job, scope, spec, target, at, until, retain_days=None, plan=None):
     prepare(w)
     if not time.time() < at < until:
         raise ValueError("Choose a future start and a later deadline.")
@@ -110,6 +110,9 @@ def schedule(w, job, scope, spec, target, at, until, retain_days=None):
     }
     if retain_days is not None:
         approval["retain_days"] = retain_days
+    if plan:
+        w.plan_preview(plan, worker_revision=spec.revision)
+        approval.update(dataset=plan.dataset, dataset_revision=plan.dataset_revision)
     with w.db:
         if not w.db.execute(
             "INSERT OR IGNORE INTO team_schedule VALUES (?,?,?,?)",

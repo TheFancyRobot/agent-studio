@@ -97,6 +97,25 @@ The command processes one job. Expect a JSON receipt containing `finished` and t
 
 For an automatic end to local history, [set a retention period](#expire-local-worker-history) before approving the job. The default keeps history.
 
+## Run a private case dataset
+
+Only the worker operator can select cases. A team member queues one published scenario. The operator can run that template against one exact worker-local dataset revision and one built-in mock text target, `demo` or `demo-fixed`. Use a separate job for a second target. Suites, audio, simulated callers, model checks and external evaluators are unavailable for case jobs.
+
+1. In the dedicated workspace, follow the [booking case example](/agent-studio/guides/write-a-test/#run-a-versioned-set-of-cases) through **Save revision**. Preview the resolved rows for one target without starting the plan. Check each caller turn and expectation in order. Copy the full revision from [`dataset_preview` or `datasets`](/agent-studio/guides/automation/#case-datasets-and-launch-plans). Stop the workspace server.
+2. Have the operator [publish the reviewed template](/agent-studio/reference/team-projects/#publish-and-verify-a-version) from this workspace. Queue `reschedule` at that version. Review the job ID, template and repeat count. The worker uses the published number of attempts for each row. Up to 100 total attempts can run, one at a time.
+3. Set `job` to this new ID and `revision` to the 64-character dataset revision. Use the worker environment from [Approve a job](#approve-a-job-on-the-worker).
+
+   ```sh
+   "$studio" team work "$job" --workspace "$worker/workspace" \
+     --organization clinic --project booking --environment sandbox \
+     --selection reschedule --target demo-fixed \
+     --dataset booking-days --dataset-revision "$revision"
+   ```
+
+Expect two passes. The labels `case-row-1` and `case-row-2` refer to the saved preview in case ID order, starting at one. For example, `day-10` sorts before `day-2`. Row positions can change between revisions. To compare matching cases, use the worker’s local launch history. With [summary sharing](#set-an-organizations-sharing-policy), readers can see row positions and outcomes. The dataset name, revision, case IDs, values and tags stay on the worker. For a [redacted trace](#share-a-redacted-trace), use the shared label such as `--scenario case-row-2`.
+
+To schedule, add [both window options](#schedule-one-worker-approval). Check the dataset and exact revision in `team scheduled`. For recovery, keep both dataset options, remove the window options and append `--recover`. Changing the dataset or revision fails. Finish or remove pending case approvals before downgrading the worker. Expiring the runs leaves the source dataset in the encrypted workspace.
+
 ## Schedule one worker approval
 
 For a future run, submit a fresh job. Use the same operator approval command with both a start time and an exclusive deadline. The example derives a window from the worker’s clock, opening in one minute and closing in eleven minutes. The scheduled job stays queued on the server. It can still be cancelled there.

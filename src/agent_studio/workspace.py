@@ -1329,6 +1329,17 @@ class Workspace:
         result = [r["id"] for r in runs]
         for run in runs:
             run["launch"] = {"selection": selection, "ids": result, "incomplete": policy}
+        self._stage_launch(runs, key, fingerprint, result)
+        if before_dispatch is not None:
+            before_dispatch()
+        for r, s in zip(runs, scenarios):
+            if manual:
+                self.queues[r["id"]] = asyncio.Queue(1)
+            self.schedule(r, self.execute(r, s))
+        return result
+
+    def _stage_launch(self, runs, key, fingerprint, result):
+        # Team workers commit their claim after durable local staging and before any call.
         with self.db:
             self.db.executemany(
                 "INSERT INTO runs VALUES (?,?)", [(r["id"], json.dumps(r)) for r in runs]
@@ -1337,14 +1348,6 @@ class Workspace:
                 self.db.execute(
                     "INSERT INTO requests VALUES (?,?,?)", (key, fingerprint, json.dumps(result))
                 )
-        # Team workers commit their claim after durable local staging and before any call.
-        if before_dispatch is not None:
-            before_dispatch()
-        for r, s in zip(runs, scenarios):
-            if manual:
-                self.queues[r["id"]] = asyncio.Queue(1)
-            self.schedule(r, self.execute(r, s))
-        return result
 
     def _prepare_runs(
         self,
@@ -1447,16 +1450,20 @@ class Workspace:
                 runs[-1]["target_account"] = self.target_labels[name]["account"]
         return runs
 
-    def _plan(self, requested, actor):
+    def _plan(self, requested, actor, expected_revision=None):
         source = self.path.read_text()
-        project = parse(source)
         revision = digest(source)
+        if expected_revision is not None and revision != expected_revision:
+            raise ValueError("The project changed. Check the published revision.")
+        project = parse(source)
         integration_revision = self.integration_revision()
         cases = []
         if requested.dataset:
             template = project.resolved.get(requested.selection)
             if template is None:
                 raise ValueError("Choose one scenario to use as a case template.")
+            if actor == "team":
+                requested = requested.model_copy(update={"attempts": template.repeats})
             dataset = self.datasets.get(requested.dataset, requested.dataset_revision)
             cases = dataset["cases"]
             scenarios = [materialize(template, dataset["name"], case) for case in cases]
@@ -1534,8 +1541,20 @@ class Workspace:
         preview["preview"] = digest([self.preview_session, requested.model_dump(), preview])
         return preview, groups, scenarios
 
-    def plan_preview(self, requested):
-        return self._plan(requested, "api")[0]
+    def plan_preview(self, requested, *, worker_revision=None):
+        actor = "team" if worker_revision is not None else "api"
+        return self._plan(requested, actor, worker_revision)[0]
+
+    def launch_worker_cases(self, key, plan, revision, before_dispatch):
+        _, groups, scenarios = self._plan(plan, "team", revision)
+        (runs,) = groups
+        if len(runs) + len(self.jobs) > 100:
+            raise ValueError("Wait for active runs to finish before approving another job.")
+        ids = [run["id"] for run in runs]
+        self._stage_launch(runs, key, digest(plan.model_dump()), ids)
+        before_dispatch()
+        self._schedule_plan(groups, scenarios)
+        return ids
 
     def _saved_plan(self, key):
         return self.db.execute(
@@ -1597,11 +1616,14 @@ class Workspace:
                     json.dumps(receipt),
                 ),
             )
+        self._schedule_plan(groups, scenarios)
+        return self.plan_status(body.key)
+
+    def _schedule_plan(self, groups, scenarios):
         lock = asyncio.Lock()
         for group in groups:
             for run, scenario in zip(group, scenarios, strict=True):
                 self.schedule(run, self._execute_plan_run(lock, run, scenario))
-        return self.plan_status(body.key)
 
     async def _execute_plan_run(self, lock, run, scenario):
         async with lock:

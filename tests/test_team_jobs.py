@@ -7,6 +7,7 @@ import pytest
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from agent_studio import storage, team_jobs
+from agent_studio.cases import DatasetCommit, DatasetImport, PlanSelection
 from agent_studio.workspace import Workspace, init
 
 
@@ -323,5 +324,92 @@ def test_worker_trace_uses_one_original_attempt_from_the_published_launch(tmp_pa
         for change in ({"target": "other"}, {"results": summary.results[::-1]}):
             with pytest.raises(ValueError):
                 read(w, scope, job, 2, summary.model_copy(update=change), "confirm", 1)
+    finally:
+        w.resources.close()
+
+
+def test_worker_cases_pin_the_private_plan_through_claim_and_recovery(tmp_path, monkeypatch):
+    key = tmp_path / "secret"
+    storage.keygen(key)
+    monkeypatch.setenv("STUDIO_KEY_FILE", str(key))
+    path = tmp_path / "worker"
+    init(path, examples=True)
+    w = Workspace(path)
+    try:
+        w.path.write_text(
+            w.path.read_text()
+            .replace("id: reschedule", "id: reschedule\n    repeats: 2")
+            .replace("Friday morning", "On {{input.day}} morning")
+            .replace("expect: Friday", "expect: '{{expect.day}}'")
+        )
+        name = "private-bookings"
+        body = DatasetImport(
+            format="csv",
+            source="id,input.day,expect.day\nprivate-a,Friday,Friday\nprivate-b,Friday,Thursday",
+        )
+        revision = w.datasets.preview(name, body)["revision"]
+        w.datasets.commit(name, DatasetCommit(**body.model_dump(), revision=revision))
+        scope, job = ("north", "demo", "dev"), uuid4()
+        spec = team_jobs.Submission(
+            version=1, revision=w.project()["revision"], selection="reschedule"
+        )
+        launch = team_jobs.launch_key(scope, job, spec.version, spec.revision)
+        plan = PlanSelection(
+            selection=spec.selection,
+            targets=["demo-fixed"],
+            dataset=name,
+            dataset_revision=revision,
+        )
+        args = (w, launch, spec, "demo-fixed")
+
+        def check_claim():
+            assert len(w.launch_ids(launch)) == 2
+            assert not w.jobs
+
+        with pytest.raises(ValueError, match="dataset revision"):
+            invalid = plan.model_copy(update={"dataset_revision": "0" * 64})
+            asyncio.run(team_jobs.execute(*args, False, pytest.fail, plan=invalid))
+        with pytest.raises(ValueError, match="project changed"):
+            stale = spec.model_copy(update={"revision": "0" * 64})
+            asyncio.run(
+                team_jobs.execute(w, launch, stale, "demo-fixed", False, pytest.fail, plan=plan)
+            )
+        assert not w.launch_ids(launch)
+        preview = w.plan_preview(plan, worker_revision=spec.revision)
+        assert preview["planned"] == 4
+        assert w.plan_preview(plan)["planned"] == 2
+        summary = asyncio.run(team_jobs.execute(*args, False, check_claim, plan=plan))
+        assert [(r.scenario, r.verdict) for r in summary.results] == [
+            ("case-row-1", "pass"),
+            ("case-row-2", "fail"),
+        ]
+        first, second = ids = w.launch_ids(launch)
+        assert [len(w.get(i)["attempts"]) for i in ids] == [2, 2]
+        assert w.get(first)["case"]["revision"] == revision
+        assert w.get(second)["case"]["id"] == "private-b"
+        assert w.get(second)["launch"]["ids"] == ids
+        trace = team_jobs.worker_trace(w, scope, job, 1, summary, "case-row-2", 2)
+        assert trace.file.model_dump() == w.trace_report(second, 2)
+        for private in ("private", "Friday", "Thursday", revision, first, second):
+            assert private not in summary.model_dump_json() + trace.model_dump_json()
+        with pytest.raises(ValueError, match="published result"):
+            team_jobs.worker_trace(w, scope, job, 1, summary, "private-b", 1)
+        with pytest.raises(ValueError, match="published result"):
+            team_jobs.worker_trace(
+                w,
+                scope,
+                job,
+                1,
+                summary.model_copy(update={"results": summary.results[::-1]}),
+                "case-row-2",
+                1,
+            )
+        w.path.write_text(w.path.read_text() + "\n")
+        monkeypatch.setattr(w, "schedule", lambda *a: pytest.fail("unexpected dispatch"))
+        for changed in (None, invalid, plan.model_copy(update={"dataset": "other"})):
+            with pytest.raises(ValueError):
+                asyncio.run(team_jobs.execute(*args, True, pytest.fail, plan=changed))
+        assert asyncio.run(team_jobs.execute(*args, True, pytest.fail, plan=plan)) == summary
+        assert w.launch_ids(launch) == ids
     finally:
         w.resources.close()

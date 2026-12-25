@@ -95,6 +95,8 @@ Datasets use the history database and follow that workspace’s storage mode. Th
 
 Plans currently use the built-in mock text targets, a maximum of 100 total attempts, and deterministic checks. They exclude simulated callers, audio and external graders. **Cancel queued runs** leaves the active run and completed evidence available. If a start response is lost, use **Retry same request** or **Find receipt** with the same request key. The [automation reference](/agent-studio/guides/automation/#case-datasets-and-launch-plans) covers CLI, REST and MCP.
 
+For team use, a worker operator can approve [one private case dataset](/agent-studio/reference/team-jobs/#run-a-private-case-dataset) for a queued template. The worker keeps the case data and can share results by row number.
+
 ## Curate a saved failure into a case
 
 After a run completes, open a graded attempt with a failed check. Choose **Create test from failure**, then **Stage dataset case**. You can stage up to 20 attempts from different runs in one browser tab. Return via **Datasets and test plans → Curate failures**. Staging and saving issue no target calls.

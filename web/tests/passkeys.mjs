@@ -244,11 +244,22 @@ try {
     await expect(
       queue.getByText("reschedule · error · inconclusive"),
     ).toBeVisible();
+    const caseJob = process.argv[4];
+    const checkCases = button("Check status for confirm " + caseJob);
+    await expect(checkCases).toBeEnabled();
+    await checkCases.press("Enter");
+    await expect(
+      queue.getByText("case-row-1 · completed · pass"),
+    ).toBeVisible();
+    await expect(
+      queue.getByText("case-row-2 · completed · pass"),
+    ).toBeVisible();
     const hidden = queue
       .locator("p")
       .filter({ hasText: "confirm · v1 · finished" });
     await hidden
       .locator("..")
+      .filter({ hasNotText: caseJob })
       .getByRole("button", { name: /Check status/ })
       .click();
     await expect(queue.getByRole("status")).toContainText("No shared summary");
