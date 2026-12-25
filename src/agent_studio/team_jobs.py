@@ -14,6 +14,7 @@ from cryptography.exceptions import InvalidTag
 from pydantic import Field, TypeAdapter
 
 from . import team_projects, team_schedule
+from .cases import PlanSelection
 from .schema import Name, Schema, digest
 from .team import connect
 from .traces import TraceFile, redacted_report
@@ -105,6 +106,8 @@ def arguments(commands):
     share.add_argument("--confirm", metavar="REVISION")
     worker.add_argument("--selection", required=True)
     worker.add_argument("--target", required=True)
+    worker.add_argument("--dataset", help="Use a worker-local case dataset with demo or demo-fixed")
+    worker.add_argument("--dataset-revision", help="Exact saved revision for --dataset")
     worker.add_argument("--recover", action="store_true")
     worker.add_argument(
         "--retain-days",
@@ -343,6 +346,13 @@ def launch_key(scope, job, version, revision):
     return "team/" + digest([*scope, job.hex, version, revision])
 
 
+def worker_labels(run, row):
+    if case := run.get("case"):
+        # Keep dataset names, revisions and stable case identifiers on the worker.
+        return case["template"], f"case-row-{row}"
+    return run["launch"]["selection"], run["scenario"]["id"]
+
+
 def worker_trace(w, scope, job, version, summary, scenario, attempt):
     if not w.encrypted:
         raise ValueError("Use a dedicated encrypted worker workspace.")
@@ -350,17 +360,16 @@ def worker_trace(w, scope, job, version, summary, scenario, attempt):
     invalid = "Check the worker workspace, job and scenario against the published result."
     if len(ids) != len(summary.results):
         raise ValueError(invalid)
-    for run_id, outcome in zip(ids, summary.results, strict=True):
+    for row, (run_id, outcome) in enumerate(zip(ids, summary.results, strict=True), 1):
         if outcome.scenario != scenario:
             continue
         run = w.get(run_id)
         if (
             run["actor"] != "team"
             or run["launch"]["ids"] != ids
-            or run["launch"]["selection"] != summary.selection
+            or worker_labels(run, row) != (summary.selection, scenario)
             or run["revision"] != summary.revision
             or run["target"] != summary.target
-            or run["scenario"]["id"] != scenario
             or run["execution"] != outcome.execution
             or run["original_verdict"] != outcome.verdict
         ):
@@ -446,6 +455,8 @@ def process(
     until=None,
     approved=None,
     retain_days=None,
+    dataset=None,
+    dataset_revision=None,
 ):
     import psycopg
 
@@ -453,6 +464,14 @@ def process(
         raise ValueError("Choose 1 to 3650 days for local retention.")
 
     TypeAdapter(Name).validate_python(target, strict=True)
+    plan = None
+    if dataset is not None or dataset_revision is not None:
+        plan = PlanSelection(
+            selection=selection,
+            targets=[target],
+            dataset=dataset,
+            dataset_revision=dataset_revision,
+        )
     if (at is None) != (until is None) or (recover and at is not None):
         raise ValueError("Use --at and --until together, without --recover.")
     scope = (organization, project, environment)
@@ -474,7 +493,7 @@ def process(
                 raise ValueError("Check the approved selection and published version.")
             if at is not None:
                 db.rollback()
-                team_schedule.schedule(w, job, scope, spec, target, at, until, retain_days)
+                team_schedule.schedule(w, job, scope, spec, target, at, until, retain_days, plan)
                 return
             if approved and approved[:2] != (spec.version, spec.revision):
                 raise ValueError("Scheduled approval no longer matches this job.")
@@ -482,7 +501,14 @@ def process(
             key = launch_key(scope, job, version, spec.revision)
             summary = asyncio.run(
                 execute(
-                    w, key, spec, target, recover, db.commit, approved[2:] if approved else None
+                    w,
+                    key,
+                    spec,
+                    target,
+                    recover,
+                    db.commit,
+                    approved[2:] if approved else None,
+                    plan=plan,
                 )
             )
         payload = seal(cipher, scope, job, version, summary) if share else None
@@ -507,7 +533,7 @@ def process(
     print(Receipt(id=job.hex, state="finished", version=version, summary=summary).model_dump_json())
 
 
-async def execute(w, key, spec, target, recover, commit, window=None):
+async def execute(w, key, spec, target, recover, commit, window=None, *, plan=None):
     def check_window():
         if window and not window[0] <= time.time() < window[1]:
             raise ValueError("Outside the approved window. Check job status before recovery.")
@@ -520,39 +546,47 @@ async def execute(w, key, spec, target, recover, commit, window=None):
     check_window()
     if not target:
         raise ValueError("Choose an explicit worker target.")
-    saved = w.db.execute("SELECT ids FROM requests WHERE key=?", (key,)).fetchone()
-    if saved:
+    if plan and (not plan.dataset or plan.selection != spec.selection or plan.targets != [target]):
+        raise ValueError("Check the case plan against the approved job.")
+    ids = w.launch_ids(key, digest(plan.model_dump()) if plan else None)
+    if ids:
         # A restored queue can reopen an older claim. Hold evidence until the new confirmation.
         team_schedule.prepare(w)
         with w.db:
             w.db.execute("DELETE FROM team_expiry WHERE key=?", (key,))
-        ids = json.loads(saved[0])
     elif recover:
         raise ValueError("No saved launch in this workspace. Never restart an uncertain job.")
     else:
-        ids = w.launch(
-            spec.selection,
-            "",
-            target,
-            False,
-            key,
-            actor="team",
-            revision=spec.revision,
-            before_dispatch=before_dispatch,
-        )
+        if plan:
+            ids = w.launch_worker_cases(key, plan, spec.revision, before_dispatch)
+        else:
+            ids = w.launch(
+                spec.selection,
+                "",
+                target,
+                False,
+                key,
+                actor="team",
+                revision=spec.revision,
+                before_dispatch=before_dispatch,
+            )
         await asyncio.gather(*(w.jobs[i] for i in ids), return_exceptions=True)
     results = []
-    for run_id in ids:
+    for row, run_id in enumerate(ids, 1):
         try:
             run = w.get(run_id)
         except ValueError:
             raise ValueError(
                 "Local worker evidence unavailable. Check retention and job status before recovery."
             ) from None
+        selection, scenario = worker_labels(run, row)
         if (
-            run["target"] != target
+            run["actor"] != "team"
+            or run["launch"]["ids"] != ids
+            or run["target"] != target
             or run["revision"] != spec.revision
-            or run["launch"]["selection"] != spec.selection
+            or selection != spec.selection
+            or bool(run.get("case")) != bool(plan)
         ):
             raise ValueError("Worker evidence does not match the approved job.")
         if run["busy"]:
@@ -560,7 +594,7 @@ async def execute(w, key, spec, target, recover, commit, window=None):
             run = w.get(run_id)
         results.append(
             Outcome(
-                scenario=run["scenario"]["id"],
+                scenario=scenario,
                 execution=run["execution"],
                 verdict=run["original_verdict"],
             )

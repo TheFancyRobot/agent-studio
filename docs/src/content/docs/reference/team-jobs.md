@@ -97,6 +97,30 @@ The command processes one job. Expect a JSON receipt containing `finished` and t
 
 For an automatic end to local history, [set a retention period](#expire-local-worker-history) before approving the job. The default keeps history.
 
+## Run a private case dataset
+
+Only the worker operator can select cases. A team member queues one published scenario. The operator can run that template against one exact worker-local dataset revision and one built-in mock text target, `demo` or `demo-fixed`. Use a separate job for a second target. Suites, audio, simulated callers, model checks and external evaluators are unavailable for case jobs.
+
+1. In the dedicated workspace, follow the [booking case example](/agent-studio/guides/write-a-test/#run-a-versioned-set-of-cases) through **Save revision**. Preview the resolved rows for one target without starting the plan. Check each caller turn and expectation in order. Copy the full revision from [`dataset_preview` or `datasets`](/agent-studio/guides/automation/#case-datasets-and-launch-plans). Stop the workspace server.
+2. Have the operator [publish the reviewed template](/agent-studio/reference/team-projects/#publish-and-verify-a-version) from this workspace. Queue `reschedule` at that version. Review the job ID, template and repeat count. The worker uses the published number of attempts for each row. Up to 100 total attempts can run, one at a time.
+3. Set `job` to this new ID and `revision` to the 64-character dataset revision. Use the worker environment from [Approve a job](#approve-a-job-on-the-worker).
+
+   ```sh
+   "$studio" team work "$job" --workspace "$worker/workspace" \
+     --organization clinic --project booking --environment sandbox \
+     --selection reschedule --target demo-fixed \
+     --dataset booking-days --dataset-revision "$revision"
+   ```
+
+Expect two passes. The labels `case-row-1` and `case-row-2` refer to the saved preview in case ID order, starting at one. For example, `day-10` sorts before `day-2`. Row positions can change between revisions. To compare matching cases, use the worker’s local launch history. With [summary sharing](#set-an-organizations-sharing-policy), readers can see row positions and outcomes. The dataset name, revision, case IDs, values and tags stay on the worker. For a [redacted trace](#share-a-redacted-trace), use the shared label such as `--scenario case-row-2`.
+
+To schedule, add [both window options](#schedule-one-worker-approval). Check the dataset and exact revision in `team scheduled`. For recovery, keep both dataset options, remove the window options and append `--recover`. Changing the dataset or revision fails. Finish or remove pending case approvals before downgrading the worker. Expiring the runs leaves the source dataset in the encrypted workspace.
+
+If the worker reports **Job state unconfirmed**, check the original job ID. Two local tests interrupted the connection after PostgreSQL saved a change.
+
+- **Running.** After confirming the original worker stopped, [recover on that worker](#recover-without-repeating-a-call). In the first test the worker lost the response to its claim. Studio had staged 12 rows but started no attempts. Recovery kept all 12 run IDs and reported each row as an execution error with an inconclusive verdict.
+- **Finished.** Read the saved result. In a second test the database committed the result before the connection dropped. The worker kept the 12 runs without scheduling local expiry, even with `--retain-days 1`. A repeat approval and a recovery attempt both refused to run. Follow the [worker retention guidance](#expire-local-worker-history) and account for that local history separately.
+
 ## Schedule one worker approval
 
 For a future run, submit a fresh job. Use the same operator approval command with both a start time and an exclusive deadline. The example derives a window from the worker’s clock, opening in one minute and closing in eleven minutes. The scheduled job stays queued on the server. It can still be cancelled there.
@@ -136,6 +160,18 @@ Use separate jobs on `demo-fixed` in a disposable team and encrypted worker work
 | Edit the worker’s copy of the published YAML | The revision check stops the launch. Restore the reviewed copy before testing another job. |
 
 Expect zero new local runs in all five cases. Cancel any leftover queued jobs on the server. Then approve a fresh job and dispatch within the window. Check that only one suite ran and a second dispatch reports **No job due.** With [summary sharing](#limit-an-environments-summaries) disabled before pickup, only the worker has the result. After restoring a worker backup, inspect `team scheduled` and remove old approvals before enabling dispatch.
+
+### Check recovery on separate hosts
+
+Use an isolated test queue and the `demo-fixed` target. Back up the encrypted workspace. Protect the worker and organization keys separately. Stop the original worker before using a restored copy. Check the server’s job state and compare the ID, revision and approval window with the worker’s records before dispatch. Restoring an old queue alone can make completed work look eligible again.
+
+In a local rehearsal, a PostgreSQL 19 queue and two workers ran on separate Ubuntu virtual machines on one Mac. Each used a separate disk. The workers verified the database certificate. The test used a private 12-row dataset with eight expected passes and four deliberate failures.
+
+- **Worker restart.** The worker refused early dispatch. Its virtual machine stalled on restart. A copy of the stopped disk retained the scheduled approval and zero runs. With the original worker offline, the restored worker dispatched once inside the window. Another dispatch and repeated approval added no runs.
+- **Database outage.** PostgreSQL stopped after the second worker claimed a job. When the database returned, the server showed **Running**. Recovery rejected another worker and an incorrect dataset revision. The original worker recovered all 12 results. Its 24 run IDs across two jobs stayed the same. Local expiry for the interrupted job began only after confirmation.
+- **Older backup.** An isolated database restore returned two finished jobs and the interrupted job as **Queued**. The queued ID was ineligible for `--recover`. The test checked the prior run IDs and repeated the exact mock approval on a copy of the original workspace. All three receipts matched and no new runs appeared.
+
+For a paid or external target, stop if you cannot reconcile the queue, worker history and provider record. A queued ID in an older backup is insufficient evidence that the call never started.
 
 ## Submit from a service
 

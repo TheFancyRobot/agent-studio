@@ -200,9 +200,11 @@ def test_team_passkey_lifecycle():
                 time.sleep(0.1)
         else:
             pytest.fail("Team server unavailable")
-        asyncio.run(verify_service_access(lab, studio, client))
+        case_job = asyncio.run(verify_service_access(lab, studio, client))
         subprocess.run(
-            ["node", "web/tests/passkeys.mjs", ORIGIN, lab / "code"], check=True, timeout=50
+            ["node", "web/tests/passkeys.mjs", ORIGIN, lab / "code", case_job],
+            check=True,
+            timeout=50,
         )
         assert client.post("/begin", json={"code": code}).status_code == 401
         with team.connect("agent-studio") as db:
@@ -682,7 +684,9 @@ async def verify_service_access(lab, studio, client):
         assert not result.is_error and result.structured_content == data
         result = await agent.call_tool("check_access", scope)
         assert not result.is_error and result.content[0].text == "true"
-        pending = await verify_jobs(agent, studio, cmd[7:], target, data, lab, client, auth)
+        pending, case_job = await verify_jobs(
+            agent, studio, cmd[7:], target, data, lab, client, auth
+        )
         with team.connect("agent-studio") as db:
             db.execute("UPDATE studio.service_keys SET revoked_at=now()")
         with team.connect("agent-studio-worker") as db:
@@ -700,11 +704,13 @@ async def verify_service_access(lab, studio, client):
         subprocess.run, cmd, capture_output=True, check=False, text=True
     )
     assert result.returncode == 1 and result.stdout.strip() == "Denied"
+    return case_job
 
 
 async def verify_jobs(agent, studio, flags, target, catalog, lab, client, auth):
     import psycopg
 
+    from agent_studio.cases import DatasetCommit, DatasetImport
     from agent_studio.storage import keygen
     from agent_studio.workspace import Workspace
 
@@ -736,6 +742,7 @@ async def verify_jobs(agent, studio, flags, target, catalog, lab, client, auth):
     )
     assert client.post(path, json={**spec, "revision": "0" * 64}, headers=auth).status_code == 404
     assert client.post(path, json={**spec, "target": "other"}, headers=auth).status_code == 404
+    assert client.post(path, json={**spec, "dataset": "private"}, headers=auth).status_code == 404
     assert client.post(path.replace("north", "south"), json=spec, headers=auth).status_code == 404
     client.headers["Origin"] = ORIGIN
     worker_key = lab / "workspace-key"
@@ -1060,8 +1067,44 @@ async def verify_jobs(agent, studio, flags, target, catalog, lab, client, auth):
         w = Workspace(workspace)
         try:
             assert w.db.execute("SELECT count(*) FROM runs").fetchone()[0] == before - 2
+            rows = DatasetImport(format="csv", source="id\nprivate-a\nprivate-b")
+            revision = w.datasets.preview("private", rows)["revision"]
+            w.datasets.commit("private", DatasetCommit(**rows.model_dump(), revision=revision))
         finally:
             w.resources.close()
+    cases = {**args, "job": uuid4().hex}
+    assert not (
+        await agent.call_tool("submit_job", {**cases, **spec, "selection": "confirm"})
+    ).is_error
+    approve = [*work[:2], cases["job"], *work[3:], "confirm", "--dataset", "private"]
+    await run(*approve, expected=2)
+    await run(*approve, "--dataset-revision", "0" * 64, expected=2)
+    await run(*approve, "--dataset-revision", revision, "--target", "chat", expected=2)
+    assert (await agent.call_tool("job_status", cases)).structured_content["state"] == "queued"
+    assert "Scheduled" in await run(
+        *approve,
+        "--dataset-revision",
+        revision,
+        "--at",
+        "2090-01-01T14:00:00Z",
+        "--until",
+        "2090-01-01T15:00:00Z",
+    )
+    [approval] = json.loads(await run(*listing))
+    assert approval["dataset"] == "private" and approval["dataset_revision"] == revision
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("STUDIO_KEY_FILE", str(worker_key))
+        w = Workspace(workspace)
+        try:
+            with w.db:
+                w.db.execute("UPDATE team_schedule SET due=0")
+        finally:
+            w.resources.close()
+    receipt = json.loads(await run(*dispatch))
+    assert (await agent.call_tool("job_status", cases)).structured_content == receipt
+    assert "private" not in json.dumps(receipt) and revision not in json.dumps(receipt)
+    assert [r["scenario"] for r in receipt["summary"]["results"]] == ["case-row-1", "case-row-2"]
+    assert "No job due" in await run(*dispatch)
     assert (await agent.call_tool("job_status", args)).structured_content == done
     assert (await agent.call_tool("submit_job", {**args, **spec})).structured_content[
         "state"
@@ -1073,6 +1116,7 @@ async def verify_jobs(agent, studio, flags, target, catalog, lab, client, auth):
     restricted = (await agent.call_tool("recent_jobs", target)).structured_content
     assert restricted == {"can_start": True, "can_cancel": True, "can_read": False, "jobs": []}
     assert (await agent.call_tool("job_status", args)).is_error
+    assert (await agent.call_tool("job_status", cases)).is_error
     assert (await agent.call_tool("job_trace", lost)).is_error
     other = {**args, "job": uuid4().hex}
     assert not (await agent.call_tool("submit_job", {**other, **spec})).is_error
@@ -1106,7 +1150,7 @@ async def verify_jobs(agent, studio, flags, target, catalog, lab, client, auth):
     }
     pending = uuid4().hex
     assert not (await agent.call_tool("submit_job", {**args, **spec, "job": pending})).is_error
-    return pending
+    return pending, cases["job"]
 
 
 def test_rejected_sign_ins_have_fixed_diagnostics(caplog, monkeypatch):
