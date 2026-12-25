@@ -15,7 +15,7 @@ A separate rehearsal created a virtual passkey and encrypted catalog with the #5
 
 Before adding migration 006, stop the team server, workers and dispatch timers. Save a database backup and keep the organization keys separately. Preserve the database role setup. A [single-database dump](https://www.postgresql.org/docs/current/app-pgdump.html) omits cluster roles.
 
-Restore into a new database with matching role names and start the old build in isolation with the matching organization key. Check an existing sign-in, a known catalog version and both an allowed and a denied request before reconnecting workers. In a disposable PostgreSQL 19 rehearsal, restoring a pre-006 backup into a fresh cluster preserved those checks. The snapshot did not contain jobs submitted after backup.
+Restore into a new database with matching role names. [Reconcile later access changes](#reconcile-access-before-reconnecting) before starting the old build in isolation with the matching organization key. Check an existing sign-in, a known catalog version and both an allowed and a denied request before reconnecting workers. In a disposable PostgreSQL 19 rehearsal, restoring a pre-006 backup into a fresh cluster preserved those checks. The snapshot did not contain jobs submitted after backup.
 
 Keep the original worker workspace if you reapply the migration and need to recover job evidence. In the rehearsal, explicitly resubmitting the same job ID, scope and catalog revision to that worker reused both saved run IDs without invoking the target again. A restored database or a new worker workspace cannot establish whether a post-backup provider call ran.
 
@@ -30,6 +30,17 @@ In a separate PostgreSQL 19.0 rehearsal, the 010 backup restored without a human
 In the same lab, a migration 012 backup with a decision restored without trace sharing. Applying 013 left it off. After an operator [shared a trace](#share-a-redacted-trace), restoring the 013 backup preserved the trace, decision, original summary and queued job. The previous server could read the summary and decision on the new schema. Check sharing settings after a restore. Clearing the summary removes both attachments.
 
 For [reviewer assignment](#assign-a-reviewer), the 013 backup restored without assignments. Applying 014 left them off. Restoring the enabled 014 database kept the assignment, decision, trace, worker results and queued job. The earlier server could still show the decision and trace. Confirm the intended reviewer’s access before reopening the queue.
+
+### Reconcile access before reconnecting
+
+A backup can restore a session, grant, invitation or service key that was revoked later. Compare the restore with a trusted record kept separately from the backup. The restored history ends at the snapshot. Reapply later suspensions, [passkey resets](/agent-studio/reference/passkeys/#recover-a-lost-or-exposed-passkey), key revocations, grant changes and sharing restrictions while isolated. Keep clients, workers and timers disconnected if you cannot confirm the intended access.
+
+Try this with the disposable [reviewer assignment](#assign-a-reviewer) and [shared trace](#share-a-redacted-trace) examples. Use a fictional service with a [test key](/agent-studio/reference/team-access/#rotate-a-service-key-with-the-cli) that can read the sandbox catalog and passes the sandbox `run.start` check.
+
+1. With Alice signed in, stop the team server and workers. Take a backup. Then [disable Alice](/agent-studio/reference/team-access/#try-a-grant) using **her user ID** in place of the example service ID. Revoke the test key. Record both changes separately.
+2. Restore the earlier backup into another isolated database. Check that the operator and server point to the restored copy. Reapply both changes there before starting the test server on the original HTTPS origin. Keep dispatch stopped.
+3. Refresh Alice’s original browser. Expect a sign-in prompt and no results. Check the revoked key [over HTTPS](/agent-studio/reference/team-access/#check-a-service-over-https). Expect **Denied** in the sandbox and no catalog access.
+4. Only in this exercise, set Alice’s `disabled` flag back to `false`. Refresh the page. Her previous session must still be invalid. Sign in again with her original test passkey. Verify the job ID, results, assignment, review and trace. The service key must still be denied.
 
 ## Prepare the queue
 
