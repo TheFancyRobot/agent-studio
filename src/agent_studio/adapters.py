@@ -248,6 +248,7 @@ class Pipecat:
         self.client = None
 
     async def start(self):
+        from pipecat.audio.utils import is_silence
         from pipecat.evals.client import EvalClient, EvalClientParams
         from pipecat.evals.events import EvalEventStream
         from pipecat.evals.results import EvalTrace
@@ -272,7 +273,7 @@ class Pipecat:
 
                     async def received(frame):
                         # A short correction can enter and leave the queue between quiet checks.
-                        if any(frame.audio):
+                        if frame.audio and not is_silence(frame.audio):
                             self._stream.draining = True
                         await push(frame)
 
@@ -293,7 +294,9 @@ class Pipecat:
                 # The recognizer can finish a phrase while the bot is still speaking
                 # or Pipecat is pacing the rest of a buffered reply into recognition.
                 return (
-                    super().bot_transcribed and not self.bot_speaking and not any(self.queued_audio)
+                    super().bot_transcribed
+                    and not self.bot_speaking
+                    and (not self.queued_audio or is_silence(self.queued_audio))
                 )
 
             def input_sent(self):

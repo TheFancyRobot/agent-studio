@@ -144,7 +144,9 @@ For HTTP, set `STUDIO_STT_URL` to the base URL of your compatible transcription 
 
 The bot must support bidirectional audio and forward its synthesized output through the eval transport. Studio labels the LLM draft **Generated reply** and the separately recognized speech **Agent · transcribed audio**. Agent text checks use the latter. Recognition errors can change a verdict. Missing audio does not fall back to the generated draft.
 
-A long pause can split one reply into several transcript events. Studio waits while the bot reports that it is speaking, while recognition or a tool is pending and, with Pipecat 1.19.0, while the input buffer still contains nonzero audio. The turn deadline still applies. If your bot pauses before a correction, keep the speaking signal active through the pause. Confirm that both phrases appear on the same turn and that a check for the correction cites the later event.
+A long pause can split one reply into several transcript events. Studio waits for the bot to stop speaking, for recognition to finish and for outstanding tools to return. With Pipecat 1.19.0 it also waits for buffered audio above Pipecat’s silence threshold. If a turn times out after the last words, check the bot’s stop signal and any continuing background audio.
+
+For a spoken correction, keep the speaking signal active through the pause. Confirm that both phrases appear on the same turn and that a check for the correction cites the later event.
 
 ### Review call audio
 

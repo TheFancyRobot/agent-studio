@@ -621,14 +621,31 @@ async def speaking_bot(monkeypatch):
     return bot, bot.client._transport().input()
 
 
-async def queue_correction(inbound):
+async def queue_audio(inbound, sample=b"\x01\x08"):
     from importlib.metadata import version
 
     from pipecat.frames.frames import InputAudioRawFrame
 
     if version("pipecat-ai") != "1.19.0":
         pytest.skip("The buffer observer is specific to Pipecat 1.19.0")
-    await inbound.push_audio_frame(InputAudioRawFrame(b"\x01\x08" * 640, 16000, 1))
+    await inbound.push_audio_frame(InputAudioRawFrame(sample * 640, 16000, 1))
+
+
+async def test_quiet_packets_do_not_extend_the_turn(speaking_bot):
+    bot, inbound = speaking_bot
+    first = True
+
+    async def next_event(_):
+        nonlocal first
+        if first:
+            first = False
+            return {"type": "response", "text": "Friday"}
+        assert not inbound._bot_pcm, "A quiet packet extended the turn"
+        await queue_audio(inbound, b"\x04\x00")
+        raise TimeoutError
+
+    bot.stream.next_any = next_event
+    assert [e.text async for e in bot.turn("When?")] == ["Friday"]
 
 
 @pytest.mark.parametrize("pause", ["speaking", "buffered", "between_polls"])
@@ -644,7 +661,7 @@ async def test_pause_in_a_spoken_reply(pause, speaking_bot):
             bot.stream.rtvi_message_to_event({"type": "bot-stopped-speaking"})
         else:
             # The stop message can arrive ahead of the paced correction.
-            await queue_correction(inbound)
+            await queue_audio(inbound)
             if pause == "buffered":
                 yield None
             inbound._bot_pcm[:] = bytes(1280)
@@ -675,7 +692,7 @@ async def test_queued_correction_precedes_missed_interruption(speaking_bot, monk
         await append(event)
         if event["type"] == "studio_dispatch":
             bot.stream.append = append
-            await queue_correction(inbound)
+            await queue_audio(inbound)
             inbound._bot_pcm.clear()
             await append({"type": "response", "text": "Correction, Monday"})
 
