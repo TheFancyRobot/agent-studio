@@ -392,7 +392,9 @@ export function Accounts({
                 </button>
                 <button
                   aria-describedby={
-                    action === "remove" ? "removal-key" : undefined
+                    action === "remove"
+                      ? "removal-impact removal-key"
+                      : undefined
                   }
                   className={
                     action === "remove" ? "btn btn-error" : "btn btn-primary"

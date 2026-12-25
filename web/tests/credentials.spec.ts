@@ -78,6 +78,10 @@ test("manage and remove actions identify the account and explain affected tests"
   await expect(button(page, "Cancel")).toHaveAccessibleDescription(
     /only the inactive saved copy.*server connection stays active/i,
   );
+  const confirm = button(page, "Remove account");
+  await expect(confirm).toHaveAccessibleDescription(
+    /server connection stays active.*provider key remains valid/i,
+  );
   await button(page, "Cancel").click();
   await expect(overridden).toBeFocused();
   await button(page, "Remove vapi.qa").click();
@@ -89,10 +93,9 @@ test("manage and remove actions identify the account and explain affected tests"
     /targets unavailable.*Affected scenario defaults: 1\. Affected suites: 1\./,
   );
   await page.keyboard.press("Tab");
-  const confirm = button(page, "Remove account");
   await expect(confirm).toBeFocused();
   await expect(confirm).toHaveAccessibleDescription(
-    /provider key remains valid/,
+    /Affected scenario defaults: 1\. Affected suites: 1\..*provider key remains valid/,
   );
   await confirm.press("Enter");
   await expect(overridden).toBeFocused();
