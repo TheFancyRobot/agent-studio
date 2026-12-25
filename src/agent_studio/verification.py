@@ -198,6 +198,16 @@ def voice_measurements(run):
     return (mode, run["target"], run["adapter"], fixture, version, seed), replies, stages
 
 
+def percentiles(values):
+    ordered = sorted(values)
+    n = len(ordered)
+    return {
+        "count": n,
+        "p50": ordered[ceil(n * 0.5) - 1] if n else None,
+        "p95": ordered[ceil(n * 0.95) - 1] if n else None,
+    }
+
+
 def voice_timing_comparison(rows, measurements):
     if not measurements:
         return None
@@ -214,15 +224,10 @@ def voice_timing_comparison(rows, measurements):
         current.append(after)
 
     def summarize(members):
-        stages = {}
-        for key in VOICE_TIMING_STAGES:
-            values = sorted(value for _, _, samples in members for value in samples[key])
-            n = len(values)
-            stages[key] = {
-                "count": n,
-                "p50": values[ceil(n * 0.5) - 1] if n else None,
-                "p95": values[ceil(n * 0.95) - 1] if n else None,
-            }
+        stages = {
+            key: percentiles(value for _, _, samples in members for value in samples[key])
+            for key in VOICE_TIMING_STAGES
+        }
         return {"replies": sum(replies for _, replies, _ in members), "stages": stages}
 
     return [
@@ -250,8 +255,10 @@ def release_trends(runs):
     cohorts = {}
     for run in runs:
         scenario = run["scenario"]
-        policy = run["policy"]
-        if not any(check["kind"] == "judge" for check in policy["checks"]):
+        # A later regrade can occupy grades[0] after the original grading was interrupted.
+        policy = run["policy"] if run["graded"] else None
+        verdicts = run["verdicts"] if run["graded"] else []
+        if policy and not any(check["kind"] == "judge" for check in policy["checks"]):
             policy = {key: value for key, value in policy.items() if key not in {"judge", "prompt"}}
         criterion = digest(
             [
@@ -277,7 +284,9 @@ def release_trends(runs):
             "metric": "original-attempt-verdict-v1",
         }
         cohort_id = digest([key, run["speech"], run["caller"], run["tools"]])
-        cohort = cohorts.setdefault(cohort_id, {**key, "id": cohort_id, "releases": {}})
+        cohort = cohorts.setdefault(
+            cohort_id, {**key, "id": cohort_id, "graded": bool(run["graded"]), "releases": {}}
+        )
         release = cohort["releases"].setdefault(
             run["change"],
             {
@@ -285,22 +294,36 @@ def release_trends(runs):
                 "latest": run["started"],
                 "runs": [],
                 "planned": 0,
+                "missing": 0,
+                "unjudged": 0,
+                "errors": 0,
+                "cancelled": 0,
+                "reply_ms": [],
                 "passed": 0,
                 "failed": 0,
                 "inconclusive": 0,
             },
         )
-        release["runs"].append({"id": run["id"], "has_attempts": bool(run["verdicts"])})
+        release["runs"].append({"id": run["id"], "has_attempts": bool(run["attempted"])})
         release["planned"] += scenario["repeats"]
-        for verdict in run["verdicts"]:
+        release["missing"] += scenario["repeats"] - run["attempted"]
+        release["unjudged"] += run["attempted"] - len(verdicts)
+        release["errors"] += run["execution"] == "error"
+        release["cancelled"] += run["execution"] == "cancelled"
+        release["reply_ms"].extend(run["reply_ms"])
+        for verdict in verdicts:
             bucket = {"pass": "passed", "fail": "failed", "inconclusive": "inconclusive"}.get(
-                verdict
+                verdict, "unjudged"
             )
-            if bucket:
-                release[bucket] += 1
+            release[bucket] += 1
     for cohort in cohorts.values():
         series = list(cohort["releases"].values())
         for item in series:
+            times = item["reply_ms"]
+            item["reply_ms"] = {
+                "replies": len(times),
+                **percentiles(t for t in times if type(t) is int and t >= 0),
+            }
             item["unstable"] = bool(item["passed"] and item["failed"])
         cohort["releases"] = series
     return list(cohorts.values())

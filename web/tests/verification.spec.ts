@@ -197,14 +197,26 @@ for (const theme of ["light", "dark"] as const) {
       await route.fulfill({ response, json: run });
     });
     await page.goto("/#" + after[1]);
-    await page.getByRole("button", { name: "Compare launches" }).press("Enter");
     const dialog = page.getByRole("dialog", {
       name: "Compare launches · " + selection,
     });
+    const input = dialog.getByLabel(/Baseline run ID/);
+    const announcement = dialog.locator('[aria-live="polite"]');
+    await page.route(
+      "**/api/runs/*/regressions?*",
+      async (route) => {
+        await input.focus();
+        await expect(announcement).toBeEmpty();
+        await route.continue();
+      },
+      { times: 1 },
+    );
+    await page.getByRole("button", { name: "Compare launches" }).press("Enter");
     await expect(dialog.getByText("regressed", { exact: true })).toBeVisible();
     await expect(
-      dialog.getByRole("status", { name: "Launch comparison summary" }),
+      announcement.getByRole("heading", { name: /^Launch comparison summary/ }),
     ).toContainText("1 regressed · 0 recovered · 2 of 2 comparable");
+    await expect(input).toBeFocused();
     const download = page.waitForEvent("download");
     const exportButton = dialog.getByRole("button", { name: "Export JSON" });
     await exportButton.press("Enter");
@@ -223,7 +235,6 @@ for (const theme of ["light", "dark"] as const) {
     await page.screenshot({
       path: "test-results/regressions-" + theme + ".png",
     });
-    const input = dialog.getByLabel(/Baseline run ID/);
     await input.fill(after[0]);
     await expect(exportButton).toHaveCount(0);
     await expect(
@@ -255,6 +266,7 @@ for (const theme of ["light", "dark"] as const) {
     });
     await input.press("Enter");
     await expect(dialog).toContainText("Mixed · 1 of 3 passed · 1 missing");
+    await expect(announcement).toHaveCount(0);
     await expect(dialog).toContainText(
       "Attempt 1 · Provider version · retell-v3",
     );
@@ -432,19 +444,31 @@ test("find regressions in a large launch and return to the selected original res
   await page.goto("/#" + after[1]);
   await page.getByRole("button", { name: "Compare launches" }).press("Enter");
   const review = page.getByRole("dialog", { name: /Compare launches/ });
-  await expect(
-    review.getByRole("status", { name: "Launch comparison summary" }),
-  ).toContainText(
-    "8 regressed · 3 recovered · 96 of 100 comparable · 4 unmatched",
+  const summary = review.getByRole("heading", {
+    name: /^Launch comparison summary/,
+  });
+  await expect(summary).toHaveText(
+    "Launch comparison summary 8 regressed · 3 recovered · 96 of 100 comparable · 4 unmatched",
   );
+  await expect(
+    review.getByText(
+      `Baseline ${before[0].slice(0, 8)} → Current ${after[0].slice(0, 8)}`,
+    ),
+  ).toBeVisible();
+  await expect(summary).toBeFocused();
+  await expect(summary.locator("..")).toHaveAttribute("aria-live", "off");
+  const count = review.getByText(/^Showing \d+ of 100 scenarios$/);
+  await expect(count).toHaveAttribute("aria-live", "off");
   const matched = review
     .getByRole("heading", { name: "Scenarios in both launches" })
     .locator("..");
   await expect(matched.getByRole("listitem").first()).toContainText(
     "regressed",
   );
+  await review.getByLabel("Show results").focus();
   await review.getByLabel("Show results").selectOption("unmatched");
-  await expect(review.getByText("Showing 4 of 100 scenarios")).toBeVisible();
+  await expect(count).toHaveAttribute("aria-live", "polite");
+  await expect(count).toHaveText("Showing 4 of 100 scenarios");
   await expect(review.getByText("Absent", { exact: true })).toHaveCount(4);
   await review.getByLabel("Show results").selectOption("regressed");
   await expect(review.getByText("Showing 8 of 100 scenarios")).toBeVisible();
@@ -453,9 +477,30 @@ test("find regressions in a large launch and return to the selected original res
   const result = review.getByRole("button", {
     name: "Current for reschedule, demo, failed",
   });
-  await result.press("Enter");
+  let resume!: () => void;
+  const waiting = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  await page.route(
+    "**/api/runs/" + after[0],
+    async (route) => {
+      await waiting;
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  try {
+    await result.press("Enter");
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Opening run…" }),
+    ).toBeFocused();
+  } finally {
+    resume();
+  }
   await expect(page).toHaveURL("/#" + after[0] + "?grade=1&attempt=1");
-  await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Reschedule an appointment" }),
+  ).toBeFocused();
   await expect(
     page.getByRole("button", {
       name: /Expected day = Friday. Received Thursday/,

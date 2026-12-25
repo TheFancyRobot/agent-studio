@@ -1,5 +1,4 @@
-import type { Acoustics } from "./types";
-import type { Run } from "./types";
+import type { Acoustics, Percentiles, Run } from "./types";
 
 const stages = [
   ["caller_prepare_ms", "Prepare caller audio"],
@@ -98,10 +97,9 @@ export function VoiceTiming({
   );
 }
 
-type StageSummary = { count: number; p50: number | null; p95: number | null };
 type TimingSummary = {
   replies: number;
-  stages: Record<(typeof stages)[number][0], StageSummary>;
+  stages: Record<(typeof stages)[number][0], Percentiles>;
 };
 
 export type VoiceTimingCohort = {

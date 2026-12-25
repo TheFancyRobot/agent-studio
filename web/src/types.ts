@@ -172,6 +172,12 @@ export type Grade = {
   attempts: { checks: Result[]; verdict: string }[];
   verdict: string;
 };
+export type Percentiles = {
+  count: number;
+  p50: number | null;
+  p95: number | null;
+};
+
 export type VoiceTimingSample = {
   definition: string;
   clock: string;

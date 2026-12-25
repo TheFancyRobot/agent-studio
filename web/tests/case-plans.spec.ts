@@ -333,7 +333,7 @@ test("optionally follow the booking walkthrough and resume without running again
   await expect(
     page
       .getByRole("dialog", { name: /Compare launches/ })
-      .getByRole("status", { name: "Launch comparison summary" }),
+      .getByRole("heading", { name: /^Launch comparison summary/ }),
   ).toContainText("1 regressed");
 });
 
@@ -465,7 +465,29 @@ test("inspect one trend and return to its original evidence link", async ({
   await expect(
     trends.getByText(/1 of 1 decisive attempts passed · 1 planned/),
   ).toBeVisible();
-  const evidence = trends.getByRole("button", { name: new RegExp(id) });
+  const run = await (await request.get("/api/runs/" + id)).json();
+  const times = run.attempts[0].events
+    .filter((event: { kind: string }) => event.kind === "agent")
+    .map((event: { latency_ms: number }) => event.latency_ms)
+    .sort((a: number, b: number) => a - b);
+  expect(times).toHaveLength(2);
+  for (const colorScheme of ["dark", "light"] as const) {
+    await page.emulateMedia({ colorScheme });
+    await expect(
+      trends.getByText(
+        `Reply time · 2 of 2 measured · p50 ${times[0]} ms · p95 ${times[1]} ms`,
+        { exact: true },
+      ),
+    ).toBeVisible();
+    expect(
+      await dialog.evaluate((node) => node.scrollWidth <= node.clientWidth),
+    ).toBe(true);
+  }
+  const evidence = trends.getByRole("button", {
+    name: `Run ${id.slice(0, 8)} for trend-release`,
+    exact: true,
+  });
+  await expect(evidence).toHaveAttribute("data-trend-run", id);
   await evidence.press("Enter");
   await expect(page).toHaveURL(new RegExp(id + "[?]grade=1&attempt=1$"));
   await page
@@ -496,4 +518,42 @@ test("inspect one trend and return to its original evidence link", async ({
   } finally {
     release();
   }
+
+  await dialog.getByRole("button", { name: "Release trends" }).press("Enter");
+  await page.route("**/api/release-trends", async (route) => {
+    const json = await (await route.fetch()).json();
+    const group = json.cohorts.find(
+      (g: { case: string; target: string }) =>
+        g.case === "trend-fixture" && g.target === "demo-fixed",
+    );
+    group.id = "c".repeat(64);
+    group.graded = false;
+    Object.assign(group.releases[0], {
+      planned: 2,
+      passed: 0,
+      errors: 1,
+      unjudged: 1,
+      missing: 1,
+    });
+    await route.fulfill({ json });
+  });
+  await dialog.getByRole("button", { name: "Release trends" }).press("Enter");
+  const incomplete = trends.getByText(
+    /trend-fixture · trend-fixture · demo-fixed .*No original grade/,
+  );
+  await incomplete.press("Enter");
+  await expect(
+    trends.getByText(
+      "No decisive attempts · 2 planned · 1 unjudged · 1 missing",
+    ),
+  ).toBeVisible();
+  await expect(
+    trends.getByText("Runs · 1 total · 1 with errors · 0 cancelled"),
+  ).toBeVisible();
+  await trends
+    .getByRole("button", {
+      name: `Latest for run ${id.slice(0, 8)} for trend-release`,
+    })
+    .press("Enter");
+  await expect(page).toHaveURL("/#" + id);
 });

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ChevronRight, RefreshCw } from "lucide-react";
-import { api, type Summary } from "./types";
+import { api, type Percentiles, type Summary } from "./types";
 import { recordedTarget } from "./Targets";
 import { ChangeReview, decisions, type ReviewDecision } from "./ChangeReview";
 
@@ -53,10 +53,15 @@ type TrendRelease = {
   change: string;
   runs: { id: string; has_attempts: boolean }[];
   planned: number;
+  missing: number;
+  unjudged: number;
+  cancelled: number;
+  errors: number;
   passed: number;
   failed: number;
   inconclusive: number;
   unstable: boolean;
+  reply_ms: Percentiles & { replies: number };
 };
 
 type Trend = {
@@ -69,6 +74,7 @@ type Trend = {
   environment: string | null;
   adapter: string;
   criterion: string;
+  graded: boolean;
   releases: TrendRelease[];
 };
 
@@ -143,7 +149,7 @@ function ReleaseTrends({
       tabIndex={-1}
     >
       <p className="muted">
-        Original attempts from the latest 200 graded dataset runs with change
+        Original attempts from the latest 200 finished dataset runs with change
         references. Each group uses the same case revision, target and grading
         setup.
       </p>
@@ -165,11 +171,14 @@ function ReleaseTrends({
         >
           <summary className="cursor-pointer">
             {cohort.case} · {cohort.dataset} · {cohort.target} ·{" "}
-            {cohort.releases.length} changes
+            {cohort.releases.length}{" "}
+            {cohort.releases.length === 1 ? "change" : "changes"}
+            {!cohort.graded && " · No original grade"}
           </summary>
           <p className="muted">
-            Dataset {cohort.revision.slice(0, 8)} · {cohort.template} · checks{" "}
-            {cohort.criterion.slice(0, 8)} · setup {cohort.id.slice(0, 8)}
+            Dataset {cohort.revision.slice(0, 8)} · {cohort.template}
+            {cohort.graded && " · checks " + cohort.criterion.slice(0, 8)} ·
+            setup {cohort.id.slice(0, 8)}
             {cohort.environment && " · " + cohort.environment}
           </p>
           <ul className="space-y-2">
@@ -180,11 +189,39 @@ function ReleaseTrends({
               >
                 <p className="font-semibold">{release.change}</p>
                 <p className="muted">
-                  {release.passed} of {release.passed + release.failed} decisive
-                  attempts passed · {release.planned} planned
+                  {release.passed + release.failed
+                    ? `${release.passed} of ${release.passed + release.failed} decisive attempts passed`
+                    : "No decisive attempts"}{" "}
+                  · {release.planned} planned
                   {release.inconclusive > 0 &&
                     " · " + release.inconclusive + " inconclusive"}
+                  {release.unjudged > 0 &&
+                    " · " + release.unjudged + " unjudged"}
+                  {release.missing > 0 && " · " + release.missing + " missing"}
                   {release.unstable && " · Unstable"}
+                </p>
+                {(release.cancelled > 0 || release.errors > 0) && (
+                  <p className="muted">
+                    Runs · {release.runs.length} total · {release.errors} with
+                    errors · {release.cancelled} cancelled
+                  </p>
+                )}
+                <p className="muted">
+                  {release.reply_ms.replies ? (
+                    <>
+                      Reply time · {release.reply_ms.count} of{" "}
+                      {release.reply_ms.replies} measured
+                      {release.reply_ms.count > 0 && (
+                        <>
+                          {" "}
+                          · p50 {release.reply_ms.p50} ms · p95{" "}
+                          {release.reply_ms.p95} ms
+                        </>
+                      )}
+                    </>
+                  ) : (
+                    "No agent replies"
+                  )}
                 </p>
                 <div className="flex flex-wrap gap-2">
                   {release.runs.map(({ id, has_attempts }) => (
@@ -192,17 +229,18 @@ function ReleaseTrends({
                       key={id}
                       className="btn btn-sm btn-ghost"
                       data-trend-run={id}
-                      aria-label={"Open run " + id + " for " + release.change}
                       onClick={(event) =>
                         open(
                           id,
                           cohort.id,
                           event.currentTarget.closest("dialog")?.scrollTop ?? 0,
-                          has_attempts,
+                          cohort.graded && has_attempts,
                         )
                       }
                     >
-                      Run {id.slice(0, 8)}
+                      {cohort.graded ? "Run" : "Latest for run"}{" "}
+                      {id.slice(0, 8)}
+                      <span className="sr-only"> for {release.change}</span>
                     </button>
                   ))}
                 </div>

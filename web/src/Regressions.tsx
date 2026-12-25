@@ -109,9 +109,14 @@ export function Regressions({
   const [baseline, setBaseline] = useState(query.baseline);
   const [status, setStatus] = useState(restore?.status ?? "");
   const [search, setSearch] = useState(restore?.search ?? "");
+  const [filtering, setFiltering] = useState(false);
+  const [announce, setAnnounce] = useState(false);
   const [sort, setSort] = useState(restore?.sort ?? "regressions");
   const results = useRef<HTMLDivElement>(null);
-  const pending = useRef(restore);
+  const summary = useRef<HTMLHeadingElement>(null);
+  const pending = useRef<LaunchInvestigation | "summary" | undefined>(
+    restore ?? "summary",
+  );
   const changed = baseline.trim() !== query.baseline;
   const [report, show] = useState<Report>();
   const [error, fail] = useState("");
@@ -134,6 +139,11 @@ export function Regressions({
   }, [id, query]);
   useEffect(() => {
     if ((!report && !error) || !pending.current) return;
+    if (pending.current === "summary") {
+      pending.current = undefined;
+      summary.current?.focus();
+      return;
+    }
     const { row, scroll } = pending.current;
     pending.current = undefined;
     const dialog = results.current?.closest("dialog");
@@ -172,6 +182,28 @@ export function Regressions({
         Compare the original results of two launches. Rejudging and pinned
         grades do not change this report.
       </p>
+      <div>
+        {report && !changed && (
+          <p>
+            Baseline {report.baseline.slice(0, 8)} → Current{" "}
+            {report.current.slice(0, 8)}
+          </p>
+        )}
+        <div aria-live={announce ? "polite" : "off"} aria-atomic="true">
+          {report && !changed && (
+            <h3 ref={summary} tabIndex={-1}>
+              <span className="sr-only">Launch comparison summary&nbsp;</span>
+              {
+                report.rows.filter((row) => row.status === "regressed").length
+              }{" "}
+              regressed ·{" "}
+              {report.rows.filter((row) => row.status === "recovered").length}{" "}
+              recovered · {report.coverage.comparable} of{" "}
+              {report.coverage.total} comparable · {unmatchedCount} unmatched
+            </h3>
+          )}
+        </div>
+      </div>
       {report?.voice_timing && !changed && (
         <ComparedVoiceTiming cohorts={report.voice_timing} />
       )}
@@ -179,10 +211,14 @@ export function Regressions({
         className="flex flex-wrap items-end gap-2"
         onFocus={() => {
           // Do not move focus back to a row after the reviewer starts a new query.
+          if (!report && !error) setAnnounce(true);
           pending.current = undefined;
         }}
         onSubmit={(e) => {
           e.preventDefault();
+          pending.current = "summary";
+          setAnnounce(false);
+          setFiltering(false);
           show(undefined);
           fail("");
           setQuery({ baseline: baseline.trim() });
@@ -222,7 +258,11 @@ export function Regressions({
             title="Enter the 32-character ID after # and before any ? in a run URL"
           />
         </label>
-        <button className="btn" disabled={!changed && !report && !error}>
+        <button
+          className="btn"
+          aria-busy={!report && !error}
+          disabled={!changed && !report && !error}
+        >
           Compare
         </button>
       </form>
@@ -230,21 +270,10 @@ export function Regressions({
         <p className="muted">Choose Compare to apply the new baseline.</p>
       )}
       {error && <p role="alert">{error}</p>}
-      {!report && !error && <p role="status">Loading results…</p>}
+      {!report && !error && <p>Loading results…</p>}
       {report && !changed && (
         <>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <p role="status" aria-label="Launch comparison summary">
-              Baseline {report.baseline.slice(0, 8)} → Current{" "}
-              {report.current.slice(0, 8)}
-              <span className="block">
-                {report.rows.filter((row) => row.status === "regressed").length}{" "}
-                regressed ·{" "}
-                {report.rows.filter((row) => row.status === "recovered").length}{" "}
-                recovered · {report.coverage.comparable} of{" "}
-                {report.coverage.total} comparable · {unmatchedCount} unmatched
-              </span>
-            </p>
             <Copy
               key={report.baseline}
               value={report.baseline}
@@ -269,7 +298,10 @@ export function Regressions({
               revisions in plain text.
             </p>
           </div>
-          <div className="grid gap-2 sm:grid-cols-3">
+          <div
+            className="grid gap-2 sm:grid-cols-3"
+            onFocus={() => setFiltering(true)}
+          >
             <label className="field grid-cols-1 min-w-0">
               Find a scenario
               <input
@@ -305,7 +337,11 @@ export function Regressions({
               </select>
             </label>
           </div>
-          <p role="status" className="muted">
+          <p
+            aria-live={filtering ? "polite" : "off"}
+            aria-atomic="true"
+            className="muted"
+          >
             Showing {rows.length} of {total} scenarios
           </p>
           {rows.length === 0 && <p>No scenarios match these filters.</p>}

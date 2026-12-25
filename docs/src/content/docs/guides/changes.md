@@ -44,6 +44,16 @@ For a [Retell web call](/agent-studio/guides/retell/), enter `retell-v2` if you 
 
 The provider number identifies the selected agent version at call setup. It cannot establish which commit was deployed or whether an editable version changed. The project revision still identifies the test definition. Version labels do not affect verdicts or authorize a merge. Keep secrets and customer identifiers out of these fields. They appear in plain text in downloaded comparisons.
 
+### Check two local builds
+
+For a single-file agent you control, you can check which source you launched. Keep the test project and target URL fixed.
+
+1. In a clean, trusted checkout of the agent, record the full commit ID. Compare `git hash-object --no-filters booking.py` with `git rev-parse HEAD:booking.py`. Use the file’s path from the repository root in both commands. Check its dependencies and configuration separately.
+2. Start the reviewed file locally. Run the same scenario for each build, restarting the agent after the change. Use a fresh request key and record the commit and local edits for each launch.
+3. Run `agent-studio regressions AFTER_ID --baseline BEFORE_ID` with the two run IDs. Match each `provenance.commit` to your records and check the cited tool arguments in the original runs.
+
+A local check served the [Pipecat booking example](/agent-studio/guides/local-verification/) and a one-line fix from two clean Git commits at the same URL. Event 4 requested Thursday before the fix and Friday afterward. The comparison showed **Recovered**. Reusing the second launch’s key with a different commit failed. Restarting Studio and rejudging with the agent offline preserved both original outcomes and commit IDs. A remote deployment needs its own evidence linking the running build to source.
+
 ## Triage a run
 
 Open a finished run, then open **Triage, reports and baseline** below the checks and find **Run triage**. Select the latest grading version, then **Add triage note**. Enter a team or owner label, choose a disposition and record the evidence behind your decision. For example, “Event 5 saved Thursday after the caller asked for Friday.” Choose **Save note**. Find the run again by searching for the owner or disposition in **Search workspace**. This search covers the 100 most recent runs. Choose **Search all runs** to find older matches by the latest owner or disposition. The search excludes note text.
@@ -116,6 +126,8 @@ With the [local service running](/agent-studio/guides/automation/), try these co
 
 MCP exposes the same `changes` and `runs` arguments. REST uses `GET /api/changes?search=fix` and `GET /api/runs?change=fix-17`. Omit `change` for all runs. Send an empty value for untagged runs. URL-encode special characters such as `#` as `%23`.
 
+The totals in `changes` include the whole workspace even when a search or an offset leaves no matching rows. For example, search for a reference you have never used. Expect an empty `items` list and the same overall run, tag and actor counts.
+
 Both lists return up to 100 entries, newest first. Use **Next** or increment `offset` by 100 until you receive fewer than 100. If new runs start while paging, refresh from the first page. Use the returned run ID with `show` to read its evidence.
 
 
@@ -135,7 +147,15 @@ Teams may skip this step. Human review outcomes are recorded separately from tes
 
 Start dataset plans with a change reference for each release. Open **Changes → Release trends** and expand a case group. Each row shows the original passed and failed attempts, the planned count, and any inconclusive attempts. **Unstable** means that the same setup recorded both a pass and a failure for that change. Use the run buttons to inspect the original result and its evidence. Rejudging preserves the trend.
 
-Groups have the same case revision, scenario template, target, saved environment and evaluation definition. A changed criterion or case revision appears in a separate group. Compare the counts when attempt totals differ. The view covers the latest 200 graded dataset runs with change references. It leaves the automated gate and any human release decision independent.
+Compare attempts and runs separately. **Missing** counts planned attempts that never started. **Unjudged** counts attempts with no original judgment. A cancelled run or one with an execution error can have both saved attempts and missing ones. For example, if a plan stops after one of three attempts, expect two missing attempts, even if the first one passed.
+
+**No original grade** groups finished runs that never saved an initial grade, including jobs cancelled in the queue. Open **Latest for run** to inspect the available history. Rejudging later leaves the original counts intact.
+
+**Reply time** includes one sample per agent reply that has a saved duration. Studio measures milliseconds from starting the caller turn on the target to receiving that reply, including any wait for tools. Several replies to one turn each use that turn’s start. The current dataset plans exercise local mock targets.
+
+Read the sample count first. For example, **3 of 4 measured** means one reply has no usable timing. Studio keeps a recorded zero and omits missing durations. It sorts the measurements and takes the first value at or above each percentile rank. For 10, 20 and 60 milliseconds, p50 is 20 and p95 is 60. With few replies, p95 often equals the slowest one. Open the run to inspect individual timings. These figures leave the verdict and [voice timing stages](/agent-studio/guides/connect/#inspect-observed-voice-timing) unchanged.
+
+Groups have the same case revision, scenario template, target, saved environment and evaluation definition. A changed criterion or case revision appears in a separate group. Compare the counts when attempt totals differ. The view covers the latest 200 finished dataset runs with change references, including cancellations. It leaves the automated gate and any human release decision independent.
 
 ## Open the optional review inbox
 

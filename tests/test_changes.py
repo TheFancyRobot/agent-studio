@@ -45,7 +45,18 @@ async def test_coverage_over_all_history(tmp_path):
             w.store(dict(run, id=f"new{i}", change=f"new{i}", started="2026-02-01"))
         assert len(w.changes()["items"]) == 100
         assert w.changes(offset=100)["items"][-1]["change"] == REF
+        # Counts and a filtered page should share one pass over the saved runs.
+        scanned = []
+
+        def reference(value):
+            scanned.append(value)
+            return (value or "").strip()
+
+        w.db.create_function("change_ref", 1, reference)
         result = w.changes(search="#54?x=1 & y+%_")
+        assert len(scanned) == result["total"]
+        for empty in (w.changes(search="no such change"), w.changes(offset=200)):
+            assert empty == {**result, "items": []}
         assert result == {
             "total": 109,
             "tagged": 108,

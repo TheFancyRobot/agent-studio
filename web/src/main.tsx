@@ -2297,9 +2297,13 @@ function App() {
           )}
           {id && !run ? (
             unavailableRun || (
-              <p tabIndex={-1} id="opening-run" className="p-6">
+              <h1
+                tabIndex={-1}
+                id="opening-run"
+                className="p-6 text-base font-normal"
+              >
                 Opening run…
-              </p>
+              </h1>
             )
           ) : unavailable ? (
             <section className="p-6 space-y-3">
