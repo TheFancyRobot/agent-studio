@@ -63,9 +63,16 @@ class ReplyPackets(EvalClientSerializer):
 
         output._session.send = observed
 
+    async def _resample(self, audio, in_rate):
+        # The filter can carry speech into a silent packet. Time the original samples.
+        converted = await super()._resample(audio, in_rate)
+        self._wire_silent = bool(is_silence(audio))
+        return converted
+
     async def deserialize(self, data):
         turn = self.audio
         arrived = monotonic()
+        self._wire_silent = None
         frames = await super().deserialize(data)
         if turn is not self.audio:
             return frames
@@ -75,13 +82,18 @@ class ReplyPackets(EvalClientSerializer):
                 and frame.message.get("type") == "bot-interrupted"
             ):
                 self.active = False
-            if not self.active or not isinstance(frame, InputAudioRawFrame) or not frame.audio:
+            if not self.active or not isinstance(frame, InputAudioRawFrame):
+                continue
+            if not frame.audio:
+                if self._wire_silent is False:
+                    self.active = False
                 continue
             if frame.sample_rate != EVAL_STT_SAMPLE_RATE or len(frame.audio) % 2:
                 self.active = False
                 continue
             self.audio.update(_samples(frame.audio))
-            if not is_silence(frame.audio):
+            silent = is_silence(frame.audio) if self._wire_silent is None else self._wire_silent
+            if not silent:
                 if self.first is None:
                     self.first = arrived
                 self.last = arrived

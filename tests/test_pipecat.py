@@ -672,16 +672,17 @@ async def test_wire_packets_match_the_recognized_clip(monkeypatch, supported):
 
     first, last = b"\x01\x08" * 640, b"\x02\x09" * 640
 
-    async def packet(data):
-        await transport._params.serializer.deserialize(
+    async def packet(data, rate=16000):
+        (frame,) = await transport._params.serializer.deserialize(
             json.dumps(
                 {
                     "label": "rtvi-ai",
                     "type": "eval-bot-audio",
-                    "data": {"audio": base64.b64encode(data).decode(), "sampleRate": 16000},
+                    "data": {"audio": base64.b64encode(data).decode(), "sampleRate": rate},
                 }
             )
         )
+        return frame.audio
 
     async def recognize(samples):
         wav = pcm_to_wav(samples, 16000)
@@ -743,3 +744,18 @@ async def test_wire_packets_match_the_recognized_clip(monkeypatch, supported):
     now += 0.030
     await packet(first)
     assert (await recognize(first))["caller_end_to_first_audio_ms"] is None
+
+    # Converting to 16 kHz can spill samples from the reply into a silent packet.
+    bot.stream.input_sent()
+    clip = await packet(b"\0\x15" * 480, 24000)
+    now += 0.020
+    clip += await packet(bytes(960), 24000)
+    assert (await recognize(clip))["reply_packet_span_ms"] == 0
+
+    bot.stream.input_sent()
+    await packet(first)
+    monkeypatch.setattr(
+        "pipecat.evals.serializer.EvalClientSerializer._resample", AsyncMock(return_value=b"")
+    )
+    await packet(last, 24000)
+    assert set(await recognize(first)) == {"recognition_ms"}
