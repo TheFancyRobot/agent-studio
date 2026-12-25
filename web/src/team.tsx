@@ -74,6 +74,12 @@ type Receipt = {
     can_review: boolean;
     decision?: ReviewDecision;
     reviewed_at?: string;
+    assignment?: {
+      can_assign: boolean;
+      revision: number;
+      state: "mine" | "other" | "unassigned" | "unavailable";
+      label: string | null;
+    };
   };
   summary?: {
     selection: string;
@@ -145,24 +151,81 @@ function ReceiptDetails({
 function JobReview({
   value,
   save,
+  assign,
 }: {
   value: NonNullable<Receipt["review"]>;
   save: (decision: string) => void;
+  assign: (label: string | null) => void;
 }) {
+  const { assignment } = value;
+  const outcome = value.decision ? decisions[value.decision] : "No decision";
+  const reviewer =
+    assignment &&
+    {
+      mine: "Assigned to you",
+      other: assignment.label
+        ? "Assigned to " + assignment.label
+        : "Assigned to another reviewer",
+      unassigned: "No reviewer assigned",
+      unavailable: "Assigned reviewer unavailable",
+    }[assignment.state];
   return (
     <section
       aria-label="Human review"
       className="space-y-2 border-t border-base-300 pt-3"
     >
-      <p role="status" className="font-medium">
-        Human review ·{" "}
-        {value.decision ? decisions[value.decision] : "No decision"}
+      <p role="status" className="font-medium wrap-anywhere">
+        {["Human review", outcome, reviewer].filter(Boolean).join(" · ")}
       </p>
       {value.reviewed_at && (
         <p className="muted">
           Revision {value.revision} ·{" "}
           {new Date(value.reviewed_at).toLocaleString()}
         </p>
+      )}
+      {assignment?.can_assign && (
+        <form
+          className="space-y-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            assign(String(new FormData(event.currentTarget).get("reviewer")));
+          }}
+        >
+          <label className="block font-medium">
+            Reviewer account label
+            <input
+              name="reviewer"
+              required
+              autoComplete="off"
+              pattern="[a-z][a-z0-9_\-]{0,62}"
+              title="Start with a lowercase letter. Use lowercase letters, digits, underscores and hyphens."
+              maxLength={63}
+              aria-describedby="assignment-help"
+              className="input mt-1 w-full"
+            />
+          </label>
+          <p id="assignment-help" className="muted">
+            Enter the part before @ for a reviewer in this organization. Send
+            them the receipt yourself. Assigning leaves access and decisions
+            unchanged.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <button className="btn btn-sm">
+              {assignment.state === "unassigned"
+                ? "Assign reviewer"
+                : "Change reviewer"}
+            </button>
+            {assignment.state !== "unassigned" && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => assign(null)}
+              >
+                Unassign
+              </button>
+            )}
+          </div>
+        </form>
       )}
       {value.can_review && (
         <form
@@ -258,15 +321,17 @@ function TeamQueue({
       | "download"
       | "cancel"
       | "recent"
-      | "review",
+      | "review"
+      | "assign",
     id = "",
     refresh = false,
-    decision?: string,
+    value?: string | null,
   ) {
     const operation = action === "download" ? "trace" : action;
     const reading = operation === "status" || operation === "trace";
     let file: Trace | undefined;
-    const outcome = action === "review" && receipt?.review;
+    const assigning = action === "assign";
+    const outcome = (action === "review" || assigning) && receipt?.review;
     if (outcome) setLookup(id);
     setBusy(true);
     setError("");
@@ -294,9 +359,11 @@ function TeamQueue({
             request?.spec ??
               (outcome
                 ? {
-                    revision: outcome.revision,
+                    revision: assigning
+                      ? outcome.assignment?.revision
+                      : outcome.revision,
                     evidence: outcome.evidence,
-                    decision,
+                    ...(assigning ? { reviewer: value } : { decision: value }),
                   }
                 : {}),
           );
@@ -328,13 +395,15 @@ function TeamQueue({
             throw e;
           if (!request) {
             setError(
-              outcome
-                ? "Review unavailable or changed. Check status and permissions before saving again."
-                : action === "cancel"
-                  ? "Cancellation unconfirmed. The job may be unavailable or already running. Check its status with your operator."
-                  : operation === "trace"
-                    ? "Trace unavailable. Check status and sharing with your operator."
-                    : "Job unavailable. Check the ID, scope and access.",
+              assigning
+                ? "Assignment unavailable or changed. Check status, the reviewer label and permissions before saving again."
+                : outcome
+                  ? "Review unavailable or changed. Check status and permissions before saving again."
+                  : action === "cancel"
+                    ? "Cancellation unconfirmed. The job may be unavailable or already running. Check its status with your operator."
+                    : operation === "trace"
+                      ? "Trace unavailable. Check status and sharing with your operator."
+                      : "Job unavailable. Check the ID, scope and access.",
             );
           } else {
             // A rejection on retry says nothing about the original attempt.
@@ -382,7 +451,8 @@ function TeamQueue({
       if (!request || confirmed) setQueue(undefined);
       setError(
         outcome
-          ? "Review unconfirmed. Refresh the queue and check status before saving again."
+          ? (assigning ? "Assignment" : "Review") +
+              " unconfirmed. Refresh the queue and check status before saving again."
           : rejected
             ? "Test was not queued. Refresh the queue to load the current catalog."
             : request && !confirmed
@@ -620,6 +690,9 @@ function TeamQueue({
                   {receipt.review && !busy && (
                     <JobReview
                       value={receipt.review}
+                      assign={(label) =>
+                        void act("assign", receipt.id, false, label)
+                      }
                       save={(decision) =>
                         void act("review", receipt.id, false, decision)
                       }

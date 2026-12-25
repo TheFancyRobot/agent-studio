@@ -45,9 +45,16 @@ class SharedTrace(Schema):
     file: TraceFile
 
 
-class Review(Schema):
+class ReviewChange(Schema):
     revision: int = Field(ge=0, lt=2**31)
     evidence: str = Field(pattern="^[0-9a-f]{64}$")
+
+
+class Assignment(ReviewChange):
+    reviewer: str | None = Field(pattern="^[a-z][a-z0-9_-]{0,62}$")
+
+
+class Review(ReviewChange):
     decision: Literal["pass", "needs_work", "inconclusive", "cleared"]
 
 
@@ -141,9 +148,9 @@ def job_review(db, cipher, token, scope, job, version, encrypted, change):
         return None
     evidence = digest([job.hex, version, encrypted.hex()])
     previous = payload = None
-    if change is not None:
-        if change.evidence != evidence or change.revision == 2**31 - 1:
-            return None
+    if change and (change.evidence != evidence or change.revision == 2**31 - 1):
+        return None
+    if isinstance(change, Review):
         previous = change.revision
         payload = seal(
             cipher, scope, job, version, change.model_copy(update={"revision": previous + 1})
@@ -161,6 +168,31 @@ def job_review(db, cipher, token, scope, job, version, encrypted, change):
         if review.evidence != evidence or review.revision != revision:
             raise ValueError("Review does not match this result.")
         result.update(decision=review.decision, reviewed_at=saved.isoformat())
+    assigning = isinstance(change, Assignment)
+    if db.execute(
+        "SELECT to_regprocedure('studio.review_assignment(bytea,text,text,text,uuid,bytea,integer,text)') IS NOT NULL"
+    ).fetchone()[0]:
+        row = db.execute(
+            "SELECT * FROM studio.review_assignment(%s,%s,%s,%s,%s,%s,%s,%s)",
+            (
+                token,
+                *scope,
+                job,
+                encrypted,
+                change.revision if assigning else None,
+                change.reviewer if assigning else None,
+            ),
+        ).fetchone()
+        if row:
+            manager, revision, state, label = row
+            result["assignment"] = {
+                "can_assign": manager,
+                "revision": revision,
+                "state": state,
+                "label": label,
+            }
+    if assigning and "assignment" not in result:
+        return None
     return result
 
 
@@ -225,10 +257,10 @@ def request(keys, token, service, scope, job, action, body):
         return Receipt(id=job.hex, version=spec.version, state="accepted")
     change = None
     conflict = nullcontext()
-    if action == "review" and not service:
+    if action in ("review", "assign") and not service:
         from psycopg.errors import SerializationFailure
 
-        change = Review.model_validate(body)
+        change = (Assignment if action == "assign" else Review).model_validate(body)
         conflict = suppress(SerializationFailure)
     elif action not in ("status", "cancel", "trace") or body:
         return None

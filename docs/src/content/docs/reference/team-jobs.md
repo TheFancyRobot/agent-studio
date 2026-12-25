@@ -29,6 +29,8 @@ In a separate PostgreSQL 19.0 rehearsal, the 010 backup restored without a human
 
 In the same lab, a migration 012 backup with a decision restored without trace sharing. Applying 013 left it off. After an operator [shared a trace](#share-a-redacted-trace), restoring the 013 backup preserved the trace, decision, original summary and queued job. The previous server could read the summary and decision on the new schema. Check sharing settings after a restore. Clearing the summary removes both attachments.
 
+For [reviewer assignment](#assign-a-reviewer), the 013 backup restored without assignments. Applying 014 left them off. Restoring the enabled 014 database kept the assignment, decision, trace, worker results and queued job. The earlier server could still show the decision and trace. Confirm the intended reviewer’s access before reopening the queue.
+
 ## Prepare the queue
 
 Start with the [published booking catalog](/agent-studio/reference/team-projects/#show-the-published-catalog) and a separate database login named `studio_worker` without privileged memberships. Use different identities for provisioning, the HTTPS server and the worker. Stop the server. Run this once in `psql` as the schema owner from the repository root.
@@ -225,6 +227,34 @@ Expect one updated environment. No updated row means you still need an environme
 If two reviewers save the same revision, only one decision is recorded. Choose **Check status** on that job before deciding whether to change it. If access changed or the response was lost, refresh the queue and check the same job ID. Studio never retries a save automatically. A human decision never starts another test.
 
 Reviews are off by default. Setting `reviews=false` hides decisions on later requests. A decision is also hidden whenever the summary is unavailable. Restoring the settings can reveal an unexpired decision. [Removing the summary](#remove-expired-summaries-manually) also removes the decision. Protect any backups and copies.
+
+### Assign a reviewer
+
+Use this optional step to agree who will look at a finished result. Any authorized reviewer can still save a decision. Assignment never changes access, a verdict or a release gate. Studio sends no notification.
+
+Start with Alice and Bob above. Have Bob enroll a passkey first. Stop the server and workers and back up the database. Apply 014 once after 012 as the schema owner. Trace sharing is optional. In this disposable example, Alice keeps her tester permissions and gets `access.manage` in the booking sandbox. Reserve this permission for trusted coordinators.
+
+```sql
+\set ON_ERROR_STOP on
+\set runtime studio_runtime
+\i team/014_review_assignments.sql
+UPDATE studio.summary_limits SET assignments=true
+ WHERE (org,project,environment)=('clinic','booking','sandbox') AND reviews;
+INSERT INTO studio.roles VALUES ('clinic','coordinator','{access.manage}');
+INSERT INTO studio.grants VALUES
+ ('clinic','00000000-0000-0000-0000-000000000003','coordinator','booking','sandbox');
+```
+
+Expect one updated environment. Restart as above.
+
+1. As Alice, choose **Check status** on a finished job with a shared summary. Enter `bob` under **Reviewer account label** and choose **Assign reviewer**. Use the part before `@` in the reviewer’s sign-in label. Studio checks that this person can read and grade in the same environment.
+2. Expect **Assigned to bob**. Use **Copy receipt** to pass the job ID to Bob through an approved channel. The receipt omits the assignment and decision.
+3. As Bob, check that job ID and look for **Assigned to you**. Save a review if appropriate. Other readers see the assignment status. Only coordinators can see someone else’s label.
+4. As Alice, check the job again. Enter another eligible label and choose **Change reviewer**, or choose **Unassign**. The decision stays in place.
+
+If the assignment changed or a reply was lost, refresh the queue and check the same job before trying again. Check the label, passkey and environment permissions with the operator. If a reviewer loses eligibility, Studio hides their label and shows **Assigned reviewer unavailable**. Unassign them to prevent the assignment returning when access is restored. A [passkey reset](/agent-studio/reference/passkeys/#recover-a-lost-or-exposed-passkey) clears their assignments and invalidates pending edits.
+
+Assignments default to off. Setting `assignments=false` or disabling reviews hides them on the next read. Re-enabling can reveal a saved assignment while the summary is available. Removing or replacing the summary deletes its assignment.
 
 ## Share a redacted trace
 
