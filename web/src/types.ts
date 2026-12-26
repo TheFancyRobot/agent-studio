@@ -199,6 +199,8 @@ type CallDetails = {
 };
 
 export type Run = Omit<Summary, "scenario"> & {
+  sip_hangup_on_cancel?: boolean;
+  sip_disconnected?: boolean;
   provenance?: {
     commit: string | null;
     deployment: string | null;

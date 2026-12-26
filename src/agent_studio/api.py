@@ -594,9 +594,7 @@ def create_app(root: Path, *, created_key=None):
 
     @app.post("/api/runs/{id}/cancel")
     async def cancel(id: str):
-        if id not in w.jobs:
-            raise ValueError("No active job")
-        w.jobs[id].cancel()
+        w.cancel(id)
         return {"id": id}
 
     @app.get("/api/runs/{id}/launch-grades")

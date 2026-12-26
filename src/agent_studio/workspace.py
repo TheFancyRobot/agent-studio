@@ -52,6 +52,7 @@ from .verification import (
 from .voice_worker import CallTransportError, HostedCall, PcmCall, VapiCall, VoiceProcess
 
 MAX_AUDIO_BYTES = 128 * 1024 * 1024
+SIP_WARNING = "The SIP call may still be active. Check the carrier and end the call if needed."
 ACCOUNT_CATALOG = TypeAdapter(list[CatalogEntry])
 EMPTY_PROJECT = "version: 1\nproject: Agent tests\nscenarios: []\n"
 
@@ -267,7 +268,7 @@ class Workspace:
             self.resources = stack.pop_all()
         self.transcription_pending = None
         self.jobs = {}
-        self.sip_jobs = set()
+        self.sip_cancel_requested = {}
         self.queues = {}
         self.live = {}
         self.slots = asyncio.Semaphore(4)
@@ -293,6 +294,10 @@ class Workspace:
                 if role not in self.managed:
                     self.active[role] = setting.build()
         self.registry, self.speech = adapters(self.active)
+        # Disclose the validated capability even if a queued run connects during confirmation.
+        self.sip_hangup_on_cancel = "livekit-sip" in self.speech and bool(
+            os.getenv("STUDIO_LIVEKIT_SIP_HANGUP_TOKEN")
+        )
         if "target" in self.active:
             self.registry["chat"] = chat_adapter(self.active["target"])
         self.accounts = {}
@@ -821,7 +826,7 @@ class Workspace:
     def target_issue(self, name):
         if name in self.speech and name not in self.configured and self.voice_issue:
             return self.voice_issue
-        if name == "livekit-sip" and self.sip_jobs:
+        if name == "livekit-sip" and self.sip_cancel_requested:
             return "Use one scenario at a time for SIP. Wait for the current run or evaluation to finish."
         return None
 
@@ -1212,6 +1217,8 @@ class Workspace:
                 if attempt["execution"] == "running":
                     attempt["execution"] = run["execution"]
             run["error"] = f"Execution {reason}."
+            if run.get("target") == "livekit-sip":
+                run["error"] += " " + SIP_WARNING
         elif run["grades"]:
             run["grading_error"] = f"Rejudging {reason}. No new grade was saved."
         else:
@@ -1220,6 +1227,17 @@ class Workspace:
             run["verdict"] = "inconclusive"
         run["busy"] = False
         self.store(run)
+
+    def cancel(self, id):
+        if id not in self.jobs:
+            raise ValueError("No active job")
+        task = self.jobs[id]
+        if id in self.sip_cancel_requested and self.get(id)["execution"] in ("running", "waiting"):
+            # Only an explicit run cancellation authorizes removal. Don't interrupt it twice.
+            if task.cancelling():
+                return
+            self.sip_cancel_requested[id] = True
+        task.cancel()
 
     async def stop(self):
         for job in self.jobs.values():
@@ -1446,6 +1464,8 @@ class Workspace:
                     "busy": True,
                 }
             )
+            if name == "livekit-sip" and self.sip_hangup_on_cancel:
+                runs[-1]["sip_hangup_on_cancel"] = True
             if name in self.target_labels:
                 runs[-1]["target_label"] = self.target_labels[name]["label"]
                 runs[-1]["target_account"] = self.target_labels[name]["account"]
@@ -1832,11 +1852,11 @@ class Workspace:
         task = asyncio.create_task(work)
         self.jobs[id] = task
         if run["target"] == "livekit-sip":
-            self.sip_jobs.add(id)
+            self.sip_cancel_requested[id] = False
 
         def done(task):
             self.jobs.pop(id, None)
-            self.sip_jobs.discard(id)
+            self.sip_cancel_requested.pop(id, None)
             self.queues.pop(id, None)
             if task.cancelled() or task.exception():
                 self.interrupt(id, "cancelled" if task.cancelled() else "failed")
@@ -2191,6 +2211,16 @@ class Workspace:
                 async with asyncio.timeout(10):
                     await session.close()
                 if (
+                    attempt["execution"] == "cancelled"
+                    and self.sip_cancel_requested.get(run["id"])
+                    and run.get("sip_hangup_on_cancel")
+                    and session.sip_hangup
+                    and await session.sip_hangup.disconnect(
+                        session.sip_sid, session.socket_settings
+                    )
+                ):
+                    run["sip_disconnected"] = True
+                if (
                     fd is not None
                     and attempt["execution"] == "completed"
                     and session.process.returncode == 0
@@ -2248,6 +2278,8 @@ class Workspace:
                 run["execution"] = "completed"
         except asyncio.CancelledError:
             run["execution"] = "cancelled"
+            if run["target"] == "livekit-sip" and not run.get("sip_disconnected"):
+                run["error"] = SIP_WARNING
         except (apple.AppleSpeechError, HostedTargetError, InferenceError) as exc:
             run.update(execution="error", error=str(exc))
         except Exception as exc:  # noqa: BLE001 - isolate provider failures

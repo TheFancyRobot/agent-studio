@@ -200,7 +200,7 @@ Use JSON bodies and `Content-Type: application/json`, including `{}` for actions
 | GET /api/runs/{id}/events | show via polling | Server-sent snapshots until idle. Reconnect to resume |
 | POST /api/runs/{id}/turn | turn or end | text string, or null to end |
 | POST /api/runs/{id}/audio-turn | audio_turn | Turn and base64 PCM, plus the [speaking window](#interrupt-with-a-wav-file) to interrupt |
-| POST /api/runs/{id}/cancel | cancel | Empty object |
+| POST /api/runs/{id}/cancel | cancel | Empty object. Can disconnect a [dedicated SIP participant](/agent-studio/guides/livekit/#hang-up-a-dedicated-test-call-on-cancel) if the operator enabled hangup |
 | POST /api/runs/{id}/attempts/{attempt}/refresh-call | refresh_call | Fetch [Vapi](/agent-studio/guides/vapi/#refresh-call-details) or [Retell call details](/agent-studio/guides/retell/#refresh-call-details) without initiating a new call. Attempts start at 1 |
 | POST /api/runs/{id}/attempts/{attempt}/call-outputs | call_outputs | [Preview sensitive Vapi structured outputs](/agent-studio/guides/vapi/#preview-structured-outputs) without storing them. Attempts start at 1 |
 | POST /api/inference-keys | save_inference_key | [Import a model role or speech profile key](/agent-studio/guides/inference-keys/) |
@@ -218,6 +218,8 @@ Use JSON bodies and `Content-Type: application/json`, including `{}` for actions
 Grades are numbered from 1. The default is the latest. Compare uses the pinned grade unless you supply a baseline run ID, which selects that run’s latest grade. Inspect same_policy and same_definition before interpreting differences.
 
 If grading is cancelled, `grading_error` explains the interruption in both `runs` and `show`. A previous verdict still belongs to its last completed grade. Check `busy` and `grading_error` before treating it as a fresh result. A successful rejudge clears the warning.
+
+For **livekit-sip**, `sip_hangup_on_cancel: true` means the server is configured to attempt hangup. The cancellation response only acknowledges the request. Poll `show` until `busy` is false. Only `sip_disconnected: true` confirms the SIP participant left LiveKit. Check the carrier for active calls and billing even if the run says **Cancelled**.
 
 For Pipecat audio, Vapi voice or Retell voice, pass [speech profile names](/agent-studio/guides/speech-profiles/) as `tts` and, for two-way speech, `stt`.
 

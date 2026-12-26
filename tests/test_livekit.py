@@ -1,16 +1,21 @@
 import asyncio
 import base64
+import json
 import math
 import os
+import time
 import wave
 from array import array
 from io import BytesIO
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
+import httpx
 import pytest
 
 from agent_studio.adapters import adapters
+from agent_studio.api import create_app
+from agent_studio.voice_worker import PcmCall, VoiceProcess
 from agent_studio.workspace import Workspace, init
 
 pytest.importorskip("pipecat")
@@ -386,6 +391,7 @@ async def test_sip_single_attempt_and_no_call_metadata(settings, monkeypatch, tm
         assert run["mode"] == "telephony" and "private-call" not in repr(run)
         w.jobs[id].cancel()
         await asyncio.gather(w.jobs[id], return_exceptions=True)
+        assert "SIP call may still be active" in w.get(id)["error"]
         assert "launch_issue" not in w.project()["targets"]["livekit-sip"]
     finally:
         await w.stop()
@@ -399,6 +405,277 @@ def test_token_must_not_evict_agent(settings, monkeypatch, claims):
     monkeypatch.setenv("STUDIO_LIVEKIT_TOKEN", f"mock.{payload}.token")
     with pytest.raises(ValueError, match="distinct participant identity"):
         adapters()
+
+
+def token(**claims):
+    payload = base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip("=")
+    return f"mock.{payload}.token"
+
+
+@pytest.fixture
+def hangup(settings, monkeypatch):
+    monkeypatch.setenv("STUDIO_LIVEKIT_SIP_CALL_ID", "private-call")
+    monkeypatch.setenv(
+        "STUDIO_LIVEKIT_TOKEN",
+        token(sub="caller", video={"room": "private-room", "roomJoin": True}),
+    )
+    admin = token(exp=int(time.time()) + 300, video={"room": "private-room", "roomAdmin": True})
+    monkeypatch.setenv("STUDIO_LIVEKIT_SIP_HANGUP_TOKEN", admin)
+    return admin
+
+
+async def test_queued_sip_discloses_hangup_before_connecting(hangup, tmp_path, monkeypatch):
+    init(tmp_path, examples=True)
+    w = Workspace(tmp_path)
+    start = AsyncMock()
+    monkeypatch.setattr(PcmCall, "start", start)
+    try:
+        (id,) = w.launch("confirm", "", "livekit-sip", False, None)
+        queued = w.snapshot(id)
+        assert queued["execution"] == "queued" and queued["sip_hangup_on_cancel"] is True
+        w.cancel(id)
+        await asyncio.gather(w.jobs[id], return_exceptions=True)
+        start.assert_not_awaited()
+        assert "SIP call may still be active" in w.get(id)["error"]
+    finally:
+        await w.stop()
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["cancel", "no permission", "end", "during setup", "shutdown", "lost response", "double"],
+)
+async def test_cancel_sip_run(hangup, monkeypatch, tmp_path, case, caplog):
+    if case == "no permission":
+        monkeypatch.delenv("STUDIO_LIVEKIT_SIP_HANGUP_TOKEN")
+    started = asyncio.Event()
+    removing, release = asyncio.Event(), asyncio.Event()
+    requests = []
+
+    async def start(self):
+        assert hangup not in repr(self.socket_settings) + repr(self.speech_env)
+        if case == "during setup":
+            started.set()
+            await asyncio.Future()
+        self.sip_sid = "private-session"
+
+    async def wait_input(self, queue):
+        started.set()
+        return await queue.get()
+
+    async def respond(self, request):
+        method = request.url.path.split("/")[-1]
+        assert str(request.url) == f"http://127.0.0.1:19780/twirp/livekit.RoomService/{method}"
+        assert request.headers["authorization"] == "Bearer " + hangup
+        body = json.loads(request.content)
+        requests.append(method)
+        if method == "RemoveParticipant":
+            assert body == {"room": "private-room", "identity": "agent"}
+            if case == "lost response":
+                raise httpx.ReadTimeout("private-session")
+            if case == "double":
+                removing.set()
+                await release.wait()
+            return httpx.Response(200, json={})
+        assert body == {"room": "private-room"}
+        peer = {
+            "identity": "agent",
+            "sid": "private-session",
+            "kind": "SIP",
+            "state": "ACTIVE",
+            "attributes": {"sip.callID": "private-call", "sip.callStatus": "active"},
+        }
+        return httpx.Response(200, json={"participants": [peer] if len(requests) == 1 else []})
+
+    monkeypatch.setattr(VoiceProcess, "start", start)
+    monkeypatch.setattr(PcmCall, "wait_input", wait_input)
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", respond)
+    init(tmp_path, examples=True)
+    app = create_app(tmp_path)
+    async with (
+        asyncio.timeout(5),
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://localhost") as c,
+    ):
+        params = {"selection": "confirm", "target": "livekit-sip", "manual": True, "record": True}
+        (id,) = (await c.post("/api/runs", json=params)).json()["ids"]
+        path = "/api/runs/" + id
+        await started.wait()
+        assert bool((await c.get(path)).json().get("sip_hangup_on_cancel")) == (
+            case != "no permission"
+        )
+        if case == "end":
+            assert (await c.post(path + "/turn", json={"text": None})).is_success
+        elif case != "shutdown":
+            assert (await c.post(path + "/cancel", json={})).is_success
+            if case == "double":
+                await removing.wait()
+                assert (await c.post(path + "/cancel", json={})).is_success
+                release.set()
+        if case != "shutdown":
+            while (await c.get(path)).json()["busy"]:
+                await asyncio.sleep(0.01)
+    w = Workspace(tmp_path)
+    try:
+        run = w.get(id)
+        assert run["execution"] == "cancelled" and run["verdict"] == "inconclusive"
+        assert run["attempts"][0]["recording"] == "unavailable"
+        if case in {"cancel", "double"}:
+            assert requests == ["ListParticipants", "RemoveParticipant", "ListParticipants"]
+            assert run["sip_disconnected"] is True and "error" not in run
+        else:
+            assert requests == (
+                ["ListParticipants", "RemoveParticipant"] if case == "lost response" else []
+            )
+            assert not run.get("sip_disconnected")
+            assert "SIP call may still be active" in run["error"]
+        for secret in [hangup, "private-session", "private-call", "private-room"]:
+            assert secret not in repr(run) + repr(w.project()) + caplog.text
+    finally:
+        await w.stop()
+
+
+@pytest.mark.parametrize(
+    "case", ["wrong room", "caller admin", "join", "expired", "broad", "dial", "no call", "invalid"]
+)
+def test_hangup_requires_dedicated_grant(hangup, monkeypatch, case):
+    room = "private-room"
+    grant = {"room": room, "roomAdmin": True}
+    claims = {"exp": int(time.time()) + 300, "video": grant}
+    if case == "wrong room":
+        grant["room"] = "elsewhere"
+    if case == "caller admin":
+        monkeypatch.setenv(
+            "STUDIO_LIVEKIT_TOKEN", token(sub="caller", video={**grant, "roomJoin": True})
+        )
+    if case == "join":
+        grant["roomJoin"] = True
+    if case == "expired":
+        claims["exp"] = 1
+    if case == "broad":
+        grant["roomCreate"] = True
+    if case == "dial":
+        claims["sip"] = {"call": True}
+    if case == "no call":
+        monkeypatch.delenv("STUDIO_LIVEKIT_SIP_CALL_ID")
+    value = "private-token" if case == "invalid" else token(**claims)
+    monkeypatch.setenv("STUDIO_LIVEKIT_SIP_HANGUP_TOKEN", value)
+    with pytest.raises(ValueError, match="SIP_HANGUP_TOKEN") as exc:
+        adapters()
+    assert value not in str(exc.value) and room not in str(exc.value)
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "identity",
+        "sid",
+        "kind",
+        "state",
+        "sip.callStatus",
+        "sip.callID",
+        "carrier",
+        "other occupant",
+        "redirect",
+        "forbidden",
+        "malformed",
+        "oversize",
+        "missing proof",
+        "delayed",
+        "still active",
+    ],
+)
+async def test_hangup_only_removes_the_original_leg(hangup, monkeypatch, case):
+    monkeypatch.setenv("STUDIO_LIVEKIT_URL", "wss://livekit.example/")
+    session = adapters()[0]["livekit-sip"].factory()
+    session.socket_settings["carrier_attributes"] = {"carrier": "test-leg"}
+    attrs = {"sip.callID": "private-call", "sip.callStatus": "active", "carrier": "test-leg"}
+    peer = {
+        "identity": "agent",
+        "sid": "pin",
+        "kind": "SIP",
+        "state": "ACTIVE",
+        "attributes": attrs,
+    }
+    if case in peer:
+        peer[case] = "different"
+    if case in attrs:
+        attrs[case] = "different"
+    methods = []
+
+    async def respond(self, request):
+        assert str(request.url).startswith("https://livekit.example/twirp/livekit.RoomService/")
+        method = request.url.path.split("/")[-1]
+        methods.append(method)
+        if case == "redirect":
+            return httpx.Response(307, headers={"location": "https://elsewhere.example/"})
+        if case == "forbidden":
+            return httpx.Response(403)
+        if case == "oversize":
+            return httpx.Response(200, json={"participants": [peer], "extra": "a" * 66000})
+        if case == "malformed":
+            return httpx.Response(200, json={"participants": None})
+        if method == "RemoveParticipant" or case == "missing proof" and len(methods) > 2:
+            return httpx.Response(200, json={})
+        peers = [peer, {}] if case == "other occupant" else [peer]
+        active = case == "still active" or len(methods) < 4
+        return httpx.Response(200, json={"participants": peers if active else []})
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", respond)
+    assert await session.sip_hangup.disconnect("pin", session.socket_settings) is (
+        case == "delayed"
+    )
+    assert methods == {
+        "missing proof": ["ListParticipants", "RemoveParticipant", "ListParticipants"],
+        "still active": ["ListParticipants", "RemoveParticipant"] + ["ListParticipants"] * 5,
+        "delayed": [
+            "ListParticipants",
+            "RemoveParticipant",
+            "ListParticipants",
+            "ListParticipants",
+        ],
+    }.get(case, ["ListParticipants"])
+
+
+async def test_sip_worker_leaves_while_waiting_for_greeting(monkeypatch, capsys):
+    from agent_studio import voice_worker
+    from agent_studio.pcm import PcmSocket
+
+    waiting = asyncio.Event()
+
+    async def listen(self, *, greeting):
+        assert greeting
+        waiting.set()
+        yield await asyncio.Future()
+
+    room = SimpleNamespace(remote_participants={"agent": SimpleNamespace(sid="pin")})
+
+    async def joined(self, url, key):
+        self.room = room
+
+    monkeypatch.setattr(LiveKitAudio, "start", joined)
+    monkeypatch.setattr(LiveKitAudio, "close", AsyncMock())
+    monkeypatch.setattr(PcmSocket, "listen", listen)
+    config = {
+        "pcm_rate": 16000,
+        "socket_settings": {"type": "livekit", "sip_call": "call", "agent": "agent"},
+        "expect_greeting": True,
+        "url": "ws://localhost",
+        "live": False,
+        "record_path": None,
+    }
+    reader, writer = os.pipe()
+    with os.fdopen(reader) as stdin, os.fdopen(writer, "w") as parent:
+        monkeypatch.setattr(voice_worker, "sys", SimpleNamespace(stdin=stdin))
+        print(json.dumps(config), file=parent, flush=True)
+        async with asyncio.timeout(3):
+            worker = asyncio.create_task(voice_worker.main())
+            await waiting.wait()
+            assert json.loads(capsys.readouterr().out) == {"sip_sid": "pin"}
+            parent.close()
+            with pytest.raises(asyncio.CancelledError):
+                await worker
+            LiveKitAudio.close.assert_awaited_once()
 
 
 @pytest.fixture(params=["Twilio", "Telnyx"])
@@ -458,10 +735,7 @@ def carrier(settings, monkeypatch, request):
     ],
 )
 async def test_carrier_before_room(carrier, monkeypatch, case, caplog):
-    import httpx
-
     from agent_studio.providers import HostedTargetError
-    from agent_studio.voice_worker import VoiceProcess
 
     reads = []
 
@@ -532,8 +806,6 @@ def test_carrier_never_silently_disabled(carrier, case, monkeypatch):
 
 
 async def test_carrier_outage_keeps_grade_separate(carrier, tmp_path, monkeypatch):
-    import httpx
-
     async def offline(self, request):
         return httpx.Response(503, text="private-error")
 

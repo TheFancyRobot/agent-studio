@@ -80,6 +80,9 @@ class VoiceProcess:
             }
         )
         ready = await self.read()
+        if isinstance(ready, dict) and "sip_sid" in ready:
+            self.sip_sid = ready["sip_sid"]
+            ready = await self.read()
         if isinstance(ready, dict) and "greeting" in ready:
             self.greeting = ready["greeting"]
             self.greeting_unavailable = self.greeting is None
@@ -167,11 +170,14 @@ class PcmCall(VoiceProcess):
         *,
         elevenlabs_agent=None,
         carrier=None,
+        sip_hangup=None,
     ):
         super().__init__(url, audio=True, listen=True)
         self.rate = rate
         self.elevenlabs_agent = elevenlabs_agent
         self.carrier = carrier
+        self.sip_hangup = sip_hangup
+        self.sip_sid = None
         self.agent_key = key if elevenlabs_agent else ""
         self.socket_key = "" if elevenlabs_agent else key
         self.socket_settings = settings
@@ -491,9 +497,21 @@ async def main():
         ended = current is not None and not reader.cancelled() and reader.exception() is None
         print('{"ended":true}' if ended else '{"error":true}', flush=True)
 
+    def sip_joined(sid):
+        print(json.dumps({"sip_sid": sid}), flush=True)
+
     current = None
     try:
-        ready = await session.start()
+        if rate and session.livekit and session.livekit["sip_call"]:
+            # Until ready, the parent only closes stdin. Leave even during a long greeting.
+            loop = asyncio.get_running_loop()
+            loop.add_reader(sys.stdin, asyncio.current_task().cancel)
+            try:
+                ready = await session.start(sip_joined)
+            finally:
+                loop.remove_reader(sys.stdin)
+        else:
+            ready = await session.start()
         if rate and session.live:
             session.reader.add_done_callback(disconnected)
         print(json.dumps(ready or "ready"), flush=True)

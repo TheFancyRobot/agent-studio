@@ -143,7 +143,7 @@ class PcmSocket:
         elif self.eleven:
             await elevenlabs.configure(self.socket)
 
-    async def start(self):
+    async def start(self, sip_joined=None):
         if self.livekit:
             from .livekit_audio import LiveKitAudio
 
@@ -154,6 +154,9 @@ class PcmSocket:
                 self.livekit.get("carrier_attributes"),
             )
             await self.socket.start(self.url, self.key)
+            if self.livekit["sip_call"] and sip_joined:
+                # Bind cancellation before a potentially long wait for the greeting.
+                sip_joined(self.socket.room.remote_participants[self.socket.agent].sid)
         elif self.retell:
             from .retell_audio import RetellAudio
 

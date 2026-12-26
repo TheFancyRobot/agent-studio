@@ -2894,6 +2894,12 @@ function App() {
                       {run.scenario.decision_prefix && (
                         <DecisionPrefix prefix={run.scenario.decision_prefix} />
                       )}
+                      {run.sip_disconnected && (
+                        <p role="status" className="mt-3">
+                          The SIP participant left LiveKit. Check with the
+                          carrier that the call ended.
+                        </p>
+                      )}
                       {(run.error || otherIssue) && (
                         <div
                           role="alert"
@@ -3856,6 +3862,15 @@ function App() {
             ) : (
               <p>End this conversation and evaluate the turns you sent.</p>
             )}
+            {confirmStop === "cancel" &&
+              !evaluating &&
+              run.target === "livekit-sip" && (
+                <p>
+                  {run.sip_hangup_on_cancel
+                    ? "If connected, Studio will try to disconnect the verified SIP participant from LiveKit. Check with the carrier that the call ended."
+                    : "The SIP call may stay active and incur charges. Check the carrier and end the call if needed."}
+                </p>
+              )}
             {confirmStop === "cancel" && !evaluating && run.record && (
               <p>
                 Any pending recording will be discarded. Recordings from
@@ -3892,7 +3907,9 @@ function App() {
                 }}
               >
                 {confirmStop === "cancel"
-                  ? "Confirm cancellation"
+                  ? !evaluating && run.sip_hangup_on_cancel
+                    ? "Cancel and hang up"
+                    : "Confirm cancellation"
                   : "Discard and evaluate"}
               </button>
             </div>

@@ -54,7 +54,7 @@ Two synthetic participants have exchanged audio on a local LiveKit server. Hoste
 
 ## Test an active SIP call
 
-Use **livekit-sip** for a phone leg your own test infrastructure already connected to the room. Studio has no controls for dialing, answering, transferring or hanging up a carrier call. Configure a duration limit and a reliable hangup on the system controlling the call. **Leaving the room or cancelling the test may leave a billable call running.** Use a dedicated test number and obtain all necessary permissions before transmitting or recording audio.
+Use **livekit-sip** for a phone leg your test infrastructure already connected to the room. Studio joins as a second participant. By default, cancelling disconnects only Studio. You can [enable hangup on cancellation](#hang-up-a-dedicated-test-call-on-cancel) for a dedicated test room. **A billable call can stay active after Studio leaves.** Set a duration limit and keep an independent way to hang up. Use a dedicated test number and obtain all necessary permissions before transmitting or recording audio.
 
 1. Prepare the private room, token and speech profiles above. Set `STUDIO_LIVEKIT_AGENT` to the exact SIP participant identity. Keep this room limited to the caller and the designated SIP participant.
 2. On the trusted server, verify the destination and find the [LiveKit SIP participant attributes](https://docs.livekit.io/reference/telephony/sip-participant/). Supply `sip.callID` as `STUDIO_LIVEKIT_SIP_CALL_ID` in the Studio process environment. Do not use a phone number, carrier SID or `sip.callIDFull`. Keep this setting outside the project. To check the carrier too, [configure one carrier](#check-the-carrier-before-joining) before you start Studio.
@@ -67,6 +67,23 @@ LiveKit controls these attributes. Check the phone number, answered destination 
 
 Local tests on LiveKit Server 1.14.1 and the Python RTC SDK 1.4.0 used synthetic SIP participants and real WebRTC media. The worker received a complete reply and rejected a reply muted mid-sentence. The fixture used a local transcription stub. Setting the SIP attributes alone on a standard participant did not qualify it as a SIP participant. Direct dialing and live phone verification remain open.
 
+### Hang up a dedicated test call on Cancel
+
+Enable this only for a **single-use room with a unique SIP participant identity**. Prevent other joins, transfers and reuse of either name until teardown finishes. LiveKit [removes a participant](https://docs.livekit.io/reference/other/roomservice-api/) by room and identity. The server cannot condition that operation on the call ID. A replacement between the check and removal could be disconnected. Leave this option off for shared rooms.
+
+1. Keep the microphone token in `STUDIO_LIVEKIT_TOKEN`. Its `video` grant needs `roomJoin` and the exact room name. Omit admin rights.
+2. On the trusted issuer, sign a **separate, short-lived token** with an expiry covering the test. Give it only the following grant, replacing the fictional room name. Omit other grants and metadata. If the issuer defaults publishing, data publishing or subscribing to true, set those flags to false.
+
+   ```json
+   {"video":{"room":"booking-test-001","roomAdmin":true}}
+   ```
+
+3. Inject that token into the Studio server as `STUDIO_LIVEKIT_SIP_HANGUP_TOKEN` using your secret manager. Keep the signing secret on the issuer. Restart Studio and look for **SIP hangup on cancel** in the **livekit-sip** version in `agent-studio project`. Every trusted local client that can cancel a run can trigger this action.
+4. Choose **Cancel run** and **Cancel and hang up**, or use `agent-studio cancel RUN_ID`. The confirmation discloses hangup even while queued because the run can connect before you confirm. REST and MCP use the same operation. For a verified connection, Studio stops its audio, then checks that the only remaining participant matches the original session ID, identity, active SIP call ID and any required carrier attributes. It requests removal once and checks the room again.
+5. Open the saved run or use `agent-studio show RUN_ID` once `busy` is false. `sip_disconnected: true` confirms the SIP participant left LiveKit. **Check the carrier separately**, including any transfer legs. If the run warns that the call may still be active, check immediately and end it manually if needed. Inspect the room, credentials and token expiry before retrying. A missing or lost confirmation never triggers another removal.
+
+Cancelling before the audio session is verified, ending and evaluating, normal completion, timeouts, service shutdown and cancelling a grade do not request removal. An empty manual conversation can be labelled cancelled even when you chose **End and evaluate**. After the test, unset the hangup token with the other call settings and restart Studio.
+
 ### Rehearse a local SIP bridge
 
 To exercise the SIP gateway without a phone service, use **two disposable rooms**. The source room holds Studio and the outbound SIP participant. The answer room holds the inbound SIP participant and a test client that plays a recorded reply. Only the operator sets up the bridge.
@@ -76,8 +93,9 @@ To exercise the SIP gateway without a phone service, use **two disposable rooms*
 3. Have the answer client publish an unmuted microphone and subscribe to the inbound SIP participant's microphone when it appears. Use `CreateSIPParticipant` in the source room with the local trunk and test extension. Wait for both legs to become active. Confirm the negotiated codec and media protection on both legs. Configure Studio as above with a participant token limited to the source room, the outbound participant identity and **that participant's** `sip.callID`. Omit carrier credentials.
 4. First try a deliberately incorrect call ID in a disposable workspace. Expect an inconclusive error before synthesis. Restart Studio with the verified ID. Run one scripted turn with an **Agent says** check for “hear” and have the client respond “Can you hear me clearly?” Verify the caller audio at the far end and the citation to event 2 in Studio. If you enabled recording, restart Studio on the same workspace and rejudge. The recording and citation should survive without sending audio again.
 5. Check for a still-active call after Studio leaves. End it from the operator side and confirm both legs closed. For the disconnect check, repeat step 3 with a fresh call and restart Studio with the new outbound `sip.callID`. Close the disposable answer room during the reply. Expect an inconclusive error with no graded reply. Always check both legs and remove the test rooms, trunks, rule and credentials, including after a failure.
+6. For cancellation, start a fresh call per trial. Without a hangup token, cancel during a reply and expect a warning. End the call manually. Repeat with [hangup enabled](#hang-up-a-dedicated-test-call-on-cancel) and verify both rooms lose their SIP participants without operator action. Also cancel during the opening greeting and while waiting for a microphone turn. Check for a cancelled run, no pending recording and no partial reply graded.
 
-A local exercise with LiveKit SIP 1.30.0 used PCMU, PCMA and G.722 over both UDP with RTP and TLS with SRTP. On-device speech recognition checked the received clips. All six complete replies passed. All six disconnects stopped before reply recognition. In three additional TLS calls, cancelling the Studio run during the reply left no recording in Studio. **All three calls stayed active until the operator ended them.** This checks the bridge only. Verify carrier access and hangup separately.
+A local exercise with LiveKit SIP 1.30.0 used PCMU, PCMA and G.722 over both UDP with RTP and TLS with SRTP. On-device speech recognition checked the received clips. All six complete replies passed. All six disconnects stopped before reply recognition. In three TLS trials without hangup permission, the operator had to end the calls after cancellation. With hangup enabled, cancellation closed both legs on the isolated TLS and SRTP bridge for all three codecs. This checks the bridge only. Verify carrier access and hangup separately.
 
 ## Check the carrier before joining
 
