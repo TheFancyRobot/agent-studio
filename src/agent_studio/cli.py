@@ -56,7 +56,7 @@ def project():
 
 
 def save_account(provider: str, name: str, revision: str = "", voice: bool = False):
-    """Import a Vapi or Retell account from this client's named profile environment. Studio discovers available targets using provider read access. To replace, supply the current revision from project. Never pass a key as a tool argument."""
+    """Import a Vapi or Retell account from this client's named profile environment. Studio discovers available targets using provider read access. To replace, supply the current revision from project. Use a new profile name for another Vapi organization. Never pass a key as a tool argument."""
     from .providers import AccountRef
 
     try:

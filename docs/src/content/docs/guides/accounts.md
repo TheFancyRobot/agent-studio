@@ -39,7 +39,11 @@ Keys and discovered targets use the workspace's [storage policy](/agent-studio/g
 
 ## Replace or remove
 
-- For rotation, create a replacement key with the provider. Select **Manage**, enter the new key and confirm the voice setting. If you are changing only the voice setting, leave the key blank to keep it. Verify and save, then revoke the old key with the provider. A failed verification leaves the old account in place. Use a separate profile for a different Vapi organization.
+One Vapi organization is enough. If you use more than one, give each a distinct profile name. Once Studio knows a saved profile’s organization, it rejects a different organization during replacement, even when a CLI, MCP or REST client supplies explicit target IDs. If you see an organization mismatch, check the key and the selected profile. Use **Add account** for another organization.
+
+Avoid deleting and reusing a profile name or setting a server override to switch organizations. Older scenarios can refer to a short target name such as `vapi.qa`. They could then send their next test to the new account.
+
+- For rotation, create a replacement key with the provider. Select **Manage**, enter the new key and confirm the voice setting. If you are changing only the voice setting, leave the key blank to keep it. Verify and save, then revoke the old key with the provider. A failed verification leaves the old account in place.
 - Select **Remove** to review which scenario defaults and suites use the account. Focus moves to **Cancel**. Press **Enter** to cancel and return to the account, or **Tab** to reach **Remove account**. Both buttons have a screen reader description with the affected counts or an explanation of why a server connection will stay active.
 - Confirm **Remove account** to delete the workspace copy. This preserves existing evidence and YAML. Update scenarios that still use the removed target. The provider key stays valid until you revoke it with the provider. A restored backup can contain older credentials.
 - Wait for runs using the account to finish before making changes. If another client updated the account, reload the list and review the latest settings before submitting again.
