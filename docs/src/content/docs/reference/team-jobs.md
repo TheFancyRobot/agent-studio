@@ -87,6 +87,8 @@ Use **Refresh access** after permission changes. A finished job without a shared
 
 ## Approve a job on the worker
 
+Install the `team` extra on the worker too. From the root of a fresh checkout, run `uv sync --locked --extra team`. If you already use other extras, include those `--extra` flags in the same command to keep them installed.
+
 In a separate worker account, prepare a **dedicated** encrypted workspace. Use a trusted, reviewed checkout of the same project definition. The server never installs code or sends a workspace to the worker. Keep the worker key, organization key and database service file outside workspaces and Git. These example paths assume you already provisioned a private copy of the organization key and the worker service file.
 
 ```sh
@@ -112,7 +114,7 @@ job=00000000-0000-4000-8000-000000000000
 
 The command processes one job. Expect a JSON receipt containing `finished` and the two outcomes. No transcript, prompts, audio, provider configuration or tool arguments go to the team server. The worker keeps local evidence in its encrypted workspace. Protect the workspace key separately for ongoing use.
 
-For an automatic end to local history, [set a retention period](#expire-local-worker-history) before approving the job. The default keeps history.
+To make a job eligible for [local cleanup](#expire-local-worker-history), choose a retention period when approving it. The default keeps history.
 
 ## Run a private case dataset
 
@@ -394,7 +396,9 @@ Start the team server with both `--jobs` and `--retention`. The server clears up
 
 On a dedicated encrypted worker, add `--retain-days 7` to **one** approved `team work` command to allow removal of its local runs after seven days. Use 1 to 3650 days. You can include it with `--at` and `--until`. Check `retain_days` in `team scheduled` before dispatch. Omit the option to keep history. Scenarios and submitters cannot set it.
 
-The period starts when the server confirms the result. A rejected or unconfirmed result keeps its local evidence. If you need `--recover`, specify the period again on that command. If the worker reports **Job finished. Local retention unconfirmed**, check the job and preserve the workspace. Do not launch a replacement.
+The period starts when the server confirms the result. **Reaching the deadline alone deletes nothing.** The worker removes eligible history only when an operator runs `team prune-worker --apply` or `team dispatch` finds no job due. The team server’s `--retention` setting controls separate server data.
+
+A rejected or unconfirmed result keeps its local evidence. If you need `--recover`, specify the period again on that command. If the worker reports **Job finished. Local retention unconfirmed**, check the job and preserve the workspace. Do not launch a replacement.
 
 With your worker key still configured, stop dispatch and preview the next batch. To test, use the fictional booking suite and a disposable workspace. Wait until its retention period ends.
 
@@ -407,6 +411,24 @@ Expect one eligible launch, zero removed and zero held. Review the backup and se
 Each pass inspects up to ten expired launches, oldest first. The counts refer to whole launches. A pin, case source, change review, triage entry, additional grade, busy run, recording or non-worker member holds the entire launch for another day. The worker keeps the request IDs to prevent replay. Check the server by job ID after cleanup. The queue, shared summary policy, other jobs and backups are independent. Removal is permanent in the active workspace. It cannot recover disk space in every storage configuration.
 
 Keep dispatch stopped when restoring a backup. Reconcile the queue with the worker and check expired history and pending approvals before resuming. Before rolling back to an older worker, remove scheduled approvals that use `--retain-days`. Older workers cannot enforce expiry.
+
+### Check worker retention after 24 hours
+
+Use a disposable queue and a fresh encrypted worker with the two-scenario `booking` suite. Keep the workspace and its separate key in private locations that will last through the test. If you plan to compare [shared summaries](#set-an-organizations-sharing-policy), check the organization and environment policies **before** the first job starts. Both must keep the earliest summary available through your planned comparison. For example, allow at least four days if you will check three days after the first result is published.
+
+1. [Submit three jobs](#submit-a-test-in-the-browser) with distinct IDs. [Approve them](#approve-a-job-on-the-worker) one at a time on `demo-fixed` in the same worker workspace. Omit retention on the first. Add `--retain-days 1` to the second and third approvals. Wait for each `finished` receipt and note the time.
+2. Stop dispatch and wait for the worker to exit. Set `STUDIO_PORT` to an unused local port in both terminals. In the worker terminal, run `"$studio" serve "$worker/workspace"` with the worker key configured. In the other, use `.venv/bin/agent-studio runs` to find the two newest runs. Check that `.venv/bin/agent-studio show RUN_ID` lists both under `launch.ids`. Pin one with `.venv/bin/agent-studio pin RUN_ID`. This replaces any previous baseline for that scenario.
+3. Stop the local Studio server. Back up the workspace and keep its key separate. Make fresh copies for the cleanup checks. For each copy, set `worker` to the parent of its `workspace` directory. Keep the original `STUDIO_KEY_FILE` setting. Confirm `"$studio" team scheduled --workspace "$worker/workspace"` returns `[]`. Run the preview above and stop if the counts differ.
+
+| When you check | Expected local result |
+| --- | --- |
+| Before the first expiry | Six runs. Preview reports zero eligible and zero held. |
+| At least 24 hours after the final confirmation | Preview reports one eligible, one held and zero removed. All six runs are still present. |
+| Immediately after cleanup | Four runs remain. Both runs from the first job and both from the pinned job survive. The next preview reports zero eligible and zero held. |
+
+After expiry, run `"$studio" team prune-worker --workspace "$worker/workspace" --apply` on one copy. On the other, confirm the schedule is still empty before running `"$studio" team dispatch --workspace "$worker/workspace"`. Dispatch can start an approved job if one is due. Both cleanup methods should remove one launch. Idle dispatch also prints **No job due.** Reopen each copy separately to check the remaining runs. On the team server, check all three jobs by ID and compare any shared summaries with the original results.
+
+If an [older queue backup](#check-recovery-on-separate-hosts) shows a completed job as queued or running, keep dispatch stopped. In a local rehearsal, the original worker still had the retry receipt after cleanup. It refused to repeat the job and could no longer supply the removed results. A fresh workspace lacks that protection. Reconcile the worker, queue and any provider records before approving further work.
 
 ## Retire a dedicated worker workspace
 
