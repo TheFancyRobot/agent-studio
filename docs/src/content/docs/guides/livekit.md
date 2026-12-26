@@ -82,6 +82,8 @@ Enable this only for a **single-use room with a unique SIP participant identity*
 4. Choose **Cancel run** and **Cancel and hang up**, or use `agent-studio cancel RUN_ID`. The confirmation discloses hangup even while queued because the run can connect before you confirm. REST and MCP use the same operation. For a verified connection, Studio stops its audio, then checks that the only remaining participant matches the original session ID, identity, active SIP call ID and any required carrier attributes. It requests removal once and checks the room again.
 5. Open the saved run or use `agent-studio show RUN_ID` once `busy` is false. `sip_disconnected: true` confirms the SIP participant left LiveKit. **Check the carrier separately**, including any transfer legs. If the run warns that the call may still be active, check immediately and end it manually if needed. Inspect the room, credentials and token expiry before retrying. A missing or lost confirmation never triggers another removal.
 
+If you cancel while Studio is leaving the room, it finishes disconnecting its audio before checking the SIP participant. A check can still pass on a reply saved before you cancelled. The execution stays **Cancelled** and a passing grade counts as incomplete for release verification.
+
 Cancelling before the audio session is verified, ending and evaluating, normal completion, timeouts, service shutdown and cancelling a grade do not request removal. An empty manual conversation can be labelled cancelled even when you chose **End and evaluate**. After the test, unset the hangup token with the other call settings and restart Studio.
 
 ### Rehearse a local SIP bridge

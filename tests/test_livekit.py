@@ -424,6 +424,63 @@ def hangup(settings, monkeypatch):
     return admin
 
 
+@pytest.mark.parametrize("confirmed", [True, False, None])
+async def test_cancel_sip_during_worker_exit(hangup, tmp_path, monkeypatch, confirmed):
+    from agent_studio.sdk import Event
+    from agent_studio.sip import SipHangup
+    from agent_studio.verification import outcome
+
+    closing, exit_worker = asyncio.Event(), asyncio.Event()
+
+    async def wait():
+        closing.set()
+        await exit_worker.wait()
+        worker.returncode = 0
+
+    worker = SimpleNamespace(stdin=Mock(), wait=wait, returncode=None, kill=Mock())
+
+    async def start(self):
+        self.process = worker
+        self.sip_sid = "connected"
+
+    async def turn(self, text):
+        yield Event(kind="agent", text="Thursday at 10")
+
+    disconnect = AsyncMock(return_value=confirmed)
+    if confirmed is None:
+        disconnect.side_effect = RuntimeError("private")
+    monkeypatch.setattr(VoiceProcess, "start", start)
+    monkeypatch.setattr(PcmCall, "turn", turn)
+    monkeypatch.setattr(SipHangup, "disconnect", disconnect)
+    init(tmp_path, examples=True)
+    w = Workspace(tmp_path)
+    try:
+        async with asyncio.timeout(5):
+            (id,) = w.launch("confirm", "", "livekit-sip", False, None, record=True)
+            job = w.jobs[id]
+            await closing.wait()
+            w.cancel(id)
+            await asyncio.sleep(0)
+            exit_worker.set()
+            await job
+        run = w.get(id)
+        assert run["execution"] == run["attempts"][0]["execution"] == "cancelled"
+        assert run["attempts"][0]["recording"] == "unavailable"
+        assert run["verdict"] == "pass" and outcome(run) == "incomplete"
+        assert run["grades"][0]["attempts"][0]["checks"][0]["evidence"] == [2]
+        disconnect.assert_awaited_once()
+        assert disconnect.await_args.args[0] == "connected"
+        worker.kill.assert_not_called()
+        assert bool(run.get("sip_disconnected")) is bool(confirmed)
+        assert ("SIP call may still be active" in run.get("error", "")) is not bool(confirmed)
+        if confirmed is None:
+            assert run["attempts"][0]["cleanup_error"] == "RuntimeError"
+            assert "private" not in repr(run)
+    finally:
+        exit_worker.set()
+        await w.stop()
+
+
 async def test_queued_sip_discloses_hangup_before_connecting(hangup, tmp_path, monkeypatch):
     init(tmp_path, examples=True)
     w = Workspace(tmp_path)

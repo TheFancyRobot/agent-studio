@@ -2208,18 +2208,19 @@ class Workspace:
         finally:
             self.live.pop(run["id"], None)
             try:
-                async with asyncio.timeout(10):
-                    await session.close()
-                if (
-                    attempt["execution"] == "cancelled"
-                    and self.sip_cancel_requested.get(run["id"])
-                    and run.get("sip_hangup_on_cancel")
-                    and session.sip_hangup
-                    and await session.sip_hangup.disconnect(
-                        session.sip_sid, session.socket_settings
-                    )
-                ):
-                    run["sip_disconnected"] = True
+                async with asyncio.timeout(10) as timeout:
+                    if run.get("sip_hangup_on_cancel") and session.sip_sid:
+                        # Let the worker leave the room cleanly even if Cancel arrives during exit.
+                        closing = asyncio.create_task(session.close())
+                        try:
+                            await asyncio.shield(closing)
+                        except asyncio.CancelledError:
+                            if timeout.expired():
+                                closing.cancel()
+                            await asyncio.gather(closing, return_exceptions=True)
+                            raise
+                    else:
+                        await session.close()
                 if (
                     fd is not None
                     and attempt["execution"] == "completed"
@@ -2261,6 +2262,19 @@ class Workspace:
                         await asyncio.gather(audio, return_exceptions=True)
                     elif fd is not None:
                         path.unlink(missing_ok=True)
+                if (
+                    attempt["execution"] == "cancelled"
+                    and self.sip_cancel_requested.get(run["id"])
+                    and run.get("sip_hangup_on_cancel")
+                    and session.sip_hangup
+                ):
+                    try:
+                        if await session.sip_hangup.disconnect(
+                            session.sip_sid, session.socket_settings
+                        ):
+                            run["sip_disconnected"] = True
+                    except Exception as exc:  # noqa: BLE001 - retain cancellation and warn on cleanup failure
+                        attempt["cleanup_error"] = type(exc).__name__
 
     async def execute(self, run, s):
         try:
