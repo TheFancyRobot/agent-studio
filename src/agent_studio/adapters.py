@@ -1,5 +1,4 @@
 import asyncio
-import base64
 import json
 import os
 import re
@@ -911,6 +910,7 @@ def adapters(saved=None):
         )
     if room_url := os.getenv("STUDIO_LIVEKIT_URL"):
         from .carrier import configured
+        from .sip import claims, configured_hangup
 
         validate_url(room_url, "wss", "ws")
         if not re.fullmatch(r"wss?://[^/@\\?#\s]+/?", room_url):
@@ -923,16 +923,12 @@ def adapters(saved=None):
             raise ValueError("Check STUDIO_LIVEKIT_SIP_CALL_ID")
         if not re.fullmatch(r"[!-~]{1,256}", agent) or greeting not in {"0", "1"}:
             raise ValueError("Check the LiveKit participant identity and greeting setting")
-        if len(token) > 16384 or not re.fullmatch(r"[\w-]+\.[\w-]+\.[\w-]+", token, re.ASCII):
-            raise ValueError("Set STUDIO_LIVEKIT_TOKEN to a room participant token")
-        # Detect duplicate caller identity before joining. Only LiveKit authenticates the token.
-        try:
-            claims = json.loads(base64.urlsafe_b64decode(token.split(".")[1] + "==="))
-            caller = claims.get("sub") if isinstance(claims, dict) else None
-        except (ValueError, RecursionError):
-            caller = None
+        participant = claims(token)
+        caller = participant.get("sub")
         if not isinstance(caller, str) or not caller.strip() or caller == agent:
-            raise ValueError("Use a LiveKit caller token with a distinct participant identity")
+            raise ValueError(
+                "Set STUDIO_LIVEKIT_TOKEN to a caller token with a distinct participant identity"
+            )
         try:
             version("livekit")
         except PackageNotFoundError:
@@ -947,6 +943,7 @@ def adapters(saved=None):
             token,
             {"type": "livekit", "agent": agent, "sip_call": sip_call},
             carrier=configured(sip_call),
+            sip_hangup=configured_hangup(room_url, participant, sip_call),
             saved=saved,
         )
     if filename := os.getenv("STUDIO_DEEPGRAM_AGENT_SETTINGS"):
@@ -1034,6 +1031,7 @@ def add_pcm(
     *,
     elevenlabs_agent=None,
     carrier=None,
+    sip_hangup=None,
     saved=None,
 ):
     from .voice_worker import PcmCall
@@ -1048,10 +1046,18 @@ def add_pcm(
     speech[name] = profiles
     registry[name] = Adapter(
         lambda: PcmCall(
-            url, rate, greeting, key, settings, elevenlabs_agent=elevenlabs_agent, carrier=carrier
+            url,
+            rate,
+            greeting,
+            key,
+            settings,
+            elevenlabs_agent=elevenlabs_agent,
+            carrier=carrier,
+            sip_hangup=sip_hangup,
         ),
         f"PCM16 · {rate} Hz · {'agent' if greeting else 'caller'} first"
-        + (f" · {carrier.name} check" if carrier else ""),
+        + (f" · {carrier.name} check" if carrier else "")
+        + (" · SIP hangup on cancel" if sip_hangup else ""),
         mode="telephony" if name == "livekit-sip" else "audio",
         acoustic_fixtures=name == "websocket"
         and urlsplit(url).hostname in {"localhost", "127.0.0.1", "::1"},

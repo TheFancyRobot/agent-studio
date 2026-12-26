@@ -571,6 +571,83 @@ test("cancelling a recording distinguishes pending audio from saved evidence", a
   }
 });
 
+for (const enabled of [false, true]) {
+  test(
+    "SIP cancellation with hangup " + (enabled ? "enabled" : "disabled"),
+    async ({ page, request }) => {
+      const { ids } = await (
+        await request.post("/api/runs", { data: { selection: "confirm" } })
+      ).json();
+      const path = "/api/runs/" + ids[0];
+      await expect
+        .poll(async () => (await (await request.get(path)).json()).busy)
+        .toBe(false);
+      const run = await (await request.get(path)).json();
+      Object.assign(run, {
+        target: "livekit-sip",
+        mode: "telephony",
+        busy: true,
+        execution: enabled ? "queued" : "running",
+        attempts: [],
+        grades: [],
+        sip_hangup_on_cancel: enabled,
+        record: true,
+      });
+      await page.route("**" + path + "/events", (route) => route.abort());
+      await page.route("**" + path, (route) => route.fulfill({ json: run }));
+      await page.route("**" + path + "/cancel", (route) => {
+        run.execution = "cancelled";
+        run.busy = false;
+        if (enabled) run.sip_disconnected = true;
+        else
+          run.error =
+            "The SIP call may still be active. Check the carrier and end the call if needed.";
+        return route.fulfill({ json: { id: run.id } });
+      });
+      await page.setViewportSize({ width: 320, height: 640 });
+      await page.goto("/#" + ids[0]);
+      const cancel = button(page, "Cancel run");
+      const confirm = button(
+        page,
+        enabled ? "Cancel and hang up" : "Confirm cancellation",
+      );
+      for (const colorScheme of ["light", "dark"] as const) {
+        await page.emulateMedia({ colorScheme });
+        await cancel.press("Enter");
+        const dialog = page.getByRole("dialog");
+        await expect(dialog).toContainText(
+          enabled
+            ? "disconnect the verified SIP participant"
+            : "SIP call may stay active",
+        );
+        await expect(dialog).toContainText("pending recording");
+        expect(
+          await dialog.evaluate((d) => d.scrollWidth <= d.clientWidth),
+        ).toBeTruthy();
+        await page.keyboard.press("Tab");
+        await expect(button(page, "Keep running")).toBeFocused();
+        await page.keyboard.press("Tab");
+        await expect(confirm).toBeFocused();
+        await page.screenshot({
+          path: "test-results/sip-" + enabled + "-" + colorScheme + ".png",
+        });
+        if (colorScheme === "light") {
+          await page.keyboard.press("Escape");
+          await expect(cancel).toBeFocused();
+        }
+      }
+      await page.keyboard.press("Enter");
+      await expect(
+        page.getByText(
+          enabled
+            ? /SIP participant left LiveKit/
+            : /SIP call may still be active/,
+        ),
+      ).toBeVisible();
+    },
+  );
+}
+
 test("cancelling a rejudge stops grading and a suite start is visible from history", async ({
   page,
   request,

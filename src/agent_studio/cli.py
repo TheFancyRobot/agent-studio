@@ -375,7 +375,7 @@ def end(id: str):
 
 
 def cancel(id: str):
-    """Interrupt a running session. Previously triggered tools cannot be undone."""
+    """Interrupt a session. This can hang up a dedicated SIP leg when enabled. Check the saved run and carrier. Previously triggered tools cannot be undone."""
     return call("POST", path(id) + "/cancel")
 
 
