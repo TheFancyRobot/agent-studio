@@ -87,6 +87,8 @@ Use **Refresh access** after permission changes. A finished job without a shared
 
 ## Approve a job on the worker
 
+Install the `team` extra on the worker too. From the root of a fresh checkout, run `uv sync --locked --extra team`. If you already use other extras, include those `--extra` flags in the same command to keep them installed.
+
 In a separate worker account, prepare a **dedicated** encrypted workspace. Use a trusted, reviewed checkout of the same project definition. The server never installs code or sends a workspace to the worker. Keep the worker key, organization key and database service file outside workspaces and Git. These example paths assume you already provisioned a private copy of the organization key and the worker service file.
 
 ```sh
@@ -412,7 +414,7 @@ Keep dispatch stopped when restoring a backup. Reconcile the queue with the work
 
 ### Check worker retention after 24 hours
 
-Use a disposable queue and a fresh encrypted worker with the two-scenario `booking` suite. Keep the workspace and its separate key in private locations that will last through the test. If you plan to check [shared summaries](#set-an-organizations-sharing-policy), allow more than a day in both the organization and environment policies **before** the first job starts.
+Use a disposable queue and a fresh encrypted worker with the two-scenario `booking` suite. Keep the workspace and its separate key in private locations that will last through the test. If you plan to compare [shared summaries](#set-an-organizations-sharing-policy), check the organization and environment policies **before** the first job starts. Both must keep the earliest summary available through your planned comparison. For example, allow at least four days if you will check three days after the first result is published.
 
 1. [Submit three jobs](#submit-a-test-in-the-browser) with distinct IDs. [Approve them](#approve-a-job-on-the-worker) one at a time on `demo-fixed` in the same worker workspace. Omit retention on the first. Add `--retain-days 1` to the second and third approvals. Wait for each `finished` receipt and note the time.
 2. Stop dispatch and wait for the worker to exit. Set `STUDIO_PORT` to an unused local port in both terminals. In the worker terminal, run `"$studio" serve "$worker/workspace"` with the worker key configured. In the other, use `.venv/bin/agent-studio runs` to find the two newest runs. Check that `.venv/bin/agent-studio show RUN_ID` lists both under `launch.ids`. Pin one with `.venv/bin/agent-studio pin RUN_ID`. This replaces any previous baseline for that scenario.

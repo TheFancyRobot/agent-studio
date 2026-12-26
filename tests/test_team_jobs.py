@@ -1,12 +1,13 @@
 import asyncio
 import json
 import os
+import sys
 from uuid import uuid4
 
 import pytest
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from agent_studio import storage, team_jobs
+from agent_studio import storage, team, team_jobs
 from agent_studio.cases import DatasetCommit, DatasetImport, PlanSelection
 from agent_studio.workspace import Workspace, init
 
@@ -90,6 +91,12 @@ def test_recovery_keeps_first_verdict_after_rejudge(tmp_path, monkeypatch):
         asyncio.run(run())
     finally:
         w.resources.close()
+
+
+def test_worker_missing_team_extra_names_the_command(monkeypatch):
+    monkeypatch.setitem(sys.modules, "psycopg", None)
+    with pytest.raises(ValueError, match="team extra.*team scheduled"):
+        team.execute("scheduled")
 
 
 def test_worker_schedule_rejects_ambiguous_or_expired_approval(tmp_path, monkeypatch):

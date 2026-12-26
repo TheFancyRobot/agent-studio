@@ -66,6 +66,8 @@ On macOS arm64, fresh wheel installations on Python 3.11 through 3.14 retained b
 
 ## M8 · Worker history after recovery
 
+The [worker setup](docs/src/content/docs/reference/team-jobs.md#approve-a-job-on-the-worker) needs the `team` extra. A [CLI regression test](tests/test_team_jobs.py) checks that a missing dependency identifies the requested worker command.
+
 A [one-day retention check](docs/src/content/docs/reference/team-jobs.md#check-worker-retention-after-24-hours) used three local booking jobs and PostgreSQL 19. Restored workers kept all six runs before the deadline. After it passed, a preview left all six in place. Manual cleanup and idle dispatch on separate copies each removed two runs, kept both runs in a pinned job and both without expiry, and preserved all three retry receipts. Moving the pin changed which pair survived. The three server summaries stayed intact. The check passed with the [original worker](https://github.com/TheFancyRobot/agent-studio/pull/106) and [after upgrading](https://github.com/TheFancyRobot/agent-studio/pull/130) through migration 014.
 
 With a simulated older queue, the worker reused saved results before expiry. After cleanup the retained receipt prevented a new launch when the job appeared queued. Recovery also stopped when the queue showed it as running. This requires the original worker’s records.

@@ -107,7 +107,7 @@ def execute(operation, **args):
         import psycopg
         import webauthn  # noqa: F401
     except ImportError:
-        raise ValueError("Install the team extra to manage passkeys.") from None
+        raise ValueError(f"Install the team extra to run 'team {operation}'.") from None
     if operation in ("publish", "export", "project-key"):
         from . import team_projects
 
