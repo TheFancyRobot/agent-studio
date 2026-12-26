@@ -63,7 +63,7 @@ Use an isolated test destination with persistent request IDs and the fictional b
 3. Restart Studio and the test receiver. Preview the other member of the same launch. With the same text, integration and destination label, expect the original request ID and a fresh token. If the ID changed, stop and check the configuration before sending anything.
 4. Only in this disposable exercise, publish the second preview. Verify that the receiver acknowledges the duplicate and still stores one report.
 
-A loopback HTTP receiver with a SQLite table keyed by request ID passed this exercise. Each destination must implement and verify its own duplicate handling.
+A loopback HTTP receiver with a SQLite table keyed by request ID passed this exercise. A second test used an HTTPS receiver on a separate virtual machine. After both sides restarted, an unused token from before the restart failed. A fresh preview kept the same text and request ID. Publishing it sent a second request. The receiver stored one report. Both machines ran on one workstation. Verify duplicate handling at your own destination before enabling delivery.
 
 ## Configure incomplete evidence
 
@@ -168,6 +168,18 @@ env GITHUB_ACTIONS=true GITHUB_SERVER_URL=https://github.com \
 This exercise passed with local Linux containers, the example suite, a PostgreSQL 19.0 server and verified TLS. A blocked launch also returned the original counts on a fresh runner when allowed. Disabling count publication hid those counts on the next retry. The exercise does not validate GitHub’s protected environment.
 
 A separate local test stopped the client just after reservation, just before saving the result and just after the database committed it. In the first two cases a fresh runner exited 2 even though only one suite had started. A pending reservation alone cannot tell you whether a call happened. In the third case the fresh runner returned the saved block decision. None of the retries dispatched a suite.
+
+### Restore approval receipts before reconnecting runners
+
+A backup can predate a run or a change in sharing permissions. Keep runners disconnected during recovery. When possible, let active clients finish first. Disabling a repository also blocks a running client from saving its result.
+
+1. Have the database owner check the restored `studio.github_policies` row against the current repository ID, organization, runner login and sharing policy. Keep any unverified repository disabled.
+2. Have the owner compare `studio.github_receipts` privately with a trusted copy taken after the last activity. Check the retry keys, approval fingerprints, pending reservations and saved decisions. Matching totals alone can hide a missing receipt. Keep tickets, fingerprints and retry keys out of logs. If any receipt is missing or unverified, keep the runner disconnected and recover the history from an authoritative backup. Retrying against the incomplete copy could start another suite.
+3. In a disposable rehearsal, restore the saved receipts for a pass, a block and a pending reservation. With the test repository enabled for status only, [retry each workflow locally](#check-a-fresh-runner-locally) from a fresh workspace with the approved test definitions and gate policy but no run history. Keep the original workflow run ID and approval for each retry. Expect the two saved exit codes, exit 2 for the pending reservation, no counts and zero new runs. Confirm the intended policy before reconnecting.
+
+An older local backup contained six of seven receipts and still allowed counts. Disabling the repository on that copy blocked retries. A later backup matched all seven receipts and restored both `enabled=false` and `publish_counts=false`. A retry still failed. On the verified test copy, the owner set `enabled=true` and left `publish_counts=false`. The runner then returned the saved pass and block without counts, refused both pending reservations and launched no tests.
+
+In a separate test, turning off counts just before the save preserved the decision without counts. Re-enabling counts later could not publish them.
 
 ## Exchange a redacted trace file
 

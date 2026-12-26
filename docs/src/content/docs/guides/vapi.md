@@ -46,6 +46,16 @@ This example uses [on-device English recognition on macOS](/agent-studio/guides/
 
 For automation, use the target key from `project.targets` with REST or MCP `run`. For a scenario with ID `short` and the `qa` environment profile, the equivalent CLI command is `.venv/bin/agent-studio run short --target vapi-voice.qa --wait`. Inspect `attempts[].call_id` and the optional `greeting` or `greeting_unavailable` through `show`. Use a unique request key for each intentional launch and reuse it when retrying an uncertain submission.
 
+### Verify Vapi routing across organizations
+
+You need only one organization to use Studio. If you work with several, [save one profile per organization](/agent-studio/guides/accounts/#replace-or-remove). A test can reach the wrong agent if someone reuses a profile name with a different key and target. Both can be valid together.
+
+1. In **Test setup**, check the profile as well as the assistant or squad name. Switching targets alone places no call.
+2. For an existing test, match the attempt’s call ID to the agent in the intended organization’s Vapi call history. Check the recorded profile in Studio and [refresh call details](#refresh-call-details). Two agents can share a name. A passing answer alone cannot identify the account.
+3. To verify switching across two authorized test organizations, check one completed call per profile. If you need fresh calls, confirm your test budget covers both and use the short test above. After restarting Studio, reopen both attempts and refresh each receipt. Check that the original call IDs and grades stayed with their runs.
+
+If anything differs, stop before launching again. Check the saved profiles and [server overrides](/agent-studio/guides/accounts/#troubleshooting). Reconcile the calls and costs in Vapi first.
+
 ## Diagnose an audio connection error
 
 Before requesting a Vapi call, Studio checks that a configured Wyoming transcription service advertises an installed recognizer. For scripted calls it also checks that the configured Wyoming caller voice accepts connections. If [Faster Whisper](/agent-studio/guides/speech-profiles/#start-faster-whisper-with-studio) is offline, open **Settings → Integrations → Reply transcription** to approve setup or start the installed helper. For other services, start the bridge or choose another speech profile. This check sends no audio and cannot verify recognition accuracy.

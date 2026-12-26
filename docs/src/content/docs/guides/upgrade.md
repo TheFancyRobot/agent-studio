@@ -18,6 +18,8 @@ Keep the old application and its workspace together until you have verified the 
 
 Use the new environment and the **writable copy**. Keep automated clients, schedulers and outbound integrations disconnected. A restored workspace can include saved credentials, queued approvals and earlier retry keys. Never start a new call to determine whether an old one completed.
 
+Block outbound access from the copy **before opening the browser**. If a saved account has no catalog or the catalog belongs to a different account revision, opening Studio can trigger provider discovery.
+
 ```sh
 export STUDIO_KEY_FILE="$HOME/.studio-keys/booking-recovery.key"
 export STUDIO_PORT=18767
@@ -34,6 +36,16 @@ export STUDIO_PORT=18767
 ```
 
 Use a run with launch tracking for the `verification` command. Compare its gate with the recorded decision. If the workspace has a call recording, open its original attempt, play it and seek within the audio. Repeat this check on the restored backup before using it. Stop and restart the new server and check again. Before reconnecting clients, verify the target configuration, plugin versions and any pending work with the operator. Designate one copy as the active workspace so old and new installations cannot both process the same work.
+
+### Check voice accounts after an upgrade
+
+In **Settings → Integrations**, compare **Provider accounts** with your pre-upgrade list. A saved catalog can show agents even when this installation cannot run them. In **Test setup**, check the profile, mode and agent name together. Selecting a target does not start a call. Check each [Vapi profile](/agent-studio/guides/accounts/#replace-or-remove) separately, especially when agents have similar names.
+
+If you see **Server connection active · Saved copy inactive**, check the [server override](/agent-studio/guides/accounts/#troubleshooting). Studio hides **Manage** for that saved copy.
+
+If a [Retell voice](/agent-studio/guides/retell/#enable-voice-calls) target is missing from an active saved account, open **Manage** and see whether **Enable voice calls** is selected. The private key field stays blank. Choose **Cancel** without entering the key again. Check that the installation has both the `voice` and `retell` extras and that caller synthesis and reply transcription are ready. Restart the test copy after restoring missing packages and check the same profile again.
+
+Leave **Refresh targets** alone during an offline rehearsal. If discovery failed, keep the account saved. After verifying the installation and reconnecting the active workspace, choose **Refresh targets** in **Test setup**. This checks saved accounts except those overridden by the server environment. Compare the [target list](/agent-studio/guides/accounts/) again before starting a test.
 
 ## Roll back from the backup
 

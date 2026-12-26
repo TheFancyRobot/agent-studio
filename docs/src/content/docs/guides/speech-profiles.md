@@ -176,6 +176,14 @@ Choose **Not now** to keep the address without downloading anything. If the help
 
 Studio keeps the helper outside the workspace in `~/.local/share/agent-studio/wyoming/10300`, or under an absolute `$XDG_DATA_HOME` in place of `~/.local/share`. Your account must own the directories from the data home through the helper. Only you may write to them. Keep the port directory private (mode `700`).
 
+### Restart Faster Whisper
+
+If Faster Whisper stops during a test, you can restart the recognizer while Studio stays open. Check the saved attempt first. The agent may already have heard the caller. Restarting transcription cannot recover the missing reply.
+
+1. Check that the recognizer’s port is free. In a container, check the memory limits and recent out-of-memory events. If the runtime and model are on a memory-backed volume, use private disk storage for them or allow more memory.
+2. Open **Settings → Integrations**. Under **Reply transcription**, choose **Start Faster Whisper** for the saved port. A complete installation can start offline. If you see **Install and start**, verify the port and data directory before approving any downloads.
+3. Check for the ready message. Verify speech with a known local reply before making another paid call. Review the original provider receipt and any tool activity separately.
+
 ### Use Wyoming Apple Speech on a Mac
 
 If you already run [Wyoming Apple Speech](https://github.com/FI-153/wyoming-apple-speech/releases/tag/v2.0.5), use it for reply recognition and keep the built-in Mac voice for caller speech. For a Mac without a bridge, [native recognition](#transcribe-replies-on-a-mac) is simpler.
