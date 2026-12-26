@@ -41,7 +41,9 @@ Use a run with launch tracking for the `verification` command. Compare its gate 
 
 In **Settings → Integrations**, compare **Provider accounts** with your pre-upgrade list. A saved catalog can show agents even when this installation cannot run them. In **Test setup**, check the profile, mode and agent name together. Selecting a target does not start a call. Check each [Vapi profile](/agent-studio/guides/accounts/#replace-or-remove) separately, especially when agents have similar names.
 
-If a [Retell voice](/agent-studio/guides/retell/#enable-voice-calls) target is missing, open **Manage** and check **Enable voice calls**. The private key field stays blank for a saved account. Cancel without entering the key again. Check that the installation has both the `voice` and `retell` extras and that caller synthesis and reply transcription are ready. Restart the test copy after restoring missing packages and check the same profile again.
+If you see **Server connection active · Saved copy inactive**, check the [server override](/agent-studio/guides/accounts/#troubleshooting). Studio hides **Manage** for that saved copy.
+
+If a [Retell voice](/agent-studio/guides/retell/#enable-voice-calls) target is missing from an active saved account, open **Manage** and see whether **Enable voice calls** is selected. The private key field stays blank. Choose **Cancel** without entering the key again. Check that the installation has both the `voice` and `retell` extras and that caller synthesis and reply transcription are ready. Restart the test copy after restoring missing packages and check the same profile again.
 
 Leave **Refresh targets** alone during an offline rehearsal. If discovery failed, keep the account saved. After verifying the installation and reconnecting the active workspace, choose **Refresh targets** in **Test setup**. This checks saved accounts except those overridden by the server environment. Compare the [target list](/agent-studio/guides/accounts/) again before starting a test.
 
