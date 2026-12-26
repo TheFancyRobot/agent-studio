@@ -177,7 +177,9 @@ A backup can predate a run or a change in sharing permissions. Keep runners disc
 2. Have the owner compare `studio.github_receipts` privately with a trusted copy taken after the last activity. Check the retry keys, approval fingerprints, pending reservations and saved decisions. Matching totals alone can hide a missing receipt. Keep tickets, fingerprints and retry keys out of logs. If any receipt is missing or unverified, keep the runner disconnected and recover the history from an authoritative backup. Retrying against the incomplete copy could start another suite.
 3. In a disposable rehearsal, restore the saved receipts for a pass, a block and a pending reservation. With the test repository enabled for status only, [retry each workflow locally](#check-a-fresh-runner-locally) from a fresh workspace with the approved test definitions and gate policy but no run history. Keep the original workflow run ID and approval for each retry. Expect the two saved exit codes, exit 2 for the pending reservation, no counts and zero new runs. Confirm the intended policy before reconnecting.
 
-An older local backup contained six of seven receipts and still allowed counts. Disabling the repository on that copy blocked retries. A later backup matched all seven receipts and the current disabled policy. The status-only rehearsal then passed. In a separate test, turning off counts just before the save preserved the decision without counts. Re-enabling counts later could not publish them.
+An older local backup contained six of seven receipts and still allowed counts. Disabling the repository on that copy blocked retries. A later backup matched all seven receipts and restored both `enabled=false` and `publish_counts=false`. A retry still failed. On the verified test copy, the owner set `enabled=true` and left `publish_counts=false`. The runner then returned the saved pass and block without counts, refused both pending reservations and launched no tests.
+
+In a separate test, turning off counts just before the save preserved the decision without counts. Re-enabling counts later could not publish them.
 
 ## Exchange a redacted trace file
 
