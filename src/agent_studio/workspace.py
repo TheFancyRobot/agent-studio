@@ -130,6 +130,16 @@ def _read_audio(fd):
         return audio
 
 
+def _discard_partial(path, attempt):
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        attempt["recording_error"] = (
+            "Could not delete the partial recording. Check workspace permissions and remove "
+            f".agent-studio/{path.name} manually."
+        )
+
+
 def _records(cursor):
     keys = [column[0] for column in cursor.description]
     return [dict(zip(keys, row)) for row in cursor]
@@ -1212,7 +1222,7 @@ class Workspace:
             for index, attempt in enumerate(run["attempts"], 1):
                 if attempt.get("recording") == "pending":
                     if not self.encrypted:
-                        self._recording_path(run, index).unlink(missing_ok=True)
+                        _discard_partial(self._recording_path(run, index), attempt)
                     attempt["recording"] = "unavailable"
                 if attempt["execution"] == "running":
                     attempt["execution"] = run["execution"]
@@ -2254,27 +2264,33 @@ class Workspace:
                         attempt["call_id"] = session.call_id
                     if session.hangup_warning:
                         attempt["hangup_warning"] = session.hangup_warning
-                if fd is not None:
-                    os.close(fd)
-                if attempt.get("recording") == "pending":
-                    attempt["recording"] = "unavailable"
-                    if audio is not None:
-                        await asyncio.gather(audio, return_exceptions=True)
-                    elif fd is not None:
-                        path.unlink(missing_ok=True)
-                if (
-                    attempt["execution"] == "cancelled"
-                    and self.sip_cancel_requested.get(run["id"])
-                    and run.get("sip_hangup_on_cancel")
-                    and session.sip_hangup
-                ):
-                    try:
-                        if await session.sip_hangup.disconnect(
+                try:
+                    if (
+                        attempt["execution"] == "cancelled"
+                        and self.sip_cancel_requested.get(run["id"])
+                        and run.get("sip_hangup_on_cancel")
+                        and session.sip_hangup
+                        and await session.sip_hangup.disconnect(
                             session.sip_sid, session.socket_settings
-                        ):
-                            run["sip_disconnected"] = True
-                    except Exception as exc:  # noqa: BLE001 - retain cancellation and warn on cleanup failure
-                        attempt["cleanup_error"] = type(exc).__name__
+                        )
+                    ):
+                        run["sip_disconnected"] = True
+                except Exception as exc:  # noqa: BLE001 - keep the cancellation and warn
+                    attempt["cleanup_error"] = type(exc).__name__
+                finally:
+                    if fd is not None:
+                        try:
+                            os.close(fd)
+                        except OSError as exc:
+                            if attempt["execution"] != "cancelled":
+                                raise
+                            attempt["cleanup_error"] = type(exc).__name__
+                    if attempt.get("recording") == "pending":
+                        attempt["recording"] = "unavailable"
+                        if audio is not None:
+                            await asyncio.gather(audio, return_exceptions=True)
+                        elif fd is not None:
+                            _discard_partial(path, attempt)
 
     async def execute(self, run, s):
         try:

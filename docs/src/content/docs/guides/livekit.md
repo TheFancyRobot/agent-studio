@@ -84,6 +84,8 @@ Enable this only for a **single-use room with a unique SIP participant identity*
 
 If you cancel while Studio is leaving the room, it finishes disconnecting its audio before checking the SIP participant. A check can still pass on a reply saved before you cancelled. The execution stays **Cancelled** and a passing grade counts as incomplete for release verification.
 
+Studio handles the call before discarding a pending recording. In a plaintext workspace, if Studio cannot delete a partial WAV, the attempt lists the file. Check the call first, then check workspace permissions and remove only that file. Studio will not serve it for playback.
+
 Cancelling before the audio session is verified, ending and evaluating, normal completion, timeouts, service shutdown and cancelling a grade do not request removal. An empty manual conversation can be labelled cancelled even when you chose **End and evaluate**. After the test, unset the hangup token with the other call settings and restart Studio.
 
 ### Rehearse a local SIP bridge

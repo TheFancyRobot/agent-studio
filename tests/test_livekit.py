@@ -442,6 +442,16 @@ async def test_cancel_sip_during_worker_exit(hangup, tmp_path, monkeypatch, conf
     async def start(self):
         self.process = worker
         self.sip_sid = "connected"
+        if confirmed is False:
+            close = os.close
+
+            def close_with_error(fd):
+                close(fd)
+                if fd == self.record_fd:
+                    monkeypatch.setattr(os, "close", close)
+                    raise OSError("private")
+
+            monkeypatch.setattr(os, "close", close_with_error)
 
     async def turn(self, text):
         yield Event(kind="agent", text="Thursday at 10")
@@ -476,6 +486,8 @@ async def test_cancel_sip_during_worker_exit(hangup, tmp_path, monkeypatch, conf
         if confirmed is None:
             assert run["attempts"][0]["cleanup_error"] == "RuntimeError"
             assert "private" not in repr(run)
+        if confirmed is False:
+            assert run["attempts"][0]["cleanup_error"] == "OSError"
     finally:
         exit_worker.set()
         await w.stop()
@@ -498,11 +510,12 @@ async def test_queued_sip_discloses_hangup_before_connecting(hangup, tmp_path, m
         await w.stop()
 
 
+@pytest.mark.parametrize("deny_delete", [False, True])
 @pytest.mark.parametrize(
     "case",
     ["cancel", "no permission", "end", "during setup", "shutdown", "lost response", "double"],
 )
-async def test_cancel_sip_run(hangup, monkeypatch, tmp_path, case, caplog):
+async def test_cancel_sip_run(hangup, monkeypatch, tmp_path, case, caplog, deny_delete):
     if case == "no permission":
         monkeypatch.delenv("STUDIO_LIVEKIT_SIP_HANGUP_TOKEN")
     started = asyncio.Event()
@@ -547,7 +560,7 @@ async def test_cancel_sip_run(hangup, monkeypatch, tmp_path, case, caplog):
     monkeypatch.setattr(VoiceProcess, "start", start)
     monkeypatch.setattr(PcmCall, "wait_input", wait_input)
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", respond)
-    init(tmp_path, examples=True)
+    init(tmp_path, examples=True, plaintext=deny_delete)
     app = create_app(tmp_path)
     async with (
         asyncio.timeout(5),
@@ -558,6 +571,16 @@ async def test_cancel_sip_run(hangup, monkeypatch, tmp_path, case, caplog):
         (id,) = (await c.post("/api/runs", json=params)).json()["ids"]
         path = "/api/runs/" + id
         await started.wait()
+        if deny_delete:
+            partial = tmp_path / ".agent-studio" / f"{id}-1.wav"
+            unlink = type(partial).unlink
+
+            def deny_partial(file, **kwargs):
+                if file == partial:
+                    raise PermissionError("private-session")
+                return unlink(file, **kwargs)
+
+            monkeypatch.setattr(type(partial), "unlink", deny_partial)
         assert bool((await c.get(path)).json().get("sip_hangup_on_cancel")) == (
             case != "no permission"
         )
@@ -577,6 +600,11 @@ async def test_cancel_sip_run(hangup, monkeypatch, tmp_path, case, caplog):
         run = w.get(id)
         assert run["execution"] == "cancelled" and run["verdict"] == "inconclusive"
         assert run["attempts"][0]["recording"] == "unavailable"
+        if deny_delete:
+            assert partial.exists()
+            assert f".agent-studio/{partial.name}" in run["attempts"][0]["recording_error"]
+            with pytest.raises(ValueError, match="unavailable"):
+                w.recording(id, 1)
         if case in {"cancel", "double"}:
             assert requests == ["ListParticipants", "RemoveParticipant", "ListParticipants"]
             assert run["sip_disconnected"] is True and "error" not in run
