@@ -2329,6 +2329,8 @@ class Workspace:
                         )
                     ):
                         run["sip_disconnected"] = True
+                        if session.carrier and session.carrier.elastic_trunk:
+                            run["twilio_end_confirmed"] = await session.carrier.confirmed_end()
                 except Exception as exc:  # noqa: BLE001 - keep the cancellation and warn
                     attempt["cleanup_error"] = type(exc).__name__
                 finally:

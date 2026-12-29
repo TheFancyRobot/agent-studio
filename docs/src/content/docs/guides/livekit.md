@@ -65,7 +65,7 @@ The SIP setting replaces the normal **livekit** target. Studio requires the conf
 
 LiveKit controls these attributes. Check the phone number, answered destination and any transfer legs against carrier records. An answered call can reach voicemail. If the test requires a human answer, confirm participation with the designated tester through a separate trusted channel.
 
-Local tests on LiveKit Server 1.14.1 and the Python RTC SDK 1.4.0 used synthetic SIP participants and real WebRTC media. The worker received a complete reply and rejected a reply muted mid-sentence. The fixture used a local transcription stub. Setting the SIP attributes alone on a standard participant did not qualify it as a SIP participant. Direct dialing and live phone verification remain open.
+Local tests on LiveKit Server 1.14.1 and the Python RTC SDK 1.4.0 used synthetic SIP participants and real WebRTC media. The worker received a complete reply and rejected a reply muted mid-sentence. The fixture used a local transcription stub. Setting the SIP attributes alone on a standard participant did not qualify it as a SIP participant. A separate [Twilio Elastic SIP test](#twilio-elastic-sip-termination) checked live hangup. Studio does not dial.
 
 ### Hang up a dedicated test call on Cancel
 
@@ -80,7 +80,7 @@ Enable this only for a **single-use room with a unique SIP participant identity*
 
 3. Inject that token into the Studio server as `STUDIO_LIVEKIT_SIP_HANGUP_TOKEN` using your secret manager. Keep the signing secret on the issuer. Restart Studio and look for **SIP hangup on cancel** in the **livekit-sip** version in `agent-studio project`. Every trusted local client that can cancel a run can trigger this action.
 4. Choose **Cancel run** and **Cancel and hang up**, or use `agent-studio cancel RUN_ID`. The confirmation discloses hangup even while queued because the run can connect before you confirm. REST and MCP use the same operation. For a verified connection, Studio stops its audio, then checks that the only remaining participant matches the original session ID, identity, active SIP call ID and any required carrier attributes. It requests removal once and checks the room again.
-5. Open the saved run or use `agent-studio show RUN_ID` once `busy` is false. `sip_disconnected: true` confirms the SIP participant left LiveKit. **Check the carrier separately**, including any transfer legs. If the run warns that the call may still be active, check immediately and end it manually if needed. Inspect the room, credentials and token expiry before retrying. A missing or lost confirmation never triggers another removal.
+5. Open the saved run or use `agent-studio show RUN_ID` once `busy` is false. `sip_disconnected: true` confirms the SIP participant left LiveKit. For [Twilio Elastic SIP](#twilio-elastic-sip-termination), also check the saved carrier result. **Check the carrier separately** for any unconfirmed call, transfers and billing. If the run warns that the call may still be active, check immediately and end it manually if needed. Inspect the room, credentials and token expiry before retrying. A missing or lost confirmation never triggers another removal.
 
 If you cancel while Studio is leaving the room, it finishes disconnecting its audio before checking the SIP participant. A check can still pass on a reply saved before you cancelled. The execution stays **Cancelled** and a passing grade counts as incomplete for release verification.
 
@@ -103,12 +103,25 @@ A local exercise with LiveKit SIP 1.30.0 used PCMU, PCMA and G.722 over both UDP
 
 ## Check the carrier before joining
 
-Add this optional check to **livekit-sip** to catch stale or mismatched test calls before sending audio. Use a dedicated account with permission to read the designated call. Inject the settings for exactly one carrier into the Studio server environment through your secret manager. Keep all identifiers and keys out of project files, terminal history and screenshots. Keep HTTP transport debug logging off. A carrier can echo sensitive identifiers in response headers even when Studio rejects a redirect.
+For an existing **livekit-sip** call, Studio can check a Programmable Voice or Telnyx call before joining. Twilio Elastic SIP exposes a trunk check before joining and a call record after hangup. Use a dedicated account with permission to read the designated call. Inject the settings for exactly one carrier into the Studio server environment through your secret manager. Keep all identifiers and keys out of project files, terminal history and screenshots. Keep HTTP transport debug logging off. A carrier can echo sensitive identifiers in response headers even when Studio rejects a redirect.
 
 ### Twilio
 
+For Programmable Voice, leave `STUDIO_TWILIO_ELASTIC_TRUNK_SID` unset.
+
 - Supply `STUDIO_TWILIO_ACCOUNT_SID` and `STUDIO_TWILIO_CALL_SID` for the active call. Both must also match [LiveKit’s Twilio attributes](https://docs.livekit.io/reference/telephony/sip-participant/) on the SIP participant.
 - Supply `STUDIO_TWILIO_API_KEY_SID` and `STUDIO_TWILIO_API_KEY_SECRET` for a [Twilio API key](https://www.twilio.com/docs/usage/requests-to-twilio). Studio uses the standard US REST endpoint to [retrieve the call](https://www.twilio.com/docs/voice/api/call-resource) and requires status `in-progress`. Call records can lag.
+
+### Twilio Elastic SIP termination
+
+Use this mode only for an outbound call your infrastructure placed through an [Elastic SIP trunk](https://www.twilio.com/docs/sip-trunking/api/trunk-resource). [Twilio publishes the call record after hangup](https://help.twilio.com/articles/43051781532059-Elastic-SIP-Trunking-Calls-Not-Showing-as-In-Progress). A trunk lookup cannot prove that a call is active or reached the right destination.
+
+1. Use a dedicated room. Independently verify the trunk, caller ID, destination and price. Set a maximum duration and keep a way to hang up outside Studio.
+2. Set the four Twilio values above for that account and call, plus `STUDIO_TWILIO_ELASTIC_TRUNK_SID` for the exact trunk. Grant the key read access to the trunk and call record. Studio checks the trunk SID and owning account with Twilio before joining.
+3. Check the active SIP participant. Studio requires the configured LiveKit call ID and `sip.twilio.callSid` during the test and before removal. In this mode alone, `sip.twilio.accountSid` can be absent. A conflicting account still stops the check.
+4. Enable [hangup on cancel](#hang-up-a-dedicated-test-call-on-cancel) and cancel a connected run. Only after confirming an empty room does Studio fetch the call by SID. A missing record (HTTP 404) gets up to two retries within a five-second total timeout. Studio never repeats the removal.
+
+`twilio_end_confirmed: true` means the record matched the account, call, trunk and outbound direction (`trunking-terminating`) with status `completed` and an end time. A false result means **check Twilio immediately**. The record may be late. An absent field gives no carrier confirmation. Check any other legs and final charges separately. The saved result contains no Twilio identifiers.
 
 ### Telnyx
 
@@ -117,8 +130,8 @@ Add this optional check to **livekit-sip** to catch stale or mismatched test cal
 
 ### Verify the configuration
 
-Restart Studio and run `.venv/bin/agent-studio project`. Look for **Twilio check** or **Telnyx check** in the version of **livekit-sip**. Listing targets makes no carrier request. Without carrier settings, Studio checks only the LiveKit call. Check the destination, billing limits and hangup plan independently before running the [single attempt](#test-an-active-sip-call).
+Restart Studio and run `.venv/bin/agent-studio project`. Look for **Twilio check**, **Twilio Elastic SIP trunk check** or **Telnyx check** in the version of **livekit-sip**. Listing targets makes no carrier request. Without carrier settings, Studio checks only the LiveKit call. Check the destination, billing limits and hangup plan independently before running the [single attempt](#test-an-active-sip-call).
 
-Studio makes one status request before joining. An unavailable carrier, a timeout after five seconds or an unexpected response stops execution before opening the room. Check access, the call status and both sets of IDs before retrying. If the participant’s required attributes are missing or change, Studio stops the audio test. The carrier check is a snapshot. It does not verify a transfer, poll for hangup or stop billing. Check the carrier dashboard after every test, even after an error.
+Studio makes one call or trunk lookup before joining. An unavailable carrier, a timeout after five seconds or an unexpected response stops execution before opening the room. Check access, the call status and both sets of IDs before retrying. If the participant’s required attributes are missing or change, Studio stops the audio test. The initial lookup is a snapshot. It cannot track transfers or stop billing. Check the carrier dashboard after every test, even after an error.
 
-Local verification used simulated carrier responses and participant attributes with real WebRTC audio. Live carrier validation remains open.
+On LiveKit Cloud, cancelling a three-second Elastic SIP call removed the participant. Twilio confirmed that leg ended before the operator deleted the room. The test checked hangup without sending a spoken turn. Programmable Voice and Telnyx checks still use simulated carrier responses with real WebRTC audio.

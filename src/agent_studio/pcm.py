@@ -155,6 +155,7 @@ class PcmSocket:
                 self.rate,
                 self.livekit["sip_call"],
                 self.livekit.get("carrier_attributes"),
+                twilio_elastic=self.livekit.get("twilio_elastic", False),
             )
             await self.socket.start(self.url, self.key)
             if self.livekit["sip_call"] and sip_joined:

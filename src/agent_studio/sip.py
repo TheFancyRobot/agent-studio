@@ -25,6 +25,20 @@ def claims(token):
     return {}
 
 
+def matches_sip(attributes, call, carrier, *, twilio_elastic):
+    # Elastic termination responses can omit the account SID. Never ignore a conflicting one.
+    return (
+        isinstance(attributes, dict)
+        and attributes.get("sip.callID") == call
+        and attributes.get("sip.callStatus") == "active"
+        and all(
+            attributes.get(key) == value
+            or (twilio_elastic and key == "sip.twilio.accountSid" and key not in attributes)
+            for key, value in carrier.items()
+        )
+    )
+
+
 @dataclass(frozen=True, repr=False)
 class SipHangup:
     url: str
@@ -55,17 +69,17 @@ class SipHangup:
             async with asyncio.timeout(5), httpx.AsyncHTTPTransport(trust_env=False) as transport:
                 # Studio has left. A reused identity or another occupant must block removal.
                 (peer,) = (await rpc("ListParticipants"))["participants"]
-                expected = {
-                    "sip.callID": settings["sip_call"],
-                    "sip.callStatus": "active",
-                    **settings.get("carrier_attributes", {}),
-                }
                 if (
                     peer["sid"] != sid
                     or peer["identity"] != settings["agent"]
                     or peer["kind"] not in ("SIP", 3)
                     or peer["state"] not in ("ACTIVE", 2)
-                    or any(peer["attributes"][k] != v for k, v in expected.items())
+                    or not matches_sip(
+                        peer["attributes"],
+                        settings["sip_call"],
+                        settings.get("carrier_attributes", {}),
+                        twilio_elastic=settings.get("twilio_elastic", False),
+                    )
                 ):
                     return False
                 if await rpc("RemoveParticipant", identity=settings["agent"]) != {}:
