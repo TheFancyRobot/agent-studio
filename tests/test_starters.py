@@ -176,9 +176,10 @@ def test_changed_selection_rejected_before_unlock(directory, monkeypatch, capsys
     other = directory.with_name("other")
     for path in (directory, other):
         assert command(monkeypatch, "init", path, "--plaintext") is None
-    identifier = next(
-        row["id"] for row in checkouts.workspaces() if row["path"] == str(directory.resolve())
-    )
+    # Force the replacement to match first, before the stale path can trigger a move error.
+    replacement, selected = checkouts.workspaces()
+    directory, other = Path(selected["path"]), Path(replacement["path"])
+    identifier = selected["id"]
 
     def replace_selection():
         directory.rename(directory.with_name("moved"))
