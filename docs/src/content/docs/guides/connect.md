@@ -204,6 +204,10 @@ These are experimental client integrations tested against HTTP fixtures. For sav
 
 Use chat-capable agents. A phone-only configuration may reject a chat. Studio does not provision a phone number or make a phone call. If a request fails after submission, inspect provider logs before retrying. Repeated attempts create new sessions.
 
+### Verify a Retell chat ended
+
+Use a test chat agent with a known answer and no external tools. Run one fictional turn, inspect its cited reply and confirm that the corresponding chat ended in Retell. In the live exercise a Friday answer passed at event 2. [Get Chat](https://docs.retellai.com/api-references/get-chat) returned `chat_status` of `ended`. Rejudging the saved reply opened no new chat. A passing answer alone does not confirm cleanup.
+
 ### Check a Retell chat tool call
 
 Use a designated chat agent with a harmless test tool. Run one fictional conversation and open the saved transcript. When a [chat completion](https://docs.retellai.com/api-references/create-chat-completion) includes a `tool_call_invocation`, Studio records the tool name and JSON arguments at that point in the turn. The arguments become part of the transcript and can reach a judge. Keep them free of secrets.
