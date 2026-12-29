@@ -557,3 +557,106 @@ test("inspect one trend and return to its original evidence link", async ({
     .press("Enter");
   await expect(page).toHaveURL("/#" + id);
 });
+
+for (const colorScheme of ["light", "dark"] as const) {
+  test(
+    "confirm a configured voice plan in " + colorScheme,
+    async ({ page, request }) => {
+      const { targets } = await (await request.get("/api/project")).json();
+      test.skip(
+        !process.env.CI && !targets.websocket,
+        "Install the voice extra",
+      );
+      const name = "voice-plan-" + colorScheme;
+      const body = { format: "csv", source: "id\nappointment" };
+      const path = "/api/datasets/" + name;
+      const { revision } = await (
+        await request.post(path + "/preview", { data: body })
+      ).json();
+      await expect(
+        await request.put(path, { data: { ...body, revision } }),
+      ).toBeOK();
+
+      await page.emulateMedia({ colorScheme });
+      await page.setViewportSize({ width: 320, height: 800 });
+      await page.goto("/");
+      await page
+        .getByRole("button", { name: "Toggle navigation" })
+        .press("Enter");
+      await page
+        .getByRole("button", { name: "Datasets and test plans" })
+        .press("Enter");
+      const dialog = page.getByRole("dialog", {
+        name: "Datasets and test plans",
+      });
+      await dialog
+        .getByRole("button", { name: "Launch plan", exact: true })
+        .press("Enter");
+      const audio = dialog.getByRole("checkbox", { name: /websocket/ });
+      await expect(audio).toHaveCount(0);
+      await dialog.getByLabel("Use saved cases (optional)").selectOption(name);
+      await dialog.getByLabel("Scenario template").selectOption("confirm");
+      await expect(audio).not.toBeChecked();
+      for (const target of ["demo", "demo-fixed"]) {
+        await dialog
+          .getByRole("checkbox", { name: target, exact: true })
+          .press("Space");
+      }
+      await audio.press("Space");
+      const preview = dialog.getByRole("button", {
+        name: "Preview launch plan",
+      });
+      await preview.press("Enter");
+      const review = dialog.getByRole("region", {
+        name: "Launch plan preview",
+      });
+      await expect(review).toContainText("websocket · audio");
+      await expect(review).toContainText("Caller voice");
+      await expect(review).toContainText("Reply transcription");
+      const start = review.getByRole("button", {
+        name: "Start 1 attempt",
+        exact: true,
+      });
+      const approve = review.getByRole("checkbox", {
+        name: /I approve sending 1 attempt/,
+      });
+      await expect(start).toBeDisabled();
+      await approve.press("Space");
+      await expect(start).toBeEnabled();
+      await dialog.getByLabel("Change reference (optional)").fill(name);
+      await expect(review).toHaveCount(0);
+      await preview.press("Enter");
+      await expect(approve).not.toBeChecked();
+      await expect(dialog).toHaveJSProperty(
+        "scrollWidth",
+        await dialog.evaluate((el) => el.clientWidth),
+      );
+      await approve.press("Space");
+      const starts: unknown[] = [];
+      await page.route("**/api/launch-plans", async (route) => {
+        starts.push(route.request().postDataJSON());
+        if (starts.length === 1) {
+          expect((await route.fetch()).status()).toBe(202);
+          return route.abort();
+        }
+        return route.continue();
+      });
+      await expect(approve).toBeChecked();
+      await start.press("Enter");
+      const retry = review.getByRole("button", { name: "Retry same request" });
+      await expect(retry).toBeEnabled();
+      await retry.press("Enter");
+      await expect.poll(() => starts.length).toBe(2);
+      expect(starts[0]).toMatchObject({
+        confirm_external: true,
+        selection: { targets: ["websocket"] },
+      });
+      expect(starts[1]).toEqual(starts[0]);
+      const receipt = dialog.getByRole("region", { name: "Launch receipt" });
+      await expect(receipt).toContainText("passed", { timeout: 20000 });
+      await expect(
+        receipt.getByRole("button", { name: /Open run/ }),
+      ).toHaveCount(1);
+    },
+  );
+}

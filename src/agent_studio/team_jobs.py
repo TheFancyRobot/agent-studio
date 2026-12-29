@@ -472,6 +472,8 @@ def process(
             dataset=dataset,
             dataset_revision=dataset_revision,
         )
+        if plan.external_targets:
+            raise ValueError("Worker case plans require a built-in local demo target.")
     if (at is None) != (until is None) or (recover and at is not None):
         raise ValueError("Use --at and --until together, without --recover.")
     scope = (organization, project, environment)

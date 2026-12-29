@@ -162,6 +162,8 @@ ags launch_plan_start reschedule demo-fixed,demo PREVIEW_TOKEN booking-review-1 
 ags launch_plan_status booking-review-1
 ```
 
+To [test configured agents](/agent-studio/guides/write-a-test/#test-a-configured-agent-with-saved-cases), use target keys from `project` and an exact dataset revision. Pass comma-separated keys in the CLI or MCP and an array in REST. Skip aliases and telephony targets. Check the rendered cases, agent identities, default speech services, tool policies and `external_attempts` in the preview. Only after approving the possible charges and actions, add `--confirm_external` to the start command. MCP and REST accept `confirm_external: true` at the top level of the start request. Omit it for a local demo. MCP labels the preview as read-only and the start as a potentially destructive action with external effects.
+
 For later imports, supply the current revision with `--previous` in both steps. To recover an unconfirmed start, look up its key or repeat the identical start command. The preview token belongs to one Studio process. If Studio restarts and a plan has no saved receipt, preview again. Studio recovers recorded status after a restart without relaunching interrupted runs.
 
 ## REST reference
@@ -184,7 +186,7 @@ Use JSON bodies and `Content-Type: application/json`, including `{}` for actions
 | POST /api/datasets/{name}/preview | dataset_preview | `format`, `source` and `previous`. Use an empty previous revision on first import |
 | PUT /api/datasets/{name} | dataset_commit | The same import fields plus the reviewed `revision` |
 | POST /api/launch-plans/preview | launch_plan_preview | `selection`, optional `dataset` and `dataset_revision`, `targets` array, `attempts` and optional `change` |
-| POST /api/launch-plans | launch_plan_start | `selection` object with the original preview fields, plus the exact `preview` token and a request `key` |
+| POST /api/launch-plans | launch_plan_start | `selection` object with the original preview fields, plus the exact `preview` token, a request `key` and `confirm_external` for configured agents |
 | GET /api/launch-plans/{key} | launch_plan_status | Recover a plan receipt and member statuses without launching anything |
 | POST /api/launch-plans/{key}/cancel | launch_plan_cancel | Stop queued members. Allow the active run to finish |
 | GET /api/launches/{key} | REST | Look up the run IDs for a launch request key without starting work |

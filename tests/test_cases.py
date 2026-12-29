@@ -1,13 +1,18 @@
 import asyncio
 import json
+import sys
 import time
+from dataclasses import replace
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
 from agent_studio.api import create_app
 from agent_studio.cases import DatasetCommit, DatasetImport, PlanSelection, PlanStart, parse_cases
+from agent_studio.sdk import Adapter, Event
 from agent_studio.storage import encrypt
+from agent_studio.voice_worker import VoiceProcess
 from agent_studio.workspace import Workspace, init
 
 
@@ -236,6 +241,153 @@ async def test_matrix_preview_pins_setup_and_cancels_remaining_without_losing_re
         assert w.start_plan(request, "web")["runs"] == statuses
         with pytest.raises(ValueError, match="different parameters"):
             w.start_plan(request.model_copy(update={"preview": "0" * 64}), "web")
+    finally:
+        await w.stop()
+
+
+@pytest.mark.parametrize("end_status", [204, 202])
+async def test_provider_plan_requires_consent_and_stops_on_uncertain_cleanup(
+    tmp_path, monkeypatch, end_status
+):
+    monkeypatch.setenv("STUDIO_RETELL_KEY", "private-key")
+    monkeypatch.setenv("STUDIO_RETELL_AGENT_ID", "desk")
+    turns = []
+
+    async def respond(self, request):
+        if request.url.path == "/create-chat":
+            return httpx.Response(201, json={"chat_id": "private-chat"})
+        if request.url.path == "/create-chat-completion":
+            turns.append(json.loads(request.content)["content"])
+            return httpx.Response(200, json={"messages": [{"role": "agent", "content": "Friday"}]})
+        assert request.method == "PATCH" and request.url.path == "/end-chat/private-chat"
+        return httpx.Response(end_status)
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", respond)
+    init(tmp_path, examples=True)
+    w = Workspace(tmp_path)
+    try:
+        project = w.project()
+        project["definition"]["scenarios"][0].update(
+            turns=["How about {{input.day}}?"],
+            checks=[{"name": "Day", "kind": "contains", "expect": "{{expect.day}}"}],
+        )
+        w.save(project["revision"], None, project["definition"])
+        cases = records(2)
+        cases[0]["expected"]["day"] = "Thursday"
+        selection = PlanSelection(
+            selection="reschedule",
+            dataset="bookings",
+            dataset_revision=commit(w, cases),
+            targets=["retell", "demo-fixed"],
+            attempts=2,
+        )
+        with pytest.raises(ValueError, match="built-in"):
+            w.plan_preview(selection, worker_revision=w.project()["revision"])
+        draft = w.plan_preview(selection)
+        assert draft["planned"] == 8 and draft["external_attempts"] == 4
+        assert draft["cases"][0]["turns"] == ["How about Friday?"]
+        assert draft["targets"][0]["tools"] == "external"
+        assert draft["targets"][0]["mode"] == "text"
+        assert "private-" not in json.dumps(draft)
+        request = PlanStart(selection=selection, key="qa", preview=draft["preview"])
+        with pytest.raises(ValueError, match="Confirm"):
+            w.start_plan(request, "mcp")
+        request = request.model_copy(update={"confirm_external": True})
+        w.account_edits += 1
+        with pytest.raises(ValueError, match="preview changed"):
+            w.start_plan(request, "mcp")
+        assert not turns and not w.jobs and not w.history()
+        request = request.model_copy(update={"preview": w.plan_preview(selection)["preview"]})
+        receipt = w.start_plan(request, "mcp")
+        assert w.start_plan(request, "mcp") == receipt
+        await asyncio.gather(*w.jobs.values(), return_exceptions=True)
+        result = w.plan_status("qa")
+        assert result == w.start_plan(request, "mcp")
+        assert "private-" not in json.dumps(result)
+        rows = result["runs"]
+        assert all(not row["busy"] for row in rows)
+        first = w.get(rows[0]["id"])
+        assert "private-" not in json.dumps(first)
+        if end_status == 204:
+            assert turns == ["How about Friday?"] * 4
+            assert [row["execution"] for row in rows] == ["completed"] * 4
+            assert [row["outcome"] for row in rows[:2]] == ["failed", "passed"]
+        else:
+            assert turns == ["How about Friday?"]
+            assert [row["execution"] for row in rows] == ["error"] + ["cancelled"] * 3
+            assert first["attempts"][0]["chat_end_unconfirmed"]
+    finally:
+        await w.stop()
+
+
+@pytest.mark.parametrize("already_exited", [False, True])
+async def test_voice_worker_failure_after_reply_stops_provider_plan(tmp_path, already_exited):
+    starts = []
+
+    class Worker(VoiceProcess):
+        async def start(self):
+            starts.append(True)
+            self.process = await asyncio.create_subprocess_exec(
+                sys.executable,
+                "-I",
+                "-c",
+                "import sys; " + ("" if already_exited else "sys.stdin.read(); ") + "sys.exit(1)",
+                stdin=asyncio.subprocess.PIPE,
+            )
+            if already_exited:
+                await self.process.wait()
+
+        async def turn(self, text):
+            yield Event(kind="agent", text="Thursday at 10 AM.")
+
+    init(tmp_path, examples=True)
+    w = Workspace(tmp_path)
+    try:
+        w.registry["test-voice"] = Adapter(lambda: Worker(""), "fixture", mode="audio")
+        selection = PlanSelection(
+            selection="confirm",
+            dataset="bookings",
+            dataset_revision=commit(w, records(2)),
+            targets=["test-voice"],
+            attempts=2,
+        )
+        draft = w.plan_preview(selection)
+        request = PlanStart(
+            selection=selection, key="worker", preview=draft["preview"], confirm_external=True
+        )
+        w.start_plan(request, "api")
+        await asyncio.gather(*w.jobs.values(), return_exceptions=True)
+        first, second = w.plan_status("worker")["runs"]
+        assert len(starts) == 1
+        assert first["execution"] == "error" and second["execution"] == "cancelled"
+        assert "Voice worker" in w.get(first["id"])["error"]
+    finally:
+        await w.stop()
+
+
+async def test_plans_reject_unpinned_external_targets_and_active_sip(tmp_path):
+    init(tmp_path, examples=True)
+    w = Workspace(tmp_path)
+    try:
+        w.registry["livekit-sip"] = replace(w.registry["demo"], mode="telephony")
+        plan = PlanSelection(selection="reschedule", targets=["demo"])
+        with pytest.raises(ValueError, match="dataset"):
+            w.plan_preview(plan.model_copy(update={"targets": ["chat"]}))
+        revision = commit(w, records(1))
+        for target in ("livekit-sip", "unconfigured"):
+            with pytest.raises(ValueError, match="SIP|not configured"):
+                w.plan_preview(
+                    plan.model_copy(
+                        update={
+                            "dataset": "bookings",
+                            "dataset_revision": revision,
+                            "targets": [target],
+                        }
+                    )
+                )
+        with pytest.raises(ValueError):
+            PlanSelection(selection="reschedule", targets=["https://example.com"])
+        assert not w.history()
     finally:
         await w.stop()
 

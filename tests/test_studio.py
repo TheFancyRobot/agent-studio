@@ -1274,8 +1274,18 @@ async def test_tools_tell_clients_which_actions_are_destructive():
 
     assert READ_ONLY | ADDITIVE | EXTERNAL <= set(commands) and not READ_ONLY & ADDITIVE
     hints = {t.name: t.annotations for t in await mcp_server().list_tools()}
-    for name in ("delete_recording", "remove_account", "publish_report", "save", "run"):
+    for name in (
+        "delete_recording",
+        "remove_account",
+        "publish_report",
+        "save",
+        "run",
+        "launch_plan_start",
+    ):
         assert hints[name].destructive_hint and not hints[name].read_only_hint
+    assert hints["launch_plan_start"].open_world_hint
+    assert hints["launch_plan_preview"].read_only_hint
+    assert not hints["launch_plan_preview"].open_world_hint
     assert hints["show"].read_only_hint and not hints["show"].destructive_hint
     assert not hints["triage"].read_only_hint and not hints["triage"].destructive_hint
 
