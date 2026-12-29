@@ -810,6 +810,7 @@ def main(*, quick_start=False):
                 host="127.0.0.1",
                 port=studio_port(),
                 proxy_headers=False,
+                access_log=False,
             )
             return
         if cmd == "mcp":

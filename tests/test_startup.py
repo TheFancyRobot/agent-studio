@@ -28,8 +28,9 @@ def test_serve_initializes_and_reopens_default_workspace(tmp_path, monkeypatch, 
 
     monkeypatch.setattr(storage.getpass, "getpass", prompt)
 
-    def serve(app, *, host, port, proxy_headers):
+    def serve(app, *, host, port, proxy_headers, access_log=True):
         assert host == "127.0.0.1" and port > 0 and not proxy_headers
+        assert access_log is False
         with TestClient(app, base_url="http://127.0.0.1") as client:
             project = client.get("/api/project").json()
             assert str(data) not in json.dumps(project)
