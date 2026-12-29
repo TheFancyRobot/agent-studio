@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import Field, SecretStr, ValidationError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import transcription
+from . import checkouts, provider_files, transcription
 from .cases import (
     CaseRevision,
     Curation,
@@ -150,7 +150,7 @@ class Turn(Schema):
     text: Text | None
 
 
-def create_app(root: Path, *, created_key=None):
+def create_app(root: Path, *, created_key=None, port=None):
     w = Workspace(root, created_key=created_key)
 
     @asynccontextmanager
@@ -159,6 +159,8 @@ def create_app(root: Path, *, created_key=None):
             try:
                 w.recover()
                 await w.recheck_settings(services)
+                if w.registered and port:
+                    w.resources.enter_context(checkouts.advertise(w.directory.parent, port))
                 yield {"services": services}
             finally:
                 await w.stop()
@@ -220,9 +222,25 @@ def create_app(root: Path, *, created_key=None):
     def plugins():
         return discover()
 
+    @app.get("/api/workspaces")
+    def workspaces():
+        return checkouts.picker(w.directory.parent) if w.registered else []
+
     @app.get("/api/resources")
     async def resources():
         return w.resources_catalog()
+
+    @app.get("/api/resources/source")
+    async def resource_source(path: str, mapping_revision: str):
+        return provider_files.read(w, path, mapping_revision)
+
+    @app.post("/api/resources/preview")
+    async def preview_resource(body: provider_files.Edit):
+        return provider_files.edit(w, body)
+
+    @app.put("/api/resources")
+    async def save_resource(body: provider_files.Save):
+        return provider_files.edit(w, body)
 
     @app.get("/api/project")
     async def project(settings: bool = False):

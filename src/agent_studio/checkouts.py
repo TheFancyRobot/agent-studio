@@ -14,16 +14,23 @@ from uuid import uuid4
 from .startup import _user_directory, check_directory, data_home
 
 
-def git(root, *args):
+def git(root, *args, public=False):
     # Git must use this checkout, not the parent process's repository or index.
     env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "STUDIO_"))}
+    if public:
+        env.update(
+            GIT_CONFIG_GLOBAL=os.devnull,
+            GIT_CONFIG_NOSYSTEM="1",
+            GIT_TERMINAL_PROMPT="0",
+            GIT_ALLOW_PROTOCOL="https",
+        )
     try:
         return subprocess.check_output(
             ["git", "--no-optional-locks", "-c", "core.fsmonitor=false", *args],
             cwd=root,
             env=env,
             stderr=subprocess.DEVNULL,
-            timeout=15,
+            timeout=90 if public else 15,
         )
     except FileNotFoundError:
         raise ValueError("Install Git to use a repository workspace.") from None
@@ -194,6 +201,67 @@ def workspaces():
             {"id": folder.name, "path": record["path"], "private": str(folder)}
             for folder, record in _records(registry)
         ]
+
+
+def registered(id):
+    registry = _registry()
+    if registry.exists():
+        check_directory(registry, 0o077)
+        with exclusive(registry, wait=True):
+            for folder, record in _records(registry):
+                if folder.name == id:
+                    root = Path(record["path"])
+                    if root.resolve(strict=True) == root and _matches(
+                        record, root, identity_of(root)
+                    ):
+                        return root
+                    raise ValueError("Check the registered path and relink the checkout.")
+    raise ValueError("Unknown workspace ID. Check ags workspace list.")
+
+
+@contextmanager
+def advertise(folder, port):
+    # A crash releases the lock, so a stale file cannot advertise a reused port.
+    marker = folder / "service"
+    with tempfile.NamedTemporaryFile(dir=folder, delete=False) as stream:
+        try:
+            fcntl.flock(stream, fcntl.LOCK_EX)
+            stream.write(str(port).encode("ascii"))
+            stream.flush()
+            os.replace(stream.name, marker)
+            try:
+                yield
+            finally:
+                marker.unlink(missing_ok=True)
+        finally:
+            Path(stream.name).unlink(missing_ok=True)
+
+
+def _port(folder):
+    try:
+        fd = os.open(folder / "service", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as stream:
+            if stat.S_ISREG(os.fstat(fd).st_mode):
+                try:
+                    fcntl.flock(stream, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    port = int(stream.read(6))
+                    if 0 < port <= 65535:
+                        return port
+    except (OSError, ValueError):
+        return None
+
+
+def picker(current):
+    return [
+        {
+            "name": Path(record["path"]).name,
+            "id": record["id"],
+            "current": current.name == record["id"],
+            "port": _port(Path(record["private"])),
+        }
+        for record in workspaces()
+    ]
 
 
 def _reject_tracked_evidence(root):

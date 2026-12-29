@@ -694,8 +694,10 @@ def main(*, quick_start=False):
     subs = parser.add_subparsers(required=True, dest="cmd")
     for name in ["init", "serve", "open", "encrypt", "rotate-key", "backup-key", "set-passphrase"]:
         sub = subs.add_parser(name)
-        default = None if name == "serve" and quick_start else Path(".")
+        default = None if name == "open" or (name == "serve" and quick_start) else Path(".")
         sub.add_argument("directory", nargs="?", default=default, type=Path)
+        if name == "open":
+            sub.add_argument("--id", help="Reopen a registered checkout by workspace ID")
         if name == "init":
             sub.add_argument(
                 "--legacy",
@@ -707,6 +709,17 @@ def main(*, quick_start=False):
                 action="store_true",
                 help="Keep all Studio definitions in studio.yaml",
             )
+            sub.add_argument(
+                "--provider",
+                choices=["vapi", "elevenlabs", "retell"],
+                help="Create a provider starter in a new directory",
+            )
+            sub.add_argument(
+                "--template",
+                choices=["lightweight", "full"],
+                help="Full downloads pinned Vapi GitOps or writes the ElevenLabs CLI layout",
+            )
+            sub.add_argument("--org", help="Vapi organization slug for the dev environment")
             sub.add_argument("--plaintext", action="store_true", help="Store evidence unencrypted")
             sub.add_argument(
                 "--examples", action="store_true", help="Include the two example booking scenarios"
@@ -815,12 +828,25 @@ def main(*, quick_start=False):
             from .checkouts import initialize
             from .workspace import init
 
-            initialize(args["directory"], legacy=args["legacy"])
+            providers = None
+            if args["provider"]:
+                from .starters import prepare
+
+                if args["legacy"] or args["single_file"]:
+                    parser.error("Use a split Git workspace for a provider starter")
+                providers = prepare(
+                    args["directory"], args["provider"], args["template"], args["org"]
+                )
+            else:
+                if args["org"] is not None or args["template"]:
+                    parser.error("Select a starter with --provider")
+                initialize(args["directory"], legacy=args["legacy"])
             init(
                 args["directory"],
                 plaintext=args["plaintext"],
                 examples=args["examples"],
                 split=not (args["legacy"] or args["single_file"]),
+                providers=providers,
             )
             return
         if cmd in {"encrypt", "rotate-key", "keygen", "backup-key"}:
@@ -849,6 +875,14 @@ def main(*, quick_start=False):
             from .api import create_app
 
             directory = args["directory"]
+            if cmd == "open":
+                from .checkouts import registered
+
+                if args["id"] is not None and directory is not None:
+                    parser.error("Choose a directory or a registered ID")
+                directory = (
+                    registered(args["id"]) if args["id"] is not None else directory or Path(".")
+                )
             created_key = None
             if quick_start:
                 from .startup import prepare_frontend, workspace_directory
@@ -870,7 +904,7 @@ def main(*, quick_start=False):
                     port = listener.getsockname()[1]
                     os.environ["STUDIO_PORT"] = str(port)
                     try:
-                        app = create_app(root, created_key=created_key)
+                        app = create_app(root, created_key=created_key, port=studio_port())
                         del created_key
                         print(
                             f"Open http://127.0.0.1:{port}/ · use STUDIO_PORT={port} for this checkout",
@@ -883,7 +917,7 @@ def main(*, quick_start=False):
                     finally:
                         os.environ.pop("STUDIO_PORT", None)
                 return
-            app = create_app(root, created_key=created_key)
+            app = create_app(root, created_key=created_key, port=studio_port())
             del created_key
             uvicorn.run(
                 app,

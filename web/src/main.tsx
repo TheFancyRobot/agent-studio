@@ -4,6 +4,7 @@ import { LaunchReport, GateSummary, type Gate } from "./LaunchReport";
 import { TraceExport, TraceFiles } from "./TraceFiles";
 import { LaunchGrades } from "./LaunchGrades";
 import { Settings } from "./Settings";
+import { Workspaces } from "./Workspaces";
 import { Regressions, type LaunchInvestigation } from "./Regressions";
 import { AgentVersion, ObservedDeployment, VersionFields } from "./Provenance";
 import { VoiceTurn } from "./VoiceTurn";
@@ -21,6 +22,8 @@ import { createRoot } from "react-dom/client";
 import {
   AudioLines,
   PanelLeft,
+  FolderGit2,
+  ChevronDown,
   Search,
   BookOpen,
   Settings2,
@@ -1535,8 +1538,10 @@ function App() {
         project?.definition.scenarios[0]
       )?.name;
   useEffect(() => {
-    document.title = (subject ? subject + " · " : "") + "Agent Studio";
-  }, [subject]);
+    document.title = [subject, project?.checkout, "Agent Studio"]
+      .filter(Boolean)
+      .join(" · ");
+  }, [subject, project?.checkout]);
   const unavailableRun = id && !run && refreshError && (
     <div className="p-6 space-y-3">
       <h1 ref={heading} tabIndex={-1}>
@@ -1972,15 +1977,36 @@ function App() {
         <img src="/assets/switchback-teal.svg" width="32" height="32" alt="" />
         <strong className="workspace-title tracking-tight">Agent Studio</strong>
         <div className="ml-auto flex items-center gap-1">
-          <span className="muted hidden sm:flex items-center gap-2 mr-4">
-            <span
-              className={
-                "size-2 rounded-full " +
-                (refreshError === OFFLINE ? "bg-error" : "bg-success")
-              }
-            />
-            {refreshError === OFFLINE ? "Disconnected" : "Local workspace"}
-          </span>
+          {p.checkout ? (
+            <button
+              className="btn btn-sm btn-ghost"
+              aria-label="Workspaces"
+              title={p.checkout}
+              aria-haspopup="dialog"
+              onClick={() => modal("workspaces")}
+            >
+              <FolderGit2 />
+              <span className="max-sm:hidden truncate max-w-[26vw]">
+                {p.checkout}
+              </span>
+              {refreshError === OFFLINE ? (
+                <span className="text-error max-sm:sr-only">Disconnected</span>
+              ) : (
+                <span className="sr-only">Local workspace</span>
+              )}
+              <ChevronDown className="max-sm:hidden" />
+            </button>
+          ) : (
+            <span className="muted hidden sm:flex items-center gap-2 mr-4">
+              <span
+                className={
+                  "size-2 rounded-full " +
+                  (refreshError === OFFLINE ? "bg-error" : "bg-success")
+                }
+              />
+              {refreshError === OFFLINE ? "Disconnected" : "Local workspace"}
+            </span>
+          )}
           <a
             className="btn btn-ghost btn-sm"
             href="https://thefancyrobot.github.io/agent-studio/"
@@ -3705,6 +3731,7 @@ function App() {
           )}
         </main>
       </div>
+      {dialog === "workspaces" && <Workspaces close={() => modal("")} />}
       {(dialog === "case-plans" ||
         dialog === "case-replay" ||
         dialog === "case-curation") && (

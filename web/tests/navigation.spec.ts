@@ -272,7 +272,9 @@ test("name the page, explain a server error and load without blocked content", a
       blocked.push(message.text());
   });
   await page.goto("/");
-  await expect(page).toHaveTitle("Reschedule an appointment · Agent Studio");
+  await expect(page).toHaveTitle(
+    "Reschedule an appointment · workspace · Agent Studio",
+  );
   await page.route("**/api/project/preview", (route) =>
     route.fulfill({
       status: 500,

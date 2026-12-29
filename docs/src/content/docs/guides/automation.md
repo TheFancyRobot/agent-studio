@@ -175,6 +175,10 @@ Use JSON bodies and `Content-Type: application/json`, including `{}` for actions
 | GET /api/plugins | plugins | Inspect [installed backend manifests](/agent-studio/reference/plugins/) without activation |
 | GET /api/project | project | Combined definitions, revision, targets, saved account labels and pins |
 | GET /api/resources | resources | [Mapped checkout resources](/agent-studio/guides/workspaces/#choose-resource-paths), paths, IDs and revisions |
+| GET /api/workspaces | REST | Registered names, IDs, current checkout and running loopback ports |
+| GET /api/resources/source | REST | Supply an exact mapped `path` and `mapping_revision` as query parameters. Returns local file text |
+| POST /api/resources/preview | REST | Send `mapping_revision`, `source` and `target`. Use the existing file path or an object with `provider`, `environment`, `kind`, `id` and `extension` from a supported destination. Review the diff and missing references |
+| PUT /api/resources | REST | Send the reviewed request with its `preview_revision` to [save provider files](/agent-studio/guides/workspaces/#edit-provider-files) locally |
 | POST /api/accounts | save_account | [Verify and import a profile](/agent-studio/guides/accounts/#automate-setup) from the client environment for CLI or MCP. REST supplies the credentials directly |
 | POST /api/accounts/remove | remove_account | Provider, name and account revision |
 | POST /api/project/preview | preview | [Preview changes](/agent-studio/guides/write-a-test/#preview-changes-before-saving) using the same fields as save, without writing |

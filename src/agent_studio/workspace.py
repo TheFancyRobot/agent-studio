@@ -105,7 +105,7 @@ def _single_file(root, source):
             raise
 
 
-def init(root, *, plaintext=False, examples=False, split=False):
+def init(root, *, plaintext=False, examples=False, split=False, providers=None):
     root.mkdir(parents=True, exist_ok=True)
     root = root.resolve()
     with locked(root, create=True) as folder:
@@ -118,7 +118,7 @@ def init(root, *, plaintext=False, examples=False, split=False):
                 raise ValueError("Checkout changed during initialization. Check the workspace.")
             if split:
                 tree = Tree(root, checkout)
-                files = tree.edit(new_files(tree, parse(source)))
+                files = tree.edit(new_files(tree, parse(source), providers=providers))
             else:
                 files = _single_file(root, source)
             with files:
@@ -281,6 +281,7 @@ class Workspace:
             self.db, self.encrypted, self.directory = stack.enter_context(
                 open_history(root, initial_key=created_key)
             )
+            self.registered = self.directory.parent != root
             self._schema()
             self.datasets = Datasets(self.db)
             self.credentials_enabled = self.encrypted or bool(
@@ -878,7 +879,8 @@ class Workspace:
         return Definitions(tree, text if text is not None else discover(tree))
 
     def resources_catalog(self):
-        return self.definitions(detect=True).catalog()
+        definitions = self.definitions(detect=True)
+        return {**definitions.catalog(), "configured": definitions.tree.kind(CONFIG) == "file"}
 
     def read_project(self):
         if definitions := self.definitions():
@@ -903,6 +905,7 @@ class Workspace:
             if scenario.caller_profile
         }
         return {
+            **({"checkout": self.path.parent.name} if self.registered else {}),
             "encrypted": self.encrypted,
             "unlock_mode": unlock_mode(self.directory),
             "keychain_prompt": keychain_prompt(self.directory),

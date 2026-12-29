@@ -1,6 +1,6 @@
 ---
 title: Work with Git repositories
-description: Create or open a checkout, run separate Studio services and reconnect private history.
+description: Start from a provider layout, map and edit files in an existing checkout, switch workspaces and reconnect private history.
 sidebar:
   order: 1
 ---
@@ -24,6 +24,33 @@ Choose a passphrase in the terminal. Open the printed loopback URL. A new reposi
 - For a directory that already contains files but no Git repository, use your Git client to review and initialize it yourself. Studio creates Git repositories only in empty directories outside other checkouts. New workspaces must open at the checkout root. A nested legacy project with untracked history can still open in place.
 
 Review both the repository and your shell settings before enabling credentials. Only open trusted local checkouts. Never accept a checkout with tracked evidence. Git commands can use local configuration. Do not use a shared account or open an untrusted copy of a Git directory.
+
+## Choose a provider starter
+
+Use a new directory outside Git. These examples create independent checkouts. Choose one, then open it with `ags open`.
+
+```sh
+.venv/bin/ags init ../reception --provider vapi --org sandbox
+.venv/bin/ags init ../appointments --provider elevenlabs
+.venv/bin/ags init ../orders --provider retell
+```
+
+- **Vapi** starts offline with folders under `resources/sandbox/` and `state/sandbox/`. The default organization is `dev`. The mapping binds this folder to the `dev` environment. No account is connected. Use `--org` with lowercase letters, digits and hyphens.
+- **ElevenLabs** starts offline with the three registries, config directories and placeholder environment file from the [CLI 1.21.0 initialization layout](https://github.com/elevenlabs/cli/blob/ccbc3ddf0b2face5d736d78b61de143a57a9c15a/cli/elevenlabs/workflow/agents.rs). Add `--template lightweight` to create directories only. Saving a new resource creates its registry if needed.
+- **Retell** uses a lightweight Studio layout inspired by Vapi. Keep agents, LLMs, conversation flows, tools, tests and evals in separate folders under `resources/dev/`. Use your existing editor for native JSON. No official Retell GitOps starter was identified.
+- **Application projects** such as LiveKit and Pipecat keep their native code, dependencies and test runners. Start with the provider’s own application project and [map the checkout](#map-an-existing-repository). Use the same mapping approach for Deepgram, OpenAI Realtime and custom providers.
+
+To include the entire [Vapi GitOps starter](https://github.com/VapiAI/gitops/tree/8f2dbb7b5d74b9a1891eea3ed0c9fe8670f035eb), allow HTTPS access to GitHub and choose the full template.
+
+```sh
+.venv/bin/ags init ../phone --provider vapi --template full --org sandbox
+git -C ../phone status --short
+.venv/bin/ags open ../phone
+```
+
+Expect the upstream license, documentation, examples, workflows and CLI source beside `studio.config.yml`. Studio fetches the pinned tree without attaching the upstream history or remote. It runs no setup scripts. The organization directory stays absent until you import or create resources, so upstream setup can initialize it first. Review scripts and workflows before installing dependencies or pushing to a host that runs CI. Keep credentials, local baselines and snapshots out of Git. Shared Vapi organization and state files follow the [upstream state guide](https://github.com/VapiAI/gitops/blob/8f2dbb7b5d74b9a1891eea3ed0c9fe8670f035eb/state/README.md).
+
+If the download fails, retry or use the offline starter. If initialization stops after creating a checkout, inspect the files and registration before retrying. Preserve any local changes. Use a fresh directory for another starter. Git omits empty directories in a clone, so the mapping also works before the first resource is saved.
 
 ## Map an existing repository
 
@@ -95,6 +122,29 @@ Use a directory, file, glob or list. Directories include their subdirectories. U
 
 With no `environments`, Studio uses `dev`. Detection looks at the checkout root. For monorepos, set `root` explicitly for each connection. Use distinct files for each mapped environment. Studio lists JSON, Markdown, YAML, TOML and read-only TypeScript resources. It does not run code, start a provider sync or choose a target from the mapping. Provider tests and Studio scenarios stay separate. While the service is running, use `ags resources`, the MCP `resources` tool or `GET /api/resources` for the same inventory. No file contents or absolute paths appear in that list.
 
+## Edit provider files
+
+Open the checkout menu in the header and select **Resources**. Search by path, provider alias, environment or type. A saved `studio.config.yml` is required. Select a file to view the source. Use **New resource** for a single directory mapping. For a glob, list or individual path, add the file with your editor and refresh the inventory.
+
+Try the offline Vapi starter above. Choose **vapi · dev · assistants**, enter `desk` and select `.md`. Paste this example into **File contents**.
+
+```markdown
+---
+name: Repair desk
+model:
+  provider: openai
+  model: gpt-4.1
+---
+
+Help callers check a fictional repair appointment.
+```
+
+Choose **Preview changes**. Expect `resources/sandbox/assistants/desk.md` with no changes to provider state. Choose **Save changes**, then review the file in Git. The editor accepts Vapi YAML and Markdown assistants, Vapi YAML resources and ElevenLabs JSON, YAML and TOML. TypeScript and other mapped files open as read-only text. A save never runs a script, places a call, commits or deploys.
+
+Preview checks syntax and shows direct Vapi references missing from this connection and environment. A warning lets you add a related resource later. Studio does not expand includes, run the upstream validators or check the live service. Use the provider’s own validation before deploying. New ElevenLabs files also show the proposed registry entry. Existing branch and agent IDs stay intact. For a new tool, specify `type: client` or `type: webhook`. Tool and test changes can affect multiple agents.
+
+Review every changed path, including any registry formatting changes. If the checkout changes during review, return to the editor, copy your draft somewhere private and reopen the file after refreshing. Compare it with the latest version before submitting again. After an interruption, review the resource and its registry together before retrying.
+
 ## Edit Studio definitions
 
 New repositories start with `studio.config.yml`. The default Studio root is `studio/`. A directory appears as soon as its first file is saved. The [project schema](/agent-studio/reference/definitions/) still describes the combined YAML in the editor, API, CLI and MCP.
@@ -120,6 +170,8 @@ Replace `REVISION` with the conversion revision from the preview. Studio verifie
 ## Work side by side
 
 Run `ags open` in a separate terminal for each checkout. With `STUDIO_PORT` unset, the OS picks a free loopback port. For example, if the printed port is 52140, use `STUDIO_PORT=52140 .venv/bin/ags project` in your CLI terminal. Use the same port for that checkout's MCP process or REST client. The port can change on restart. For a fixed port, use `STUDIO_PORT=8766 .venv/bin/ags serve ../customer-service`. The existing `serve` default is 8765.
+
+Open the checkout menu in the header. Under **Checkouts**, filter by directory name or workspace ID. Choose **Open tab** for another running service. For a stopped checkout, run the displayed `ags open --id ID` command in a separate terminal, unlock it there and refresh the list. If a saved path no longer matches the registered checkout, [verify the move](#move-or-restore-a-checkout). Only Git workspaces with separate private storage appear here.
 
 Two services cannot open the same evidence at once. Each service has separate stored accounts, settings and runs. Shell environment overrides apply to every child that inherits them. Start each service from the intended account environment. Switching Git branches keeps the private history. A second clone or linked worktree has a separate history. Save drafts before changing branches.
 

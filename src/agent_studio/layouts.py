@@ -166,6 +166,32 @@ def defaults(provider, name, env):
     return {}
 
 
+def formats(provider, kind):
+    if provider == "elevenlabs":
+        return (".json", ".yaml", ".yml", ".toml")
+    if provider == "vapi":
+        return ((".md",) if kind == "assistants" else ()) + (".yml", ".yaml")
+    return ()
+
+
+def destinations(tree, layout):
+    for alias, provider in layout.providers.items():
+        for name, env in provider.environments.items():
+            for kind, spec in (defaults(provider, name, env) | env.paths).items():
+                extensions = formats(provider.type, kind)
+                if not extensions or not isinstance(spec, str) or any(c in spec for c in "*?["):
+                    continue
+                directory = relative(provider.root) / relative(spec)
+                if spec.endswith("/") or tree.kind(directory) == "dir":
+                    yield {
+                        "provider": alias,
+                        "environment": name,
+                        "kind": kind,
+                        "directory": str(directory),
+                        "formats": extensions,
+                    }
+
+
 def _registry(tree, root, kind):
     path = root / f"{kind}.json"
     source = tree.read(path, optional=True, limit=1024000)
@@ -202,6 +228,13 @@ def _registry(tree, root, kind):
 
 def inventory(tree, layout, reserved):
     seen = {str(path).casefold() for path in reserved}
+    state = []
+    for provider in layout.providers.values():
+        root = relative(provider.root)
+        if provider.type == "elevenlabs":
+            seen.update(str(root / f"{kind}.json").casefold() for kind in ELEVENLABS)
+        if provider.type == "vapi":
+            state.append(str(root / "state").casefold() + "/")
     rows = []
     remaining = 16000000
     for alias, provider in layout.providers.items():
@@ -226,7 +259,7 @@ def inventory(tree, layout, reserved):
                 ids = set()
                 for path, id in files:
                     key = str(path).casefold()
-                    if key in seen:
+                    if key in seen or key.startswith(tuple(state)):
                         raise ValueError(f"Overlapping mappings at {path}.")
                     if id.casefold() in ids:
                         raise ValueError(f"Ambiguous {kind} ID {id} in {alias}/{name}.")
@@ -245,7 +278,7 @@ def inventory(tree, layout, reserved):
                             "id": id,
                             "path": str(path),
                             "revision": digest(source),
-                            "read_only": path.suffix.lower() == ".ts",
+                            "read_only": path.suffix.lower() not in formats(provider.type, kind),
                             **refs.get(path, {}),
                         }
                     )
