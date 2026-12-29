@@ -16,6 +16,11 @@ for (const theme of ["light", "dark"] as const) {
     run.target = "vapi-squad-voice.qa";
     run.mode = "audio";
     run.tool_policy = "external";
+    run.provenance = { deployment: "vapi-squad-v2" };
+    run.attempts[0].deployment_check = {
+      observed: "vapi-squad-v3",
+      matches: false,
+    };
     run.attempts[0].call_id = "fixture-call";
     await page.route("**" + url, (route) => route.fulfill({ json: run }));
     await page.route("**" + url + "/attempts/1/refresh-call", (route) => {
@@ -53,6 +58,13 @@ for (const theme of ["light", "dark"] as const) {
       "Assistant 1 → Assistant 2 → Assistant 1",
     );
     await expect(detail).toContainText("customer-ended-call");
+    await expect(page.getByText("Deployment · vapi-squad-v2")).toBeVisible();
+    await expect(
+      page.getByText("Provider version · vapi-squad-v3"),
+    ).toBeVisible();
+    await expect(
+      page.getByText("Differs from reported deployment"),
+    ).toBeVisible();
     expect(reads).toBe(0);
     const view = page.getByRole("button", { name: "View structured outputs" });
     await view.press("Enter");

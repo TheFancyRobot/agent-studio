@@ -123,11 +123,54 @@ def test_calls_require_explicit_voice_account(account, monkeypatch):
 )
 async def test_calls_reject_unexpected_identity_or_socket(account, invalid):
     requests, call = account
+    call["squadVersion"] = "v2"
     call.update(invalid)
     session = adapters()[0]["vapi-squad-voice.qa"].factory()
     with pytest.raises(HostedTargetError):
         await session.create()
+    assert session.deployment_check("vapi-squad-v2") is None
     assert requests == ["/squad/test-team", "/assistant/test-agent", "/call"]
+
+
+@pytest.mark.parametrize(
+    "target,expected,other",
+    [
+        ("vapi-voice.qa", "vapi-assistant-v2", "vapi-squad-v3"),
+        ("vapi-squad-voice.qa", "vapi-squad-v3", "vapi-assistant-v2"),
+    ],
+)
+async def test_call_version_is_scoped_to_requested_target(account, target, expected, other):
+    requests, call = account
+    call.update(assistantVersion="v2", squadVersion="v3")
+    session = adapters()[0][target].factory()
+    await session.create()
+    assert session.deployment_check(expected) == {"observed": expected, "matches": True}
+    scope = expected.rpartition("-")[0]
+    assert session.deployment_check(scope + "-v1") == {"observed": expected, "matches": False}
+    for label in (
+        None,
+        other,
+        "staging",
+        "retell-v2",
+        scope + "-v0",
+        scope + "-v02",
+        expected + "-qa",
+    ):
+        assert session.deployment_check(label) == {"observed": expected}
+    assert requests.count("/call") == 1
+    call.pop("assistantVersion")
+    call.pop("squadVersion")
+    await session.create()
+    assert session.deployment_check(expected) is None
+
+
+@pytest.mark.parametrize("version", [None, 2, ["v2"], "v0", "v01", "v٢", "v2\n", "v" + "1" * 65])
+async def test_invalid_squad_version_never_falls_back_to_member(account, version):
+    _, call = account
+    call.update(squadVersion=version, assistantVersion="v1")
+    session = adapters()[0]["vapi-squad-voice.qa"].factory()
+    assert await session.create() == "call-1"
+    assert session.deployment_check("vapi-squad-v1") is None
 
 
 @pytest.mark.parametrize(
@@ -506,7 +549,8 @@ async def call_server(monkeypatch, mode):
     ["script", "empty_greeting", "empty_reply", "hangup", "cancel", "final", "late", "broken"],
 )
 async def test_call_through_worker(account, tmp_path, monkeypatch, mode):
-    requests, _ = account
+    requests, call = account
+    call["assistantVersion"] = "v3"
     async with call_server(monkeypatch, mode) as (utterances, ended, hangup):
         init(tmp_path, examples=True)
         studio = Workspace(tmp_path)
@@ -519,6 +563,7 @@ async def test_call_through_worker(account, tmp_path, monkeypatch, mode):
                 manual,
                 None,
                 record=True,
+                deployment="vapi-assistant-v2",
             )
             job = studio.jobs[run_id]
             if manual:
@@ -571,6 +616,7 @@ async def test_call_through_worker(account, tmp_path, monkeypatch, mode):
             )
             part = row["attempts"][0]
             assert part["call_id"] == "call-1"
+            assert part["deployment_check"] == {"observed": "vapi-assistant-v3", "matches": False}
             if mode == "empty_greeting":
                 assert part["greeting_unavailable"] and "greeting" not in part
             else:

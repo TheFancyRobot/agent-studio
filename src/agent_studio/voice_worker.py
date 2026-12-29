@@ -229,10 +229,19 @@ class CallTransportError(HostedTargetError):
 class HostedCall(PcmCall):
     provider: str
     call_id: str | None = None
+    observed_deployment: str | None = None
     hangup_warning = None
 
     def deployment_check(self, reported):
-        return None
+        observed = self.observed_deployment
+        if observed is None:
+            return None
+        scope, _, version = (reported or "").rpartition("-v")
+        if scope == observed.rpartition("-v")[0] and (
+            reported == "retell-v0" or re.fullmatch(r"[1-9][0-9]*", version)
+        ):
+            return {"observed": observed, "matches": reported == observed}
+        return {"observed": observed}
 
     async def check_speech(self):
         self.url = None
@@ -391,6 +400,7 @@ class VapiCall(HostedCall):
         return result
 
     async def create(self):
+        self.observed_deployment = None
         await self.check_speech()
         account = self.factory()
         try:
@@ -444,6 +454,11 @@ class VapiCall(HostedCall):
             raise CallTransportError(
                 call_id, "Studio rejected an unsupported WebSocket host or protocol."
             )
+        kind = "squad" if "squadId" in account.agent else "assistant"
+        version = call.get(f"{kind}Version")
+        # Keep the longest label (vapi-assistant-v plus digits) within 80 characters.
+        if isinstance(version, str) and re.fullmatch(r"v[1-9][0-9]{0,63}", version):
+            self.observed_deployment = f"vapi-{kind}-{version}"
         self.url = url
         return call_id
 

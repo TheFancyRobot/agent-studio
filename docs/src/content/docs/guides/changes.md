@@ -40,9 +40,13 @@ agent-studio run booking --change fix-17 --commit "$(git rev-parse HEAD)" --edit
 
 MCP `run` and REST `POST /api/runs` accept optional `commit`, `edits` (`clean` or `modified`) and `deployment` strings. Omit unknown values. Reusing a request key requires matching details. Read `provenance` in `show` or the launch comparison. Older runs may omit this field.
 
-For a [Retell web call](/agent-studio/guides/retell/), enter `retell-v2` if you expect agent version 2. Use the decimal version number without leading zeros, including `retell-v0` for version zero. Studio requests the active version and reads the resulting call record. The label never selects a version or prevents a call. Compare **Provider version** with **Reported version** on each attempt. A difference means you tested another version. Other labels such as `staging-42` have no automatic comparison.
+For a [Retell web call](/agent-studio/guides/retell/), enter `retell-v2` if you expect agent version 2. Use the decimal version number without leading zeros, including `retell-v0` for version zero. Studio requests the active version and reads the resulting call record.
 
-The provider number identifies the selected agent version at call setup. It cannot establish which commit was deployed or whether an editable version changed. The project revision still identifies the test definition. Version labels do not affect verdicts or authorize a merge. Keep secrets and customer identifiers out of these fields. They appear in plain text in downloaded comparisons.
+For a [Vapi web call](/agent-studio/guides/vapi/#check-the-call-version), enter `vapi-assistant-v2` or `vapi-squad-v2` for version 2 of the corresponding target. Use the label for the selected target only. A squad version does not identify an individual member’s version.
+
+The label never selects a version or prevents a call. Compare **Provider version** with **Reported version** on each attempt. A difference means you tested another version. Other labels such as `staging-42` have no automatic comparison.
+
+The provider number identifies the agent or squad version at call setup. It cannot establish which commit was deployed or whether an editable version changed. The project revision still identifies the test definition. Version labels do not affect verdicts or authorize a merge. Keep secrets and customer identifiers out of these fields. They appear in plain text in downloaded comparisons.
 
 ### Check two local builds
 

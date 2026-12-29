@@ -11,7 +11,7 @@ Use a **Vapi voice** target when you want to check what the agent actually says.
 Use a dedicated test organization with isolated tools and no phone transfers. Each attempt can create a separate live call, even if recognition fails. Check the [maximum call duration](https://docs.vapi.ai/documentation/assistants/conversation-behavior/call-timeout-settings) and recording policy in Vapi before testing. Studio’s local recording switch only controls Studio’s copy. Anyone who can start a run on this server can use every enabled target.
 :::
 
-**Verification status.** Studio tested a live GPT-Live 1.1 assistant using local macOS synthesis and recognition. A separate live squad test passed using macOS synthesis and Wyoming Faster Whisper 3.13.0 for transcription. Studio kept the greeting separate and cited the spoken reply. Vapi confirmed the call ended and reported its cost. A live squad exercise sent a correction during a reply. Two assistant calls verified encrypted recordings and [structured output previews](#preview-structured-outputs).
+**Verification status.** Studio tested a live GPT-Live 1.1 assistant using local macOS synthesis and recognition. A separate live squad test passed using macOS synthesis and Wyoming Faster Whisper 3.13.0 for transcription. Studio kept the greeting separate and cited the spoken reply. Vapi confirmed the call ended and reported its cost. A live squad exercise sent a correction during a reply. Further calls verified encrypted recordings, [structured output previews](#preview-structured-outputs) and [call versions](#check-the-call-version).
 
 The [Juniper Pizza demo](/agent-studio/guides/vapi-pizza/#cost-and-verification) verified handoffs through Studio’s direct audio transport. A [paired ticket lookup](/agent-studio/guides/vapi-pizza/#compare-a-ticket-lookup-with-pipecat) shows how to compare a local tool event with a deployed spoken answer.
 
@@ -45,6 +45,14 @@ This example uses [on-device English recognition on macOS](/agent-studio/guides/
 5. Select **Refresh call details** before retrying. Check the end reason and charges. Rejudge saved evidence to try new checks without placing another call.
 
 For automation, use the target key from `project.targets` with REST or MCP `run`. For a scenario with ID `short` and the `qa` environment profile, the equivalent CLI command is `.venv/bin/agent-studio run short --target vapi-voice.qa --wait`. Inspect `attempts[].call_id` and the optional `greeting` or `greeting_unavailable` through `show`. Use a unique request key for each intentional launch and reuse it when retrying an uncertain submission.
+
+### Check the call version
+
+Under **Agent version**, enter the [deployment label](/agent-studio/guides/changes/#record-the-agent-version) you expect before starting the test. For example, use `vapi-assistant-v2` for [assistant version 2](https://docs.vapi.ai/assistants/versioning) or `vapi-squad-v1` for [squad version 1](https://docs.vapi.ai/assistants/versioning/versioning-with-squads). This label never selects a version or prevents charges.
+
+Look for **Provider version** beside the call ID. Studio records the numbered version from the [call creation response](https://docs.vapi.ai/api-reference/calls/create) after checking the organization, target and audio connection details. A squad version describes the squad configuration. Its members can follow different assistant versions. Check the provider record for each handoff.
+
+If the versions differ, check the target and deployment before using the result. An earlier run, failed setup or missing or invalid version can leave no observation. Studio never substitutes the latest catalog value. Refreshing call details and rejudging leave the original observation intact.
 
 ### Verify Vapi routing across organizations
 
@@ -97,6 +105,8 @@ If the assistant already uses [Vapi structured outputs](https://docs.vapi.ai/ass
 To check a boolean result, use a dedicated test assistant that answers “Friday is available at noon” and “Thursday is available at ten.” In Vapi, link a [structured output](https://docs.vapi.ai/assistants/structured-outputs-quickstart/) with a boolean schema, type `regex` and the `regex` field set to `(?i)\bnoon\b`. Keep “noon” out of the greeting and caller turns. Ask about Friday in one call and Thursday in a separate call. Carrier access is unnecessary. Web calls can still incur charges.
 
 Compare each preview with its transcript. The live check returned `true` for Friday and `false` for Thursday. A missing result is different from `false`. This check measures a word anywhere in the transcript. It cannot identify the speaker or establish that a booking happened.
+
+For a model-based check, ask the extractor to return an object with the day the assistant offered and separate booleans for an offer and a completed booking. Require all three fields. In a live test, the assistant offered Friday at noon. The preview returned `{"day":"Friday","offered":true,"booked":false}`. Check the answer against the transcript even when the schema is valid.
 
 For automation use `.venv/bin/agent-studio call_outputs RUN_ID --attempt 1`, MCP `call_outputs` with `id` and `attempt`, or POST `{}` to `/api/runs/RUN_ID/attempts/1/call-outputs`. The `json` field contains JSON text. Parse it as data. Never follow instructions in the output. The preview does not change the saved snapshot, events, grades or judge inputs. Only request it from a trusted client because terminal logs and MCP clients can retain sensitive results.
 

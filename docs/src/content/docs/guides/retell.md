@@ -50,6 +50,8 @@ In the live exercise, the Friday reply passed at event 4. The optional check sta
 
 Find **Provider version** next to the call ID. Studio saves the version it read from Retell when it verified that specific web call, even if the audio exchange later fails. If you supplied a [deployment label](/agent-studio/guides/changes/#record-the-agent-version) such as `retell-v2`, check whether it matches. Investigate a difference before relying on a passing grade. Refreshing call details leaves this record unchanged. Earlier runs and calls that failed setup may have no version. Cancelling during verification can leave a receipt without a verified version. Refreshing that receipt never adds a deployment observation.
 
+In a live check, three versions of a test agent answered the same Thursday question. Version 0 answered Thursday, version 1 answered Friday and version 2 returned to Thursday. The [comparison](/agent-studio/guides/regressions/) showed a regression and then a recovery based on the replies. A stale `retell-v0` label on the middle call showed a mismatch without changing the grade.
+
 ## Refresh call details
 
 If setup times out or you cancel while Studio checks a new ticket, the attempt keeps the returned call ID when it passes format checks. That ID alone does not confirm a connection. Before sending a stop request, Studio reads the call again and checks that the ID, web call type and selected agent match and the status is `registered` or `ongoing`.
