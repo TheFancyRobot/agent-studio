@@ -366,3 +366,103 @@ async def test_documented_example_keeps_provider_files_out_of_runs(repo):
         assert updated["revision"] == catalog["revision"]
     finally:
         await w.stop()
+
+
+def test_moving_mapped_directory_during_read_cannot_redirect_save(repo, monkeypatch):
+    from shutil import copytree
+
+    path = put(repo, "nested/item.yaml", "initial")
+    moved = repo.parent / "moved"
+    tree = Tree(repo, checkouts.identity_of(repo))
+    read = tree.read
+
+    def swap(*args, **kwargs):
+        path.parent.rename(moved)
+        copytree(moved, path.parent)
+        return read(*args, **kwargs)
+
+    monkeypatch.setattr(tree, "read", swap)
+    with pytest.raises(ValueError, match="changed"):
+        tree.replace(path.relative_to(repo), "initial", "changed")
+    assert path.read_text() == (moved / path.name).read_text() == "initial"
+
+
+def test_preview_rejects_conversion_over_provider_paths(repo):
+    init(repo, examples=True)
+    put(
+        repo,
+        CONFIG,
+        """version: 1
+name: Desk
+studio: {file: studio.yaml}
+providers:
+  phone:
+    type: vapi
+    environments:
+      dev:
+        paths: {evals: studio/scenarios/}
+""",
+    )
+    before = snapshot(repo)
+    with pytest.raises(ValueError, match="Overlapping"):
+        definitions.split_checkout(repo)
+    assert snapshot(repo) == before
+
+
+def test_mock_json_change_keeps_boolean_and_integer_distinct(repo):
+    init(repo, examples=True, split=True)
+    w = Workspace(repo)
+    try:
+        current = w.project()
+        for value in (True, 1, False, 0):
+            draft = current["definition"]
+            draft["scenarios"][0]["mocks"] = {"lookup": {"value": value}}
+            preview = w.preview(current["revision"], None, draft)
+            assert preview["files"] == ["studio/scenarios/reschedule.yaml"]
+            current = w.save(current["revision"], preview["source"], None)
+            assert current["source"] == preview["source"]
+            result = current["definition"]["scenarios"][0]["mocks"]["lookup"]["value"]
+            assert result == value and type(result) is type(value)
+    finally:
+        w.resources.close()
+
+
+def test_changed_single_file_mapping_cannot_overwrite_provider_resource(repo):
+    init(repo, examples=True)
+    w = Workspace(repo)
+    try:
+        project = w.project()
+        path = put(
+            repo,
+            CONFIG,
+            """version: 1
+name: Desk
+studio: {file: studio.yaml}
+providers:
+  phone:
+    type: vapi
+    environments:
+      dev:
+        paths: {evals: studio.yaml}
+""",
+        )
+        draft = project["definition"]
+        draft["project"] = "Changed"
+        with pytest.raises(ValueError, match="Overlapping"):
+            w.save(project["revision"], None, draft)
+        assert (repo / SINGLE).read_text() == project["source"]
+        path.write_text(path.read_text().replace("evals: studio.yaml", "evals: [one/, two/]"))
+        assert not w.resources_catalog()["resources"]
+        assert w.save(project["revision"], None, draft)["definition"] == draft
+    finally:
+        w.resources.close()
+
+
+def test_inspection_does_not_echo_invalid_values(repo, monkeypatch, capsys):
+    put(repo, CONFIG, "version: 1\nname: Test\n")
+    put(repo, "studio/scenarios/invalid.yml", "id: one\nunknown_key: private-marker")
+    monkeypatch.setattr("sys.argv", ["ags", "workspace", "inspect", str(repo)])
+    assert cli.ags() == 2
+    output = capsys.readouterr()
+    assert not output.out and "private-marker" not in output.err
+    assert "scenarios.0" in output.err and "Traceback" not in output.err

@@ -30,7 +30,7 @@ from .adapters import (
     voice_requirements,
 )
 from .cases import Datasets, TraceSource, materialize
-from .definitions import Definitions, file_diff, new_files
+from .definitions import Definitions, file_diff, new_files, verify_split
 from .evaluation import InferenceError, calibration, evaluate, now, score
 from .integrations import Integration, managed_roles
 from .layouts import CONFIG, SINGLE, discover
@@ -59,7 +59,7 @@ from .verification import (
     voice_timing_comparison,
 )
 from .voice_worker import CallTransportError, HostedCall, PcmCall, VapiCall, VoiceProcess
-from .worktree import Tree
+from .worktree import PreviewTree, Tree
 
 MAX_AUDIO_BYTES = 128 * 1024 * 1024
 SIP_WARNING = "The SIP call may still be active. Check the carrier and end the call if needed."
@@ -995,6 +995,7 @@ class Workspace:
         files = None
         if definitions and not definitions.layout.studio.file:
             changes = definitions.changes(proposed)
+            draft = verify_split(PreviewTree(definitions.tree, changes), proposed)
             files = [str(path) for path in changes]
             diff = file_diff(changes)
         elif current == draft:
@@ -1023,25 +1024,35 @@ class Workspace:
         _, source, proposed, definitions = self._draft(revision, source, definition)
         if definitions and not definitions.layout.studio.file:
             changes = definitions.changes(proposed)
-            definitions.catalog()
+            expected = verify_split(PreviewTree(definitions.tree, changes), proposed)
             if digest(self.read_project()) != revision:
                 raise ValueError("The file changed. Reload before saving.")
             with definitions.tree.edit(changes):
-                saved = self.definitions()
-                if not saved or saved.layout.studio.file or saved.project != proposed:
-                    raise ValueError("Saved files did not match the proposed project.")
-                saved.catalog()
+                if verify_split(Tree(self.path.parent, self.checkout), proposed) != expected:
+                    raise ValueError("The project changed during save. Check the checkout.")
                 return self.project()
-        # Only legacy non-Git projects allow linked definitions.
-        path = self.path if self.checkout else self.path.resolve()
+        if self.checkout:
+            tree = Tree(self.path.parent, self.checkout)
+            if definitions:
+                definitions.catalog()
+            original = tree.read(SINGLE)
+            if digest(original.replace("\r\n", "\n").replace("\r", "\n")) != revision:
+                raise ValueError("The file changed. Reload before saving.")
+            with tree.edit({SINGLE: (original, source)}):
+                if saved := self.definitions():
+                    if not saved.layout.studio.file:
+                        raise ValueError("The project layout changed. Reload before saving.")
+                    saved.catalog()
+                sync_directory(self.path.parent)
+                return self.project()
+        # Legacy non-Git projects can edit a linked definition in place.
+        path = self.path.resolve()
         with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False) as f:
             try:
                 f.write(source)
                 f.flush()
                 os.fchmod(f.fileno(), stat.S_IMODE(path.lstat().st_mode))
                 os.fsync(f.fileno())
-                if self.checkout and digest(self.read_project()) != revision:
-                    raise ValueError("The file changed. Reload before saving.")
                 os.replace(f.name, path)
             except BaseException:
                 os.unlink(f.name)

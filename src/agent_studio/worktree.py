@@ -3,7 +3,7 @@
 import fnmatch
 import os
 import stat
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
 from pathlib import Path
 from uuid import uuid4
 
@@ -73,11 +73,11 @@ class Tree:
         finally:
             os.close(fd)
 
-    def read(self, path, *, optional=False, limit=256000):
+    def read(self, path, *, optional=False, limit=256000, parent=None):
         relative(str(path))
         try:
-            with self.directory(path.parent) as parent:
-                fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+            with self.directory(path.parent) if parent is None else nullcontext(parent) as folder:
+                fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder)
             with os.fdopen(fd, encoding="utf-8", newline="") as stream:
                 info = os.fstat(fd)
                 if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
@@ -170,8 +170,11 @@ class Tree:
                             info = os.stat(path.name, dir_fd=parent, follow_symlinks=False)
                             os.fchmod(fd, info.st_mode & 0o777)
                         os.fsync(fd)
-                if self.read(path, optional=True, limit=1024000) != old:
+                if self.read(path, optional=True, limit=1024000, parent=parent) != old:
                     raise ValueError(f"{path} changed. Reload before saving.")
+                with self.directory(path.parent) as current:
+                    if not os.path.samestat(os.fstat(parent), os.fstat(current)):
+                        raise ValueError(f"Directory for {path} changed. Reload before saving.")
                 if new is None:
                     os.unlink(path.name, dir_fd=parent)
                 elif old is None:
@@ -193,3 +196,33 @@ class Tree:
                 rollback.callback(self.replace, path, new, old)
             yield
             rollback.pop_all()
+
+
+class PreviewTree(Tree):
+    """Check the same mappings and references against proposed files before writing."""
+
+    def __init__(self, tree, changes):
+        super().__init__(tree.root, tree.identity)
+        self.after = {path: new for path, (_, new) in changes.items()}
+        self.children = {}
+        for path, text in self.after.items():
+            if text is not None:
+                for parent in path.parents:
+                    self.children.setdefault(parent, set()).add(path.relative_to(parent).parts[0])
+
+    def read(self, path, *, optional=False, limit=256000):
+        if path not in self.after:
+            return super().read(path, optional=optional, limit=limit)
+        value = self.after[path]
+        if (value is None and not optional) or (value is not None and len(value) > limit):
+            raise ValueError(f"Missing or oversized file at {path}.")
+        return value
+
+    def kind(self, path):
+        if path in self.after:
+            return "file" if self.after[path] is not None else None
+        return super().kind(path) or ("dir" if path in self.children else None)
+
+    def names(self, path):
+        names = set(super().names(path)) | self.children.get(path, set())
+        return sorted(name for name in names if self.after.get(path / name, "") is not None)

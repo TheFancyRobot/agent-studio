@@ -3,17 +3,26 @@
 from contextlib import nullcontext
 from difflib import unified_diff
 
-from pydantic import Field
+from pydantic import Field, ValidationError
 
 from . import checkouts
 from .layouts import CONFIG, SINGLE, STUDIO, config, discover, dump, inventory, load_yaml, mapped
 from .schema import Name, Project, Schema, Text, digest, parse
-from .worktree import YAML, Tree, relative
+from .worktree import YAML, PreviewTree, Tree, relative
 
 
 class Metadata(Schema):
     project: Text
     order: list[Name] = Field(default_factory=list, max_length=100)
+
+
+def validate(model, data, location):
+    try:
+        return model.model_validate(data)
+    except ValidationError as exc:
+        error = exc.errors(include_input=False)[0]
+        field = ".".join(map(str, error["loc"]))
+        raise ValueError(f"Invalid {location} {field}. {error['msg']}") from None
 
 
 class Definitions:
@@ -37,7 +46,7 @@ class Definitions:
         metadata = Metadata(project=self.layout.name)
         if (source := tree.read(self.meta, optional=True)) is not None:
             self.files[self.meta] = source
-            metadata = Metadata.model_validate(load_yaml(source, self.meta))
+            metadata = validate(Metadata, load_yaml(source, self.meta), self.meta)
         data = {}
         reserved = {str(p).casefold() for p in (CONFIG, SINGLE, self.meta)}
         remaining = 1024000
@@ -67,7 +76,9 @@ class Definitions:
         scenarios = data["scenarios"]
         order = dict.fromkeys([*metadata.order, *sorted(scenarios)])
         data["scenarios"] = [scenarios[key] for key in order if key in scenarios]
-        self.project = Project.model_validate({"version": 1, "project": metadata.project, **data})
+        self.project = validate(
+            Project, {"version": 1, "project": metadata.project, **data}, "Studio project"
+        )
         # Include comments and paths in the existing source-based revision and approval checks.
         fingerprint = digest({str(path): body for path, body in self.files.items()})
         self.source = f"# Studio files {fingerprint}\n" + dump(
@@ -97,7 +108,7 @@ class Definitions:
         for kind, spec in self.specs.items():
             before, after = previous.get(kind, {}), updated.get(kind, {})
             for key in sorted(before.keys() | after.keys()):
-                if before.get(key) == after.get(key):
+                if digest(before.get(key)) == digest(after.get(key)):
                     continue
                 path = self.locations.get((kind, key))
                 if path is None:
@@ -127,6 +138,16 @@ class Definitions:
             "revision": digest(self.source),
             "mapping_revision": digest([self.files[CONFIG], self.source, resources]),
         }
+
+
+def verify_split(tree, proposed):
+    result = Definitions(tree, tree.read(CONFIG))
+    if result.layout.studio.file or digest(result.project.model_dump()) != digest(
+        proposed.model_dump()
+    ):
+        raise ValueError("The mapped files do not match the proposed project.")
+    result.catalog()
+    return result.source
 
 
 def file_diff(changes):
@@ -189,11 +210,11 @@ def new_files(tree, project, *, original=None, previous=None):
     blank = Definitions(tree, text, converting=original is not None)
     if len(blank.files) != 1:
         raise ValueError("Studio files already exist. Inspect and map the checkout instead.")
-    blank.catalog()
     changes = blank.changes(project)
     changes[CONFIG] = (previous, text)
     if original is not None:
         changes[SINGLE] = (original, None)
+    verify_split(PreviewTree(tree, changes), project)
     return changes
 
 
@@ -216,6 +237,5 @@ def split_checkout(directory, apply=None):
             if token != apply:
                 raise ValueError("The project changed. Preview the conversion again.")
             with tree.edit(changes):
-                if parse(read_checkout(root)) != project:
-                    raise ValueError("Converted project did not match the original.")
+                verify_split(Tree(root, tree.identity), project)
         return {"revision": token, "diff": file_diff(changes), "applied": apply is not None}

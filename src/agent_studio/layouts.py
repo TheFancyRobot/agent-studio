@@ -215,7 +215,9 @@ def inventory(tree, layout, reserved):
                 if (
                     not files
                     and kind in env.paths
-                    and not (isinstance(spec, str) and spec.endswith("/"))
+                    and not all(
+                        p.endswith("/") for p in (spec if isinstance(spec, list) else [spec])
+                    )
                 ):
                     raise ValueError(f"No {kind} files match the mapping for {alias}/{name}.")
                 if refs and kind not in env.paths:
