@@ -196,11 +196,16 @@ def workspaces():
         ]
 
 
+def _reject_tracked_evidence(root):
+    if git(root, "ls-files", "--", ":(icase).agent-studio", ":(icase).agent-studio-staging"):
+        raise ValueError("Refusing Git-tracked evidence. Restore a private backup.")
+
+
 def relink(id, directory):
     root = directory.resolve(strict=True)
-    identity = identity_of(root)
     registry = _prepare(root)
     with exclusive(root), exclusive(registry, wait=True):
+        identity = identity_of(root)
         records = list(_records(registry))
         folder = next((d for d, _ in records if d.name == id), None)
         if not folder:
@@ -212,7 +217,10 @@ def relink(id, directory):
         ):
             raise ValueError("This checkout already has local history.")
         _validate_checkout(root)
+        _reject_tracked_evidence(root)
         with exclusive(folder):
+            if identity is None or identity_of(root) != identity:
+                raise ValueError("Checkout changed. Check the replacement before relinking.")
             _bind(folder, root, identity)
 
 
@@ -225,10 +233,7 @@ def private_root(root, *, create):
     if repo:
         if root != repo and not local:
             raise ValueError("Choose the root of the Git checkout.")
-        if local and git(
-            root, "ls-files", "--", ":(icase).agent-studio", ":(icase).agent-studio-staging"
-        ):
-            raise ValueError("Refusing Git-tracked evidence. Restore a private backup.")
+        _reject_tracked_evidence(root)
     if root != repo:
         if os.path.lexists(_registry()):
             for entry in workspaces():

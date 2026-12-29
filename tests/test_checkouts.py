@@ -4,7 +4,7 @@ import subprocess
 
 import pytest
 
-from agent_studio import cli, storage
+from agent_studio import checkouts, cli, storage
 from agent_studio.workspace import Workspace, init
 
 
@@ -19,7 +19,12 @@ def repo(tmp_path, monkeypatch):
 
 
 def git(path, *args):
-    return subprocess.check_output(["git", "-C", path, *args], text=True).strip()
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if not k.startswith("GIT_") or k.startswith(("GIT_AUTHOR_", "GIT_COMMITTER_"))
+    }
+    return subprocess.check_output(["git", "-C", path, *args], text=True, env=env).strip()
 
 
 def command(monkeypatch, *args):
@@ -283,3 +288,44 @@ def test_ignore_swapped_while_prompting_never_writes_elsewhere(repo, monkeypatch
     assert external.read_text() == "preserve"
     assert not (repo / "studio.yaml").exists()
     assert registered(monkeypatch, capsys) == []
+
+
+def test_evidence_in_index_only_blocks_open_and_relink(repo, tmp_path, monkeypatch, capsys):
+    assert command(monkeypatch, "init", repo) is None
+    (record,) = registered(monkeypatch, capsys)
+    clone = tmp_path / "copy"
+    clone.mkdir()
+    monkeypatch.setenv("GIT_DIR", str(repo / ".git"))
+    monkeypatch.setenv("GIT_WORK_TREE", str(repo))
+    git(clone, "init", "-q")
+    evidence = clone / ".AgEnT-StUdIo" / "marker"
+    evidence.parent.mkdir()
+    evidence.write_text("test")
+    git(clone, "add", "-f", ".AgEnT-StUdIo")
+    evidence.unlink()
+    evidence.parent.rmdir()
+    with pytest.raises(ValueError, match="tracked"):
+        Workspace(clone)
+    with pytest.raises(ValueError, match="tracked"):
+        checkouts.relink(record["id"], clone)
+    assert registered(monkeypatch, capsys) == [record]
+
+
+def test_relink_refuses_replacement_during_validation(repo, tmp_path, monkeypatch, capsys):
+    assert command(monkeypatch, "init", repo) is None
+    (record,) = registered(monkeypatch, capsys)
+    replacement = tmp_path / "replacement"
+    replacement.mkdir()
+    git(replacement, "init", "-q")
+    validate = checkouts._validate_checkout
+
+    def swap(root):
+        validate(root)
+        root.rename(tmp_path / "removed")
+        root.mkdir()
+        git(root, "init", "-q")
+
+    monkeypatch.setattr(checkouts, "_validate_checkout", swap)
+    with pytest.raises(ValueError, match="changed"):
+        checkouts.relink(record["id"], replacement)
+    assert registered(monkeypatch, capsys) == [record]
