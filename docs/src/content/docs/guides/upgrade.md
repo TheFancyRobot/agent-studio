@@ -52,7 +52,7 @@ Before the backup, run the applicable checks below against the old server. Repla
 .venv/bin/agent-studio regressions LATER_RUN_ID --baseline EARLIER_RUN_ID
 ```
 
-For a reviewed change, read the human review with `agent-studio change_review CHANGE_REFERENCE` and the automated decision separately with `agent-studio verification RUN_ID` for a run in that change.
+If the change was reviewed, read the human review with `.venv/bin/agent-studio change_review CHANGE_REFERENCE`. Check the automated decision separately with `.venv/bin/agent-studio verification RUN_ID` using a run from that change.
 
 Repeat the same reads on the isolated upgrade and again after restart. Compare each result with the original evidence. A newer dataset revision can coexist with the one used in the plan.
 
