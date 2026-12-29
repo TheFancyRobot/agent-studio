@@ -1,13 +1,14 @@
 """Local source editing for declared data files only."""
 
 import json
+import re
 import tomllib
 from pathlib import Path
 
 from pydantic import Field
 
 from .definitions import Definitions, file_diff
-from .layouts import CONFIG, load_yaml
+from .layouts import CONFIG, load_yaml, vapi_backup
 from .schema import Name, Schema, digest, unique_fields
 from .worktree import PreviewTree, relative
 
@@ -21,7 +22,7 @@ class NewResource(Schema):
 
 
 class Edit(Schema):
-    mapping_revision: str
+    edit_revision: str
     target: str | NewResource
     source: str = Field(min_length=1, max_length=1024000)
 
@@ -42,7 +43,7 @@ def parse_file(path, source):
     if ext == ".md":
         lines = source.splitlines()
         if not lines or lines[0] != "---" or "---" not in lines[1:]:
-            raise ValueError("Wrap the assistant YAML header in two lines containing --- .")
+            raise ValueError("Enclose the assistant YAML header between two lines of three dashes.")
         source = "\n".join(lines[1 : lines.index("---", 1)])
     try:
         if ext == ".json":
@@ -67,29 +68,36 @@ def missing_references(data, rows, provider, environment):
     }
     missing = set()
 
-    def check(kind, ids):
-        for id in ids if isinstance(ids, list) else [ids]:
-            if isinstance(id, str) and (kind, id) not in known:
-                missing.add(f"{kind}/{id}")
+    def references(item, keys):
+        if isinstance(item, list):
+            for child in item:
+                yield from references(child, keys)
+        elif keys and isinstance(item, dict):
+            yield from references(item.get(keys[0]), keys[1:])
+        elif not keys and isinstance(item, str):
+            yield item.partition("##")[0].strip()
 
-    for section, key, kind in (
-        ("model", "toolIds", "tools"),
-        ("artifactPlan", "structuredOutputIds", "structuredOutputs"),
-        ("members", "assistantId", "assistants"),
-        ("destinations", "assistantId", "assistants"),
-        ("evaluations", "structuredOutputId", "structuredOutputs"),
-    ):
-        group = data.get(section)
-        for item in group if isinstance(group, list) else [group]:
-            if isinstance(item, dict):
-                check(kind, item.get(key))
     for key, kind in (
+        ("toolIds", "tools"),
+        ("model.toolIds", "tools"),
+        ("hooks.do.toolId", "tools"),
+        ("artifactPlan.structuredOutputIds", "structuredOutputs"),
+        ("members.assistantId", "assistants"),
+        ("members.assistantDestinations.assistantId", "assistants"),
+        ("destinations.assistantId", "assistants"),
+        ("evaluations.structuredOutputId", "structuredOutputs"),
         ("assistant_ids", "assistants"),
         ("personalityId", "simulationPersonalities"),
         ("scenarioId", "simulationScenarios"),
         ("simulationIds", "simulations"),
     ):
-        check(kind, data.get(key))
+        for id in references(data, key.split(".")):
+            if kind == "simulationPersonalities" and re.fullmatch(
+                "a0000000-0000-4000-8000-00000000000[0-9]", id
+            ):
+                continue
+            if id and (kind, id) not in known:
+                missing.add(f"{kind}/{id}")
     return sorted(missing)
 
 
@@ -100,6 +108,8 @@ def _registration(tree, root, kind, path, data):
     if kind == "tools":
         if data.get("type") not in ("webhook", "client"):
             raise ValueError("Choose webhook or client for the ElevenLabs tool type.")
+        entry["type"] = data["type"]
+    elif kind == "tests" and isinstance(data.get("type"), str):
         entry["type"] = data["type"]
     try:
         content = _json(original) if original is not None else {kind: []}
@@ -120,8 +130,8 @@ def _read(definitions, catalog, path):
     return row, source
 
 
-def read(workspace, path, mapping_revision):
-    definitions, catalog = _current(workspace, mapping_revision)
+def read(workspace, path, edit_revision):
+    definitions, catalog = _current(workspace, edit_revision)
     _, source = _read(definitions, catalog, path)
     return {"source": source}
 
@@ -131,13 +141,13 @@ def _current(workspace, revision):
     if definitions is None:
         raise ValueError("Review and save studio.config.yml before opening provider files.")
     catalog = definitions.catalog()
-    if catalog["mapping_revision"] != revision:
+    if workspace.edit_revision(catalog) != revision:
         raise ValueError("Workspace changed. Reload the files and review again.")
     return definitions, catalog
 
 
 def edit(workspace, body):
-    definitions, catalog = _current(workspace, body.mapping_revision)
+    definitions, catalog = _current(workspace, body.edit_revision)
     tree = definitions.tree
     target = body.target
     if isinstance(target, str):
@@ -159,6 +169,8 @@ def edit(workspace, body):
         if not destination or target.extension not in destination["formats"]:
             raise ValueError("Choose a native format and a single mapped directory.")
         path = relative(destination["directory"]) / (target.id + target.extension)
+        if definitions.layout.providers[alias].type == "vapi" and vapi_backup(path):
+            raise ValueError("Choose an ID without a Vapi backup suffix.")
         if tree.kind(path):
             raise ValueError("Resource already exists. Choose another ID.")
         original = None
@@ -171,8 +183,11 @@ def edit(workspace, body):
     data = parse_file(path, source)
     changes = {path: (original, source)}
     provider = definitions.layout.providers[alias]
-    if provider.type == "elevenlabs" and original is None:
-        changes.update(_registration(tree, relative(provider.root), kind, path, data))
+    if provider.type == "elevenlabs":
+        if original is None:
+            changes.update(_registration(tree, relative(provider.root), kind, path, data))
+        elif row.get("registry_type") and row["registry_type"] != data.get("type"):
+            raise ValueError("Keep the registered type or review both files outside Studio.")
 
     planned = Definitions(PreviewTree(tree, changes), definitions.files[CONFIG]).catalog()
     if not any(
@@ -186,7 +201,7 @@ def edit(workspace, body):
         raise ValueError("Check that the new path belongs to the selected mapping.")
     revision = digest(
         [
-            body.mapping_revision,
+            body.edit_revision,
             planned["mapping_revision"],
             {str(p): pair for p, pair in changes.items()},
         ]
@@ -195,11 +210,16 @@ def edit(workspace, body):
         if body.preview_revision != revision:
             raise ValueError("Proposed files changed. Preview them again.")
         with tree.edit(changes):
-            _current(workspace, planned["mapping_revision"])
-        return {"path": str(path), "mapping_revision": planned["mapping_revision"]}
+            _current(workspace, workspace.edit_revision(planned))
+        return {"path": str(path), "edit_revision": workspace.edit_revision(planned)}
+    diff = file_diff(changes)
+    for file, (before, after) in changes.items():
+        if before and before.endswith(("\n", "\r")) != after.endswith(("\n", "\r")):
+            action = "added" if after.endswith(("\n", "\r")) else "removed"
+            diff += f"\n{file} · Final newline {action}"
     return {
         "path": str(path),
-        "diff": file_diff(changes),
+        "diff": diff.strip("\n") or f"{path} · Line endings changed",
         "preview_revision": revision,
         "missing": missing_references(data, planned["resources"], alias, environment)
         if provider.type == "vapi"

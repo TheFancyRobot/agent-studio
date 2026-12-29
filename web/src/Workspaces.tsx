@@ -30,7 +30,7 @@ type Destination = Pick<Resource, "provider" | "environment" | "kind"> & {
 };
 type Catalog = {
   configured: boolean;
-  mapping_revision: string;
+  edit_revision: string;
   resources: Resource[];
   destinations: Destination[];
 };
@@ -284,13 +284,13 @@ function ResourceEditor({
   const [preview, review] = useState<Preview>();
   const [error, fail] = useState("");
   const [busy, wait] = useState(false);
-  const { mapping_revision, destinations } = catalog;
+  const { edit_revision, destinations } = catalog;
   const destination = destinations[index];
   const extension = format || destination?.formats[0];
   const { data, error: readError } = useFileData<{ source: string }>(
     row
       ? "resources/source?" +
-          new URLSearchParams({ path: row.path, mapping_revision })
+          new URLSearchParams({ path: row.path, edit_revision })
       : "",
   );
   const original = data?.source ?? "";
@@ -317,7 +317,7 @@ function ResourceEditor({
           extension,
           id,
         };
-    const edit = { mapping_revision, target, source };
+    const edit = { edit_revision, target, source };
     try {
       if (preview) {
         await api(

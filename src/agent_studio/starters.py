@@ -38,7 +38,9 @@ def _vapi_gitops(root, cache):
 
 
 def prepare(root, provider, template, org):
-    if org is not None and (provider != "vapi" or not re.fullmatch("[a-z0-9][a-z0-9-]{0,79}", org)):
+    if org is not None and (
+        provider != "vapi" or not re.fullmatch("[a-z0-9](?:[a-z0-9-]{0,78}[a-z0-9])?", org)
+    ):
         raise ValueError("Use a lowercase Vapi --org slug, for example staging.")
     if provider == "retell" and template == "full":
         raise ValueError("Retell has a lightweight starter only.")

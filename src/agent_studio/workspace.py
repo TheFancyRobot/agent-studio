@@ -252,7 +252,7 @@ def change_summary(before: Project, after: Project) -> list[str]:
 
 
 class Workspace:
-    def __init__(self, root, *, created_key=None):
+    def __init__(self, root, *, created_key=None, expected_id=None):
         try:
             self.gate = GatePolicy.model_validate_json(os.getenv("STUDIO_GATE_POLICY", "{}"))
         except ValueError:
@@ -279,7 +279,7 @@ class Workspace:
         self.evaluator = load_role(evaluator, "evaluator") if evaluator else None
         with ExitStack() as stack:
             self.db, self.encrypted, self.directory = stack.enter_context(
-                open_history(root, initial_key=created_key)
+                open_history(root, initial_key=created_key, expected_id=expected_id)
             )
             self.registered = self.directory.parent != root
             self._schema()
@@ -878,9 +878,17 @@ class Workspace:
         text = tree.read(CONFIG, optional=detect)
         return Definitions(tree, text if text is not None else discover(tree))
 
+    def edit_revision(self, catalog):
+        return digest([self.preview_session, catalog["mapping_revision"]])
+
     def resources_catalog(self):
         definitions = self.definitions(detect=True)
-        return {**definitions.catalog(), "configured": definitions.tree.kind(CONFIG) == "file"}
+        catalog = definitions.catalog()
+        return {
+            **catalog,
+            "configured": definitions.tree.kind(CONFIG) == "file",
+            "edit_revision": self.edit_revision(catalog),
+        }
 
     def read_project(self):
         if definitions := self.definitions():

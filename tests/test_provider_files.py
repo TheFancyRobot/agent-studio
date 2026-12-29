@@ -39,7 +39,7 @@ def catalog(api):
 
 def draft(api, target, source):
     return {
-        "mapping_revision": catalog(api)["mapping_revision"],
+        "edit_revision": catalog(api)["edit_revision"],
         "target": target,
         "source": source,
     }
@@ -82,7 +82,7 @@ def test_new_vapi_prompt_and_direct_references_do_not_cross_orgs(repo):
         assert api.put("/api/resources", json={**save, "source": source + "!"}).status_code == 422
         assert not (repo / path).exists()
         result = api.put("/api/resources", json=save).raise_for_status().json()
-        assert result["mapping_revision"] == catalog(api)["mapping_revision"]
+        assert result["edit_revision"] == catalog(api)["edit_revision"]
         assert (repo / path).read_text() == source
         assert api.get("/api/resources/source", params={**result}).json()["source"] == source
         assert api.put("/api/resources", json=save).status_code == 422
@@ -175,7 +175,7 @@ def test_unmapped_private_and_executable_files_are_not_writable(repo):
         put(repo, name, "private-marker")
     code = put(repo, "resources/dev/tools/helper.ts", "throw Error('do not run')")
     with client(repo) as api:
-        revision = catalog(api)["mapping_revision"]
+        revision = catalog(api)["edit_revision"]
         for path in [
             ".env.dev",
             "state/dev/state.json",
@@ -183,9 +183,7 @@ def test_unmapped_private_and_executable_files_are_not_writable(repo):
             "../notes.yml",
             "studio.config.yml",
         ]:
-            bad = api.get(
-                "/api/resources/source", params={"path": path, "mapping_revision": revision}
-            )
+            bad = api.get("/api/resources/source", params={"path": path, "edit_revision": revision})
             assert bad.status_code == 422 and "private-marker" not in bad.text
         for target in [
             "resources/dev/tools/helper.ts",
@@ -212,7 +210,8 @@ def test_rollback_and_registry_change_after_preview(repo, monkeypatch):
         assert api.put("/api/resources", json=save).status_code == 422
         path = repo / preview["path"]
         assert not path.exists()
-        save, _ = propose(api, body)
+        assert api.post("/api/resources/preview", json=body).status_code == 422
+        save, _ = propose(api, draft(api, target, body["source"]))
         original = Tree.replace
 
         def conflict(tree, file, old, new):
@@ -224,3 +223,106 @@ def test_rollback_and_registry_change_after_preview(repo, monkeypatch):
         assert api.put("/api/resources", json=save).status_code == 422
         assert not path.exists()
         assert registry.read_text() == '{"agents": [], "custom": true}'
+
+
+def test_preview_is_bound_to_the_running_checkout(repo):
+    other = repo.with_name("other")
+    for root in (repo, other):
+        start(root, "vapi")
+    with client(repo) as a, client(other) as b:
+        assert catalog(a)["mapping_revision"] == catalog(b)["mapping_revision"]
+        target = new("vapi", "tools", ".yaml")
+        body = draft(a, target, "type: function\n")
+        save, preview = propose(a, body)
+        assert b.post("/api/resources/preview", json=body).status_code == 422
+        assert b.put("/api/resources", json=save).status_code == 422
+        save_b = {**save, "edit_revision": catalog(b)["edit_revision"]}
+        assert b.put("/api/resources", json=save_b).status_code == 422
+        assert not (other / preview["path"]).exists()
+    with client(repo) as restarted:
+        assert restarted.put("/api/resources", json=save).status_code == 422
+        assert not (repo / preview["path"]).exists()
+
+
+def test_type_change_cannot_desynchronize_registry(repo):
+    start(repo, "elevenlabs")
+    with client(repo) as api:
+        save, preview = propose(
+            api, draft(api, new("elevenlabs", "tools", ".json"), '{"type":"client"}')
+        )
+        api.put("/api/resources", json=save).raise_for_status()
+        change = draft(api, preview["path"], '{"type":"webhook"}')
+        assert api.post("/api/resources/preview", json=change).status_code == 422
+        assert json.loads((repo / preview["path"]).read_text())["type"] == "client"
+
+
+def test_vapi_conflict_backups_and_annotated_references(repo):
+    start(repo, "vapi")
+    for path in ("desk.bkp.md", "desk.dashboard.yml", "phone.bkp.yaml"):
+        put(repo, "resources/dev/assistants/" + path, "Private draft")
+    path = "resources/dev/tools/hours.yml"
+    put(repo, path, "type: function\n")
+    with client(repo) as api:
+        assert [r["path"] for r in catalog(api)["resources"]] == [path]
+        target = dict(new("vapi", "assistants", ".yml"), id="welcome.bkp")
+        assert (
+            api.post("/api/resources/preview", json=draft(api, target, "name: Desk")).status_code
+            == 422
+        )
+        _, preview = propose(api, draft(api, path, "type: function"))
+        assert "Final newline removed" in preview["diff"]
+        source = dump(
+            {
+                "name": "Desk",
+                "hooks": [{"do": [{"toolId": "missing"}]}],
+                "toolIds": ["other", "hours ## annotated"],
+                "members": [{"assistantDestinations": [{"assistantId": "welcome"}]}],
+                "personalityId": "a0000000-0000-4000-8000-000000000001",
+            }
+        )
+        _, preview = propose(api, draft(api, new("vapi", "assistants", ".yml"), source))
+        assert preview["missing"] == ["assistants/welcome", "tools/missing", "tools/other"]
+
+
+def test_filtered_registry_paths_still_protect_ownership(repo):
+    checkouts.initialize(repo)
+    put(
+        repo,
+        CONFIG,
+        dump(
+            {
+                "version": 1,
+                "name": "Repair",
+                "providers": {
+                    "vapi": {"type": "vapi"},
+                    "phone": {
+                        "type": "elevenlabs",
+                        "environments": {"dev": {"paths": {"agents": "agent_configs/"}}},
+                    },
+                },
+            }
+        ),
+    )
+    path = "resources/dev/assistants/desk.yml"
+    file = put(repo, path, "name: Desk")
+    registry = put(repo, "agents.json", '{"agents":[]}')
+    with client(repo) as api:
+        save, _ = propose(api, draft(api, path, "name: Available"))
+        registry.write_text(
+            json.dumps(
+                {
+                    "agents": [
+                        {
+                            "config": "outside/desk.json",
+                            "id": "agent_A",
+                            "branches": {
+                                "production": {"config": path, "branch_id": "production_A"}
+                            },
+                        }
+                    ]
+                }
+            )
+        )
+        response = api.put("/api/resources", json=save)
+        assert response.status_code == 422 and "Overlapping" in response.text
+        assert file.read_text() == "name: Desk"

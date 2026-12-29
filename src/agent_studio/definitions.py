@@ -141,14 +141,14 @@ class Definitions:
         return changes
 
     def catalog(self):
-        resources = inventory(self.tree, self.layout, {*self.files, self.meta, SINGLE})
+        resources, registries = inventory(self.tree, self.layout, {*self.files, self.meta, SINGLE})
         return {
             "config": self.layout.model_dump(exclude_unset=True),
             "resources": resources,
             "destinations": list(destinations(self.tree, self.layout)),
             "studio": [str(p) for p in self.files if p != CONFIG],
             "revision": digest(self.source),
-            "mapping_revision": digest([self.files[CONFIG], self.source, resources]),
+            "mapping_revision": digest([self.files[CONFIG], self.source, resources, registries]),
         }
 
 

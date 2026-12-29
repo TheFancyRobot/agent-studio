@@ -904,7 +904,12 @@ def main(*, quick_start=False):
                     port = listener.getsockname()[1]
                     os.environ["STUDIO_PORT"] = str(port)
                     try:
-                        app = create_app(root, created_key=created_key, port=studio_port())
+                        app = create_app(
+                            root,
+                            created_key=created_key,
+                            port=studio_port(),
+                            expected_id=args.get("id"),
+                        )
                         del created_key
                         print(
                             f"Open http://127.0.0.1:{port}/ · use STUDIO_PORT={port} for this checkout",
@@ -917,7 +922,9 @@ def main(*, quick_start=False):
                     finally:
                         os.environ.pop("STUDIO_PORT", None)
                 return
-            app = create_app(root, created_key=created_key, port=studio_port())
+            app = create_app(
+                root, created_key=created_key, port=studio_port(), expected_id=args.get("id")
+            )
             del created_key
             uvicorn.run(
                 app,

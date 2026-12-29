@@ -150,8 +150,8 @@ class Turn(Schema):
     text: Text | None
 
 
-def create_app(root: Path, *, created_key=None, port=None):
-    w = Workspace(root, created_key=created_key)
+def create_app(root: Path, *, created_key=None, port=None, expected_id=None):
+    w = Workspace(root, created_key=created_key, expected_id=expected_id)
 
     @asynccontextmanager
     async def lifespan(app):
@@ -231,8 +231,8 @@ def create_app(root: Path, *, created_key=None, port=None):
         return w.resources_catalog()
 
     @app.get("/api/resources/source")
-    async def resource_source(path: str, mapping_revision: str):
-        return provider_files.read(w, path, mapping_revision)
+    async def resource_source(path: str, edit_revision: str):
+        return provider_files.read(w, path, edit_revision)
 
     @app.post("/api/resources/preview")
     async def preview_resource(body: provider_files.Edit):

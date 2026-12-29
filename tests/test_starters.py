@@ -123,6 +123,7 @@ def test_starter_failure_leaves_no_new_checkout(directory, monkeypatch):
     assert not directory.exists() and not checkouts.workspaces()
     for options in [
         ["vapi", "--org", "../escape"],
+        ["vapi", "--org", "sandbox-"],
         ["retell", "--org", "other"],
         ["retell", "--template", "full"],
     ]:
@@ -167,3 +168,24 @@ def test_picker_only_lists_live_ports_with_no_paths(directory, monkeypatch):
         with pytest.raises(ValueError, match="relink"):
             checkouts.registered(private.name)
     assert command(monkeypatch, "open", "--id", "unknown") == 2
+
+
+def test_changed_selection_rejected_before_unlock(directory, monkeypatch, capsys):
+    from agent_studio import storage
+
+    other = directory.with_name("other")
+    for path in (directory, other):
+        assert command(monkeypatch, "init", path, "--plaintext") is None
+    identifier = next(
+        row["id"] for row in checkouts.workspaces() if row["path"] == str(directory.resolve())
+    )
+
+    def replace_selection():
+        directory.rename(directory.with_name("moved"))
+        directory.symlink_to(other)
+
+    monkeypatch.setattr("agent_studio.startup.prepare_frontend", replace_selection)
+    monkeypatch.setattr(storage, "_open", lambda *a, **kw: pytest.fail("unexpected unlock"))
+    monkeypatch.setattr("sys.argv", ["ags", "open", "--id", identifier])
+    assert cli.ags() == 2
+    assert "Selected workspace changed" in capsys.readouterr().err
