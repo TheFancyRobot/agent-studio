@@ -95,6 +95,72 @@ def test_discover_save_and_reopen_mixed_native_checkout(repo):
         assert api.get("/api/project").json()["definition"]["scenarios"] == []
 
 
+@pytest.mark.parametrize("resources", ["file", "link", "mixed"])
+def test_discovery_skips_unrelated_resources_without_weakening_mappings(repo, resources):
+    outside = put(repo.parent, "external/assistants/outside.md", "private")
+    folder = repo / "resources"
+    if resources == "file":
+        folder.write_text("unrelated")
+    elif resources == "link":
+        folder.symlink_to(outside.parent.parent)
+    else:
+        for name in ("[example]", "odd*name", "bad?name", "bad:name", "other folder"):
+            put(repo, f"resources/{name}/assistants/ignored.md", "unrelated")
+        (folder / "link").symlink_to(outside.parent.parent)
+        put(repo, "resources/nested/.git", "gitdir: anywhere")
+        put(repo, "resources/nested/assistants/ignored.md", "unrelated")
+        put(repo, "resources/dev/assistants/desk.md", "use this one")
+
+    expected = ["desk"] if resources == "mixed" else []
+    before = definitions.inspect_checkout(repo)
+    assert [r["id"] for r in before["resources"]] == expected
+    put(repo, SINGLE, "version: 1\nproject: Desk\nscenarios: []\n")
+    assert definitions.split_checkout(repo)["diff"]
+    (repo / SINGLE).unlink()
+    init(repo, plaintext=True, split=True)
+    assert [r["id"] for r in definitions.inspect_checkout(repo)["resources"]] == expected
+    if resources == "mixed":
+        (folder / "dev/assistants/link.md").symlink_to(outside)
+        with pytest.raises(ValueError, match="linked"):
+            definitions.inspect_checkout(repo)
+
+
+@pytest.mark.parametrize("kind", ["scenarios", "suites"])
+def test_rename_can_reuse_a_path_released_in_the_same_edit(repo, kind):
+    init(repo, examples=True, split=True)
+    scenario = repo / "studio/scenarios/confirm.yaml"
+    suite = repo / "studio/suites/booking.yaml"
+    if kind == "scenarios":
+        scenario.write_text(scenario.read_text().replace("id: confirm", "id: confirm-visit"))
+        suite.write_text(suite.read_text().replace("confirm", "confirm-visit"))
+    suite.write_text("# Staff note\n" + suite.read_text())
+    suite.chmod(0o640)
+    w = Workspace(repo)
+    try:
+        current = w.project()
+        draft = deepcopy(current["definition"])
+        if kind == "scenarios":
+            draft["scenarios"][1]["id"] = "confirm"
+            draft["suites"]["booking"][1] = "confirm"
+        else:
+            draft["suites"]["Booking"] = draft["suites"].pop("booking")
+        before = snapshot(repo)
+        preview = w.preview(current["revision"], None, draft)
+        assert snapshot(repo) == before
+        result = w.save(current["revision"], None, draft)
+        assert result["source"] == preview["source"] and result["definition"] == draft
+        if kind == "scenarios":
+            assert "id: confirm\n" in scenario.read_text()
+        else:
+            assert [p.name for p in suite.parent.iterdir()] == ["Booking.yaml"]
+            renamed = suite.parent / "Booking.yaml"
+            assert renamed.stat().st_mode & 0o777 == 0o640
+            assert renamed.read_bytes() == before["studio/suites/booking.yaml"]
+            assert "booking.yaml" in preview["diff"] and "Booking.yaml" in preview["diff"]
+    finally:
+        w.resources.close()
+
+
 def test_custom_mappings_retain_defaults_and_native_identifiers(repo):
     put(
         repo,

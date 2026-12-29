@@ -200,12 +200,18 @@ class Tree:
 
     @contextmanager
     def edit(self, changes):
+        removed = {}
         with ExitStack() as rollback:
             for path, (old, new) in changes.items():
-                mode = self.replace(path, old, new)
                 if new is None:
+                    mode = self.replace(path, old, None)
+                    removed[path_key(path)] = mode
                     rollback.callback(self.replace, path, None, old, restore_mode=mode)
                 else:
+                    if old is None and path_key(path) in removed:
+                        self.replace(path, None, new, restore_mode=removed[path_key(path)])
+                    else:
+                        self.replace(path, old, new)
                     rollback.callback(self.replace, path, new, old)
             yield
             rollback.pop_all()
@@ -218,9 +224,10 @@ class PreviewTree(Tree):
         super().__init__(tree.root, tree.identity)
         self.after = {}
         self.children = {}
-        for path, (_, text) in changes.items():
+        for path, (old, text) in changes.items():
             key = path_key(path)
-            if key in self.after:
+            # A case-only rename removes the old spelling before adding the new one.
+            if key in self.after and (self.after[key] is not None or old is not None):
                 raise ValueError(f"Overlapping mappings at {path}.")
             self.after[key] = text
             if text is not None:
@@ -244,7 +251,5 @@ class PreviewTree(Tree):
         return super().kind(path) or ("dir" if key in self.children else None)
 
     def names(self, path):
-        names = set(super().names(path)) | self.children.get(path_key(path), set())
-        return sorted(
-            name for name in names if self.after.get(path_key(path / name), "") is not None
-        )
+        names = {name for name in super().names(path) if path_key(path / name) not in self.after}
+        return sorted(names | self.children.get(path_key(path), set()))
