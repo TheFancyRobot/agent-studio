@@ -214,7 +214,11 @@ def edit(workspace, body):
     if provider.type == "elevenlabs":
         if original is None:
             changes.update(_registration(tree, relative(provider.root), kind, path, data))
-        elif row.get("registry_type") and row["registry_type"] != data.get("type"):
+        elif (
+            row.get("registry_type")
+            and row["registry_type"] != data.get("type")
+            and ("type" in data or "type" in parse_file(path, original))
+        ):
             raise ValueError("Keep the registered type or review both files outside Studio.")
 
     planned = Definitions(PreviewTree(tree, changes), definitions.files[CONFIG]).catalog()

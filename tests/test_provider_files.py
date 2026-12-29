@@ -263,6 +263,23 @@ def test_preview_is_bound_to_the_running_checkout(repo):
         assert not (repo / preview["path"]).exists()
 
 
+@pytest.mark.parametrize(("kind", "type_name"), [("tests", "llm"), ("tools", "client")])
+def test_registry_can_supply_an_omitted_config_type(repo, kind, type_name):
+    start(repo, "elevenlabs")
+    path = f"{kind[:-1]}_configs/a.json"
+    file = put(repo, path, '{"name":"A"}')
+    original = json.dumps({kind: [{"config": path, "type": type_name}]})
+    registry = put(repo, f"{kind}.json", original)
+    with client(repo) as api:
+        save, preview = propose(api, draft(api, path, '{"name":"B"}'))
+        assert registry.name not in preview["diff"]
+        api.put("/api/resources", json=save).raise_for_status()
+        for source in ('{"type":"webhook"}', '{"type":null}'):
+            denied = api.post("/api/resources/preview", json=draft(api, path, source))
+            assert denied.status_code == 422 and "registered type" in denied.text
+    assert file.read_text() == '{"name":"B"}' and registry.read_text() == original
+
+
 def test_type_change_cannot_desynchronize_registry(repo):
     start(repo, "elevenlabs")
     with client(repo) as api:
@@ -270,8 +287,9 @@ def test_type_change_cannot_desynchronize_registry(repo):
             api, draft(api, new("elevenlabs", "tools", ".json"), '{"type":"client"}')
         )
         api.put("/api/resources", json=save).raise_for_status()
-        change = draft(api, preview["path"], '{"type":"webhook"}')
-        assert api.post("/api/resources/preview", json=change).status_code == 422
+        for source in ('{"type":"webhook"}', '{"name":"Dropped type"}'):
+            change = draft(api, preview["path"], source)
+            assert api.post("/api/resources/preview", json=change).status_code == 422
         assert json.loads((repo / preview["path"]).read_text())["type"] == "client"
 
 
