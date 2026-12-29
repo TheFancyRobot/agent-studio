@@ -17,7 +17,7 @@ from uuid import uuid4
 import yaml
 from pydantic import SecretStr, TypeAdapter
 
-from . import apple, transcription
+from . import apple, checkouts, transcription
 from .adapters import (
     PipecatResult,
     adapters,
@@ -36,7 +36,14 @@ from .plugins import RolePlugin, load_role
 from .providers import Account, CatalogEntry, Hosted, HostedTargetError, profile_names
 from .schema import Project, Scenario, digest, parse
 from .sdk import MAX_EVENT_SIZE, Event
-from .storage import keychain_prompt, locked, staged_history, storage, sync_directory, unlock_mode
+from .storage import (
+    keychain_prompt,
+    locked,
+    open_history,
+    staged_history,
+    sync_directory,
+    unlock_mode,
+)
 from .traces import redacted_report
 from .verification import (
     GatePolicy,
@@ -84,16 +91,18 @@ def init(root, *, plaintext=False, examples=False):
     root.mkdir(parents=True, exist_ok=True)
     definition = root / "studio.yaml"
     ignore = root / ".gitignore"
-    with locked(root) as folder:
+    with locked(root, create=True) as folder:
         if os.path.lexists(definition) or folder.exists():
             raise ValueError("Workspace already exists")
-        if ignore.is_symlink():
+        if ignore.is_symlink() or (
+            ignore.exists() and (not ignore.is_file() or ignore.stat().st_nlink != 1)
+        ):
             raise ValueError("Refusing linked .gitignore")
         existing = ignore.read_text().splitlines() if ignore.exists() else []
         rules = [".agent-studio/", ".agent-studio-staging/", ".env*"]
         missing = [rule for rule in rules if rule not in existing]
         with (
-            staged_history(root, plaintext=plaintext) as (stage, created_key),
+            staged_history(root, folder, plaintext=plaintext) as (stage, created_key),
             tempfile.NamedTemporaryFile(dir=root) as draft,
         ):
             draft.write(
@@ -245,8 +254,9 @@ class Workspace:
             raise ValueError(
                 "Invalid STUDIO_GATE_POLICY. Check the incomplete and suites settings."
             ) from None
+        root = root.resolve()
         self.path = root / "studio.yaml"
-        self.directory = root / ".agent-studio"
+        self.checkout = checkouts.identity_of(root)
         self.overrides = {
             f"{provider}.{name}"
             for provider in ("vapi", "retell")
@@ -263,7 +273,9 @@ class Workspace:
         evaluator = os.getenv("STUDIO_EVALUATOR_PLUGIN")
         self.evaluator = load_role(evaluator, "evaluator") if evaluator else None
         with ExitStack() as stack:
-            self.db, self.encrypted = stack.enter_context(storage(root, initial_key=created_key))
+            self.db, self.encrypted, self.directory = stack.enter_context(
+                open_history(root, initial_key=created_key)
+            )
             self._schema()
             self.datasets = Datasets(self.db)
             self.credentials_enabled = self.encrypted or bool(
@@ -851,8 +863,11 @@ class Workspace:
             option["launch_issue"] = issue
         return option
 
+    def read_project(self):
+        return checkouts.read_definition(self.path, self.checkout)
+
     def project(self):
-        source = self.path.read_text()
+        source = self.read_project()
         project = parse(source)
         resolved_callers = {
             id: {
@@ -913,7 +928,7 @@ class Workspace:
         }
 
     def add_examples(self, revision):
-        current = self.path.read_text()
+        current = self.read_project()
         project = parse(current)
         if project.scenarios:
             raise ValueError("Examples can only be added to an empty project.")
@@ -938,7 +953,7 @@ class Workspace:
                 allow_unicode=True,
             )
         proposed = parse(source)
-        current = self.path.read_text()
+        current = self.read_project()
         if digest(current) != revision:
             raise ValueError("The file changed. Reload before saving.")
         return current, source, proposed
@@ -969,14 +984,16 @@ class Workspace:
 
     def save(self, revision, source, definition):
         _, source, _ = self._draft(revision, source, definition)
-        # Follow a linked project file and keep its mode instead of replacing the link.
-        path = self.path.resolve()
+        # Only legacy non-Git projects allow linked definitions.
+        path = self.path if self.checkout else self.path.resolve()
         with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False) as f:
             try:
                 f.write(source)
                 f.flush()
-                os.fchmod(f.fileno(), stat.S_IMODE(path.stat().st_mode))
+                os.fchmod(f.fileno(), stat.S_IMODE(path.lstat().st_mode))
                 os.fsync(f.fileno())
+                if self.checkout and digest(self.read_project()) != revision:
+                    raise ValueError("The file changed. Reload before saving.")
                 os.replace(f.name, path)
             except BaseException:
                 os.unlink(f.name)
@@ -1309,7 +1326,7 @@ class Workspace:
             return saved
         if integration_revision is not None and integration_revision != self.integration_revision():
             raise ValueError("Integrations changed. Check provider settings before launching.")
-        source = self.path.read_text()
+        source = self.read_project()
         if revision is not None and revision != digest(source):
             raise ValueError(
                 "The project changed. Refresh and check tool settings before launching."
@@ -1482,7 +1499,7 @@ class Workspace:
         return runs
 
     def _plan(self, requested, actor, expected_revision=None):
-        source = self.path.read_text()
+        source = self.read_project()
         revision = digest(source)
         if expected_revision is not None and revision != expected_revision:
             raise ValueError("The project changed. Check the published revision.")
@@ -2424,7 +2441,7 @@ class Workspace:
             self.schedule(run, self.grade(run, scenario))
 
     def rejudge(self, id, revision=None):
-        source = self.path.read_text()
+        source = self.read_project()
         if revision is not None and revision != self.rejudge_revision(source):
             raise ValueError("Grading settings changed. Refresh and review the current providers.")
         scenarios = parse(source).resolved
@@ -2436,7 +2453,7 @@ class Workspace:
         members = [(launch, member) for launch in launches for member in launch["ids"]]
         if len(members) > 100:
             raise ValueError("Rejudge the launches separately. The combined limit is 100 runs.")
-        source = self.path.read_text()
+        source = self.read_project()
         scenarios = parse(source).resolved
         rows, runs, requests = [], [], []
         seen = set()

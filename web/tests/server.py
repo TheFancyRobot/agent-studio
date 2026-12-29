@@ -132,6 +132,7 @@ with tempfile.TemporaryDirectory() as temp, serve(bot, "127.0.0.1", 0) as server
         env["STUDIO_WEBSOCKET_URL"] = env["STUDIO_PIPECAT_URL"] + "/pcm"
         env["STUDIO_WEBSOCKET_GREETING"] = "1"
         env["STUDIO_WEBSOCKET_KEY"] = "local-fixture"
+    env["XDG_DATA_HOME"] = str(Path(temp) / "data")
     root = Path(temp) / "workspace"
     subprocess.run([exe, "keygen", env["STUDIO_KEY_FILE"]], env=env, check=True)
     subprocess.run([exe, "init", root, "--examples"], env=env, check=True)

@@ -45,7 +45,8 @@ def test_serve_initializes_and_reopens_default_workspace(tmp_path, monkeypatch, 
     assert root.stat().st_mode & 0o077 == 0
     definition = root / "studio.yaml"
     initial = definition.read_bytes()
-    assert (root / ".agent-studio" / "mlkem1024").is_file()
+    assert (root / ".git").is_dir()
+    assert len(list((data / "agent-studio/workspaces").glob("*/.agent-studio/mlkem1024"))) == 1
 
     assert cli.ags() is None
     assert len(prompts) == 3 and "Unlock workspace" in prompts[2]
@@ -79,6 +80,8 @@ def test_operator_help(command, terms, monkeypatch, capsys):
 
 @pytest.mark.parametrize("examples", [False, True])
 def test_init_examples_are_opt_in(tmp_path, monkeypatch, examples):
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    tmp_path = tmp_path / "project"
     args = ["ags", "init", str(tmp_path)]
     monkeypatch.setattr("sys.argv", args + (["--examples"] if examples else []))
     assert cli.ags() is None

@@ -1,0 +1,266 @@
+"""Bind a Git worktree to an operator-owned, private evidence directory."""
+
+import fcntl
+import json
+import os
+import re
+import stat
+import subprocess
+import tempfile
+from contextlib import ExitStack, contextmanager
+from pathlib import Path
+from uuid import uuid4
+
+from .startup import _user_directory, check_directory, data_home
+
+
+def git(root, *args):
+    # Git must use this checkout, not the parent process's repository or index.
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "STUDIO_"))}
+    try:
+        return subprocess.check_output(
+            ["git", "--no-optional-locks", "-c", "core.fsmonitor=false", *args],
+            cwd=root,
+            env=env,
+            stderr=subprocess.DEVNULL,
+            timeout=15,
+        )
+    except FileNotFoundError:
+        raise ValueError("Install Git to use a repository workspace.") from None
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+        raise ValueError(
+            "Cannot use this checkout. Check Git access and the repository root."
+        ) from None
+
+
+def repository(root):
+    return next((p for p in (root, *root.parents) if os.path.lexists(p / ".git")), None)
+
+
+def initialize(root, *, legacy=False):
+    if legacy:
+        if repository(root.resolve()):
+            raise ValueError("Choose a directory outside Git for a legacy workspace.")
+        return
+    root.mkdir(parents=True, exist_ok=True)
+    if not os.path.lexists(root / ".git"):
+        if any(root.iterdir()) or repository(root.resolve()):
+            raise ValueError(
+                "Choose a new empty directory or the root of an existing Git checkout."
+            )
+        git(root, "init", "--quiet", "--template=")
+
+
+@contextmanager
+def exclusive(path, *, wait=False):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ValueError("Workspace in use. Stop Studio first.") from None
+        yield
+    finally:
+        os.close(fd)
+
+
+def _registry():
+    return data_home() / "agent-studio" / "workspaces"
+
+
+def _prepare(root):
+    registry = _registry()
+    if any(
+        os.path.lexists(p / ".git") or (p.exists() and p.samefile(root))
+        for p in (registry, *registry.parents)
+    ):
+        raise ValueError("Choose an application data directory outside the checkout.")
+    _user_directory(registry.parent.parent, 0o022)
+    _user_directory(registry.parent, 0o022)
+    _user_directory(registry, 0o077)
+    return registry
+
+
+def identity_of(root):
+    info = root.stat()
+    repo = repository(root)
+    if repo is None:
+        return None
+    marker = (repo / ".git").lstat()
+    if not (stat.S_ISDIR(marker.st_mode) or stat.S_ISREG(marker.st_mode)):
+        raise ValueError("Refusing a linked Git directory.")
+    return [
+        info.st_dev,
+        info.st_ino,
+        getattr(info, "st_birthtime_ns", None),
+        marker.st_dev,
+        marker.st_ino,
+        getattr(marker, "st_birthtime_ns", None),
+    ]
+
+
+def read_definition(path, identity):
+    if identity is None:
+        return path.read_text()
+    try:
+        if identity_of(path.parent) != identity:
+            raise ValueError("Checkout changed. Stop Studio and verify the workspace registration.")
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, encoding="utf-8") as stream:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                raise ValueError("Use a regular unlinked project definition.")
+            return stream.read(256001)
+    except (OSError, UnicodeError):
+        raise ValueError(
+            "Check the checkout and use an unlinked UTF-8 project definition."
+        ) from None
+
+
+def _validate_checkout(root):
+    if git(root, "rev-parse", "--is-inside-work-tree", "--show-prefix") != b"true\n\n":
+        raise ValueError("Choose the root of a Git checkout.")
+    if (root / "studio.yaml").is_symlink():
+        raise ValueError("Refusing a linked project definition in a checkout.")
+
+
+def _records(registry):
+    for folder in sorted(registry.iterdir()):
+        if not re.fullmatch("[a-f0-9]{32}", folder.name):
+            continue
+        check_directory(folder, 0o077)
+        file = folder / "checkout.json"
+        if not file.is_file() or file.is_symlink():
+            raise ValueError("Incomplete workspace registration. Restore the private registry.")
+        try:
+            record = json.loads(file.read_bytes())
+            if not isinstance(record["path"], str) or not isinstance(record["identity"], list):
+                raise TypeError
+        except (KeyError, TypeError, ValueError):
+            raise ValueError(
+                "Invalid workspace registration. Restore the private registry."
+            ) from None
+        yield folder, record
+
+
+def _bind(folder, root, identity):
+    with tempfile.NamedTemporaryFile(dir=folder, mode="w", delete=False) as f:
+        try:
+            json.dump({"path": str(root), "identity": identity}, f)
+            f.flush()
+            os.fsync(f.fileno())
+            os.replace(f.name, folder / "checkout.json")
+        finally:
+            Path(f.name).unlink(missing_ok=True)
+
+
+def _matches(record, root, identity):
+    old = Path(record["path"])
+    same = old == root or (old.is_dir() and old.samefile(root))
+    if same and identity == record["identity"]:
+        return True
+    if same or identity == record["identity"]:
+        raise ValueError(
+            "Checkout moved or replaced. Check ags workspace list and explicitly relink."
+        )
+    return False
+
+
+def workspaces():
+    registry = _registry()
+    if not os.path.lexists(registry):
+        return []
+    check_directory(registry, 0o077)
+    with exclusive(registry, wait=True):
+        return [
+            {"id": folder.name, "path": record["path"], "private": str(folder)}
+            for folder, record in _records(registry)
+        ]
+
+
+def relink(id, directory):
+    root = directory.resolve(strict=True)
+    identity = identity_of(root)
+    registry = _prepare(root)
+    with exclusive(root), exclusive(registry, wait=True):
+        records = list(_records(registry))
+        folder = next((d for d, _ in records if d.name == id), None)
+        if not folder:
+            raise ValueError("Unknown workspace ID. Check ags workspace list.")
+        if any(d != folder and _matches(r, root, identity) for d, r in records):
+            raise ValueError("This checkout already has its own workspace.")
+        if os.path.lexists(root / ".agent-studio") or os.path.lexists(
+            root / ".agent-studio-staging"
+        ):
+            raise ValueError("This checkout already has local history.")
+        _validate_checkout(root)
+        with exclusive(folder):
+            _bind(folder, root, identity)
+
+
+@contextmanager
+def private_root(root, *, create):
+    """The caller holds the checkout lock. Keep registration outside version control."""
+    root = root.resolve()
+    repo = repository(root)
+    local = any(os.path.lexists(root / name) for name in (".agent-studio", ".agent-studio-staging"))
+    if repo:
+        if root != repo and not local:
+            raise ValueError("Choose the root of the Git checkout.")
+        if local and git(
+            root, "ls-files", "--", ":(icase).agent-studio", ":(icase).agent-studio-staging"
+        ):
+            raise ValueError("Refusing Git-tracked evidence. Restore a private backup.")
+    if root != repo:
+        if os.path.lexists(_registry()):
+            for entry in workspaces():
+                if Path(entry["path"]) == root:
+                    raise ValueError(
+                        "Missing Git checkout. Restore it before opening this workspace."
+                    )
+        yield root
+        return
+
+    identity = identity_of(root)
+    _validate_checkout(root)
+    registry = _prepare(root)
+    new = False
+    with ExitStack() as stack:
+        with exclusive(registry, wait=True):
+            folder = next((d for d, r in _records(registry) if _matches(r, root, identity)), None)
+            if folder:
+                if local:
+                    raise ValueError(
+                        "Conflicting local and private evidence. Preserve both before continuing."
+                    )
+                if not os.path.lexists(folder / ".agent-studio") and not os.path.lexists(
+                    folder / ".agent-studio-staging"
+                ):
+                    raise ValueError(
+                        "Missing evidence. Restore the private history before continuing."
+                    )
+            elif local:
+                folder = None
+            elif create:
+                folder = registry / uuid4().hex
+                with tempfile.TemporaryDirectory(dir=registry, prefix=".pending-") as temp:
+                    _bind(Path(temp), root, identity)
+                    os.rename(temp, folder)
+                new = True
+            else:
+                raise ValueError("No existing workspace history")
+            if folder:
+                stack.enter_context(exclusive(folder))
+        try:
+            yield folder or root
+        finally:
+            if (
+                new
+                and not os.path.lexists(folder / ".agent-studio")
+                and not os.path.lexists(folder / ".agent-studio-staging")
+            ):
+                with exclusive(registry, wait=True):
+                    retired = folder.with_name(".unused-" + folder.name)
+                    folder.rename(retired)
+                    (retired / "checkout.json").unlink()
+                    retired.rmdir()

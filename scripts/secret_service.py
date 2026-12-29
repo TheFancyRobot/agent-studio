@@ -89,7 +89,7 @@ def main():
                 )
 
         os.environ["DBUS_SESSION_BUS_ADDRESS"] = f"unix:path={home}/missing"
-        for args in (["init", "offline"], ["backup-key", "lab", "--output", "unexpected"]):
+        for args in (["init", "offline", "--legacy"], ["backup-key", "lab", "--output", "unexpected"]):
             result = subprocess.run(["agent-studio", *args], check=False, capture_output=True)
             assert result.returncode == 2 and b"STUDIO_KEY_FILE" in result.stderr
         assert not Path("offline/.agent-studio").exists() and not Path("unexpected").exists()
@@ -131,7 +131,7 @@ if __name__ == "__main__":
                 with storage(REMEMBERED) as (_, encrypted):
                     assert encrypted
             elif sys.argv[1] == "init":
-                subprocess.run(["agent-studio", "init", "lab", "--examples"], check=True)
+                subprocess.run(["agent-studio", "init", "lab", "--examples", "--legacy"], check=True)
                 with (
                     patch.dict(os.environ, STUDIO_KEY_STORE="passphrase"),
                     patch("getpass.getpass", return_value="disposable test passphrase"),

@@ -25,7 +25,7 @@ A milestone is complete when its dependencies, deliverables, acceptance tests an
 
 ## Git-backed workspaces
 
-**Planned across M0, M3–M11.** A workspace is a Git checkout with versioned agent resources and tests. Open several checkouts side by side. A single checkout can have multiple providers, accounts and environments. A local repository works without a remote. Preserve existing repositories, including monorepos, in place.
+**In progress across M0, M3–M11.** A workspace is a Git checkout with versioned agent resources and tests. Open several checkouts side by side. A single checkout can have multiple providers, accounts and environments. A local repository works without a remote. Preserve existing repositories, including monorepos, in place.
 
 ### What belongs in Git
 
@@ -108,7 +108,7 @@ Track each increment with its own reviewed PR, guide and reproducible evidence. 
 
 | Increment | Deliverable | Outstanding acceptance |
 | --- | --- | --- |
-| WS-01 · M0, M7, M11 | Checkout registration, private storage and concurrent services | Reopen two independent checkouts, preserve legacy evidence and exercise backup, recovery and key rotation. |
+| WS-01 · M0, M7, M11 | [Checkout registration and separate local services](docs/src/content/docs/guides/workspaces.md) | [Checkout tests](tests/test_checkouts.py) cover linked worktrees, clones, legacy history, replacement, key backup and rotation. Two local services on separate ports kept a fictional demo run isolated. Verify restored evidence across machines. |
 | WS-02 · M0, M4, M8, M10 | Configuration, discovery and split definitions | Round-trip standard and custom layouts, detect stale edits and verify shared revisions across clients, workers and approvals. |
 | WS-03 · M3–M6 | Templates, workspace picker and resource editor | Open native provider projects and mapped repositories, edit safely and verify keyboard, narrow and both theme layouts. |
 | WS-04 · M5, M9, M10 | Host-independent Git operations | Clone, fetch, branch, inspect, stage selected files, commit, pull and push with existing Git credentials. Exercise conflicts and unrelated edits locally and on a disposable GitHub repository. |
