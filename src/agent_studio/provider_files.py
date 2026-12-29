@@ -114,7 +114,11 @@ def _registration(tree, root, kind, path, data):
     try:
         content = _json(original) if original is not None else {kind: []}
         content[kind].append(entry)
-        proposed = json.dumps(content, indent=2, allow_nan=False) + "\n"
+        proposed = json.dumps(content, indent=4, ensure_ascii=False, allow_nan=False)
+        if original and original.endswith("\n"):
+            proposed += "\n"
+        if original and "\r\n" in original:
+            proposed = proposed.replace("\n", "\r\n")
     except (KeyError, AttributeError, TypeError, ValueError, RecursionError):
         raise ValueError(f"Check the ElevenLabs registry at {registry}.") from None
     return {registry: (original, proposed)}

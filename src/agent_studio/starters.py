@@ -72,10 +72,12 @@ def prepare(root, provider, template, org):
             for kind, folder in ELEVENLABS.items():
                 (stage / folder).mkdir()
                 if template != "lightweight":
-                    (stage / f"{kind}.json").write_text(json.dumps({kind: []}, indent=2) + "\n")
+                    (stage / f"{kind}.json").write_text(json.dumps({kind: []}, indent=4))
             ignore.write_text(".elevenlabs/\n")
             if template != "lightweight":
-                (stage / ".env.example").write_text("ELEVENLABS_API_KEY=your_api_key_here\n")
+                (stage / ".env.example").write_text(
+                    "# ElevenLabs API Key\nELEVENLABS_API_KEY=your_api_key_here\n"
+                )
         else:
             for folder in RETELL:
                 (stage / "resources" / "dev" / folder).mkdir(parents=True)

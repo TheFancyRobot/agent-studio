@@ -49,7 +49,9 @@ def test_offline_starters(directory, provider, monkeypatch):
     elif provider == "elevenlabs":
         for kind, path in ELEVENLABS.items():
             assert (directory / path).is_dir()
-            assert json.loads((directory / f"{kind}.json").read_text()) == {kind: []}
+            assert (directory / f"{kind}.json").read_bytes() == json.dumps(
+                {kind: []}, indent=4
+            ).encode()
         assert (directory / ".env.example").exists()
         ignored.append(".elevenlabs/state.json")
     else:
