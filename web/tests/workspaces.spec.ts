@@ -104,7 +104,8 @@ test("switch running checkouts and review provider edits with the keyboard", asy
     await expect(
       other
         .getByRole("dialog", { name: "Workspaces", exact: true })
-        .getByRole("status"),
+        .getByRole("status")
+        .filter({ hasText: /^Saved / }),
     ).toContainText("Saved agent_configs/desk.json");
     expect(
       JSON.parse(readFileSync(join(base, "appointments/agents.json"), "utf8"))
@@ -136,7 +137,8 @@ test("switch running checkouts and review provider edits with the keyboard", asy
     await expect(
       page
         .getByRole("dialog", { name: "Workspaces", exact: true })
-        .getByRole("status"),
+        .getByRole("status")
+        .filter({ hasText: /^Saved / }),
     ).toContainText("Saved " + relative);
     expect(readFileSync(path, "utf8")).toBe(source);
     await page.getByRole("searchbox", { name: "Find resources" }).fill("desk");
