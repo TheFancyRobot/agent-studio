@@ -18,7 +18,7 @@ from urllib.parse import quote
 import httpx
 from pydantic import Field, SecretStr, model_validator
 
-from .schema import Schema, digest
+from .schema import Schema, digest, unique_fields
 from .sdk import Adapter, Event
 
 # GPT-Live requires an explicit 24 kHz PCM transport.
@@ -37,7 +37,7 @@ async def bounded_json(response, limit):
         if len(data) + len(chunk) > limit:
             raise ValueError
         data.extend(chunk)
-    return json.loads(data)
+    return json.loads(data, object_pairs_hook=unique_fields)
 
 
 class Hosted:
@@ -60,19 +60,20 @@ class Hosted:
     async def post(self, path, data):
         response = await self.client.post(path, json=data)
         response.raise_for_status()
-        return response.json()
+        return response.json(object_pairs_hook=unique_fields)
 
     async def verify(self, path, expected, *, limit=None):
         try:
             if limit is None:
                 response = await self.client.get(path)
                 response.raise_for_status()
-                target = response.json()
+                target = response.json(object_pairs_hook=unique_fields)
             else:
                 async with self.client.stream(
                     "GET", path, headers={"Accept-Encoding": "identity"}
                 ) as response:
-                    response.raise_for_status()
+                    if response.status_code != 200:
+                        raise ValueError
                     target = await bounded_json(response, limit)
         except (httpx.HTTPError, ValueError, RecursionError):
             raise HostedTargetError(
@@ -108,15 +109,16 @@ class Hosted:
             messages = response["output"]
         for message in messages:
             if self.provider == "retellai" and message.get("role") == "tool_call_invocation":
-                yield Event(
-                    kind="tool", name=message["name"], data=json.loads(message["arguments"])
-                )
+                # Retell sends an empty string for some built-in tools with no arguments.
+                args = message["arguments"]
+                data = {} if args == "" else json.loads(args, object_pairs_hook=unique_fields)
+                yield Event(kind="tool", name=message["name"], data=data)
                 continue
             for call in message.get("tool_calls") or []:
                 fn = call["function"]
                 args = fn.get("arguments", {})
                 if isinstance(args, str):
-                    args = json.loads(args)
+                    args = json.loads(args, object_pairs_hook=unique_fields)
                 yield Event(kind="tool", name=fn["name"], data=args)
             if message.get("role") in {"assistant", "agent"} and message.get("content"):
                 yield Event(kind="agent", text=message["content"])
@@ -124,9 +126,17 @@ class Hosted:
     async def close(self):
         try:
             if self.provider == "retellai" and self.session:
-                response = await self.client.patch("/end-chat/" + quote(self.session, safe=""))
-                response.raise_for_status()
-                if response.status_code not in (200, 204):
+                chat = quote(self.session, safe="")
+                response = await self.client.patch("/end-chat/" + chat)
+                if response.status_code == 400:
+                    # Retell can reject End Chat when the agent already ended the chat.
+                    await self.verify(
+                        "/get-chat/" + chat,
+                        {**self.agent, "chat_id": self.session, "chat_status": "ended"},
+                        limit=4 * 1024 * 1024,
+                    )
+                elif response.status_code not in (200, 204):
+                    response.raise_for_status()
                     # A 202 only acknowledges the request. Do not start another paid attempt.
                     raise HostedTargetError("Retell did not confirm the End Chat request.")
                 self.chat_pending = False

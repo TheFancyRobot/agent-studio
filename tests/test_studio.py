@@ -229,8 +229,15 @@ async def test_cancel(tmp_path):
     await studio.stop()
 
 
-@pytest.mark.parametrize("args", [{"day": "Friday"}, '{"day":"Friday"}'])
-async def test_hosted_tool_calls(args):
+@pytest.mark.parametrize(
+    "args, valid",
+    [
+        ({"day": "Friday"}, True),
+        ('{"day":"Friday"}', True),
+        ('{"day":"Thursday","day":"Friday"}', False),
+    ],
+)
+async def test_hosted_tool_calls(args, valid):
     def handler(request):
         call = {"function": {"name": "schedule", "arguments": args}}
         return httpx.Response(
@@ -239,6 +246,10 @@ async def test_hosted_tool_calls(args):
 
     session = Hosted("vapi", "assistantId", "example", "mock", httpx.MockTransport(handler))
     try:
+        if not valid:
+            with pytest.raises(ValueError, match="Duplicate field"):
+                await anext(session.turn("Friday"))
+            return
         events = [e async for e in session.turn("Friday")]
         assert events[0].kind == "tool" and events[0].name == "schedule"
         assert events[0].data == {"day": "Friday"}
@@ -247,7 +258,16 @@ async def test_hosted_tool_calls(args):
 
 
 @pytest.mark.parametrize(
-    "arguments", ['{"day":"Friday"}', "not JSON", r'{"day":"\ud800"}', r'{"\ud800":"Friday"}']
+    "arguments",
+    [
+        '{"day":"Friday"}',
+        "",
+        None,
+        "not JSON",
+        '{"day":"Thursday","day":"Friday"}',
+        r'{"day":"\ud800"}',
+        r'{"\ud800":"Friday"}',
+    ],
 )
 @pytest.mark.parametrize("end_status", [204, 503])
 def test_retell_chat_tool_evidence_and_cleanup(tmp_path, monkeypatch, arguments, end_status):
@@ -304,6 +324,16 @@ def test_retell_chat_tool_evidence_and_cleanup(tmp_path, monkeypatch, arguments,
         assert (warning in run.get("error", "")) == (end_status == 503)
         if end_status == 503:
             assert run["execution"] == "error" and run["original_outcome"] == "incomplete"
+        if arguments == "":
+            assert run["execution"] == ("completed" if end_status == 204 else "error")
+            assert run["verdict"] == "inconclusive"
+            tool, reply = run["attempts"][0]["events"][3:]
+            assert (tool["kind"], tool["name"], tool["data"]) == ("tool", "reschedule", {})
+            assert reply["text"] == "Friday confirmed."
+            checks = run["grades"][0]["attempts"][0]["checks"]
+            assert checks[1]["outcome"] == "inconclusive" and checks[1]["evidence"] == [4]
+            assert checks[2]["outcome"] == "pass" and checks[2]["evidence"] == [5]
+            return
         if arguments != '{"day":"Friday"}':
             assert run["execution"] == "error" and run["verdict"] == "inconclusive"
             if arguments == "not JSON":
@@ -318,7 +348,7 @@ def test_retell_chat_tool_evidence_and_cleanup(tmp_path, monkeypatch, arguments,
         assert not run["tools_visible"]
 
 
-@pytest.mark.parametrize("phase", ["create", "end", "invalid_id"])
+@pytest.mark.parametrize("phase", ["create", "end", "invalid_id", "ambiguous_id"])
 def test_retell_chat_unconfirmed_end(tmp_path, monkeypatch, phase):
     monkeypatch.setenv("STUDIO_RETELL_KEY", "private-key")
     monkeypatch.setenv("STUDIO_RETELL_AGENT_ID", "desk")
@@ -328,6 +358,8 @@ def test_retell_chat_unconfirmed_end(tmp_path, monkeypatch, phase):
         steps.append(request.url.path)
         if phase == "invalid_id":
             return httpx.Response(201, json={"chat_id": ".."})
+        if phase == "ambiguous_id":
+            return httpx.Response(201, content=b'{"chat_id":"private-A","chat_id":"private-B"}')
         if request.url.path == "/create-chat" and phase == "end":
             return httpx.Response(201, json={"chat_id": "private-chat"})
         if request.url.path == "/create-chat-completion":
@@ -339,7 +371,7 @@ def test_retell_chat_unconfirmed_end(tmp_path, monkeypatch, phase):
     with TestClient(create_app(tmp_path), base_url="http://127.0.0.1") as client:
         body = {"target": "retell", "selection": "confirm"}
         run = wait(client, client.post("/api/runs", json=body).json()["ids"][0])
-        assert run["execution"] == ("error" if phase == "invalid_id" else "cancelled")
+        assert run["execution"] == ("cancelled" if phase in {"create", "end"} else "error")
         assert run["attempts"][0]["chat_end_unconfirmed"] is True
         assert "Check the Retell dashboard before retrying." in run["error"]
         assert "private-" not in json.dumps(run)
@@ -348,12 +380,28 @@ def test_retell_chat_unconfirmed_end(tmp_path, monkeypatch, phase):
         )
 
 
-@pytest.mark.parametrize("status", [202, 503])
-def test_retell_chat_unconfirmed_second_end_stops_repeats(tmp_path, monkeypatch, status):
+@pytest.mark.parametrize(
+    "status, read_status, changes",
+    [
+        (202, None, {}),
+        (503, None, {}),
+        (400, 200, {"chat_id": "wrong"}),
+        (400, 200, {"agent_id": "wrong"}),
+        (400, 200, {"chat_status": "ongoing"}),
+        (400, 200, "duplicate"),
+        (400, 202, {}),
+        (400, 403, {}),
+        (400, 200, {}),
+    ],
+)
+def test_retell_chat_verifies_second_end_before_repeating(
+    tmp_path, monkeypatch, status, read_status, changes
+):
     monkeypatch.setenv("STUDIO_RETELL_KEY", "private-key")
     monkeypatch.setenv("STUDIO_RETELL_AGENT_ID", "desk")
     chats = []
     closed = []
+    reads = []
 
     async def respond(self, request):
         if request.url.path == "/create-chat":
@@ -361,9 +409,21 @@ def test_retell_chat_unconfirmed_second_end_stops_repeats(tmp_path, monkeypatch,
             return httpx.Response(201, json={"chat_id": chats[-1]})
         if request.url.path == "/create-chat-completion":
             return httpx.Response(200, json={"messages": [{"role": "agent", "content": "Ok"}]})
+        if request.method == "GET":
+            reads.append(request.url.path)
+            record = {
+                "chat_id": "private-1",
+                "agent_id": "desk",
+                "chat_status": "ended",
+                "transcript": "private-transcript",
+            }
+            if changes == "duplicate":
+                content = '{"chat_status":"ongoing",' + json.dumps(record)[1:]
+                return httpx.Response(read_status, content=content)
+            return httpx.Response(read_status, json=record | changes)
         assert request.method == "PATCH" and request.url.path == "/end-chat/" + chats[-1]
         closed.append(chats[-1])
-        return httpx.Response(204 if len(chats) == 1 else status)
+        return httpx.Response(status if len(chats) == 2 else 204)
 
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", respond)
     init(tmp_path, examples=True)
@@ -376,8 +436,13 @@ def test_retell_chat_unconfirmed_second_end_stops_repeats(tmp_path, monkeypatch,
         ids = client.post("/api/runs", json=body).json()["ids"]
         run = wait(client, ids[0])
         assert client.post("/api/runs", json=body).json()["ids"] == ids
-        assert chats == closed == ["private-0", "private-1"]
-        assert run["execution"] == "error" and "attempt 2" in run["error"]
+        assert reads == (["/get-chat/private-1"] if status == 400 else [])
+        if read_status == 200 and not changes:
+            assert chats == closed == ["private-0", "private-1", "private-2"]
+            assert run["execution"] == "completed"
+        else:
+            assert chats == closed == ["private-0", "private-1"]
+            assert run["execution"] == "error" and "attempt 2" in run["error"]
         assert "private-" not in json.dumps(run)
 
 

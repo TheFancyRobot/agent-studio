@@ -153,6 +153,10 @@ Start the [local PCM echo server](/agent-studio/guides/websocket/#start-a-local-
 
 One local run of this exercise used Ollama `qwen2.5:7b`, the macOS Samantha voice and on-device Apple recognition in English. Both checks passed in each run. For an authorized hosted exercise, see [Check a generated ticket number](/agent-studio/guides/vapi-pizza/#check-a-generated-ticket-number).
 
+For a [Retell voice test](/agent-studio/guides/retell/), ask a fictional schedule agent to respond to an availability question with “Which day should I check?” Give two scenarios that same opening request. Use a two-turn **Brevity** profile to ask for Thursday in the first test. Change the shared goal to Friday, preview both affected scenarios and run the second. Verify the generated day at event 3 and the answer at event 4. Set a time limit on the second reply if a long answer would be a failure.
+
+Both live calls used a tool-free test agent with reminders off, the same local caller model and on-device speech. Each requested day appeared in the second caller turn and the reply arrived within the 25-second limit. Restart, same-key retry and offline rejudging preserved each profile revision, recording and original grade.
+
 ## Create a test from a failed attempt
 
 Run **Reschedule an appointment** on **demo**. Select the failed attempt and grading version you want to reproduce, then choose **Create test from failure** below the checks in **Evaluation**. The button appears when the attempt has at least one failed check, including an optional check.

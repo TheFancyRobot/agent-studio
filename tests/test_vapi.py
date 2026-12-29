@@ -358,6 +358,7 @@ async def test_squad_greeting_and_invalid_call(account, monkeypatch):
         (429, b"private"),
         (502, b"private"),
         (201, b"private"),
+        (201, b'{"id":"private-A","id":"private-B"}'),
         (201, b"\x80private"),
     ],
 )
