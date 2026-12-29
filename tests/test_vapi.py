@@ -517,6 +517,11 @@ async def call_server(monkeypatch, mode):
                 active = True
             elif active:
                 active = False
+                if mode == "ticket":
+                    # A number at the end can need more than 1.2 s of quiet audio.
+                    async with asyncio.timeout(5):
+                        for _ in range(80):
+                            assert await ws.recv() == bytes(960)
                 await ws.send('{"type":"transcript","text":"DO NOT GRADE"}')
                 await ws.send(b"bb" * 1600)
                 if mode in {"final", "broken"}:
@@ -758,7 +763,12 @@ async def test_interruption_requires_new_reply(monkeypatch, mode):
     )
     async with serve(bot, "127.0.0.1", 0) as ws:
         session = pcm.PcmSocket(
-            f"ws://127.0.0.1:{ws.sockets[0].getsockname()[1]}", mode == "live", None, 24000, True
+            f"ws://127.0.0.1:{ws.sockets[0].getsockname()[1]}",
+            mode == "live",
+            None,
+            24000,
+            True,
+            settings={"type": "vapi"},
         )
         try:
             async with asyncio.timeout(7):

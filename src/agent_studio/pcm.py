@@ -93,7 +93,10 @@ class PcmSocket:
         self.key = key
         self.livekit = settings if settings and settings["type"] == "livekit" else None
         self.retell = settings if settings and settings["type"] == "retell" else None
-        self.settings = None if self.livekit or self.retell else settings
+        vapi = settings and settings["type"] == "vapi"
+        self.settings = None if self.livekit or self.retell or vapi else settings
+        # Vapi can wait for more quiet audio after a spoken number.
+        self.trailing_silence = 3.5 if vapi else 1.2
         self.realtime = (
             Realtime(self) if settings and settings["type"] == "session.update" else None
         )
@@ -344,7 +347,7 @@ class PcmSocket:
         if greeting:
             self.segment = bytearray()
         deadline = time.monotonic() + (10 if greeting else 60)
-        silence_until = 0 if greeting else time.monotonic() + 1.2
+        silence_until = 0 if greeting else time.monotonic() + self.trailing_silence
         next_silence = 0
         while True:
             self.changed.clear()
@@ -433,7 +436,7 @@ class PcmSocket:
                     self.window = self.clip = followup = None
                     await self.send(pcm, interrupt=True)
                     deadline = time.monotonic() + 60
-                    silence_until = time.monotonic() + 1.2
+                    silence_until = time.monotonic() + self.trailing_silence
                     yield Event(
                         kind="interruption", text="Caller interrupted during audio.", data=data
                     )
@@ -522,7 +525,7 @@ class PcmSocket:
                     )
                     followup = None
                     deadline = time.monotonic() + 60
-                    silence_until = time.monotonic() + 1.2
+                    silence_until = time.monotonic() + self.trailing_silence
                     continue
                 if not self.settings and not self.eleven_pending:
                     wake = min(wake, self.last_voice + QUIET)
