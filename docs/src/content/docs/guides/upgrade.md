@@ -10,7 +10,7 @@ Keep the old application and its workspace together until you have verified the 
 ## Before you start
 
 1. Record the installed build or Git commit, enabled plugins and required provider settings. Keep the old installation available. Install the new build in a separate environment. See the [quickstart](/agent-studio/guides/quickstart/) for build steps.
-2. Record a known run ID, a pinned baseline, an expected evaluation result and, if relevant, a recording you can play. Wait for active runs, grading and publications to finish. Stop the server and any other writer.
+2. Wait for active runs, grading and publications to finish. Record a known run ID, a pinned baseline, an expected evaluation result and, if relevant, a recording you can play. If you use case plans, [record the original evidence](#check-an-existing-case-plan) while the old server is running. Then stop the server and any other writer.
 3. Back up the entire workspace on protected storage, including hidden files, `studio.yaml` and the complete `.agent-studio` directory. Preserve file permissions. A Git clone alone omits local evidence. For an encrypted workspace, [back up the recovery key](/agent-studio/guides/encryption/#back-up-and-recover) separately with the old build.
 4. Make a second, writable copy for the upgrade. Keep the original backup offline. Verify the application upgrade before changing how the workspace unlocks. Preserve the original key header for rollback, especially if the previous build predates passphrase support.
 
@@ -36,6 +36,27 @@ export STUDIO_PORT=18767
 ```
 
 Use a run with launch tracking for the `verification` command. Compare its gate with the recorded decision. If the workspace has a call recording, open its original attempt, play it and seek within the audio. Repeat this check on the restored backup before using it. Stop and restart the new server and check again. Before reconnecting clients, verify the target configuration, plugin versions and any pending work with the operator. Designate one copy as the active workspace so old and new installations cannot both process the same work.
+
+### Check an existing case plan
+
+Before the backup, run the applicable checks below against the old server. Replace the uppercase arguments. Keep the following evidence on protected storage because case inputs can be private.
+
+- Record the [plan request key](/agent-studio/guides/automation/#case-datasets-and-launch-plans), launches, run IDs, dataset name and revision, case IDs, saved values and expected outcomes.
+- For a plan with two launches, record the comparison rows and which run ID from each launch you compared.
+- For a reviewed change, record its reference, the human review and the automated decision for the run you checked.
+
+```sh
+.venv/bin/agent-studio launch_plan_status REQUEST_KEY
+.venv/bin/agent-studio dataset DATASET_NAME --revision SAVED_REVISION
+# Only for a plan with two launches
+.venv/bin/agent-studio regressions LATER_RUN_ID --baseline EARLIER_RUN_ID
+```
+
+If the change was reviewed, read the human review with `.venv/bin/agent-studio change_review CHANGE_REFERENCE`. Check the automated decision separately with `.venv/bin/agent-studio verification RUN_ID` using a run from that change.
+
+Repeat the same reads on the isolated upgrade and again after restart. Compare each result with the original evidence. A newer dataset revision can coexist with the one used in the plan.
+
+These commands only read evidence. If a receipt is missing or the IDs differ, stop and check the backup date and workspace path before reconnecting any clients. A new plan can repeat paid calls.
 
 ### Check voice accounts after an upgrade
 

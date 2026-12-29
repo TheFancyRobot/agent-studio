@@ -207,6 +207,8 @@ If you see a generated reply followed by an execution error, check the bridge lo
 
 **Try synthesis without granting Full Disk Access.** On macOS 26.5, the Wyoming Apple Speech v2.0.5 worker produced identical audio with `aaron-en-US-premium` in a terminal and in a one-time per-user `launchd` job. Full Disk Access was off in both tests. A persistent Homebrew service, another voice or a different macOS version may behave differently.
 
+You can check the two roles separately. If synthesis works but the bridge cannot transcribe, keep the Siri profile for **Caller voice** and choose [native Mac recognition](#transcribe-replies-on-a-mac) or a separate [Faster Whisper](#start-faster-whisper-with-studio) port for **Reply transcription**. Verify the spoken reply and both recorded profile names. A ready message from the bridge alone does not establish that its recognition worker started.
+
 To test with a Siri voice on the same bridge, restart the bridge without `--no-tts`. Look for **TTS enabled** and a voice ID in the bridge log. Replace `aaron-en-US-premium` below with an English voice ID the bridge can load.
 
 Stop Studio and run these commands in the same shell as the bridge recognition example. Keep the Pipecat and recognition settings.
