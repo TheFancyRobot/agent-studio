@@ -8,7 +8,7 @@ import yaml
 from pydantic import Field, ValidationError
 
 from .schema import Loader, Name, Schema, Text, digest, unique_fields
-from .worktree import DATA, YAML, relative
+from .worktree import DATA, YAML, path_key, relative
 
 CONFIG = Path("studio.config.yml")
 SINGLE = Path("studio.yaml")
@@ -201,7 +201,7 @@ def _registry(tree, root, kind):
 
 
 def inventory(tree, layout, reserved):
-    seen = {str(path).casefold() for path in reserved}
+    seen = {path_key(path) for path in reserved}
     rows = []
     remaining = 16000000
     for alias, provider in layout.providers.items():
@@ -225,13 +225,13 @@ def inventory(tree, layout, reserved):
                     files += [(p, p.stem) for p in refs if p not in paths]
                 ids = set()
                 for path, id in files:
-                    key = str(path).casefold()
+                    key = path_key(path)
                     if key in seen:
                         raise ValueError(f"Overlapping mappings at {path}.")
-                    if id.casefold() in ids:
+                    if path_key(id) in ids:
                         raise ValueError(f"Ambiguous {kind} ID {id} in {alias}/{name}.")
                     seen.add(key)
-                    ids.add(id.casefold())
+                    ids.add(path_key(id))
                     if len(rows) >= 2000:
                         raise ValueError("Map at most 2,000 provider files per checkout.")
                     source = tree.read(path, limit=min(remaining, 1024000))

@@ -257,6 +257,49 @@ def test_reject_escape_ambiguous_mappings_and_hardlinks(repo):
         definitions.inspect_checkout(repo)
 
 
+def test_equivalent_unicode_paths_cannot_have_two_owners(repo):
+    first, second = "café.yaml", "cafe\u0301.yaml"
+    put(
+        repo,
+        first,
+        "id: one\nname: Demo\ntarget: demo\nturns: [hello]\n"
+        "checks: [{name: greeting, kind: contains, expect: hi}]\n",
+    )
+    if not (repo / second).exists():
+        put(repo, second, "id: two\n")
+    put(
+        repo,
+        CONFIG,
+        f"""version: 1
+name: Desk
+providers:
+  phone:
+    type: custom
+    environments:
+      dev:
+        paths: {{evals: {second}}}
+studio:
+  root: .
+  paths: {{scenarios: {first}}}
+""",
+    )
+    with pytest.raises(ValueError, match="Overlapping"):
+        definitions.inspect_checkout(repo)
+
+
+def test_delete_rollback_preserves_file_mode(repo):
+    original = put(repo, SINGLE, "project: Demo\n")
+    original.chmod(0o755)
+    put(repo, CONFIG, "outside edit")
+    tree = Tree(repo, checkouts.identity_of(repo))
+    changes = {SINGLE: (original.read_text(), None), CONFIG: ("before", "after")}
+    with pytest.raises(ValueError, match="changed"), tree.edit(changes):
+        pytest.fail("Stale file should block the edit")
+    assert original.read_text() == "project: Demo\n"
+    assert original.stat().st_mode & 0o777 == 0o755
+    assert (repo / CONFIG).read_text() == "outside edit"
+
+
 def test_reviewed_conversion_preserves_history_and_order(repo, monkeypatch):
     init(repo, examples=True)
     w = Workspace(repo)
@@ -387,7 +430,7 @@ def test_moving_mapped_directory_during_read_cannot_redirect_save(repo, monkeypa
     assert path.read_text() == (moved / path.name).read_text() == "initial"
 
 
-@pytest.mark.parametrize("selector", ["studio/scenarios/", "*.yaml"])
+@pytest.mark.parametrize("selector", ["studio/scenarios/", "STUDIO/scenarios/", "*.yaml"])
 def test_preview_rejects_conversion_over_provider_paths(repo, selector):
     init(repo, examples=True)
     put(repo, "also.yaml", "name: Provider eval")

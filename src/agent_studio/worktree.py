@@ -5,12 +5,18 @@ import os
 import stat
 from contextlib import ExitStack, contextmanager, nullcontext
 from pathlib import Path
+from unicodedata import normalize
 from uuid import uuid4
 
 from .checkouts import identity_of
 
 YAML = {".yml", ".yaml"}
 DATA = YAML | {".json", ".md", ".toml", ".ts"}
+
+
+def path_key(path):
+    # A checkout can move between case-sensitive and normalization-insensitive volumes.
+    return normalize("NFC", str(path).casefold())
 
 
 def private(name):
@@ -155,7 +161,7 @@ class Tree:
 
         return sorted(walk(base, parts))
 
-    def replace(self, path, old, new):
+    def replace(self, path, old, new, *, restore_mode=None):
         relative(str(path))
         with self.directory(path.parent, create=old is None) as parent:
             temp = ".studio-" + uuid4().hex
@@ -169,6 +175,8 @@ class Tree:
                         if old is not None:
                             info = os.stat(path.name, dir_fd=parent, follow_symlinks=False)
                             os.fchmod(fd, info.st_mode & 0o777)
+                        elif restore_mode is not None:
+                            os.fchmod(fd, restore_mode)
                         os.fsync(fd)
                 if self.read(path, optional=True, limit=1024000, parent=parent) != old:
                     raise ValueError(f"{path} changed. Reload before saving.")
@@ -176,8 +184,10 @@ class Tree:
                     if not os.path.samestat(os.fstat(parent), os.fstat(current)):
                         raise ValueError(f"Directory for {path} changed. Reload before saving.")
                 if new is None:
+                    mode = os.stat(path.name, dir_fd=parent, follow_symlinks=False).st_mode
                     os.unlink(path.name, dir_fd=parent)
-                elif old is None:
+                    return mode & 0o777
+                if old is None:
                     os.link(temp, path.name, src_dir_fd=parent, dst_dir_fd=parent)
                 else:
                     os.replace(temp, path.name, src_dir_fd=parent, dst_dir_fd=parent)
@@ -192,8 +202,11 @@ class Tree:
     def edit(self, changes):
         with ExitStack() as rollback:
             for path, (old, new) in changes.items():
-                self.replace(path, old, new)
-                rollback.callback(self.replace, path, new, old)
+                mode = self.replace(path, old, new)
+                if new is None:
+                    rollback.callback(self.replace, path, None, old, restore_mode=mode)
+                else:
+                    rollback.callback(self.replace, path, new, old)
             yield
             rollback.pop_all()
 
@@ -203,26 +216,35 @@ class PreviewTree(Tree):
 
     def __init__(self, tree, changes):
         super().__init__(tree.root, tree.identity)
-        self.after = {path: new for path, (_, new) in changes.items()}
+        self.after = {}
         self.children = {}
-        for path, text in self.after.items():
+        for path, (_, text) in changes.items():
+            key = path_key(path)
+            if key in self.after:
+                raise ValueError(f"Overlapping mappings at {path}.")
+            self.after[key] = text
             if text is not None:
                 for parent in path.parents:
-                    self.children.setdefault(parent, set()).add(path.relative_to(parent).parts[0])
+                    name = path.relative_to(parent).parts[0]
+                    self.children.setdefault(path_key(parent), set()).add(name)
 
     def read(self, path, *, optional=False, limit=256000):
-        if path not in self.after:
+        key = path_key(path)
+        if key not in self.after:
             return super().read(path, optional=optional, limit=limit)
-        value = self.after[path]
+        value = self.after[key]
         if (value is None and not optional) or (value is not None and len(value) > limit):
             raise ValueError(f"Missing or oversized file at {path}.")
         return value
 
     def kind(self, path):
-        if path in self.after:
-            return "file" if self.after[path] is not None else None
-        return super().kind(path) or ("dir" if path in self.children else None)
+        key = path_key(path)
+        if key in self.after:
+            return "file" if self.after[key] is not None else None
+        return super().kind(path) or ("dir" if key in self.children else None)
 
     def names(self, path):
-        names = set(super().names(path)) | self.children.get(path, set())
-        return sorted(name for name in names if self.after.get(path / name, "") is not None)
+        names = set(super().names(path)) | self.children.get(path_key(path), set())
+        return sorted(
+            name for name in names if self.after.get(path_key(path / name), "") is not None
+        )
