@@ -41,12 +41,16 @@ def _user_directory(path, forbidden_mode):
     check_directory(path, forbidden_mode)
 
 
+def has_definition(root):
+    return any(os.path.lexists(root / name) for name in ("studio.yaml", "studio.config.yml"))
+
+
 def workspace_directory():
     from .checkouts import initialize
     from .workspace import init
 
     cwd = Path.cwd()
-    if os.path.lexists(cwd / "studio.yaml"):
+    if has_definition(cwd):
         return cwd, None
     home = data_home()
     app_data = home / "agent-studio"
@@ -54,11 +58,11 @@ def workspace_directory():
     _user_directory(home, 0o022)
     _user_directory(app_data, 0o022)
     _user_directory(root, 0o077)
-    if os.path.lexists(root / "studio.yaml"):
+    if has_definition(root):
         return root, None
     print(f"Creating an empty workspace at {root}", flush=True)
     initialize(root)
-    return root, init(root)
+    return root, init(root, split=True)
 
 
 def _editable_web():

@@ -43,7 +43,7 @@ def test_serve_initializes_and_reopens_default_workspace(tmp_path, monkeypatch, 
     assert len(prompts) == 2 and "New workspace" in prompts[0] and "Confirm" in prompts[1]
     root = data / "agent-studio" / "workspace"
     assert root.stat().st_mode & 0o077 == 0
-    definition = root / "studio.yaml"
+    definition = root / "studio.config.yml"
     initial = definition.read_bytes()
     assert (root / ".git").is_dir()
     assert len(list((data / "agent-studio/workspaces").glob("*/.agent-studio/mlkem1024"))) == 1
@@ -164,11 +164,11 @@ def test_existing_default_workspace_must_be_private(tmp_path, monkeypatch):
     root, _ = startup.workspace_directory()
     assert root.samefile(tmp_path / "data" / "agent-studio" / "workspace")
     root.chmod(0o750)
-    evidence = (root / "studio.yaml").read_bytes()
+    evidence = (root / "studio.config.yml").read_bytes()
     with pytest.raises(ValueError, match="Unsafe default workspace location"):
         startup.workspace_directory()
     assert root.stat().st_mode & 0o777 == 0o750
-    assert (root / "studio.yaml").read_bytes() == evidence
+    assert (root / "studio.config.yml").read_bytes() == evidence
 
     root.chmod(0o700)
     assert startup.workspace_directory()[0].samefile(root)
@@ -189,7 +189,7 @@ def test_existing_default_workspace_must_be_private(tmp_path, monkeypatch):
     root.symlink_to(target, target_is_directory=True)
     with pytest.raises(ValueError, match="Unsafe default workspace location"):
         startup.workspace_directory()
-    assert (target / "studio.yaml").read_bytes() == evidence
+    assert (target / "studio.config.yml").read_bytes() == evidence
 
 
 def test_default_workspace_rejects_writable_or_linked_parents(tmp_path, monkeypatch):

@@ -839,7 +839,7 @@ function FailureDraft({
         </label>
         <p className="muted">
           Saved checks and caller text may contain private data. Replace it with
-          fictional details before saving to studio.yaml. Voice clips, agent
+          fictional details before saving to the project. Voice clips, agent
           replies and tool results stay out of the draft.
         </p>
         {error && <p role="alert">{error}</p>}
@@ -1767,6 +1767,7 @@ function App() {
 
   function addExamples() {
     if (
+      !p.split &&
       p.source.includes("#") &&
       !window.confirm(
         "Adding examples reformats studio.yaml and removes comments. Continue?",

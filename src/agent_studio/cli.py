@@ -17,7 +17,7 @@ from cryptography.exceptions import UnsupportedAlgorithm
 
 from . import team, team_keys
 from .cases import MAX_CASE_SOURCE
-from .startup import studio_port
+from .startup import has_definition, studio_port
 
 CLIENT = "cli"
 
@@ -53,6 +53,11 @@ def plugins():
 def project():
     """Read scenarios, source YAML, revision, targets, saved account labels, models and pins."""
     return call("GET", "project")
+
+
+def resources():
+    """List the active checkout's mapped resource paths, IDs and content revisions."""
+    return call("GET", "resources")
 
 
 def save_account(provider: str, name: str, revision: str = "", voice: bool = False):
@@ -109,7 +114,7 @@ def preview(revision: str, source: str):
 
 
 def save(revision: str, source: str):
-    """Replace studio.yaml with validated YAML only if the revision matches."""
+    """Save the validated project to the mapped files only if the revision matches."""
     return call("PUT", "project", revision=revision, source=source)
 
 
@@ -465,6 +470,7 @@ def compare(id: str, baseline: str = "", grade: int = 0):
 
 commands = [
     project,
+    resources,
     plugins,
     save_account,
     remove_account,
@@ -514,6 +520,7 @@ commands = [
 # Hints for MCP clients. An unlisted command is announced as destructive.
 READ_ONLY = {
     project,
+    resources,
     plugins,
     preview,
     datasets,
@@ -695,6 +702,11 @@ def main(*, quick_start=False):
                 action="store_true",
                 help="Create a non-Git workspace for older installations",
             )
+            sub.add_argument(
+                "--single-file",
+                action="store_true",
+                help="Keep all Studio definitions in studio.yaml",
+            )
             sub.add_argument("--plaintext", action="store_true", help="Store evidence unencrypted")
             sub.add_argument(
                 "--examples", action="store_true", help="Include the two example booking scenarios"
@@ -722,6 +734,16 @@ def main(*, quick_start=False):
     relink = actions.add_parser("relink", help="Associate existing history with a moved checkout")
     relink.add_argument("id")
     relink.add_argument("directory", type=Path)
+    inspect_repo = actions.add_parser("inspect", help="Preview a provider layout and file mappings")
+    inspect_repo.add_argument("directory", type=Path, nargs="?", default=Path("."))
+    inspect_repo.add_argument(
+        "--save", metavar="MAPPING_REVISION", help="Save a reviewed mapping to studio.config.yml"
+    )
+    split = actions.add_parser(
+        "split", help="Preview conversion from studio.yaml to separate files"
+    )
+    split.add_argument("directory", type=Path, nargs="?", default=Path("."))
+    split.add_argument("--apply", metavar="REVISION", help="Apply the reviewed conversion")
     subs.add_parser("keygen").add_argument("path", type=Path)
     team_keys.arguments(subs.add_parser("team-key", help="Manage service keys with psql"))
     team.arguments(subs.add_parser("team", help="Check team access or manage sign-in"))
@@ -774,18 +796,32 @@ def main(*, quick_start=False):
             return
         if cmd == "workspace":
             from .checkouts import relink, workspaces
+            from .definitions import inspect_checkout, split_checkout
 
-            if args["action"] == "list":
-                print(json.dumps(workspaces(), indent=2))
-            else:
+            if args["action"] == "relink":
                 relink(args["id"], args["directory"])
+                return
+            if args["action"] == "inspect":
+                result = inspect_checkout(args["directory"], args["save"])
+            elif args["action"] == "split":
+                result = split_checkout(args["directory"], args["apply"])
+                if not args["apply"]:
+                    print(result.pop("diff"))
+            else:
+                result = workspaces()
+            print(json.dumps(result, indent=2))
             return
         if cmd == "init":
             from .checkouts import initialize
             from .workspace import init
 
             initialize(args["directory"], legacy=args["legacy"])
-            init(args["directory"], plaintext=args["plaintext"], examples=args["examples"])
+            init(
+                args["directory"],
+                plaintext=args["plaintext"],
+                examples=args["examples"],
+                split=not (args["legacy"] or args["single_file"]),
+            )
             return
         if cmd in {"encrypt", "rotate-key", "keygen", "backup-key"}:
             from .storage import backup_key, encrypt, keygen, rotate_key
@@ -821,8 +857,10 @@ def main(*, quick_start=False):
                 if directory is None:
                     directory, created_key = workspace_directory()
             root = directory.resolve()
-            if not (root / "studio.yaml").is_file():
-                parser.error("Run agent-studio init first")
+            if not has_definition(root):
+                parser.error(
+                    "Run agent-studio init first or save a mapping with ags workspace inspect"
+                )
             print(f"Opening workspace at {shlex.quote(str(root))}", flush=True)
             if cmd == "open" and "STUDIO_PORT" not in os.environ:
                 import socket

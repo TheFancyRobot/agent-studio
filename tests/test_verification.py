@@ -4,7 +4,7 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
-from agent_studio import cli
+from agent_studio import checkouts, cli
 from agent_studio.api import create_app
 from agent_studio.verification import github_link, outcome, report
 from agent_studio.workspace import Workspace, init
@@ -74,9 +74,13 @@ def test_gate_rejects_unsafe_options(monkeypatch, option):
         cli.main()
 
 
-@pytest.mark.parametrize("length", [40, 64])
-def test_actions_approval(tmp_path, monkeypatch, capsys, length):
-    init(tmp_path, examples=True)
+@pytest.mark.parametrize("length,split", [(40, False), (64, False), (64, True)])
+def test_actions_approval(tmp_path, monkeypatch, capsys, length, split):
+    if split:
+        monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "state"))
+        tmp_path = tmp_path / "checkout"
+        checkouts.initialize(tmp_path)
+    init(tmp_path, examples=True, split=split)
     monkeypatch.setenv("STUDIO_GATE_POLICY", '{"incomplete":"warn","suites":{"booking":"block"}}')
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
     monkeypatch.setenv("GITHUB_SERVER_URL", "https://github.com")
@@ -162,7 +166,8 @@ def test_actions_approval(tmp_path, monkeypatch, capsys, length):
             ["failed", "passed"], "block"
         )
         assert len(cli.runs()) == 4
-        (tmp_path / "studio.yaml").write_text(cli.project()["source"] + "\n# changed")
+        path = tmp_path / ("studio/scenarios/confirm.yaml" if split else "studio.yaml")
+        path.write_text(path.read_text() + "\n# changed")
         assert not check(2, target="demo")
         assert len(cli.runs()) == 4
 

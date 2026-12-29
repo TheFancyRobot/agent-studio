@@ -135,5 +135,5 @@ with tempfile.TemporaryDirectory() as temp, serve(bot, "127.0.0.1", 0) as server
     env["XDG_DATA_HOME"] = str(Path(temp) / "data")
     root = Path(temp) / "workspace"
     subprocess.run([exe, "keygen", env["STUDIO_KEY_FILE"]], env=env, check=True)
-    subprocess.run([exe, "init", root, "--examples"], env=env, check=True)
+    subprocess.run([exe, "init", root, "--examples", "--single-file"], env=env, check=True)
     subprocess.run([exe, "serve", root], env={**env, "STUDIO_PORT": "18765"}, check=True)

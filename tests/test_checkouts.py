@@ -87,7 +87,7 @@ def test_moved_and_replaced_checkout_requires_relink(repo, monkeypatch, capsys):
         Workspace(moved)
     repo.mkdir()
     git(repo, "init", "-q")
-    (repo / "studio.yaml").write_bytes((moved / "studio.yaml").read_bytes())
+    (repo / "studio.config.yml").write_bytes((moved / "studio.config.yml").read_bytes())
     with pytest.raises(ValueError, match="relink"):
         Workspace(repo)
     assert command(monkeypatch, "workspace", "relink", record["id"], moved) is None
@@ -171,7 +171,7 @@ def test_failed_creation_is_retryable_and_lost_history_is_not_replaced(repo, mon
     monkeypatch.setenv("STUDIO_KEY_STORE", "passphrase")
     monkeypatch.setattr(storage, "_prompt", lambda _: "short")
     assert command(monkeypatch, "init", repo) == 2
-    assert not os.path.lexists(repo / "studio.yaml")
+    assert not os.path.lexists(repo / "studio.config.yml")
     assert registered(monkeypatch, capsys) == []
     registry = repo.parent / "data/agent-studio/workspaces"
     (registry / ".pending-interrupted").mkdir(mode=0o700)
@@ -186,7 +186,7 @@ def test_failed_creation_is_retryable_and_lost_history_is_not_replaced(repo, mon
 
 
 def test_live_checkout_replacement_cannot_use_old_workspace(repo, monkeypatch, tmp_path):
-    assert command(monkeypatch, "init", repo, "--examples") is None
+    assert command(monkeypatch, "init", repo, "--examples", "--single-file") is None
     w = Workspace(repo)
     try:
         project = w.project()
@@ -286,7 +286,7 @@ def test_ignore_swapped_while_prompting_never_writes_elsewhere(repo, monkeypatch
     monkeypatch.setattr(storage, "_prompt", prompt)
     assert command(monkeypatch, "init", repo) == 2
     assert external.read_text() == "preserve"
-    assert not (repo / "studio.yaml").exists()
+    assert not (repo / "studio.config.yml").exists()
     assert registered(monkeypatch, capsys) == []
 
 

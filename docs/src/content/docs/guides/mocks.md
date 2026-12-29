@@ -36,7 +36,7 @@ Turn off the checkbox and save to remove the replacement. Inspect the target pol
 
 Use fictional data only. Mock responses live in the plain text project file, even when run history is encrypted. Tool results can reach the caller and judge.
 
-Add this field to the scenario in `studio.yaml` or the **Project YAML** editor.
+Add this field to the scenario file, the scenario in `studio.yaml` or the **Project YAML** editor.
 
 ```yaml
 mocks:

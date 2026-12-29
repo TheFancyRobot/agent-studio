@@ -220,6 +220,10 @@ def create_app(root: Path, *, created_key=None):
     def plugins():
         return discover()
 
+    @app.get("/api/resources")
+    async def resources():
+        return w.resources_catalog()
+
     @app.get("/api/project")
     async def project(settings: bool = False):
         if settings or w.transcription_issues is None:

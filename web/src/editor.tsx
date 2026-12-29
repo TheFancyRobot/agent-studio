@@ -223,7 +223,12 @@ function describeCheck(c: Check) {
     .join(" · ");
 }
 
-type Preview = { source: string; diff: string | null; summary?: string[] };
+type Preview = {
+  source: string;
+  diff: string | null;
+  summary?: string[];
+  files?: string[];
+};
 
 const validId = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}$/;
 function corrections(
@@ -848,11 +853,29 @@ export function Editor({
                   back to keep editing both.
                 </p>
               )}
-              {mode === "Form" && preview.diff !== "" && (
-                <p>
-                  Saving the form reformats studio.yaml
-                  {project.source.includes("#") ? " and removes comments" : ""}.
-                </p>
+              {preview.files?.length ? (
+                <>
+                  <p>
+                    Saving rewrites these files and removes comments in them.
+                  </p>
+                  <ul className="list-disc pl-5 font-mono text-sm">
+                    {preview.files.map((path) => (
+                      <li key={path}>{path}</li>
+                    ))}
+                  </ul>
+                </>
+              ) : (
+                !project.split &&
+                mode === "Form" &&
+                preview.diff !== "" && (
+                  <p>
+                    Saving the form reformats studio.yaml
+                    {project.source.includes("#")
+                      ? " and removes comments"
+                      : ""}
+                    .
+                  </p>
+                )
               )}
             </div>
             {preview.summary?.length ? (
@@ -871,7 +894,11 @@ export function Editor({
             )}
           </section>
           {preview.diff === "" ? (
-            <p>No changes to studio.yaml.</p>
+            <p>
+              {project.split
+                ? "No changes to the project files."
+                : "No changes to studio.yaml."}
+            </p>
           ) : preview.diff === null ? (
             <p>
               This project is large. Expand Proposed source to review the full
@@ -879,7 +906,11 @@ export function Editor({
             </p>
           ) : (
             <details>
-              <summary>Line changes in studio.yaml</summary>
+              <summary>
+                {project.split
+                  ? "Line changes by file"
+                  : "Line changes in studio.yaml"}
+              </summary>
               <p>
                 <strong>−</strong> Removed · <strong>+</strong> Added
               </p>
@@ -889,7 +920,12 @@ export function Editor({
                 aria-label="Proposed changes"
               >
                 {preview.diff.split("\n").map((line, i) => {
-                  if (i < 2 || line.startsWith("@@")) {
+                  if (
+                    i < 2 ||
+                    line.startsWith("@@") ||
+                    line.startsWith("--- ") ||
+                    line.startsWith("+++ ")
+                  ) {
                     return (
                       <span className="block muted" key={i}>
                         {line}
@@ -999,7 +1035,7 @@ export function Editor({
         {template ? (
           <p>
             Review each failed check and supply fictional caller turns. Saving
-            writes to the unencrypted project file. Choose Preview to check the
+            writes to unencrypted project files. Choose Preview to check the
             changes first.
           </p>
         ) : (
@@ -1015,9 +1051,11 @@ export function Editor({
         )}
         {!template && (
           <p className="muted text-sm" id="editor-scope">
-            {mode === "Form"
-              ? "Form edits one scenario. Saving reformats the project and removes comments."
-              : "Project YAML edits the whole file."}{" "}
+            {project.split
+              ? "Project YAML combines separate files. Preview shows which files will change. Edit comments and formatting directly in the checkout."
+              : mode === "Form"
+                ? "Form edits one scenario. Saving reformats the project and removes comments."
+                : "Project YAML edits the whole file."}{" "}
             Each tab has a separate draft. Only {mode} will be saved.
             {inactive && (
               <strong className="block">Unsaved {inactive} draft</strong>
@@ -1718,7 +1756,7 @@ export function Editor({
         )}
       </div>
       <div className="p-4 bg-base-100 border-t border-base-300 flex flex-wrap items-center gap-2">
-        {!template && (
+        {!template && !project.split && (
           <button
             className="linkbtn aria-disabled:cursor-not-allowed"
             aria-disabled={busy}
@@ -1733,9 +1771,9 @@ export function Editor({
         <button
           aria-disabled={busy}
           className="btn btn-primary"
-          onClick={() => save(!!template)}
+          onClick={() => save(!!template || !!project.split)}
         >
-          {template ? "Preview" : "Save changes"}
+          {template || project.split ? "Preview" : "Save changes"}
         </button>
       </div>
     </Modal>
