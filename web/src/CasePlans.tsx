@@ -6,6 +6,7 @@ import {
   type SetStateAction,
 } from "react";
 import { api, ApiError, type Project, type Run } from "./types";
+import { describeProfile, recordedTarget, targetLabel } from "./Targets";
 import { Modal, Seg } from "./editor";
 import { TraceCitation } from "./TraceFiles";
 import {
@@ -49,7 +50,16 @@ type Preview = {
   project_revision: string;
   planned: number;
   mode: string;
-  targets: { name: string; version: string }[];
+  external_attempts: number;
+  targets: {
+    name: string;
+    version: string;
+    mode: string;
+    tools: string;
+    label?: string;
+    account?: string;
+    speech: NonNullable<Run["speech"]>;
+  }[];
   attempts: number;
   preview: string;
   cases: {
@@ -61,7 +71,10 @@ type Preview = {
 type Receipt = {
   key: string;
   planned: number;
-  launches: { target: string; ids: string[] }[];
+  launches: (Pick<
+    Run,
+    "target" | "target_label" | "target_account" | "mode"
+  > & { ids: string[] })[];
   runs: {
     id: string;
     execution: string;
@@ -572,6 +585,8 @@ function CaseList({ cases }: { cases: Case[] }) {
   );
 }
 
+const demoTargets = ["demo", "demo-fixed"];
+
 function LaunchPlan({
   project,
   datasets,
@@ -603,7 +618,14 @@ function LaunchPlan({
       ? replay!.template
       : "",
   );
-  const [targets, setTargets] = useState(["demo", "demo-fixed"]);
+  const [targets, setTargets] = useState(demoTargets);
+  const [confirmed, setConfirmed] = useState(false);
+  const choices = dataset
+    ? Object.keys(project.targets).filter((name) => {
+        const target = project.targets[name];
+        return !target.alias && target.mode !== "telephony";
+      })
+    : demoTargets;
   const [attempts, setAttempts] = useState(1);
   const [change, setChange] = useState("");
   const [preview, setPreview] = useState<Preview>();
@@ -660,9 +682,12 @@ function LaunchPlan({
     if (sessionStorage.getItem("pendingCasePlan") === key)
       sessionStorage.removeItem("pendingCasePlan");
   }
-  const pending = useRef<{ selection: Plan; preview: string; key: string }>(
-    undefined,
-  );
+  const pending = useRef<{
+    selection: Plan;
+    preview: string;
+    key: string;
+    confirm_external: boolean;
+  }>(undefined);
   function clearPreview(keepGuide = false) {
     setPreview(undefined);
     if (!keepGuide) armGuide(false);
@@ -700,6 +725,8 @@ function LaunchPlan({
     fail("");
     try {
       if (action === "preview") {
+        setPreview(undefined);
+        setConfirmed(false);
         setPreview(await api<Preview>("launch-plans/preview", plan()));
         setReceipt(undefined);
       } else if (action === "start") {
@@ -708,6 +735,7 @@ function LaunchPlan({
           selection: plan(),
           preview: preview.preview,
           key: crypto.randomUUID(),
+          confirm_external: confirmed,
         };
         pending.current = request;
         recover(request.key);
@@ -785,6 +813,7 @@ function LaunchPlan({
     clearPreview();
     setSelection("");
     setVersions(undefined);
+    setTargets(demoTargets);
     setDataset(datasets.find((item) => item.name === name));
     if (!name) return;
     setBusy(true);
@@ -826,8 +855,9 @@ function LaunchPlan({
   return (
     <div className="space-y-4">
       <p>
-        Compare scripted cases across the built-in mock targets. Preview the
-        cases, target versions and attempt count before starting.
+        Compare the two mock agents or choose a saved dataset to test configured
+        agents. Preview the caller turns, targets and attempt count before
+        starting.
       </p>
       {(example || guideKey || pendingGuide) && (
         <details className="cardline p-3 space-y-2">
@@ -966,29 +996,38 @@ function LaunchPlan({
               ))}
           </select>
         </label>
-        <fieldset
-          disabled={disabled}
-          className="flex flex-wrap gap-x-5 gap-y-2"
-        >
-          <legend className="mb-1">Mock targets</legend>
-          {["demo", "demo-fixed"].map((target) => (
-            <label className="flex items-center gap-2" key={target}>
-              <input
-                type="checkbox"
-                className="checkbox checkbox-sm"
-                checked={targets.includes(target)}
-                onChange={(e) => {
-                  setTargets(
-                    e.target.checked
-                      ? [...targets, target]
-                      : targets.filter((item) => item !== target),
-                  );
-                  clearPreview();
-                }}
-              />
-              {target}
-            </label>
-          ))}
+        <fieldset disabled={disabled} className="min-w-0">
+          <legend className="mb-1">
+            {dataset ? "Targets" : "Mock targets"} · {targets.length} selected
+          </legend>
+          <div className="flex max-h-56 flex-wrap gap-x-5 gap-y-2 overflow-y-auto p-1">
+            {choices.map((target) => (
+              <label
+                className="flex min-w-0 items-center gap-2 wrap-anywhere"
+                key={target}
+              >
+                <input
+                  type="checkbox"
+                  className="checkbox checkbox-sm"
+                  checked={targets.includes(target)}
+                  onChange={(e) => {
+                    setTargets(
+                      e.target.checked
+                        ? [...targets, target]
+                        : targets.filter((item) => item !== target),
+                    );
+                    clearPreview();
+                  }}
+                />
+                <span>
+                  {targetLabel(target, project.targets)}
+                  {!demoTargets.includes(target) &&
+                    !project.targets[target].label &&
+                    " · " + project.targets[target].mode}
+                </span>
+              </label>
+            ))}
+          </div>
         </fieldset>
         <div className="grid gap-3 sm:grid-cols-2">
           <label className="field min-w-0">
@@ -1030,11 +1069,15 @@ function LaunchPlan({
       </form>
       {preview && (
         <section
-          className="cardline p-3 space-y-2"
+          className="cardline p-3 space-y-2 wrap-anywhere"
           aria-label="Launch plan preview"
         >
           <p>
-            <strong>{preview.planned} planned attempts</strong> · {preview.mode}
+            <strong>
+              {preview.planned} planned{" "}
+              {preview.planned === 1 ? "attempt" : "attempts"}
+            </strong>{" "}
+            · {preview.mode}
           </p>
           <p className="muted">
             {caseCount(preview.cases.length)} · {preview.attempts} per case per
@@ -1043,7 +1086,22 @@ function LaunchPlan({
           <ul className="list-disc pl-5">
             {preview.targets.map((target) => (
               <li key={target.name}>
-                {target.name} · v{target.version}
+                {recordedTarget({
+                  target: target.name,
+                  target_label: target.label,
+                  target_account: target.account,
+                  mode: target.mode,
+                })}{" "}
+                {!target.label && "· " + target.mode + " "}· {target.tools}{" "}
+                tools · {target.version}
+                {target.speech.tts && (
+                  <div>Caller voice · {describeProfile(target.speech.tts)}</div>
+                )}
+                {target.speech.stt && (
+                  <div>
+                    Reply transcription · {describeProfile(target.speech.stt)}
+                  </div>
+                )}
               </li>
             ))}
           </ul>
@@ -1073,14 +1131,33 @@ function LaunchPlan({
               ))}
             </ol>
           </details>
+          {preview.external_attempts > 0 && (
+            <label className="flex items-start gap-2">
+              <input
+                className="checkbox checkbox-sm mt-0.5"
+                type="checkbox"
+                disabled={busy || !!pending.current}
+                checked={confirmed}
+                onChange={(e) => setConfirmed(e.target.checked)}
+              />
+              <span>
+                I approve sending {preview.external_attempts}{" "}
+                {preview.external_attempts === 1 ? "attempt" : "attempts"} to
+                configured agents. These can incur charges and trigger real
+                tools.
+              </span>
+            </label>
+          )}
           <button
             className="btn btn-sm btn-primary"
-            disabled={busy}
+            disabled={busy || (preview.external_attempts > 0 && !confirmed)}
             onClick={() => void submit("start")}
           >
             {pending.current
               ? "Retry same request"
-              : "Start " + preview.planned + " attempts"}
+              : "Start " +
+                preview.planned +
+                (preview.planned === 1 ? " attempt" : " attempts")}
           </button>
           {pending.current && (
             <p className="muted">
@@ -1143,7 +1220,7 @@ function LaunchPlan({
           <p role="status">
             {receipt.runs.filter((run) => !run.busy).length} of{" "}
             {receipt.runs.length} runs finished or cancelled · {receipt.planned}{" "}
-            planned attempts
+            planned {receipt.planned === 1 ? "attempt" : "attempts"}
           </p>
           {receipt.runs.some((run) => run.execution === "queued") && (
             <button
@@ -1156,7 +1233,7 @@ function LaunchPlan({
           )}
           {receipt.launches.map((group) => (
             <div key={group.target} className="cardline p-3">
-              <h3>{group.target}</h3>
+              <h3 className="wrap-anywhere">{recordedTarget(group)}</h3>
               <ul className="space-y-1">
                 {group.ids.map((id) => {
                   const run = receipt.runs.find((item) => item.id === id);

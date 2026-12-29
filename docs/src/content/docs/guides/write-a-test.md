@@ -97,7 +97,19 @@ Use up to 100 rows and 500,000 characters per import. In JSONL, write one object
 
 Datasets use the history database and follow that workspace’s storage mode. The resolved case and its revision are saved with the run. A dataset edit preserves prior runs. **Rejudge** uses the saved case scenario. **Plan another test** starts a new preview with the recorded dataset revision and the current version of its template, if it still exists. Comparison exports include case IDs and revision references. They omit case input and expected values.
 
-Plans currently use the built-in mock text targets, a maximum of 100 total attempts, and deterministic checks. They exclude simulated callers, audio and external graders. **Cancel queued runs** leaves the active run and completed evidence available. If a start response is lost, use **Retry same request** or **Find receipt** with the same request key. The [automation reference](/agent-studio/guides/automation/#case-datasets-and-launch-plans) covers CLI, REST and MCP.
+Plans allow up to 100 total attempts across all targets. Use scripted caller turns without interruptions, acoustic settings, saved decision context, simulated callers or external grading. **Cancel queued runs** leaves the active run and completed evidence available. If a start response is lost, use **Retry same request** or **Find receipt** with the same request key. The [automation reference](/agent-studio/guides/automation/#case-datasets-and-launch-plans) covers CLI, REST and MCP.
+
+## Test a configured agent with saved cases
+
+Start with a dedicated test agent that has no external actions, transfers or webhooks. Check the provider’s cost and duration limits. A web call can cost money. Use fictional inputs and check where your voice and transcription services send data.
+
+1. Save the two-row `booking-days` dataset above. Make a separate scenario with one caller turn, `Please check {{input.day}} for me.` Add an **Agent says** check for `{{expect.day}}`. Use a test agent that answers with the requested day.
+2. In **Launch plan**, choose the saved dataset, revision and new template. Clear both demos and select one configured voice or chat target. Without a dataset, only the demos are available. An active SIP call requires a separate single test.
+3. Choose **Preview launch plan**. With one attempt per case, expect two attempts. Verify the account and agent, mode, tool policy, version and any default speech profiles. Expand **Inspect resolved cases** to see the exact caller turns and checks. Preview sends nothing to the agent.
+4. Confirm that you approve sending the cases, any charges and possible tool actions. Choose **Start 2 attempts**. Each attempt starts a fresh session. Plans run sequentially and keep a separate launch per target. They save transcripts without recording audio in Studio. Provider retention settings still apply.
+5. Inspect both replies and the checks they satisfied. A day match can pass even when a reply repeats. Set a **Reply within (ms)** limit appropriate for the task to catch long replies and use manual review to check wording. Compare the original results in [release trends](/agent-studio/guides/changes/#compare-release-trends).
+
+A failed check leaves the remaining cases scheduled. An execution error, failed cleanup or cancellation of an active run stops the rest of a plan that includes configured agents. Open the affected run and verify any uncertain session in the provider dashboard before starting another plan. If a preview goes stale, review the new settings and preview again.
 
 For team use, a worker operator can approve [one private case dataset](/agent-studio/reference/team-jobs/#run-a-private-case-dataset) for a queued template. The worker keeps the case data and can share results by row number.
 

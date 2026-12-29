@@ -67,9 +67,13 @@ class PlanSelection(Schema):
     selection: Name
     dataset: Name | None = None
     dataset_revision: CaseRevision | None = None
-    targets: list[Literal["demo", "demo-fixed"]] = Field(min_length=1, max_length=2)
+    targets: list[Name] = Field(min_length=1, max_length=100)
     attempts: int = Field(default=1, ge=1, le=20)
     change: str = Field(default="", max_length=200)
+
+    @property
+    def external_targets(self):
+        return set(self.targets) - {"demo", "demo-fixed"}
 
     @model_validator(mode="after")
     def validate_selection(self):
@@ -84,6 +88,8 @@ class PlanStart(Schema):
     selection: PlanSelection
     preview: CaseRevision
     key: Name
+    # Keep existing mock receipts recoverable with their original fingerprints.
+    confirm_external: bool = Field(default=False, exclude_if=lambda value: not value)
 
 
 def _unique_fields(pairs):

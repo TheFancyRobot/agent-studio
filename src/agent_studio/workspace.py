@@ -1488,6 +1488,17 @@ class Workspace:
             raise ValueError("The project changed. Check the published revision.")
         project = parse(source)
         integration_revision = self.integration_revision()
+        external = requested.external_targets
+        if external:
+            if actor == "team":
+                raise ValueError("Worker case plans require a built-in local demo target.")
+            if not requested.dataset:
+                raise ValueError("Choose an exact dataset revision to test configured agents.")
+            if any(
+                name in self.registry and self.registry[name].mode == "telephony"
+                for name in external
+            ):
+                raise ValueError("Test an active SIP call separately with a single scenario.")
         cases = []
         if requested.dataset:
             template = project.resolved.get(requested.selection)
@@ -1520,19 +1531,28 @@ class Workspace:
             for s in scenarios
         ):
             raise ValueError(
-                "Local plans require plain scripted text and checks that do not call a model "
+                "Plans require plain scripted turns and checks that do not call a model "
                 "or plugin. Run acoustic conditions or decision prefixes from a compatible scenario."
             )
         scenarios = [s.model_copy(update={"repeats": requested.attempts}) for s in scenarios]
         groups = []
         targets = []
         for target in requested.targets:
-            adapter = self.registry.get(target)
-            if not adapter or adapter.tool_policy != "mock" or adapter.mode != "text":
-                raise ValueError("Choose a built-in local demo target.")
-            targets.append({"name": target, "version": adapter.version})
+            if self.target_labels.get(target, {}).get("alias"):
+                raise ValueError("Choose the named agent from the current account catalog.")
             runs = self._prepare_runs(
                 scenarios, target, project.project, revision, requested.change, actor
+            )
+            first = runs[0]
+            targets.append(
+                {
+                    "name": target,
+                    "version": first["adapter"],
+                    "mode": first["mode"],
+                    "tools": first["tool_policy"],
+                    "speech": first["speech"],
+                    **self.target_labels.get(target, {}),
+                }
             )
             ids = [run["id"] for run in runs]
             for index, run in enumerate(runs):
@@ -1558,7 +1578,8 @@ class Workspace:
             "targets": targets,
             "attempts": requested.attempts,
             "planned": count,
-            "mode": "local mock text",
+            "mode": "scripted dataset" if external else "local mock text",
+            "external_attempts": len(external) * len(scenarios) * requested.attempts,
             "cases": [
                 {
                     "id": cases[index]["id"] if cases else scenario.id,
@@ -1624,14 +1645,26 @@ class Workspace:
             raise LaunchRejected("plan_stale", stale) from None
         if preview["preview"] != body.preview:
             raise LaunchRejected("plan_stale", stale)
+        if preview["external_attempts"] and not body.confirm_external:
+            raise LaunchRejected(
+                "plan_unconfirmed", "Confirm external attempts, charges and tool use."
+            )
         if sum(map(len, groups)) + len(self.jobs) > 100:
             raise LaunchRejected("queue_full", "Wait for active runs and retry with the same key.")
         receipt = {
             "key": body.key,
             "planned": preview["planned"],
             "launches": [
-                {"target": target, "ids": [run["id"] for run in group]}
-                for target, group in zip(body.selection.targets, groups, strict=True)
+                {
+                    "target": group[0]["target"],
+                    "ids": [run["id"] for run in group],
+                    **{
+                        field: group[0][field]
+                        for field in ("target_label", "target_account", "mode")
+                        if "target_label" in group[0]
+                    },
+                }
+                for group in groups
             ],
         }
         with self.db:
@@ -1647,18 +1680,23 @@ class Workspace:
                     json.dumps(receipt),
                 ),
             )
-        self._schedule_plan(groups, scenarios)
+        self._schedule_plan(groups, scenarios, body.key if preview["external_attempts"] else None)
         return self.plan_status(body.key)
 
-    def _schedule_plan(self, groups, scenarios):
+    def _schedule_plan(self, groups, scenarios, external_key=None):
         lock = asyncio.Lock()
         for group in groups:
             for run, scenario in zip(group, scenarios, strict=True):
-                self.schedule(run, self._execute_plan_run(lock, run, scenario))
+                self.schedule(run, self._execute_plan_run(lock, run, scenario, external_key))
 
-    async def _execute_plan_run(self, lock, run, scenario):
+    async def _execute_plan_run(self, lock, run, scenario, external_key):
         async with lock:
-            await self.execute(run, scenario)
+            try:
+                await self.execute(run, scenario)
+            finally:
+                # Stop before the next paid attempt if execution or cleanup failed.
+                if external_key and (run["execution"] != "completed" or run["busy"]):
+                    self.cancel_plan(external_key)
 
     def cancel_plan(self, key):
         receipt = self.plan_status(key)

@@ -169,7 +169,7 @@ Compare attempts and runs separately. **Missing** counts planned attempts that n
 
 **No original grade** groups finished runs that never saved an initial grade, including jobs cancelled in the queue. Open **Latest for run** to inspect the available history. Rejudging later leaves the original counts intact.
 
-**Reply time** includes one sample per agent reply that has a saved duration. Studio measures milliseconds from starting the caller turn on the target to receiving that reply, including any wait for tools. Several replies to one turn each use that turn’s start. The current dataset plans exercise local mock targets.
+**Reply time** includes one sample per agent reply that has a saved duration. Studio measures milliseconds from starting the caller turn on the target to receiving that reply, including any wait for tools. Several replies to one turn each use that turn’s start. For a [configured voice agent](/agent-studio/guides/write-a-test/#test-a-configured-agent-with-saved-cases), this includes speech processing. Keep the target and speech profiles consistent when comparing timings.
 
 Read the sample count first. For example, **3 of 4 measured** means one reply has no usable timing. Studio keeps a recorded zero and omits missing durations. It sorts the measurements and takes the first value at or above each percentile rank. For 10, 20 and 60 milliseconds, p50 is 20 and p95 is 60. With few replies, p95 often equals the slowest one. Open the run to inspect individual timings. These figures leave the verdict and [voice timing stages](/agent-studio/guides/connect/#inspect-observed-voice-timing) unchanged.
 

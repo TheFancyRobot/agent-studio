@@ -232,7 +232,7 @@ def launch_plan_preview(
     dataset_revision: str = "",
     change: str = "",
 ):
-    """Preview local mock runs. Use comma-separated targets and optionally a pinned dataset."""
+    """Preview comma-separated targets. Configured agents require a pinned dataset."""
     return call(
         "POST",
         "launch-plans/preview",
@@ -254,11 +254,13 @@ def launch_plan_start(
     dataset: str = "",
     dataset_revision: str = "",
     change: str = "",
+    confirm_external: bool = False,
 ):
-    """Start a reviewed mock plan. Repeat the same parameters and key to recover its receipt."""
+    """Start a reviewed plan. Confirm configured agents only after checking charges and tools."""
     return call(
         "POST",
         "launch-plans",
+        confirm_external=confirm_external,
         preview=preview,
         key=key,
         selection={

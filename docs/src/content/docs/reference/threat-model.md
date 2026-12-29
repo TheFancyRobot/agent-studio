@@ -16,6 +16,8 @@ Studio binds to `127.0.0.1`. The local API has no user authentication or per-cli
 - Decide which evidence may leave the machine. The target, speech services, caller and judge can be different organizations. Sending a transcript to a judge can disclose tool results even if recording is disabled.
 - Verify [workspace encryption and recovery](/agent-studio/guides/encryption/) before saving credentials. Store the recovery key separately. Keep real customer data, IDs and keys out of Git, logs, screenshots and issue reports.
 
+[Dataset plans](/agent-studio/guides/write-a-test/#test-a-configured-agent-with-saved-cases) substitute case fields only in scripted turns and supported checks. A client chooses configured targets separately. The preview binds the selected rows, project and integration settings to one process. Confirmation protects against accidental dispatch. Any trusted client with workspace access can also give that confirmation. Review provider settings separately because an agent can change at the provider after preview.
+
 ## Where data crosses boundaries
 
 | From | To | Data and authority |
