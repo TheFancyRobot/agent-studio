@@ -2270,6 +2270,15 @@ class Workspace:
                     else:
                         await session.close()
                 if (
+                    attempt["execution"] == "completed"
+                    and isinstance(session, VoiceProcess)
+                    and session.process is not None
+                    and session.process.returncode != 0
+                ):
+                    raise HostedTargetError(
+                        "Voice worker exited unexpectedly. Verify the session ended before retrying."
+                    )
+                if (
                     fd is not None
                     and attempt["execution"] == "completed"
                     and session.process.returncode == 0
