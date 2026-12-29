@@ -120,26 +120,45 @@ def config(text):
 
 
 def discover(tree):
+    def probe(path):
+        # Ignore unrelated markers. Once a layout is selected, its mappings use strict reads.
+        try:
+            kind = tree.kind(path)
+            if kind == "dir":
+                with tree.directory(path):
+                    return kind
+            return kind
+        except (OSError, ValueError):
+            return None
+
     providers = {}
     orgs = {}
-    for org in tree.names(Path("resources")):
-        folder = Path("resources") / org
-        if tree.kind(folder) != "dir":
+    resources = Path("resources")
+    for org in tree.names(resources) if probe(resources) == "dir" else []:
+        try:
+            Environment(org=org)
+        except ValidationError:
             continue
-        if any(
-            tree.kind(folder / kind) == "dir"
-            for kind in ("assistants", "squads", "structuredOutputs", "simulations")
-        ) or tree.kind(Path("state") / org / "state.json"):
+        folder = resources / org
+        if probe(folder) != "dir":
+            continue
+        if (
+            any(
+                probe(folder / kind) == "dir"
+                for kind in ("assistants", "squads", "structuredOutputs", "simulations")
+            )
+            or probe(Path("state") / org / "state.json") == "file"
+        ):
             orgs[org] = {"org": org}
     if orgs:
         providers["vapi"] = {"type": "vapi", "environments": orgs}
-    if tree.kind(Path("agents.json")) == "file" and (
-        tree.kind(Path("agent_configs")) == "dir"
-        or tree.kind(Path("tools.json")) == "file"
-        or tree.kind(Path("tests.json")) == "file"
+    if probe(Path("agents.json")) == "file" and (
+        probe(Path("agent_configs")) == "dir"
+        or probe(Path("tools.json")) == "file"
+        or probe(Path("tests.json")) == "file"
     ):
         providers["elevenlabs"] = {"type": "elevenlabs"}
-    if tree.kind(Path("livekit.toml")) == "file":
+    if probe(Path("livekit.toml")) == "file":
         providers["livekit"] = {"type": "livekit"}
     return dump(
         {

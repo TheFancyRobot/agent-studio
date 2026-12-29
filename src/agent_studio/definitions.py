@@ -107,8 +107,18 @@ class Definitions:
             )
         for kind, spec in self.specs.items():
             before, after = previous.get(kind, {}), updated.get(kind, {})
-            for key in sorted(before.keys() | after.keys()):
-                if digest(before.get(key)) == digest(after.get(key)):
+            removed = {}
+            for key in sorted(before.keys() - after.keys()):
+                path = self.locations[kind, key]
+                for selector in spec if isinstance(spec, list) else [spec]:
+                    if self.root / relative(selector, pattern=True) == path:
+                        raise ValueError(
+                            f"Update the explicit mapping for {path} before deleting it."
+                        )
+                removed[path_key(path if kind == "scenarios" else key)] = path
+                changes[path] = (self.files[path], None)
+            for key in sorted(after):
+                if digest(before.get(key)) == digest(after[key]):
                     continue
                 path = self.locations.get((kind, key))
                 if path is None:
@@ -118,15 +128,19 @@ class Definitions:
                     if not spec.endswith("/") and self.tree.kind(directory) != "dir":
                         raise ValueError(f"Choose a directory mapping to add {kind}.")
                     path = directory / f"{key}.yaml"
-                    if self.tree.kind(path) or path in changes:
-                        raise ValueError(f"File already exists at {path}.")
-                elif key not in after:
-                    for selector in spec if isinstance(spec, list) else [spec]:
-                        if self.root / relative(selector, pattern=True) == path:
-                            raise ValueError(
-                                f"Update the explicit mapping for {path} before deleting it."
-                            )
-                changes[path] = (self.files.get(path), dump(after[key]) if key in after else None)
+                    released = removed.get(path_key(path if kind == "scenarios" else key))
+                    if released is None:
+                        if self.tree.kind(path) or path in changes:
+                            raise ValueError(f"File already exists at {path}.")
+                    elif kind == "scenarios":
+                        path = released
+                    else:
+                        # Only the filename carries this ID. Preserve the original YAML if possible.
+                        path = released.with_name(key + released.suffix)
+                        if digest(before[released.stem]) == digest(after[key]):
+                            changes[path] = (None, self.files[released])
+                            continue
+                changes[path] = (self.files.get(path), dump(after[key]))
         return changes
 
     def catalog(self):
