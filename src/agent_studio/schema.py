@@ -68,6 +68,13 @@ class Interruption(Schema):
     after_ms: int = Field(ge=0, le=10000)
 
 
+def unique_fields(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("Duplicate field")
+    return result
+
+
 def unique_checks(checks):
     if len({c.name for c in checks}) != len(checks):
         raise ValueError("Check names must be unique")

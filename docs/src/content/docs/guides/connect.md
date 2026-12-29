@@ -202,7 +202,7 @@ These are experimental client integrations tested against HTTP fixtures. For sav
 | vapi-squad | STUDIO_VAPI_KEY, STUDIO_VAPI_SQUAD_ID | Same API using a squad identifier, subject to provider support |
 | retell | STUDIO_RETELL_KEY, STUDIO_RETELL_AGENT_ID | [Retell chat](https://docs.retellai.com/api-references/create-chat) with one chat per attempt and an end request on cleanup |
 
-Use chat-capable agents. A phone-only configuration may reject a chat. Studio does not provision a phone number or make a phone call. If a request fails after submission, inspect provider logs before retrying. Repeated attempts create new sessions.
+Use chat-capable agents. A phone-only configuration may reject a chat. Studio does not provision a phone number or make a phone call. If a request fails after submission, inspect provider logs before retrying. Repeated attempts create new sessions. Studio rejects duplicate JSON fields in hosted chat responses and tool arguments. Check the provider record before retrying an ambiguous response.
 
 ### Verify a Retell chat ended
 
@@ -210,7 +210,7 @@ Use a test chat agent with a known answer and no external tools. Run one fiction
 
 A chat agent can end the conversation itself. In a live test, the agent confirmed Friday and invoked its built-in end function. Retell rejected Studio’s [End Chat](https://docs.retellai.com/api-references/end-chat) request with HTTP 400. Studio checked Get Chat once and verified the same chat ID, agent ID and an `ended` status. The reply and tool checks passed, and the run completed. Studio discards the transcript from this lookup.
 
-**If Studio cannot confirm that the chat ended**, check the Retell dashboard at the time of the indicated attempt before retrying. Cancelling during creation can leave Studio without a chat ID. Studio accepts HTTP 200 or 204 from End Chat. Only a 400 triggers the extra lookup. It must return HTTP 200 and a matching record within the 4 MiB limit. A [202 response](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.3.3) means processing is pending. An unconfirmed end stops further attempts. A passing answer grade can remain alongside an execution error. The [launch gate](/agent-studio/guides/verification/) counts that run as incomplete.
+**If Studio cannot confirm that the chat ended**, check the Retell dashboard at the time of the indicated attempt before retrying. Cancelling during creation can leave Studio without a chat ID. Studio accepts HTTP 200 or 204 from End Chat. Only a 400 triggers the extra lookup. It must return HTTP 200 and a matching record with unique fields within the 4 MiB limit. A [202 response](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.3.3) means processing is pending. An unconfirmed end stops further attempts. A passing answer grade can remain alongside an execution error. The [launch gate](/agent-studio/guides/verification/) counts that run as incomplete.
 
 ### Check a Retell chat tool call
 

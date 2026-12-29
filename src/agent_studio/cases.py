@@ -9,7 +9,7 @@ from typing import Annotated, Literal
 from pydantic import Field, ValidationError, model_validator
 
 from .evaluation import now
-from .schema import Name, Scenario, Schema, Text, digest
+from .schema import Name, Scenario, Schema, Text, digest, unique_fields
 from .traces import TraceEvent, TraceId
 
 CaseFormat = Literal["csv", "jsonl"]
@@ -92,13 +92,6 @@ class PlanStart(Schema):
     confirm_external: bool = Field(default=False, exclude_if=lambda value: not value)
 
 
-def _unique_fields(pairs):
-    result = dict(pairs)
-    if len(result) != len(pairs):
-        raise ValueError("Duplicate field")
-    return result
-
-
 def parse_cases(source, format):
     if len(source) > MAX_CASE_SOURCE or "\x00" in source:
         raise ValueError("Supply case data up to 500,000 characters without NUL bytes.")
@@ -176,7 +169,7 @@ def parse_cases(source, format):
                 errors.append({"line": line, "message": "Use at most 100 cases."})
                 break
             try:
-                row = json.loads(text, object_pairs_hook=_unique_fields)
+                row = json.loads(text, object_pairs_hook=unique_fields)
             except (ValueError, RecursionError):
                 errors.append(
                     {"line": line, "message": "Expected one JSON object with unique fields."}

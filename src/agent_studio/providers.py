@@ -18,7 +18,7 @@ from urllib.parse import quote
 import httpx
 from pydantic import Field, SecretStr, model_validator
 
-from .schema import Schema, digest
+from .schema import Schema, digest, unique_fields
 from .sdk import Adapter, Event
 
 # GPT-Live requires an explicit 24 kHz PCM transport.
@@ -37,7 +37,7 @@ async def bounded_json(response, limit):
         if len(data) + len(chunk) > limit:
             raise ValueError
         data.extend(chunk)
-    return json.loads(data)
+    return json.loads(data, object_pairs_hook=unique_fields)
 
 
 class Hosted:
@@ -60,14 +60,14 @@ class Hosted:
     async def post(self, path, data):
         response = await self.client.post(path, json=data)
         response.raise_for_status()
-        return response.json()
+        return response.json(object_pairs_hook=unique_fields)
 
     async def verify(self, path, expected, *, limit=None):
         try:
             if limit is None:
                 response = await self.client.get(path)
                 response.raise_for_status()
-                target = response.json()
+                target = response.json(object_pairs_hook=unique_fields)
             else:
                 async with self.client.stream(
                     "GET", path, headers={"Accept-Encoding": "identity"}
@@ -110,18 +110,15 @@ class Hosted:
         for message in messages:
             if self.provider == "retellai" and message.get("role") == "tool_call_invocation":
                 # Retell sends an empty string for some built-in tools with no arguments.
-                arguments = message["arguments"]
-                yield Event(
-                    kind="tool",
-                    name=message["name"],
-                    data={} if arguments == "" else json.loads(arguments),
-                )
+                args = message["arguments"]
+                data = {} if args == "" else json.loads(args, object_pairs_hook=unique_fields)
+                yield Event(kind="tool", name=message["name"], data=data)
                 continue
             for call in message.get("tool_calls") or []:
                 fn = call["function"]
                 args = fn.get("arguments", {})
                 if isinstance(args, str):
-                    args = json.loads(args)
+                    args = json.loads(args, object_pairs_hook=unique_fields)
                 yield Event(kind="tool", name=fn["name"], data=args)
             if message.get("role") in {"assistant", "agent"} and message.get("content"):
                 yield Event(kind="agent", text=message["content"])
