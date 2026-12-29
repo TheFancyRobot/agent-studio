@@ -208,6 +208,10 @@ Use chat-capable agents. A phone-only configuration may reject a chat. Studio do
 
 Use a test chat agent with a known answer and no external tools. Run one fictional turn, inspect its cited reply and locate the chat in Retell by agent and start time. Use the chat ID to confirm it ended. In the live exercise a Friday answer passed at event 2. [Get Chat](https://docs.retellai.com/api-references/get-chat) returned `chat_status` of `ended`. Rejudging the saved reply opened no new chat. A passing answer alone does not confirm cleanup.
 
+A chat agent can end the conversation itself. In a live test, the agent confirmed Friday and invoked its built-in end function. Retell rejected Studio’s [End Chat](https://docs.retellai.com/api-references/end-chat) request with HTTP 400. Studio checked Get Chat once and verified the same chat ID, agent ID and an `ended` status. The reply and tool checks passed, and the run completed. Studio discards the transcript from this lookup.
+
+**If Studio cannot confirm that the chat ended**, check the Retell dashboard at the time of the indicated attempt before retrying. Cancelling during creation can leave Studio without a chat ID. Studio accepts HTTP 200 or 204 from End Chat. Only a 400 triggers the extra lookup. It must return HTTP 200 and a matching record within the 4 MiB limit. A [202 response](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.3.3) means processing is pending. An unconfirmed end stops further attempts. A passing answer grade can remain alongside an execution error. The [launch gate](/agent-studio/guides/verification/) counts that run as incomplete.
+
 ### Check a Retell chat tool call
 
 Use a designated chat agent with a harmless test tool. Run one fictional conversation and open the saved transcript. When a [chat completion](https://docs.retellai.com/api-references/create-chat-completion) includes a `tool_call_invocation`, Studio records the tool name and JSON arguments at that point in the turn. The arguments become part of the transcript and can reach a judge. Keep them free of secrets.
@@ -219,8 +223,6 @@ Retell can send an empty string instead of a JSON object for a built-in tool. St
 In a live chat, **Tool called** passed at event 2 and the Friday answer passed at event 3. A check for the `day` argument remained **Inconclusive** at event 2. The provider returned the day in its tool result. Studio never copies a result into a missing argument.
 
 Studio skips raw tool replies, call identifiers and provider reasoning metadata from these messages. An observed invocation does not prove that the tool succeeded. Missing tool evidence leaves checks for unobserved calls inconclusive. Malformed nonempty arguments can stop the run. Studio still requests [End Chat](https://docs.retellai.com/api-references/end-chat) after an error if it has the chat ID.
-
-**If Studio cannot confirm that the chat ended**, check the Retell dashboard at the time of the indicated attempt before retrying. Cancelling during creation can leave Studio without a chat ID. Studio accepts HTTP 200 or 204 from End Chat. A [202 response](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.3.3) means processing is pending. An unconfirmed end stops further attempts. A passing answer grade can remain alongside an execution error. The [launch gate](/agent-studio/guides/verification/) counts that run as incomplete.
 
 ### Use separate hosted accounts
 

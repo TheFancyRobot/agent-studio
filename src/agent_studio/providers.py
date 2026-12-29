@@ -72,7 +72,8 @@ class Hosted:
                 async with self.client.stream(
                     "GET", path, headers={"Accept-Encoding": "identity"}
                 ) as response:
-                    response.raise_for_status()
+                    if response.status_code != 200:
+                        raise ValueError
                     target = await bounded_json(response, limit)
         except (httpx.HTTPError, ValueError, RecursionError):
             raise HostedTargetError(
@@ -128,9 +129,17 @@ class Hosted:
     async def close(self):
         try:
             if self.provider == "retellai" and self.session:
-                response = await self.client.patch("/end-chat/" + quote(self.session, safe=""))
-                response.raise_for_status()
-                if response.status_code not in (200, 204):
+                chat = quote(self.session, safe="")
+                response = await self.client.patch("/end-chat/" + chat)
+                if response.status_code == 400:
+                    # Retell can reject End Chat when the agent already ended the chat.
+                    await self.verify(
+                        "/get-chat/" + chat,
+                        {**self.agent, "chat_id": self.session, "chat_status": "ended"},
+                        limit=4 * 1024 * 1024,
+                    )
+                elif response.status_code not in (200, 204):
+                    response.raise_for_status()
                     # A 202 only acknowledges the request. Do not start another paid attempt.
                     raise HostedTargetError("Retell did not confirm the End Chat request.")
                 self.chat_pending = False

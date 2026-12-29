@@ -359,12 +359,27 @@ def test_retell_chat_unconfirmed_end(tmp_path, monkeypatch, phase):
         )
 
 
-@pytest.mark.parametrize("status", [202, 503])
-def test_retell_chat_unconfirmed_second_end_stops_repeats(tmp_path, monkeypatch, status):
+@pytest.mark.parametrize(
+    "status, read_status, changes",
+    [
+        (202, None, {}),
+        (503, None, {}),
+        (400, 200, {"chat_id": "wrong"}),
+        (400, 200, {"agent_id": "wrong"}),
+        (400, 200, {"chat_status": "ongoing"}),
+        (400, 202, {}),
+        (400, 403, {}),
+        (400, 200, {}),
+    ],
+)
+def test_retell_chat_verifies_second_end_before_repeating(
+    tmp_path, monkeypatch, status, read_status, changes
+):
     monkeypatch.setenv("STUDIO_RETELL_KEY", "private-key")
     monkeypatch.setenv("STUDIO_RETELL_AGENT_ID", "desk")
     chats = []
     closed = []
+    reads = []
 
     async def respond(self, request):
         if request.url.path == "/create-chat":
@@ -372,9 +387,18 @@ def test_retell_chat_unconfirmed_second_end_stops_repeats(tmp_path, monkeypatch,
             return httpx.Response(201, json={"chat_id": chats[-1]})
         if request.url.path == "/create-chat-completion":
             return httpx.Response(200, json={"messages": [{"role": "agent", "content": "Ok"}]})
+        if request.method == "GET":
+            reads.append(request.url.path)
+            record = {
+                "chat_id": "private-1",
+                "agent_id": "desk",
+                "chat_status": "ended",
+                "transcript": "private-transcript",
+            }
+            return httpx.Response(read_status, json=record | changes)
         assert request.method == "PATCH" and request.url.path == "/end-chat/" + chats[-1]
         closed.append(chats[-1])
-        return httpx.Response(204 if len(chats) == 1 else status)
+        return httpx.Response(status if len(chats) == 2 else 204)
 
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", respond)
     init(tmp_path, examples=True)
@@ -387,8 +411,13 @@ def test_retell_chat_unconfirmed_second_end_stops_repeats(tmp_path, monkeypatch,
         ids = client.post("/api/runs", json=body).json()["ids"]
         run = wait(client, ids[0])
         assert client.post("/api/runs", json=body).json()["ids"] == ids
-        assert chats == closed == ["private-0", "private-1"]
-        assert run["execution"] == "error" and "attempt 2" in run["error"]
+        assert reads == (["/get-chat/private-1"] if status == 400 else [])
+        if read_status == 200 and not changes:
+            assert chats == closed == ["private-0", "private-1", "private-2"]
+            assert run["execution"] == "completed"
+        else:
+            assert chats == closed == ["private-0", "private-1"]
+            assert run["execution"] == "error" and "attempt 2" in run["error"]
         assert "private-" not in json.dumps(run)
 
 
