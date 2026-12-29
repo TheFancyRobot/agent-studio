@@ -537,7 +537,6 @@ ADDITIVE = {
     refresh_account,
     dataset_commit,
     save_change_review,
-    launch_plan_start,
     preview_report,
     refresh_call,
     call_outputs,

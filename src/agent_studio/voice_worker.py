@@ -148,15 +148,20 @@ class VoiceProcess:
 
     async def close(self):
         self.set_window(None)
-        if not self.process or self.process.returncode is not None:
+        if not self.process:
             return
-        self.process.stdin.close()
-        try:
-            await asyncio.wait_for(self.process.wait(), 8 if self.record_fd is not None else 3)
-        finally:
-            if self.process.returncode is None:
-                self.process.kill()
-                await self.process.wait()
+        if self.process.returncode is None:
+            self.process.stdin.close()
+            try:
+                await asyncio.wait_for(self.process.wait(), 8 if self.record_fd is not None else 3)
+            finally:
+                if self.process.returncode is None:
+                    self.process.kill()
+                    await self.process.wait()
+        if self.process.returncode:
+            raise HostedTargetError(
+                "Voice worker exited unexpectedly. Verify the session ended before retrying."
+            )
 
 
 class PcmCall(VoiceProcess):

@@ -1,5 +1,6 @@
 import asyncio
 import json
+import sys
 import time
 from dataclasses import replace
 
@@ -9,7 +10,9 @@ from fastapi.testclient import TestClient
 
 from agent_studio.api import create_app
 from agent_studio.cases import DatasetCommit, DatasetImport, PlanSelection, PlanStart, parse_cases
+from agent_studio.sdk import Adapter, Event
 from agent_studio.storage import encrypt
+from agent_studio.voice_worker import VoiceProcess
 from agent_studio.workspace import Workspace, init
 
 
@@ -313,6 +316,51 @@ async def test_provider_plan_requires_consent_and_stops_on_uncertain_cleanup(
             assert turns == ["How about Friday?"]
             assert [row["execution"] for row in rows] == ["error"] + ["cancelled"] * 3
             assert first["attempts"][0]["chat_end_unconfirmed"]
+    finally:
+        await w.stop()
+
+
+@pytest.mark.parametrize("already_exited", [False, True])
+async def test_voice_worker_failure_after_reply_stops_provider_plan(tmp_path, already_exited):
+    starts = []
+
+    class Worker(VoiceProcess):
+        async def start(self):
+            starts.append(True)
+            self.process = await asyncio.create_subprocess_exec(
+                sys.executable,
+                "-I",
+                "-c",
+                "import sys; " + ("" if already_exited else "sys.stdin.read(); ") + "sys.exit(1)",
+                stdin=asyncio.subprocess.PIPE,
+            )
+            if already_exited:
+                await self.process.wait()
+
+        async def turn(self, text):
+            yield Event(kind="agent", text="Thursday at 10 AM.")
+
+    init(tmp_path, examples=True)
+    w = Workspace(tmp_path)
+    try:
+        w.registry["test-voice"] = Adapter(lambda: Worker(""), "fixture", mode="audio")
+        selection = PlanSelection(
+            selection="confirm",
+            dataset="bookings",
+            dataset_revision=commit(w, records(2)),
+            targets=["test-voice"],
+            attempts=2,
+        )
+        draft = w.plan_preview(selection)
+        request = PlanStart(
+            selection=selection, key="worker", preview=draft["preview"], confirm_external=True
+        )
+        w.start_plan(request, "api")
+        await asyncio.gather(*w.jobs.values(), return_exceptions=True)
+        first, second = w.plan_status("worker")["runs"]
+        assert len(starts) == 1
+        assert first["execution"] == "error" and second["execution"] == "cancelled"
+        assert "Voice worker" in w.get(first["id"])["error"]
     finally:
         await w.stop()
 
