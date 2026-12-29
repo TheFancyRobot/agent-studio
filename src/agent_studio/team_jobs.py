@@ -445,9 +445,11 @@ def work(workspace, *, operation="work", **args):
         w.resources.close()
 
 
-def confirm_cases(preview, job, scope, version, share):
+def confirm_cases(w, plan, job, scope, spec, share):
     if not all(stream and stream.isatty() for stream in (sys.stdin, sys.stderr)):
         raise ValueError("Review configured case targets in a private interactive terminal.")
+    # Resolving a missing value can identify the private row in a validation error.
+    preview = w.plan_preview(plan, worker_revision=spec.revision)
     # Escape case and provider text, and reserve stdout for the job receipt.
     count = preview["external_attempts"]
     print(
@@ -455,7 +457,7 @@ def confirm_cases(preview, job, scope, version, share):
             {
                 "job": job.hex,
                 "scope": scope,
-                "published_version": version,
+                "published_version": spec.version,
                 "share_summary": share,
                 **preview,
             },
@@ -548,8 +550,7 @@ def process(
             if plan and plan.external_targets and not recover and not w.launch_ids(key):
                 # Leave the job cancellable while the operator reviews the resolved rows.
                 db.rollback()
-                preview = w.plan_preview(plan, worker_revision=spec.revision)
-                confirmed = confirm_cases(preview, job, scope, version, share)
+                confirmed = confirm_cases(w, plan, job, scope, spec, share)
                 if claim() != row:
                     raise ValueError("Job or sharing changed. Review the job again.")
             summary = asyncio.run(

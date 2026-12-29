@@ -450,8 +450,17 @@ def test_worker_external_cases_confirm_before_claim_and_stop_on_failure(
     init(tmp_path, examples=True)
     w = Workspace(tmp_path)
     try:
-        w.path.write_text(w.path.read_text().replace("id: confirm", "id: confirm\n    repeats: 2"))
-        body = DatasetImport(format="csv", source="id\nprivate-a\nprivate-b")
+        w.path.write_text(
+            w.path.read_text()
+            .replace("id: confirm", "id: confirm\n    repeats: 2")
+            .replace("When is my next appointment?", "Is {{input.day}} available?")
+        )
+        missing = DatasetImport(format="csv", source="id\nprivate-missing")
+        invalid = w.datasets.preview("incomplete", missing)["revision"]
+        w.datasets.commit("incomplete", DatasetCommit(**missing.model_dump(), revision=invalid))
+        body = DatasetImport(
+            format="csv", source="id,input.day\nprivate-a,Friday\nprivate-b,Monday"
+        )
         revision = w.datasets.preview("bookings", body)["revision"]
         w.datasets.commit("bookings", DatasetCommit(**body.model_dump(), revision=revision))
         scope, job = ("north", "desk", "dev"), uuid4()
@@ -488,9 +497,13 @@ def test_worker_external_cases_confirm_before_claim_and_stop_on_failure(
         replies.return_value = row
         with pytest.raises(ValueError, match="terminal"):
             team_jobs.process(*args, False, **options)
-        assert "private-a" not in capsys.readouterr().err
         monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+        with pytest.raises(ValueError, match="terminal"):
+            team_jobs.process(*args, False, dataset="incomplete", dataset_revision=invalid)
+        assert "private-" not in capsys.readouterr().err
         monkeypatch.setattr(sys.stderr, "isatty", lambda: True)
+        with pytest.raises(ValueError, match="private-missing is missing"):
+            team_jobs.process(*args, False, dataset="incomplete", dataset_revision=invalid)
         monkeypatch.setattr("builtins.input", lambda: "start 2")
         with pytest.raises(ValueError, match="confirmed"):
             team_jobs.process(*args, False, **options)

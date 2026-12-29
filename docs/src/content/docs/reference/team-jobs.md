@@ -142,7 +142,7 @@ If the worker reports **Job state unconfirmed**, check the original job ID. Two 
 
 ### Approve cases for a configured agent
 
-Use a private interactive terminal. The preview prints resolved cases to standard error. Keep terminal recordings off. Each attempt can send data to the agent and speech services, incur charges and trigger deployed tools.
+Use a private interactive terminal. The worker checks standard input and standard error before resolving cases. If either is redirected, the worker stops before a missing value can reveal a case ID. The preview prints resolved cases to standard error. Keep terminal recordings off. Each attempt can send data to the agent and speech services, incur charges and trigger deployed tools.
 
 1. In the encrypted worker workspace, prepare the [two fictional day requests](/agent-studio/guides/write-a-test/#test-a-configured-agent-with-saved-cases) with a dedicated test agent. Check costs, tools and retention. Copy the exact target key from `targets` in `agent-studio project` while serving this workspace locally. Choose the named agent. A saved account alias or active SIP call cannot run a case plan. Stop the local server before starting the worker.
 2. Publish the reviewed template and queue it once. Use the [case command](#run-a-private-case-dataset) with the new job ID, template selection, target key and exact dataset revision. Omit the scheduling options.
