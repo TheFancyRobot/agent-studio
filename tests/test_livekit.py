@@ -1069,6 +1069,48 @@ async def test_elastic_cancel_checks_completed_leg(
 
 
 @pytest.mark.parametrize("carrier", ["Twilio"], indirect=True)
+async def test_shutdown_during_twilio_lookup_stays_unconfirmed(
+    hangup, carrier, tmp_path, monkeypatch
+):
+    from agent_studio.carrier import Carrier
+    from agent_studio.sip import SipHangup
+
+    monkeypatch.setenv("STUDIO_TWILIO_ELASTIC_TRUNK_SID", "TK" + "d" * 32)
+    connected, checking = asyncio.Event(), asyncio.Event()
+
+    async def start(self):
+        self.sip_sid = "pin"
+
+    async def turn(self, text):
+        connected.set()
+        yield await asyncio.Future()
+
+    async def confirmed_end(self):
+        checking.set()
+        await asyncio.Future()
+
+    monkeypatch.setattr(PcmCall, "start", start)
+    monkeypatch.setattr(PcmCall, "turn", turn)
+    monkeypatch.setattr(SipHangup, "disconnect", AsyncMock(return_value=True))
+    monkeypatch.setattr(Carrier, "confirmed_end", confirmed_end)
+    init(tmp_path, examples=True)
+    w = Workspace(tmp_path)
+    try:
+        async with asyncio.timeout(5):
+            (id,) = w.launch("confirm", "", "livekit-sip", False, None)
+            await connected.wait()
+            w.cancel(id)
+            await checking.wait()
+            await w.stop()
+        w = Workspace(tmp_path)
+        run = w.get(id)
+        assert run["execution"] == "cancelled" and run["sip_disconnected"]
+        assert run["twilio_end_confirmed"] is False
+    finally:
+        await w.stop()
+
+
+@pytest.mark.parametrize("carrier", ["Twilio"], indirect=True)
 async def test_elastic_account_is_optional_only_for_trunk_calls(carrier, monkeypatch):
     for value in ("", "not-a-trunk", "TK" + "b" * 31 + "/"):
         monkeypatch.setenv("STUDIO_TWILIO_ELASTIC_TRUNK_SID", value)
