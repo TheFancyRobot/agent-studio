@@ -169,6 +169,25 @@ def test_elevenlabs_branch_ids_and_shared_registries(repo):
         assert json.loads(registry.read_text())["agents"][:-1] == original["agents"]
 
 
+def test_new_registry_entry_preserves_unrelated_text_and_precise_numbers(repo):
+    start(repo, "elevenlabs")
+    prefix = (
+        '{"metadata": {"agents": [], "precision": 0.1234567890123456789012345},\r\n'
+        ' "agents" : [ {"config":"agent_configs/old.json", "id":"a]1"}'
+    )
+    suffix = ' ], "extra": [1e-055, "untouched"]}\r\n'
+    registry = repo / "agents.json"
+    registry.write_bytes((prefix + suffix).encode())
+    put(repo, "agent_configs/old.json", '{"name":"Old"}')
+    with client(repo) as api:
+        body = draft(api, new("elevenlabs", "agents", ".json"), '{"name":"Desk"}')
+        save, _ = propose(api, body)
+        api.put("/api/resources", json=save).raise_for_status()
+    result = registry.read_bytes().decode()
+    assert result.startswith(prefix + ",") and result.endswith(suffix)
+    assert json.loads(result)["agents"][-1] == {"config": "agent_configs/desk.json"}
+
+
 def test_unmapped_private_and_executable_files_are_not_writable(repo):
     start(repo, "vapi")
     for name in [".env.dev", "state/dev/state.json", "notes.yml"]:

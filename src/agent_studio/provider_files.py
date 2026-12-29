@@ -101,6 +101,36 @@ def missing_references(data, rows, provider, environment):
     return sorted(missing)
 
 
+def _append_entry(source, kind, entry):
+    if source is None:
+        return json.dumps({kind: [entry]}, indent=4, ensure_ascii=False)
+
+    # Locate the validated top-level array. Re-encoding the whole registry can round numbers.
+    content = _json(source)
+    rows = content[kind]
+    if not isinstance(rows, list):
+        raise TypeError
+    decoder = json.JSONDecoder()
+    end = 0
+    for key in content:
+        _, end = decoder.raw_decode(source, source.index('"', end))
+        start = source.index(":", end) + 1
+        while source[start].isspace():
+            start += 1
+        _, end = decoder.raw_decode(source, start)
+        if key == kind:
+            break
+
+    prefix = source[: end - 1].rstrip()
+    insertion = json.dumps(entry, ensure_ascii=False)
+    if "\n" in source[start:end]:
+        newline = "\r\n" if "\r\n" in source else "\n"
+        insertion = newline + "        " + insertion
+    elif rows:
+        insertion = " " + insertion
+    return prefix + ("," if rows else "") + insertion + source[len(prefix) :]
+
+
 def _registration(tree, root, kind, path, data):
     registry = root / (kind + ".json")
     original = tree.read(registry, optional=True, limit=1024000)
@@ -112,13 +142,7 @@ def _registration(tree, root, kind, path, data):
     elif kind == "tests" and isinstance(data.get("type"), str):
         entry["type"] = data["type"]
     try:
-        content = _json(original) if original is not None else {kind: []}
-        content[kind].append(entry)
-        proposed = json.dumps(content, indent=4, ensure_ascii=False, allow_nan=False)
-        if original and original.endswith("\n"):
-            proposed += "\n"
-        if original and "\r\n" in original:
-            proposed = proposed.replace("\n", "\r\n")
+        proposed = _append_entry(original, kind, entry)
     except (KeyError, AttributeError, TypeError, ValueError, RecursionError):
         raise ValueError(f"Check the ElevenLabs registry at {registry}.") from None
     return {registry: (original, proposed)}
