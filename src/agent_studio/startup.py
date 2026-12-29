@@ -42,6 +42,7 @@ def _user_directory(path, forbidden_mode):
 
 
 def workspace_directory():
+    from .checkouts import initialize
     from .workspace import init
 
     cwd = Path.cwd()
@@ -56,6 +57,7 @@ def workspace_directory():
     if os.path.lexists(root / "studio.yaml"):
         return root, None
     print(f"Creating an empty workspace at {root}", flush=True)
+    initialize(root)
     return root, init(root)
 
 

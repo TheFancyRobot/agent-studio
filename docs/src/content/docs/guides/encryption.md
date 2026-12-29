@@ -9,6 +9,8 @@ sidebar:
 
 ## Check your workspace
 
+For a [registered Git workspace](/agent-studio/guides/workspaces/#find-and-protect-your-evidence), run `ags workspace list`. References to `.agent-studio/` and `.agent-studio-staging/` below are relative to the listed **private** directory. Legacy histories remain in their original workspace. Always give the checkout path to Studio commands. Keep external keys and backups outside both directories. Backups used for encryption or rotation must be on the same filesystem as the evidence.
+
 In the local startup terminal, find **Opening workspace at**. Both `ags serve` and `agent-studio serve` print the resolved directory. Without a local `studio.yaml`, `ags serve` can open a separate data directory. Check this path before stopping Studio. In Bash or zsh, copy the entire path after **Opening workspace at** as one argument, keeping every quote exactly as printed. Studio quotes spaces, dollar signs and embedded apostrophes for the shell. For example, use `agent-studio set-passphrase '/work/$HOME lab'` for a literal `$HOME lab` directory. Adding double quotes or removing single quotes can change the path. Use the same directory for [key backup](#back-up-and-recover) and passphrase changes. Keep the terminal output private.
 
 Studio checks encrypted database pages before serving evidence. Large recording libraries can take longer to open. While Studio is running, use `.venv/bin/agent-studio project`. Look for `"encrypted": true` in the top-level result. The same field is available in the MCP `project` tool and `GET /api/project`. A value of `false` means anyone with the files can read the evidence. Only the local operator can change storage or export a key.
@@ -35,7 +37,7 @@ On the next start, Studio tries the saved passphrase for that workspace location
 
 To stop the offer, turn off **Settings → Security → Ask to save this workspace’s passphrase in the system keychain**. This preference applies to the current workspace. To suppress the offer from the first launch, run `STUDIO_KEYCHAIN_PROMPT=0 ags serve`, or export that variable in your shell configuration. The switch stays off while this override is set. Unset the variable to return to the workspace preference.
 
-Both controls affect only the offer. To stop automatic unlock, remove the **Agent Studio workspace passphrase** entry for this workspace in your system keychain. The account identifier is the SHA-256 digest of the resolved evidence directory path followed by the workspace header bytes. If you have several entries, use the following local command from the workspace directory to identify the correct one.
+Both controls affect only the offer. To stop automatic unlock, remove the **Agent Studio workspace passphrase** entry for this workspace in your system keychain. The account identifier is the SHA-256 digest of the resolved evidence directory path followed by the workspace header bytes. If you have several entries, use the following local command from the private directory or the legacy workspace directory to identify the correct one.
 
 ```sh
 python3 - <<'PYTHON'

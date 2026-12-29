@@ -82,10 +82,11 @@ def test_sign_in_capacity_preserves_pending_invitation(monkeypatch):
 
 
 @pytest.mark.skipif(not os.getenv("STUDIO_PASSKEY_LAB"), reason="Use scripts/test-passkeys.sh")
-def test_team_passkey_lifecycle():
+def test_team_passkey_lifecycle(monkeypatch):
     import psycopg
 
     lab = Path(os.environ["STUDIO_PASSKEY_LAB"])
+    monkeypatch.setenv("XDG_DATA_HOME", str(lab / "data"))
     assert Path(os.environ["PGSERVICEFILE"]) == lab / "services"
     studio = [str(Path(sys.executable).with_name("agent-studio")), "team"]
 

@@ -23,6 +23,99 @@ A milestone is complete when its dependencies, deliverables, acceptance tests an
 | M10 · GitHub automation | [Launch gates and counts-only Actions reporting](docs/src/content/docs/guides/verification.md), [approved suite checks](docs/src/content/docs/guides/verification.md#check-an-approved-revision) | [Local Actions tests](tests/test_verification.py) cover approval denial, stale definitions, status-only and counts reports, and retries within one workspace. The [demo job](.github/workflows/app.yml) checks replay, stale approval rejection, a suite warning under a blocking project default, and policy mismatch rejection with a fictional target. [Shared receipts](docs/src/content/docs/guides/verification.md#reuse-a-check-across-runners) enforce organization controls on count reporting and reuse decisions across fresh workspaces in a [local PostgreSQL lab](tests/test_team_checks.py). A [local runner rehearsal](docs/src/content/docs/guides/verification.md#check-a-fresh-runner-locally) used separate Linux containers and verified TLS to PostgreSQL. A fresh workspace with the approved definitions and no run history received the original decision without launching. Two clients racing for a fresh workflow dispatched one suite. After three simulated runner crashes, retries refused both pending reservations and recovered the committed decision without relaunching. A [local restore](docs/src/content/docs/guides/verification.md#restore-approval-receipts-before-reconnecting-runners) found an older backup with six of seven receipts and an outdated counts policy. A newer backup retained all seven. Status-only retries returned the saved decisions, refused pending reservations and launched no tests. Live protected approvals and retries on separate hosted runners remain open. |
 | M11 · Release qualification | [Build checks](.github/workflows/app.yml), [documentation checks](.github/workflows/docs.yml), [contributor guidance](CONTRIBUTING.md) and [upgrade guide](docs/src/content/docs/guides/upgrade.md) | **Local upgrade, recovery and rollback verified.** The [two-wheel rehearsal](scripts/check_upgrade.py) checks encrypted history, pins, retry IDs, restart and rollback. The [installed-wheel smoke test](scripts/smoke.py) verifies license metadata, files and served browser notices. See [local release acceptance](#m11--local-release-acceptance) for the tested installs, regression results and open release checks. |
 
+## Git-backed workspaces
+
+**In progress across M0, M3–M11.** A workspace is a Git checkout with versioned agent resources and tests. Open several checkouts side by side. A single checkout can have multiple providers, accounts and environments. A local repository works without a remote. Preserve existing repositories, including monorepos, in place.
+
+### What belongs in Git
+
+Use a versioned `studio.config.yml` at the repository root. Discover standard layouts, preview the mapping and save it only on request. Defaults come from each provider. Override a resource type with a directory, individual file, glob or list relative to its declared root. Report missing or ambiguous references, overlapping mappings and unsafe paths. Never follow a resource outside the checkout or execute repository code during discovery.
+
+A new Vapi repository uses `resources/<org>/` and `state/<org>/`. The minimal config names the provider and its environments.
+
+```yaml
+version: 1
+name: Customer Service
+providers:
+  support:
+    type: vapi
+    root: .
+    environments:
+      dev: {org: development}
+      prod: {org: production}
+studio:
+  root: studio
+```
+
+An existing repository can keep its own paths. This example combines Vapi and ElevenLabs with shared Studio tests.
+
+```yaml
+version: 1
+name: Customer Service
+providers:
+  support:
+    type: vapi
+    root: services/voice
+    environments:
+      dev:
+        org: sandbox
+        paths:
+          assistants: prompts/**/*.md
+          tools: functions/**/*.yml
+          squads: routing/
+          structuredOutputs: schemas/
+          evals: [quality/evals/, regression/refunds.yml]
+  receptionist:
+    type: elevenlabs
+    root: services/receptionist
+    environments:
+      dev:
+        paths:
+          agents: configurations/agents/
+          tools: configurations/tools/
+          tests: quality/tests/
+studio:
+  root: testing
+  paths:
+    scenarios: conversations/
+    suites: suites/
+    rubrics: shared/checks/
+    fixtures: shared/fixtures/
+    caller_profiles: personas/
+```
+
+Keep a separate YAML file per Studio scenario, suite, fixture, rubric and caller profile in new projects. Keep supporting single-file `studio.yaml` with optional conversion after a diff. Use one validated definition across Web, CLI, REST, MCP, team workers and approved checks. Separate Studio tests from provider-native evaluations. Record the Git commit, local edits, resource revisions and selected deployment independently. Checking out a commit does not establish which version a remote agent ran.
+
+New checkouts store encrypted evidence, settings, credentials and private sync data in the operator's application data directory, outside Git. Keep existing private workspaces in place. A branch change keeps the history. A new clone or linked worktree gets a separate history. Require explicit reassociation after moving a checkout. Never let repository files choose a secret, network destination, executable or deployment authorization.
+
+### Provider layouts and delivery
+
+Offer both a full official starter where available and a lightweight compatible layout. Pin verified upstream versions, retain licenses and keep Studio's trusted tools separate from scripts in the checkout.
+
+| Provider | Initial contract |
+| --- | --- |
+| [Vapi GitOps](https://github.com/VapiAI/gitops) | Native Markdown and YAML assistants, tools, squads, structured outputs, evals and simulation resources. Preserve logical IDs, [current and legacy organization state](https://docs.vapi.ai/config-as-code) and [promotion rules](https://github.com/VapiAI/gitops/blob/main/docs/guides/promotion.md). Show TypeScript resources without evaluating them. |
+| [ElevenLabs GitOps](https://elevenlabs.io/docs/eleven-agents/customization/agents-as-code/gitops) | Use the official CLI layout with agent, tool and test registries and their configuration files. Retain agent branch identities. Compare shared tools and tests independently of agent versions. |
+| [Retell](https://docs.retellai.com/get-started/cli) | No equivalent official GitOps template identified. Use environment and resource directories inspired by Vapi with native JSON agents, LLMs, conversation flows and tests. |
+| [LiveKit](https://docs.livekit.io/deploy/agents/quickstart/) and [Pipecat](https://docs.pipecat.ai/pipecat/get-started/build-your-next-bot) | Keep official application starters and native [LiveKit simulations](https://docs.livekit.io/testing/simulations/guides/) and [Pipecat evals](https://docs.pipecat.ai/api-reference/cli/eval) in place. |
+| [Deepgram](https://developers.deepgram.com/docs/voice-agent-settings), [OpenAI Realtime](https://github.com/openai/openai-realtime-agents) and custom agents | Map declarative resources alongside existing code. Keep runtime settings containing credentials private. |
+
+Support native authoring, pull, drift review and deployment for Vapi and ElevenLabs first. Other providers retain mapped resources and existing Studio tests. A trusted local policy selects direct deployment, CI handoff or no writes per environment. Direct changes require a reviewed commit, destination, account, diff and a fresh remote comparison. Reconcile partial results and provider-generated IDs before retrying. CI handoff stops at the reviewed Git push. GitHub Actions management, automatic provider test conversion and additional deployment adapters remain future work.
+
+### Delivery and outstanding acceptance
+
+Track each increment with its own reviewed PR, guide and reproducible evidence. Report fixture results separately from authorized live checks. No row below changes a milestone's prior acceptance status.
+
+| Increment | Deliverable | Outstanding acceptance |
+| --- | --- | --- |
+| WS-01 · M0, M7, M11 | [Checkout registration and separate local services](docs/src/content/docs/guides/workspaces.md) | [Checkout tests](tests/test_checkouts.py) cover linked worktrees, clones, legacy history, replacement, key backup and rotation. Two local services on separate ports kept a fictional demo run isolated. Verify restored evidence across machines. |
+| WS-02 · M0, M4, M8, M10 | Configuration, discovery and split definitions | Round-trip standard and custom layouts, detect stale edits and verify shared revisions across clients, workers and approvals. |
+| WS-03 · M3–M6 | Templates, workspace picker and resource editor | Open native provider projects and mapped repositories, edit safely and verify keyboard, narrow and both theme layouts. |
+| WS-04 · M5, M9, M10 | Host-independent Git operations | Clone, fetch, branch, inspect, stage selected files, commit, pull and push with existing Git credentials. Exercise conflicts and unrelated edits locally and on a disposable GitHub repository. |
+| WS-05 · M3, M6, M7 | Vapi synchronization and promotion | Verify org isolation, dependency plans, drift, interruption and reconciliation. |
+| WS-06 · M3, M6, M7 | ElevenLabs synchronization and environment policy | Verify shared-tool impact, branch identity, stale approvals and CI-only destinations. |
+| WS-07 · M7–M11 | End-to-end qualification | Rehearse upgrades, rollback, simultaneous checkouts, branch changes and provider workflows from clean installations. |
+
 ## M11 · Local release acceptance
 
 **29 December 2026 UTC · Local preview.** On macOS arm64, the [`6b47fac` candidate](https://github.com/TheFancyRobot/agent-studio/commit/6b47fac86ab43151a5738af86f19b94d8fe5132fa9fa100674a63672f5163d5d) passed 938 Python tests with 12 optional skips per environment on 3.11.15, 3.12.13, 3.13.13 and 3.14.10. The 228 browser tests, team permissions, ten passkey tests, fresh quickstart, offline restart and installed wheel checks passed.

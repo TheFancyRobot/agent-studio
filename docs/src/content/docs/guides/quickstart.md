@@ -25,6 +25,8 @@ New workspaces open on **Create your first scenario** with no scenarios or suite
 
 With no path, `ags serve` opens the current directory if it contains `studio.yaml`. Otherwise it opens the default workspace at `~/.local/share/agent-studio/workspace`. If `XDG_DATA_HOME` is an absolute directory, Studio uses that location in place of `~/.local/share`. The directories at the data home, Agent Studio, and workspace levels must belong to you. Only your account may write to the first two or access the workspace. The Agent Studio directory and workspace must be actual directories. The server prints the path it opened.
 
+New workspaces use Git and store private evidence outside the checkout. [Open multiple workspaces or reconnect a moved checkout](/agent-studio/guides/workspaces/). Existing workspaces keep their history in place.
+
 For a new directory of your choice, run `uv run --locked ags init ../my-tests` once, then `uv run --locked ags serve ../my-tests`. On a headless machine, [configure a private key file](/agent-studio/guides/encryption/#use-a-private-key-file) before starting. Installed wheels with bundled browser assets do not need Node or npm at startup.
 
 ## Try the examples
@@ -91,7 +93,7 @@ In the optional [team review](/agent-studio/reference/team-jobs/#review-a-shared
 
 ## Keep your evidence
 
-Commit `studio.yaml` to your project. Leave `.agent-studio/` private. It holds transcripts, tool data and any [call recordings](/agent-studio/guides/connect/#review-call-audio) you opt to save. [Back up your key separately or migrate an existing plaintext workspace](/agent-studio/guides/encryption/). Stop the server before backing up this directory. Run one server per workspace. To reopen, repeat only the serve command. Use **Settings → Preferences** for the starting view or theme.
+Commit `studio.yaml` to your project. Run `ags workspace list` to locate the private directory for a Git workspace. Leave its `.agent-studio/` private. It holds transcripts, tool data and any [call recordings](/agent-studio/guides/connect/#review-call-audio) you opt to save. [Back up your key separately or migrate an existing plaintext workspace](/agent-studio/guides/encryption/). Stop the server before backing up this directory. Run one server per workspace. To reopen, repeat only the serve command. Use **Settings → Preferences** for the starting view or theme.
 
 ## Troubleshooting
 

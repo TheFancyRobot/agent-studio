@@ -11,12 +11,12 @@ Keep the old application and its workspace together until you have verified the 
 
 1. Record the installed build or Git commit, enabled plugins and required provider settings. Keep the old installation available. Install the new build in a separate environment. See the [quickstart](/agent-studio/guides/quickstart/) for build steps.
 2. Wait for active runs, grading and publications to finish. Record a known run ID, a pinned baseline, an expected evaluation result and, if relevant, a recording you can play. If you use case plans, [record the original evidence](#check-an-existing-case-plan) while the old server is running. Then stop the server and any other writer.
-3. Back up the entire workspace on protected storage, including hidden files, `studio.yaml` and the complete `.agent-studio` directory. Preserve file permissions. A Git clone alone omits local evidence. For an encrypted workspace, [back up the recovery key](/agent-studio/guides/encryption/#back-up-and-recover) separately with the old build.
+3. Back up the entire workspace on protected storage, including hidden files, `studio.yaml` and the complete `.agent-studio` directory. For a [registered checkout](/agent-studio/guides/workspaces/#find-and-protect-your-evidence), also copy the entire private directory listed by `ags workspace list`. Preserve file permissions. A Git clone alone omits local evidence. For an encrypted workspace, [back up the recovery key](/agent-studio/guides/encryption/#back-up-and-recover) separately with the old build.
 4. Make a second, writable copy for the upgrade. Keep the original backup offline. Verify the application upgrade before changing how the workspace unlocks. Preserve the original key header for rollback, especially if the previous build predates passphrase support.
 
 ## Check the new build
 
-Use the new environment and the **writable copy**. Keep automated clients, schedulers and outbound integrations disconnected. A restored workspace can include saved credentials, queued approvals and earlier retry keys. Never start a new call to determine whether an old one completed.
+Use the new environment and the **writable copy**. For a registered checkout, use a separate `XDG_DATA_HOME` and [relink the copied registration](/agent-studio/guides/workspaces/#move-or-restore-a-checkout) inside that data home. Never relink the live registration for a rehearsal. Keep automated clients, schedulers and outbound integrations disconnected. A restored workspace can include saved credentials, queued approvals and earlier retry keys. Never start a new call to determine whether an old one completed.
 
 Block outbound access from the copy **before opening the browser**. If a saved account has no catalog or the catalog belongs to a different account revision, opening Studio can trigger provider discovery.
 

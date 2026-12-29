@@ -685,11 +685,16 @@ def ags():
 def main(*, quick_start=False):
     parser = argparse.ArgumentParser()
     subs = parser.add_subparsers(required=True, dest="cmd")
-    for name in ["init", "serve", "encrypt", "rotate-key", "backup-key", "set-passphrase"]:
+    for name in ["init", "serve", "open", "encrypt", "rotate-key", "backup-key", "set-passphrase"]:
         sub = subs.add_parser(name)
         default = None if name == "serve" and quick_start else Path(".")
         sub.add_argument("directory", nargs="?", default=default, type=Path)
         if name == "init":
+            sub.add_argument(
+                "--legacy",
+                action="store_true",
+                help="Create a non-Git workspace for older installations",
+            )
             sub.add_argument("--plaintext", action="store_true", help="Store evidence unencrypted")
             sub.add_argument(
                 "--examples", action="store_true", help="Include the two example booking scenarios"
@@ -711,6 +716,12 @@ def main(*, quick_start=False):
             sub.add_argument(
                 "--output", required=True, type=Path, help="New private key file outside workspace"
             )
+    workspace = subs.add_parser("workspace", help="Manage private checkout registrations")
+    actions = workspace.add_subparsers(required=True, dest="action")
+    actions.add_parser("list", help="List local checkout IDs and private storage paths")
+    relink = actions.add_parser("relink", help="Associate existing history with a moved checkout")
+    relink.add_argument("id")
+    relink.add_argument("directory", type=Path)
     subs.add_parser("keygen").add_argument("path", type=Path)
     team_keys.arguments(subs.add_parser("team-key", help="Manage service keys with psql"))
     team.arguments(subs.add_parser("team", help="Check team access or manage sign-in"))
@@ -761,9 +772,19 @@ def main(*, quick_start=False):
                 "Passphrase saved. Unset STUDIO_KEY_FILE to use it. Previous key backups remain valid."
             )
             return
+        if cmd == "workspace":
+            from .checkouts import relink, workspaces
+
+            if args["action"] == "list":
+                print(json.dumps(workspaces(), indent=2))
+            else:
+                relink(args["id"], args["directory"])
+            return
         if cmd == "init":
+            from .checkouts import initialize
             from .workspace import init
 
+            initialize(args["directory"], legacy=args["legacy"])
             init(args["directory"], plaintext=args["plaintext"], examples=args["examples"])
             return
         if cmd in {"encrypt", "rotate-key", "keygen", "backup-key"}:
@@ -786,7 +807,7 @@ def main(*, quick_start=False):
             else:
                 backup_key(args["directory"], args["output"])
             return
-        if cmd == "serve":
+        if cmd in {"open", "serve"}:
             import uvicorn
 
             from .api import create_app
@@ -803,6 +824,27 @@ def main(*, quick_start=False):
             if not (root / "studio.yaml").is_file():
                 parser.error("Run agent-studio init first")
             print(f"Opening workspace at {shlex.quote(str(root))}", flush=True)
+            if cmd == "open" and "STUDIO_PORT" not in os.environ:
+                import socket
+
+                with socket.socket() as listener:
+                    listener.bind(("127.0.0.1", 0))
+                    port = listener.getsockname()[1]
+                    os.environ["STUDIO_PORT"] = str(port)
+                    try:
+                        app = create_app(root, created_key=created_key)
+                        del created_key
+                        print(
+                            f"Open http://127.0.0.1:{port}/ · use STUDIO_PORT={port} for this checkout",
+                            flush=True,
+                        )
+                        config = uvicorn.Config(
+                            app, port=port, proxy_headers=False, access_log=False
+                        )
+                        uvicorn.Server(config).run(sockets=[listener])
+                    finally:
+                        os.environ.pop("STUDIO_PORT", None)
+                return
             app = create_app(root, created_key=created_key)
             del created_key
             uvicorn.run(

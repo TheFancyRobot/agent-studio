@@ -9,6 +9,10 @@ description: What Agent Studio protects, who can use credentials and what to che
 Studio binds to `127.0.0.1`. The local API has no user authentication or per-client permissions. A local process that can reach the port can read transcripts, download recordings, edit tests, change references and use or remove configured credentials. A label like `mcp` or `web` identifies the client’s claim, not a verified person. Keep the service off shared machines, tunnels, reverse proxies and public networks. Stop it when you finish.
 :::
 
+## Git workspaces
+
+Open only trusted local checkouts. New [Git workspaces](/agent-studio/guides/workspaces/) keep private data under a local registration. Keep this data home outside Git and accessible only to your account. A relink intentionally authorizes the selected checkout to reuse that evidence and account configuration. Separate services isolate stored data but inherit the settings in their launch environment. A loopback port is not an access control.
+
 ## Before enabling a real provider
 
 - Start with a fictional case and a separate, low-privilege test account. Set cost and duration limits with the provider. Check the destination, repetitions, simulated caller and tool integrations.

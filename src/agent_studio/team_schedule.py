@@ -98,7 +98,7 @@ def schedule(w, job, scope, spec, target, at, until, retain_days=None, plan=None
     prepare(w)
     if not time.time() < at < until:
         raise ValueError("Choose a future start and a later deadline.")
-    if target not in w.registry or digest(w.path.read_text()) != spec.revision:
+    if target not in w.registry or digest(w.read_project()) != spec.revision:
         raise ValueError("Check the configured target and published revision.")
     org, proj, env = scope
     approval = {

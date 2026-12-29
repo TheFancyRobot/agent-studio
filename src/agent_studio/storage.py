@@ -20,6 +20,8 @@ from cryptography.hazmat.primitives.asymmetric.mlkem import MLKEM1024PrivateKey
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.argon2 import Argon2id
 
+from .checkouts import exclusive, private_root
+
 HEADER = "mlkem1024"
 WRAPPED = b"AS-PASS-1"
 DEFAULT_STORE = "passphrase"
@@ -268,23 +270,21 @@ def _new_secret(root, folder, key_file):
 
 
 @contextmanager
-def locked(root):
-    fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
-    try:
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            raise ValueError("Workspace in use. Stop Studio first.") from None
+def locked(root, *, create=False):
+    root = root.resolve()
+    with exclusive(root) as locked_root, private_root(root, create=create) as state:
+        if not os.path.samestat(locked_root, root.lstat()):
+            raise ValueError("Checkout changed while opening the workspace.")
+        if state != root and (key := os.getenv("STUDIO_KEY_FILE")):
+            _outside(Path(key), state)
         for name in (".agent-studio", STAGING):
-            if (root / name).is_symlink():
+            if (state / name).is_symlink():
                 raise ValueError("Refusing linked evidence directory")
-        if (root / STAGING).exists():
+        if (state / STAGING).exists():
             raise ValueError(
                 "Interrupted migration. Check .agent-studio-staging before continuing."
             )
-        yield root / ".agent-studio"
-    finally:
-        os.close(fd)
+        yield state / ".agent-studio"
 
 
 def _connect(path, raw=None):
@@ -364,8 +364,8 @@ def _authenticate(db):
 
 
 @contextmanager
-def staged_history(root, *, plaintext=False):
-    stage = root / STAGING
+def staged_history(root, folder, *, plaintext=False):
+    stage = folder.parent / STAGING
     stage.mkdir(mode=0o700)
     try:
         raw, key, password = (
@@ -379,7 +379,7 @@ def staged_history(root, *, plaintext=False):
                 db.execute(AUDIO.format(""))
         yield stage, key
         if password is not None:
-            _offer(root / ".agent-studio", key[1], password)
+            _offer(folder, key[1], password)
     finally:
         if stage.exists():
             shutil.rmtree(stage)
@@ -387,9 +387,15 @@ def staged_history(root, *, plaintext=False):
 
 @contextmanager
 def storage(root, *, initial_key=None):
-    with locked(root) as folder:
+    with open_history(root, initial_key=initial_key) as (db, encrypted, _):
+        yield db, encrypted
+
+
+@contextmanager
+def open_history(root, *, initial_key=None):
+    with locked(root, create=True) as folder:
         if not folder.exists():
-            with staged_history(root) as (stage, created_key):
+            with staged_history(root, folder) as (stage, created_key):
                 stage.rename(folder)
         else:
             created_key = initial_key
@@ -399,7 +405,7 @@ def storage(root, *, initial_key=None):
         encrypted = key is not None
         del key
         with closing(db):
-            yield db, encrypted
+            yield db, encrypted, folder
 
 
 def set_passphrase(root):
@@ -431,6 +437,7 @@ def set_passphrase(root):
 def backup_key(root, output):
     _outside(output, root)
     with locked(root) as folder:
+        _outside(output, folder.parent)
         db, key = _open(root, folder)
         with closing(db):
             if key is None:
@@ -503,6 +510,7 @@ def _migrate(root, backup, *, rotate, key_file):
     """Publish only after reopening the copy and comparing it to the locked original."""
     _outside(backup, root)
     with locked(root) as folder:
+        _outside(backup, folder.parent)
         if (folder / HEADER).exists() != rotate:
             if rotate:
                 raise ValueError("Use encrypt to protect a plaintext workspace")
@@ -522,7 +530,7 @@ def _migrate(root, backup, *, rotate, key_file):
                     )
                 files.add(file)
         source, _ = _open(root, folder)
-        stage = root / STAGING
+        stage = folder.parent / STAGING
         with closing(source):
             source.execute("PRAGMA locking_mode=EXCLUSIVE")
             source.execute("BEGIN EXCLUSIVE")
@@ -555,6 +563,7 @@ def _migrate(root, backup, *, rotate, key_file):
             try:
                 if rotate and key_file:
                     _outside(key_file, root)
+                    _outside(key_file, folder.parent)
                     keygen(key_file)
                     sync_directory(key_file.parent)
                 raw, key, password = _new_secret(root, stage, key_file)
@@ -590,7 +599,7 @@ def _migrate(root, backup, *, rotate, key_file):
                     (backup / ".agent-studio").rename(folder)
                     raise
                 try:
-                    sync_directory(root)
+                    sync_directory(folder.parent)
                 except OSError:
                     raise ValueError(
                         "New encrypted history installed but directory sync failed. "
