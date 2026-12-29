@@ -66,7 +66,7 @@ jobs:
           export STUDIO_KEY_FILE="$lab/key"
           studio=.venv/bin/agent-studio
           "$studio" keygen "$STUDIO_KEY_FILE"
-          "$studio" init "$lab/workspace" --examples
+          "$studio" init "$lab/workspace" --examples --single-file
           "$studio" serve "$lab/workspace" >"$lab/service.log" 2>&1 &
           pid=$!
           trap 'kill "$pid" 2>/dev/null || true; wait "$pid" || true; rm -rf "$lab"' EXIT

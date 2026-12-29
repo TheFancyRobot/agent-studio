@@ -98,10 +98,10 @@ export STUDIO_TEAM_KEY_FILE="$HOME/clinic.key"
 worker=$(mktemp -d)
 export STUDIO_KEY_FILE="$worker/workspace.key"
 "$studio" keygen "$STUDIO_KEY_FILE"
-"$studio" init "$worker/workspace" --examples
+"$studio" init "$worker/workspace" --examples --single-file
 ```
 
-The `--examples` flag copies the bundled project into the fresh workspace. If the published revision differs, review the exact version in Git or a [private export](/agent-studio/reference/team-projects/#recover-a-previous-definition). Put the reviewed definition in the new worker’s `studio.yaml`. Keep the same workspace and keys for recovery. Do not open that workspace in another server.
+The two flags reproduce the bundled single-file project. For a [split checkout](/agent-studio/guides/workspaces/#edit-studio-definitions), use a separate trusted clone of the exact published revision in place of this initialization command. Give the worker a persistent private data home. If the published revision differs, review the exact version in Git or a [private export](/agent-studio/reference/team-projects/#recover-a-previous-definition). Put the reviewed definition in the new worker’s `studio.yaml`. Keep the same workspace and keys for recovery. Do not open that workspace in another server.
 
 Replace the sample job ID with the one you approved. Check the selection, target and tool effects before running. The worker uses its own configured target for the entire selection. A real provider can charge for calls and invoke deployed tools.
 

@@ -21,6 +21,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.argon2 import Argon2id
 
 from .checkouts import exclusive, private_root
+from .startup import has_definition
 
 HEADER = "mlkem1024"
 WRAPPED = b"AS-PASS-1"
@@ -515,7 +516,7 @@ def _migrate(root, backup, *, rotate, key_file):
             if rotate:
                 raise ValueError("Use encrypt to protect a plaintext workspace")
             raise ValueError("Workspace already encrypted")
-        if not (root / "studio.yaml").is_file() or not (folder / DATABASE).is_file():
+        if not has_definition(root) or not (folder / DATABASE).is_file():
             raise ValueError("No existing workspace history")
         files = set()
         for file in folder.iterdir():

@@ -1,0 +1,15 @@
+version: 1
+name: Repair desk
+providers:
+  phone:
+    type: vapi
+    root: services/phone
+    environments:
+      dev:
+        org: sandbox
+        paths:
+          assistants: prompts/**/*.md
+studio:
+  root: testing
+  paths:
+    scenarios: journeys/

@@ -23,7 +23,7 @@ New workspaces open on **Create your first scenario** with no scenarios or suite
 
 ### Choose a workspace
 
-With no path, `ags serve` opens the current directory if it contains `studio.yaml`. Otherwise it opens the default workspace at `~/.local/share/agent-studio/workspace`. If `XDG_DATA_HOME` is an absolute directory, Studio uses that location in place of `~/.local/share`. The directories at the data home, Agent Studio, and workspace levels must belong to you. Only your account may write to the first two or access the workspace. The Agent Studio directory and workspace must be actual directories. The server prints the path it opened.
+With no path, `ags serve` opens the current directory if it contains `studio.config.yml` or `studio.yaml`. Otherwise it opens the default workspace at `~/.local/share/agent-studio/workspace`. If `XDG_DATA_HOME` is an absolute directory, Studio uses that location in place of `~/.local/share`. The directories at the data home, Agent Studio, and workspace levels must belong to you. Only your account may write to the first two or access the workspace. The Agent Studio directory and workspace must be actual directories. The server prints the path it opened.
 
 New workspaces use Git and store private evidence outside the checkout. [Open multiple workspaces or reconnect a moved checkout](/agent-studio/guides/workspaces/). Existing workspaces keep their history in place.
 
@@ -93,7 +93,7 @@ In the optional [team review](/agent-studio/reference/team-jobs/#review-a-shared
 
 ## Keep your evidence
 
-Commit `studio.yaml` to your project. Run `ags workspace list` to locate the private directory for a Git workspace. Leave its `.agent-studio/` private. It holds transcripts, tool data and any [call recordings](/agent-studio/guides/connect/#review-call-audio) you opt to save. [Back up your key separately or migrate an existing plaintext workspace](/agent-studio/guides/encryption/). Stop the server before backing up this directory. Run one server per workspace. To reopen, repeat only the serve command. Use **Settings → Preferences** for the starting view or theme.
+Commit `studio.config.yml` and the [mapped project files](/agent-studio/guides/workspaces/#edit-studio-definitions) or your existing `studio.yaml`. Run `ags workspace list` to locate the private directory for a Git workspace. Leave its `.agent-studio/` private. It holds transcripts, tool data and any [call recordings](/agent-studio/guides/connect/#review-call-audio) you opt to save. [Back up your key separately or migrate an existing plaintext workspace](/agent-studio/guides/encryption/). Stop the server before backing up this directory. Run one server per workspace. To reopen, repeat only the serve command. Use **Settings → Preferences** for the starting view or theme.
 
 ## Troubleshooting
 
@@ -101,6 +101,6 @@ Commit `studio.yaml` to your project. Run `ags workspace list` to locate the pri
 - **Port in use**. Set `STUDIO_PORT=8766` in the environment of the server and every client. Visit the corresponding local port.
 - **Unsafe default workspace location**. Inspect the directory named in the error. Check ownership, group and other permissions, and any symbolic links. Studio leaves an existing directory unchanged. A stricter `umask` affects newly created directories only.
 - **Project already exists**. The initialization command refuses to overwrite a definition. Start the server with the existing directory.
-- **Invalid project**. Correct `studio.yaml` in your text editor. Check the [schema guide](/agent-studio/reference/definitions/) for required fields.
+- **Invalid project**. Correct the indicated file in your text editor. Run `ags workspace inspect PATH` to verify repository mappings. Check the [schema guide](/agent-studio/reference/definitions/) for required fields.
 
 Next, [control a run with an agent](/agent-studio/guides/automation/) or [write your own checks](/agent-studio/guides/write-a-test/).

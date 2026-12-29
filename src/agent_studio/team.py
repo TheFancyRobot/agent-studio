@@ -8,6 +8,7 @@ from datetime import date
 from pathlib import Path
 from uuid import UUID
 
+from .startup import has_definition
 from .storage import sync_directory, write_private
 
 JOB_ACTIONS = ("submit", "status", "trace", "cancel", "recent")
@@ -82,7 +83,7 @@ def connect(service="agent-studio-team"):
 
 
 def require_private_location(output):
-    if any((p / ".git").exists() or (p / "studio.yaml").exists() for p in output.resolve().parents):
+    if any((p / ".git").exists() or has_definition(p) for p in output.resolve().parents):
         raise ValueError("Choose a private location outside Git and Studio workspaces.")
 
 

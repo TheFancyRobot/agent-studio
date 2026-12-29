@@ -1,15 +1,15 @@
 ---
 title: Project file and checks
-description: Define scenarios, simulations, repeated trials and suites in studio.yaml.
+description: Define scenarios, simulations, repeated trials and suites in YAML.
 ---
 
-The **Edit** form rewrites the project in normalized YAML. It removes comments. Use **Project YAML** to preserve hand-written formatting. Only the active editor is saved. A revision mismatch means someone changed the file after the editor opened. Copy your draft, close the editor, reload and reapply it to the new version.
+New Git projects use [separate Studio files](/agent-studio/guides/workspaces/#edit-studio-definitions). The examples below show their combined project in the editor and API. For a single `studio.yaml`, the **Edit** form rewrites normalized YAML and removes comments. Use **Project YAML** to preserve hand-written formatting in single-file mode. Only the active editor is saved. A revision mismatch means someone changed the file after the editor opened. Copy your draft, close the editor, reload and reapply it to the new version.
 
 Use [mock tool responses](/agent-studio/guides/mocks/) to test a local agent against fixed results.
 
 ## Empty project
 
-New local workspaces start with this definition. The project name is stored in the file. The application header shows **Agent Studio**.
+New local workspaces start with this definition. The default name comes from the workspace configuration or single-file project. The application header shows **Agent Studio**.
 
 ```yaml
 version: 1

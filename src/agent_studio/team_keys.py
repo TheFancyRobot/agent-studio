@@ -8,6 +8,7 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 from .storage import read_private, sync_directory, write_private
+from .team import require_private_location
 
 
 def arguments(parser):
@@ -93,8 +94,7 @@ def execute(operation, organization=None, **args):
     if not 1 <= args["hours"] <= 8760:
         raise ValueError("Choose a lifetime between 1 and 8760 hours.")
     output = args["output"]
-    if any((p / ".git").exists() or (p / "studio.yaml").exists() for p in output.resolve().parents):
-        raise ValueError("Choose a private location outside Git and Studio workspaces.")
+    require_private_location(output)
     key_id = uuid4()
     token = f"ast_{key_id.hex}_{secrets.token_hex(32)}".encode()
     write_private(output, token)

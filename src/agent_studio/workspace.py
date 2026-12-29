@@ -7,7 +7,7 @@ import re
 import stat
 import tempfile
 import time
-from contextlib import ExitStack, nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext
 from copy import copy, deepcopy
 from difflib import unified_diff
 from importlib.metadata import PackageNotFoundError
@@ -30,8 +30,10 @@ from .adapters import (
     voice_requirements,
 )
 from .cases import Datasets, TraceSource, materialize
+from .definitions import Definitions, file_diff, new_files, verify_split
 from .evaluation import InferenceError, calibration, evaluate, now, score
 from .integrations import Integration, managed_roles
+from .layouts import CONFIG, SINGLE, discover
 from .plugins import RolePlugin, load_role
 from .providers import Account, CatalogEntry, Hosted, HostedTargetError, profile_names
 from .schema import Project, Scenario, digest, parse
@@ -57,6 +59,7 @@ from .verification import (
     voice_timing_comparison,
 )
 from .voice_worker import CallTransportError, HostedCall, PcmCall, VapiCall, VoiceProcess
+from .worktree import PreviewTree, Tree
 
 MAX_AUDIO_BYTES = 128 * 1024 * 1024
 SIP_WARNING = "The SIP call may still be active. Check the carrier and end the call if needed."
@@ -87,35 +90,44 @@ def _caller(events, turn, text):
     events.append(caller)
 
 
-def init(root, *, plaintext=False, examples=False):
+@contextmanager
+def _single_file(root, source):
+    definition = root / SINGLE
+    with tempfile.NamedTemporaryFile(dir=root) as draft:
+        draft.write(source.encode())
+        draft.flush()
+        os.link(draft.name, definition)
+        try:
+            yield
+        except BaseException:
+            if definition.exists() and definition.samefile(draft.name):
+                definition.unlink()
+            raise
+
+
+def init(root, *, plaintext=False, examples=False, split=False):
     root.mkdir(parents=True, exist_ok=True)
-    definition = root / "studio.yaml"
+    root = root.resolve()
     with locked(root, create=True) as folder:
-        if os.path.lexists(definition) or folder.exists():
+        if any(os.path.lexists(root / p) for p in (SINGLE, CONFIG)) or folder.exists():
             raise ValueError("Workspace already exists")
-        checkout = checkouts.identity_of(root.resolve())
-        with (
-            staged_history(root, folder, plaintext=plaintext) as (stage, created_key),
-            tempfile.NamedTemporaryFile(dir=root) as draft,
-        ):
-            if checkouts.identity_of(root.resolve()) != checkout:
+        checkout = checkouts.identity_of(root)
+        source = Path(__file__).with_name("studio.yaml").read_text() if examples else EMPTY_PROJECT
+        with staged_history(root, folder, plaintext=plaintext) as (stage, created_key):
+            if checkouts.identity_of(root) != checkout:
                 raise ValueError("Checkout changed during initialization. Check the workspace.")
-            draft.write(
-                Path(__file__).with_name("studio.yaml").read_bytes()
-                if examples
-                else EMPTY_PROJECT.encode()
-            )
-            draft.flush()
-            os.link(draft.name, definition)
-            try:
+            if split:
+                tree = Tree(root, checkout)
+                files = tree.edit(new_files(tree, parse(source)))
+            else:
+                files = _single_file(root, source)
+            with files:
                 stage.rename(folder)
-                checkouts.add_ignore_rules(root)
-            except BaseException:
-                if not stage.exists():
+                try:
+                    checkouts.add_ignore_rules(root)
+                except BaseException:
                     folder.rename(stage)
-                if definition.exists() and definition.samefile(draft.name):
-                    definition.unlink()
-                raise
+                    raise
         return created_key
 
 
@@ -856,11 +868,30 @@ class Workspace:
             option["launch_issue"] = issue
         return option
 
+    def definitions(self, *, detect=False):
+        if not os.path.lexists(self.path.parent / CONFIG) and not detect:
+            return None
+        if self.checkout is None or checkouts.repository(self.path.parent) != self.path.parent:
+            raise ValueError("Open studio.config.yml at the root of a Git checkout.")
+        tree = Tree(self.path.parent, self.checkout)
+        text = tree.read(CONFIG, optional=detect)
+        return Definitions(tree, text if text is not None else discover(tree))
+
+    def resources_catalog(self):
+        return self.definitions(detect=True).catalog()
+
     def read_project(self):
+        if definitions := self.definitions():
+            return definitions.source
         return checkouts.read_definition(self.path, self.checkout)
 
     def project(self):
-        source = self.read_project()
+        definitions = self.definitions()
+        source = (
+            definitions.source
+            if definitions
+            else checkouts.read_definition(self.path, self.checkout)
+        )
         project = parse(source)
         resolved_callers = {
             id: {
@@ -890,6 +921,7 @@ class Workspace:
             "accounts": list(self.accounts.values()),
             "inference_keys": self.inference_keys,
             "source": source,
+            **({"split": True} if definitions and not definitions.layout.studio.file else {}),
             "revision": digest(source),
             "rejudge_revision": self.rejudge_revision(source),
             "definition": project.model_dump(exclude_none=True),
@@ -946,16 +978,29 @@ class Workspace:
                 allow_unicode=True,
             )
         proposed = parse(source)
-        current = self.read_project()
+        definitions = self.definitions()
+        current = (
+            definitions.source
+            if definitions
+            else checkouts.read_definition(self.path, self.checkout)
+        )
         if digest(current) != revision:
             raise ValueError("The file changed. Reload before saving.")
-        return current, source, proposed
+        if definitions:
+            definitions.catalog()
+        return current, source, proposed, definitions
 
     def preview(self, revision, source, definition):
-        current, draft, proposed = self._draft(revision, source, definition)
+        current, draft, proposed, definitions = self._draft(revision, source, definition)
         # Bound sequence matching for large or highly repetitive project files.
         diff = None
-        if current == draft:
+        files = None
+        if definitions and not definitions.layout.studio.file:
+            changes = definitions.changes(proposed)
+            draft = verify_split(PreviewTree(definitions.tree, changes), proposed)
+            files = [str(path) for path in changes]
+            diff = file_diff(changes)
+        elif current == draft:
             diff = ""
         elif current.count("\n") + draft.count("\n") <= 4000:
             diff = "\n".join(
@@ -964,6 +1009,8 @@ class Workspace:
                 )
             )
         result = {"source": draft, "diff": diff}
+        if files is not None:
+            result["files"] = files
         if current != draft:
             try:
                 previous = parse(current)
@@ -976,17 +1023,36 @@ class Workspace:
         return result
 
     def save(self, revision, source, definition):
-        _, source, _ = self._draft(revision, source, definition)
-        # Only legacy non-Git projects allow linked definitions.
-        path = self.path if self.checkout else self.path.resolve()
+        _, source, proposed, definitions = self._draft(revision, source, definition)
+        if definitions and not definitions.layout.studio.file:
+            changes = definitions.changes(proposed)
+            expected = verify_split(PreviewTree(definitions.tree, changes), proposed)
+            if digest(self.read_project()) != revision:
+                raise ValueError("The file changed. Reload before saving.")
+            with definitions.tree.edit(changes):
+                if verify_split(Tree(self.path.parent, self.checkout), proposed) != expected:
+                    raise ValueError("The project changed during save. Check the checkout.")
+                return self.project()
+        if self.checkout:
+            tree = Tree(self.path.parent, self.checkout)
+            original = tree.read(SINGLE)
+            if digest(original.replace("\r\n", "\n").replace("\r", "\n")) != revision:
+                raise ValueError("The file changed. Reload before saving.")
+            with tree.edit({SINGLE: (original, source)}):
+                if saved := self.definitions():
+                    if not saved.layout.studio.file:
+                        raise ValueError("The project layout changed. Reload before saving.")
+                    saved.catalog()
+                sync_directory(self.path.parent)
+                return self.project()
+        # Legacy non-Git projects can edit a linked definition in place.
+        path = self.path.resolve()
         with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False) as f:
             try:
                 f.write(source)
                 f.flush()
                 os.fchmod(f.fileno(), stat.S_IMODE(path.lstat().st_mode))
                 os.fsync(f.fileno())
-                if self.checkout and digest(self.read_project()) != revision:
-                    raise ValueError("The file changed. Reload before saving.")
                 os.replace(f.name, path)
             except BaseException:
                 os.unlink(f.name)

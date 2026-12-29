@@ -1,0 +1,9 @@
+id: reminder
+name: Ask about the repair appointment
+target: demo
+turns:
+  - When is my repair appointment?
+checks:
+  - name: Gives the appointment time
+    kind: contains
+    expect: Thursday at 10

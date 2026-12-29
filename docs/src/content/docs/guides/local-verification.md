@@ -11,7 +11,7 @@ This exercise proves the local text workflow with a real judge. It makes no phon
 
 1. Set up [the example workspace](/agent-studio/guides/quickstart/#try-the-examples) at `../booking-lab` with `uv run --locked ags init ../booking-lab --examples`. Start it with `uv run --locked --extra voice ags serve ../booking-lab`, complete the quickstart and stop the Studio server. Keep the same unlock method when restarting.
 2. Have Ollama serving `qwen2.5:7b` locally at port 11434. Check the installed tag with `ollama list`. A different model can produce different judgments. Install the [example plugin](/agent-studio/reference/plugins/) before disconnecting from external networks.
-3. In **Reschedule an appointment**, keep the original checks and append this item to its `checks` list in `../booking-lab/studio.yaml`. Match the indentation of the other checks.
+3. In **Reschedule an appointment**, keep the original checks and append this item to its `checks` list in `../booking-lab/studio/scenarios/reschedule.yaml` (or `studio.yaml` for a single-file project). Match the indentation of the other checks.
 
 ```yaml
 - name: Confirm day

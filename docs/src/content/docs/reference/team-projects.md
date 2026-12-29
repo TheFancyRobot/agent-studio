@@ -1,6 +1,6 @@
 ---
 title: Store encrypted team project versions
-description: Publish a reviewed studio.yaml file, compare revisions and recover a previous version without replacing a workspace.
+description: Publish a reviewed Studio project, compare revisions and recover a previous version without replacing a workspace.
 ---
 
 Use the operator CLI to keep encrypted, versioned copies of a project definition in the team database. Each organization, project and environment has its own version sequence. Git remains the source for editing. This exercise does not upload credentials, evidence, recordings or any other workspace files. Only operators can export source. You can enable a [read-only catalog](#show-the-published-catalog) separately.
@@ -21,7 +21,9 @@ This example uses a temporary directory for a disposable database. Keep a durabl
 
 ## Publish and verify a version
 
-Start with the fictional scheduling example. Review the **entire** source first, including comments. Never include secrets or customer data. The command preserves the exact file, including comments and line endings.
+For [split definitions](/agent-studio/guides/workspaces/#edit-studio-definitions), pass the Git checkout directory as `--source`. Studio publishes the assembled Studio YAML, including its source fingerprint. Verify its revision against the worker’s `project` output. Provider files and configuration stay in Git. Keep the original checkout to recover individual files and comments. Export returns the combined definition.
+
+Start with the single-file fictional scheduling example. Review the **entire** source first, including comments. Never include secrets or customer data. The command preserves the exact file, including comments and line endings.
 
 ```sh
 cp src/agent_studio/studio.yaml "$private/example.yaml"

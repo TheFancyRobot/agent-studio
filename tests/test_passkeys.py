@@ -766,7 +766,7 @@ async def verify_jobs(agent, studio, flags, target, catalog, lab, client, auth):
         assert "Agent tests" not in r.stdout + r.stderr
         return r.stdout
 
-    await run("init", workspace, "--examples")
+    await run("init", workspace, "--examples", "--single-file")
     submit = [
         "team",
         "submit",

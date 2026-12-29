@@ -107,9 +107,14 @@ def editor_text(data):
 def publish(db, cipher, scope, source, expected):
     if not 0 <= expected < 2**63 - 1:
         raise ValueError("Expected version must be zero or a positive integer.")
-    with source.open("rb") as stream:
-        data = stream.read(1024001)
     try:
+        if source.is_dir():
+            from .definitions import read_checkout
+
+            data = read_checkout(source).encode("utf-8")
+        else:
+            with source.open("rb") as stream:
+                data = stream.read(1024001)
         project = parse(editor_text(data))
     except Exception:  # noqa: BLE001 - YAML constructors can echo source in non-YAMLError exceptions.
         raise ValueError(

@@ -7,7 +7,7 @@ from uuid import uuid4
 import pytest
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from agent_studio import storage, team, team_jobs
+from agent_studio import checkouts, storage, team, team_jobs
 from agent_studio.cases import DatasetCommit, DatasetImport, PlanSelection
 from agent_studio.workspace import Workspace, init
 
@@ -66,12 +66,16 @@ def test_uncertain_claim_never_dispatches(tmp_path, monkeypatch):
         w.resources.close()
 
 
-def test_recovery_keeps_first_verdict_after_rejudge(tmp_path, monkeypatch):
+@pytest.mark.parametrize("split", [False, True])
+def test_recovery_keeps_first_verdict_after_rejudge(tmp_path, monkeypatch, split):
     key = tmp_path / "secret"
     storage.keygen(key)
     monkeypatch.setenv("STUDIO_KEY_FILE", str(key))
     path = tmp_path / "workspace"
-    init(path, examples=True)
+    if split:
+        monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "state"))
+        checkouts.initialize(path)
+    init(path, examples=True, split=split)
     w = Workspace(path)
     spec = team_jobs.Submission(version=1, revision=w.project()["revision"], selection="confirm")
 
@@ -79,7 +83,8 @@ def test_recovery_keeps_first_verdict_after_rejudge(tmp_path, monkeypatch):
         first = await team_jobs.execute(w, "team/key", spec, "demo-fixed", False, lambda: None)
         assert first.results[0].verdict == "pass"
         (id,) = w.db.execute("SELECT id FROM runs").fetchone()
-        w.path.write_text(w.path.read_text().replace("Thursday at 10", "never matches"))
+        file = path / "studio/scenarios/confirm.yaml" if split else w.path
+        file.write_text(file.read_text().replace("Thursday at 10", "never matches"))
         w.rejudge(id)
         await w.jobs[id]
         assert w.get(id)["verdict"] == "fail"

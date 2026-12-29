@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from agent_studio import team, team_projects
+from agent_studio import checkouts, definitions, team, team_projects
 from agent_studio.schema import digest
 
 
@@ -115,6 +115,18 @@ def test_operator_project_history(monkeypatch):
     assert not (lab / "unverified").exists()
     source.write_bytes(data)
     run(*save, "2", expected=2)
+
+    checkout = lab / "git-project"
+    checkouts.initialize(checkout)
+    (checkout / "studio.yaml").write_bytes(data)
+    preview = definitions.split_checkout(checkout)
+    definitions.split_checkout(checkout, preview["revision"])
+    with team.connect("agent-studio") as db:
+        db.execute("INSERT INTO studio.environments VALUES ('lab','desk','split')")
+    published = run("publish", "lab", "desk", "split", "--source", checkout, "--expected", "0")
+    assert published == {"version": 1, "revision": digest(definitions.read_checkout(checkout))}
+    assert run("export", "lab", "desk", "split", "--output", lab / "joined") == published
+    assert (lab / "joined").read_text() == definitions.read_checkout(checkout)
 
     # Race two first writers against the same empty environment.
     from concurrent.futures import ThreadPoolExecutor

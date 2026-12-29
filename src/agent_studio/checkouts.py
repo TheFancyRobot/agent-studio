@@ -138,7 +138,7 @@ def read_definition(path, identity):
 def _validate_checkout(root):
     if git(root, "rev-parse", "--is-inside-work-tree", "--show-prefix") != b"true\n\n":
         raise ValueError("Choose the root of a Git checkout.")
-    if (root / "studio.yaml").is_symlink():
+    if any((root / name).is_symlink() for name in ("studio.yaml", "studio.config.yml")):
         raise ValueError("Refusing a linked project definition in a checkout.")
 
 
