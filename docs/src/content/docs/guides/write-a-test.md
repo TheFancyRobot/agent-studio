@@ -111,7 +111,7 @@ Start with a dedicated test agent that has no external actions, transfers or web
 
 A failed check leaves the remaining cases scheduled. An execution error, failed cleanup or cancellation of an active run stops the rest of a plan that includes configured agents. Open the affected run and verify any uncertain session in the provider dashboard before starting another plan. If a preview goes stale, review the new settings and preview again.
 
-For team use, a worker operator can approve [one private case dataset](/agent-studio/reference/team-jobs/#run-a-private-case-dataset) for a queued template. The worker keeps the case data and can share results by row number.
+For team use, a worker operator can approve [one private case dataset](/agent-studio/reference/team-jobs/#run-a-private-case-dataset) for a queued template. For [configured agents](/agent-studio/reference/team-jobs/#approve-cases-for-a-configured-agent), the operator reviews the resolved cases and confirms the attempt count in a private terminal. The agent receives the test requests. Team summaries identify the target and report results by row number.
 
 ## Curate a saved failure into a case
 

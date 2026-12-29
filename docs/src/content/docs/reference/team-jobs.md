@@ -118,7 +118,7 @@ To make a job eligible for [local cleanup](#expire-local-worker-history), choose
 
 ## Run a private case dataset
 
-Only the worker operator can select cases. A team member queues one published scenario. The operator can run that template against one exact worker-local dataset revision and one built-in mock text target, `demo` or `demo-fixed`. Use a separate job for a second target. Suites, audio, simulated callers, model checks and external evaluators are unavailable for case jobs.
+Only the worker operator can select cases. A team member queues one published scenario. The operator chooses one exact worker-local dataset revision and one target per job. Start with a built-in mock, `demo` or `demo-fixed`. For a configured voice or chat agent, [review the external attempts](#approve-cases-for-a-configured-agent) at the worker. Use a separate job for a second target. Case jobs exclude suites, simulated callers, interruptions, acoustic conditions, decision prefixes, model checks and external evaluators.
 
 1. In the dedicated workspace, follow the [booking case example](/agent-studio/guides/write-a-test/#run-a-versioned-set-of-cases) through **Save revision**. Preview the resolved rows for one target without starting the plan. Check each caller turn and expectation in order. Copy the full revision from [`dataset_preview` or `datasets`](/agent-studio/guides/automation/#case-datasets-and-launch-plans). Stop the workspace server.
 2. Have the operator [publish the reviewed template](/agent-studio/reference/team-projects/#publish-and-verify-a-version) from this workspace. Queue `reschedule` at that version. Review the job ID, template and repeat count. The worker uses the published number of attempts for each row. Up to 100 total attempts can run, one at a time.
@@ -131,14 +131,25 @@ Only the worker operator can select cases. A team member queues one published sc
      --dataset booking-days --dataset-revision "$revision"
    ```
 
-Expect two passes. The labels `case-row-1` and `case-row-2` refer to the saved preview in case ID order, starting at one. For example, `day-10` sorts before `day-2`. Row positions can change between revisions. To compare matching cases, use the worker’s local launch history. With [summary sharing](#set-an-organizations-sharing-policy), readers can see row positions and outcomes. The dataset name, revision, case IDs, values and tags stay on the worker. For a [redacted trace](#share-a-redacted-trace), use the shared label such as `--scenario case-row-2`.
+Expect two passes. The labels `case-row-1` and `case-row-2` refer to the saved preview in case ID order, starting at one. For example, `day-10` sorts before `day-2`. Row positions can change between revisions. To compare matching cases, use the worker’s local launch history. With [summary sharing](#set-an-organizations-sharing-policy), readers can see the target key, row positions and outcomes. The summary omits the dataset name, revision, case IDs, values and tags. For a [redacted trace](#share-a-redacted-trace), use the shared label such as `--scenario case-row-2`.
 
-To schedule, add [both window options](#schedule-one-worker-approval). Check the dataset and exact revision in `team scheduled`. For recovery, keep both dataset options, remove the window options and append `--recover`. Changing the dataset or revision fails. Finish or remove pending case approvals before downgrading the worker. Expiring the runs leaves the source dataset in the encrypted workspace.
+To schedule a mock case job, add [both window options](#schedule-one-worker-approval). Check the dataset and exact revision in `team scheduled`. For recovery, keep both dataset options, remove the window options and append `--recover`. Changing the dataset or revision fails. Finish or remove pending case approvals before downgrading the worker. Expiring the runs leaves the source dataset in the encrypted workspace.
 
 If the worker reports **Job state unconfirmed**, check the original job ID. Two local tests interrupted the connection after PostgreSQL saved a change.
 
 - **Running.** After confirming the original worker stopped, [recover on that worker](#recover-without-repeating-a-call). In the first test the worker lost the response to its claim. Studio had staged 12 rows but started no attempts. Recovery kept all 12 run IDs and reported each row as an execution error with an inconclusive verdict.
 - **Finished.** Read the saved result. In a second test the database committed the result before the connection dropped. The worker kept the 12 runs without scheduling local expiry, even with `--retain-days 1`. A repeat approval and a recovery attempt both refused to run. Follow the [worker retention guidance](#expire-local-worker-history) and account for that local history separately.
+
+### Approve cases for a configured agent
+
+Use a private interactive terminal. The preview prints resolved cases to standard error. Keep terminal recordings off. Each attempt can send data to the agent and speech services, incur charges and trigger deployed tools.
+
+1. In the encrypted worker workspace, prepare the [two fictional day requests](/agent-studio/guides/write-a-test/#test-a-configured-agent-with-saved-cases) with a dedicated test agent. Check costs, tools and retention. Copy the exact target key from `targets` in `agent-studio project` while serving this workspace locally. Choose the named agent. A saved account alias or active SIP call cannot run a case plan. Stop the local server before starting the worker.
+2. Publish the reviewed template and queue it once. Use the [case command](#run-a-private-case-dataset) with the new job ID, template selection, target key and exact dataset revision. Omit the scheduling options.
+3. Check the organization, project, environment, published version, summary sharing, target, speech profiles, turns and checks. Multiply rows by the template’s repeat count. For two rows and one attempt each, type `start 2` only if you approve both attempts. Press Enter with no text to decline. The queue stays available for cancellation while you decide. The worker checks the job, sharing and local preview again before dispatch.
+4. Check execution and verdict separately. A failed assertion allows the next case to run. An execution error or uncertain cleanup stops the remaining rows. Check the provider record before starting another job. For an unconfirmed result, [recover the original job](#recover-without-repeating-a-call) with the same target and dataset options. Recovery reads existing evidence without another approval or call.
+
+A local PostgreSQL rehearsal ran two Retell web calls and two chats. Each pair passed. In a separate test, the first chat answered correctly and Retell accepted the end request. The test discarded that acknowledgement. Studio kept the passing answer, recorded an execution error and cancelled the second row. Retell confirmed the first chat had ended. After the database rejected each job’s final result, recovery kept the original rows without contacting the removed agents.
 
 ## Schedule one worker approval
 
