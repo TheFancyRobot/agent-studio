@@ -44,7 +44,7 @@ For a [Retell web call](/agent-studio/guides/retell/), enter `retell-v2` if you 
 
 For a [Vapi web call](/agent-studio/guides/vapi/#check-the-call-version), enter `vapi-assistant-v2` or `vapi-squad-v2` for version 2 of the corresponding target. Use the label for the selected target only. A squad version does not identify an individual member’s version.
 
-The label never selects a version or prevents a call. Compare **Provider version** with **Reported version** on each attempt. A difference means you tested another version. Other labels such as `staging-42` have no automatic comparison.
+The label never selects a version or prevents a call. Check **Provider version** on each attempt. Studio compares numbered labels only for the same provider and target type. **Differs from reported deployment** means the call ran a different version than expected. A Vapi assistant label on a squad call or a custom label such as `staging-42` leaves the comparison blank.
 
 The provider number identifies the agent or squad version at call setup. It cannot establish which commit was deployed or whether an editable version changed. The project revision still identifies the test definition. Version labels do not affect verdicts or authorize a merge. Keep secrets and customer identifiers out of these fields. They appear in plain text in downloaded comparisons.
 
