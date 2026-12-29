@@ -466,3 +466,31 @@ def test_inspection_does_not_echo_invalid_values(repo, monkeypatch, capsys):
     output = capsys.readouterr()
     assert not output.out and "private-marker" not in output.err
     assert "scenarios.0" in output.err and "Traceback" not in output.err
+
+
+def test_dropping_all_scenarios_cannot_erase_dual_owned_files(repo):
+    init(repo, examples=True, split=True)
+    put(
+        repo,
+        CONFIG,
+        """version: 1
+name: Help
+providers:
+  support:
+    type: vapi
+    environments:
+      dev:
+        paths: {evals: studio/scenarios/}
+""",
+    )
+    w = Workspace(repo)
+    try:
+        before = snapshot(repo)
+        current = w.project()
+        empty = {"version": 1, "project": "Help", "scenarios": []}
+        for action in (w.preview, w.save):
+            with pytest.raises(ValueError, match="Overlapping"):
+                action(current["revision"], None, empty)
+        assert snapshot(repo) == before
+    finally:
+        w.resources.close()

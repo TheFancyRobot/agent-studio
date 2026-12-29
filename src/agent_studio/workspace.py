@@ -986,6 +986,8 @@ class Workspace:
         )
         if digest(current) != revision:
             raise ValueError("The file changed. Reload before saving.")
+        if definitions:
+            definitions.catalog()
         return current, source, proposed, definitions
 
     def preview(self, revision, source, definition):
@@ -1033,8 +1035,6 @@ class Workspace:
                 return self.project()
         if self.checkout:
             tree = Tree(self.path.parent, self.checkout)
-            if definitions:
-                definitions.catalog()
             original = tree.read(SINGLE)
             if digest(original.replace("\r\n", "\n").replace("\r", "\n")) != revision:
                 raise ValueError("The file changed. Reload before saving.")
