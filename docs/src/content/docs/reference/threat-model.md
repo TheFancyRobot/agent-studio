@@ -41,6 +41,10 @@ New workspaces use [SQLCipher page protection](https://www.zetetic.net/sqlcipher
 
 Unencrypted workspaces require [explicit consent](/agent-studio/guides/encryption/#plaintext-labs) to save credentials. Any local client can change that preference. An explicit plaintext request header prevents accidental imports from clients expecting encryption. It provides no access control. Plaintext histories and migration backups can contain readable, reusable keys. Treat the entire workspace directory as trusted input. Review model and speech destinations before running imported tests. Encryption does not cover exported WAVs, process memory, clipboard data, shell output, operating system swap or provider copies. A crash can leave a temporary macOS synthesis file. Removing a recording does not erase the transcript.
 
+### Someone can read the terminal
+
+`ags serve` and `agent-studio serve` disable HTTP access logs. This keeps request paths and query strings such as run IDs, owner searches and change references out of routine server output. Startup messages still identify the workspace. Protect terminal history, error reports and any logs kept by clients, proxies or custom servers. Upgrading leaves earlier logs untouched.
+
 ### A website or local program tries to drive Studio
 
 The service checks the Host header and browser origin, rejects cross-site requests and requires JSON for writes. These protections reduce unwanted browser requests. A local program can make requests directly. Browser extensions with access to the page and an already compromised account remain trusted by necessity. The server does not distinguish who clicked a button. Use a dedicated OS account or isolated test machine for sensitive work.
@@ -99,7 +103,7 @@ Run the [contributor checks](https://github.com/TheFancyRobot/agent-studio/blob/
 
 | Boundary | Regression coverage |
 | --- | --- |
-| Requests and untrusted definitions | `tests/test_studio.py` covers request guards, project validation and citation checks. |
+| Requests and untrusted definitions | `tests/test_studio.py` covers request guards, project validation and citation checks. `tests/test_startup.py` checks both local server commands with access logging off. |
 | Storage and recovery | `tests/test_storage.py` covers wrong keys, damaged pages, migration interruption and recovery. |
 | Provider access | `tests/test_accounts.py` and `tests/test_inference_keys.py` cover replacement, redaction, overrides and removal. |
 | Agent side effects | `tests/test_mocks.py` covers refusal of unsupported or partial overrides. `tests/test_pcm.py` checks redirect refusal. |
