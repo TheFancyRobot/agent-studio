@@ -257,8 +257,11 @@ def test_reject_escape_ambiguous_mappings_and_hardlinks(repo):
         definitions.inspect_checkout(repo)
 
 
-def test_equivalent_unicode_paths_cannot_have_two_owners(repo):
-    first, second = "café.yaml", "cafe\u0301.yaml"
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [("café.yaml", "cafe\u0301.yaml"), ("α\u0345\u0300.yaml", "α\u0300\u0345.yaml")],
+)
+def test_equivalent_unicode_paths_cannot_have_two_owners(repo, first, second):
     put(
         repo,
         first,

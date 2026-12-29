@@ -15,8 +15,8 @@ DATA = YAML | {".json", ".md", ".toml", ".ts"}
 
 
 def path_key(path):
-    # A checkout can move between case-sensitive and normalization-insensitive volumes.
-    return normalize("NFC", str(path).casefold())
+    # Order combining marks before folding. Some marks fold into letters (e.g. U+0345).
+    return normalize("NFC", normalize("NFD", str(path)).casefold())
 
 
 def private(name):

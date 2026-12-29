@@ -303,7 +303,11 @@ def test_vapi_conflict_backups_and_annotated_references(repo):
         assert preview["missing"] == ["assistants/welcome", "tools/missing", "tools/other"]
 
 
-def test_filtered_registry_paths_still_protect_ownership(repo):
+@pytest.mark.parametrize(
+    ("filename", "registration"),
+    [("desk.yml", "desk.yml"), ("α\u0300\u0345.yml", "α\u0345\u0300.yml")],
+)
+def test_filtered_registry_paths_still_protect_ownership(repo, filename, registration):
     checkouts.initialize(repo)
     put(
         repo,
@@ -322,7 +326,7 @@ def test_filtered_registry_paths_still_protect_ownership(repo):
             }
         ),
     )
-    path = "resources/dev/assistants/desk.yml"
+    path = f"resources/dev/assistants/{filename}"
     file = put(repo, path, "name: Desk")
     registry = put(repo, "agents.json", '{"agents":[]}')
     with client(repo) as api:
@@ -335,7 +339,10 @@ def test_filtered_registry_paths_still_protect_ownership(repo):
                             "config": "outside/desk.json",
                             "id": "agent_A",
                             "branches": {
-                                "production": {"config": path, "branch_id": "production_A"}
+                                "production": {
+                                    "config": f"resources/dev/assistants/{registration}",
+                                    "branch_id": "production_A",
+                                }
                             },
                         }
                     ]
