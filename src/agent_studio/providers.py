@@ -108,8 +108,12 @@ class Hosted:
             messages = response["output"]
         for message in messages:
             if self.provider == "retellai" and message.get("role") == "tool_call_invocation":
+                # Retell sends an empty string for some built-in tools with no arguments.
+                arguments = message["arguments"]
                 yield Event(
-                    kind="tool", name=message["name"], data=json.loads(message["arguments"])
+                    kind="tool",
+                    name=message["name"],
+                    data={} if arguments == "" else json.loads(arguments),
                 )
                 continue
             for call in message.get("tool_calls") or []:

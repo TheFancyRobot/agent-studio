@@ -247,7 +247,8 @@ async def test_hosted_tool_calls(args):
 
 
 @pytest.mark.parametrize(
-    "arguments", ['{"day":"Friday"}', "not JSON", r'{"day":"\ud800"}', r'{"\ud800":"Friday"}']
+    "arguments",
+    ['{"day":"Friday"}', "", None, "not JSON", r'{"day":"\ud800"}', r'{"\ud800":"Friday"}'],
 )
 @pytest.mark.parametrize("end_status", [204, 503])
 def test_retell_chat_tool_evidence_and_cleanup(tmp_path, monkeypatch, arguments, end_status):
@@ -304,6 +305,16 @@ def test_retell_chat_tool_evidence_and_cleanup(tmp_path, monkeypatch, arguments,
         assert (warning in run.get("error", "")) == (end_status == 503)
         if end_status == 503:
             assert run["execution"] == "error" and run["original_outcome"] == "incomplete"
+        if arguments == "":
+            assert run["execution"] == ("completed" if end_status == 204 else "error")
+            assert run["verdict"] == "inconclusive"
+            tool, reply = run["attempts"][0]["events"][3:]
+            assert (tool["kind"], tool["name"], tool["data"]) == ("tool", "reschedule", {})
+            assert reply["text"] == "Friday confirmed."
+            checks = run["grades"][0]["attempts"][0]["checks"]
+            assert checks[1]["outcome"] == "inconclusive" and checks[1]["evidence"] == [4]
+            assert checks[2]["outcome"] == "pass" and checks[2]["evidence"] == [5]
+            return
         if arguments != '{"day":"Friday"}':
             assert run["execution"] == "error" and run["verdict"] == "inconclusive"
             if arguments == "not JSON":
