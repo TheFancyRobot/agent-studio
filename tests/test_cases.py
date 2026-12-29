@@ -281,7 +281,7 @@ async def test_provider_plan_requires_consent_and_stops_on_uncertain_cleanup(
             targets=["retell", "demo-fixed"],
             attempts=2,
         )
-        with pytest.raises(ValueError, match="built-in"):
+        with pytest.raises(ValueError, match="one target"):
             w.plan_preview(selection, worker_revision=w.project()["revision"])
         draft = w.plan_preview(selection)
         assert draft["planned"] == 8 and draft["external_attempts"] == 4

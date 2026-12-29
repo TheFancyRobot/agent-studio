@@ -1489,9 +1489,9 @@ class Workspace:
         project = parse(source)
         integration_revision = self.integration_revision()
         external = requested.external_targets
+        if actor == "team" and len(requested.targets) != 1:
+            raise ValueError("Choose one target per worker case plan.")
         if external:
-            if actor == "team":
-                raise ValueError("Worker case plans require a built-in local demo target.")
             if not requested.dataset:
                 raise ValueError("Choose an exact dataset revision to test configured agents.")
             if any(
@@ -1597,15 +1597,19 @@ class Workspace:
         actor = "team" if worker_revision is not None else "api"
         return self._plan(requested, actor, worker_revision)[0]
 
-    def launch_worker_cases(self, key, plan, revision, before_dispatch):
-        _, groups, scenarios = self._plan(plan, "team", revision)
+    def launch_worker_cases(self, key, plan, revision, before_dispatch, confirmed=None):
+        preview, groups, scenarios = self._plan(plan, "team", revision)
+        if plan.external_targets and confirmed != preview["preview"]:
+            raise ValueError(
+                "Review the current worker case plan before starting external attempts."
+            )
         (runs,) = groups
         if len(runs) + len(self.jobs) > 100:
             raise ValueError("Wait for active runs to finish before approving another job.")
         ids = [run["id"] for run in runs]
         self._stage_launch(runs, key, digest(plan.model_dump()), ids)
         before_dispatch()
-        self._schedule_plan(groups, scenarios)
+        self._schedule_plan(groups, scenarios, bool(plan.external_targets))
         return ids
 
     def _saved_plan(self, key):
@@ -1680,23 +1684,26 @@ class Workspace:
                     json.dumps(receipt),
                 ),
             )
-        self._schedule_plan(groups, scenarios, body.key if preview["external_attempts"] else None)
+        self._schedule_plan(groups, scenarios, bool(preview["external_attempts"]))
         return self.plan_status(body.key)
 
-    def _schedule_plan(self, groups, scenarios, external_key=None):
+    def _schedule_plan(self, groups, scenarios, external):
         lock = asyncio.Lock()
+        stop = asyncio.Event() if external else None
         for group in groups:
             for run, scenario in zip(group, scenarios, strict=True):
-                self.schedule(run, self._execute_plan_run(lock, run, scenario, external_key))
+                self.schedule(run, self._execute_plan_run(lock, run, scenario, stop))
 
-    async def _execute_plan_run(self, lock, run, scenario, external_key):
+    async def _execute_plan_run(self, lock, run, scenario, stop):
         async with lock:
+            if stop and stop.is_set():
+                raise asyncio.CancelledError
             try:
                 await self.execute(run, scenario)
             finally:
                 # Stop before the next paid attempt if execution or cleanup failed.
-                if external_key and (run["execution"] != "completed" or run["busy"]):
-                    self.cancel_plan(external_key)
+                if stop and (run["execution"] != "completed" or run["busy"]):
+                    stop.set()
 
     def cancel_plan(self, key):
         receipt = self.plan_status(key)

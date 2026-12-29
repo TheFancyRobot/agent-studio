@@ -435,3 +435,115 @@ def test_worker_cases_pin_the_private_plan_through_claim_and_recovery(tmp_path, 
         assert w.launch_ids(launch) == ids
     finally:
         w.resources.close()
+
+
+def test_worker_external_cases_confirm_before_claim_and_stop_on_failure(
+    tmp_path, monkeypatch, capsys
+):
+    from unittest.mock import MagicMock
+
+    import httpx
+
+    pytest.importorskip("psycopg")
+    monkeypatch.setenv("STUDIO_RETELL_KEY", "private-key")
+    monkeypatch.setenv("STUDIO_RETELL_AGENT_ID", "desk")
+    init(tmp_path, examples=True)
+    w = Workspace(tmp_path)
+    try:
+        w.path.write_text(
+            w.path.read_text()
+            .replace("id: confirm", "id: confirm\n    repeats: 2")
+            .replace("When is my next appointment?", "Is {{input.day}} available?")
+        )
+        missing = DatasetImport(format="csv", source="id\nprivate-missing")
+        invalid = w.datasets.preview("incomplete", missing)["revision"]
+        w.datasets.commit("incomplete", DatasetCommit(**missing.model_dump(), revision=invalid))
+        body = DatasetImport(
+            format="csv", source="id,input.day\nprivate-a,Friday\nprivate-b,Monday"
+        )
+        revision = w.datasets.preview("bookings", body)["revision"]
+        w.datasets.commit("bookings", DatasetCommit(**body.model_dump(), revision=revision))
+        scope, job = ("north", "desk", "dev"), uuid4()
+        spec = team_jobs.Submission(
+            selection="confirm", version=1, revision=w.project()["revision"]
+        )
+        key = team_jobs.launch_key(scope, job, 1, spec.revision)
+        cipher = AESGCM(os.urandom(32))
+        row = (*scope, 1, team_jobs.seal(cipher, scope, job, 1, spec), True)
+        db = MagicMock()
+        db.__enter__.return_value = db
+        monkeypatch.setattr(team_jobs, "connect", lambda service: db)
+        monkeypatch.setattr(team_jobs.team_projects, "project_cipher", lambda: cipher)
+        replies = db.execute.return_value.fetchone
+        options = {"dataset": "bookings", "dataset_revision": revision}
+        args = (w, job, *scope, "confirm", "retell")
+        calls = []
+
+        async def respond(self, request):
+            assert w.launch_ids(key) and db.commit.called
+            calls.append(request.url.path)
+            if calls[-1] == "/create-chat":
+                return httpx.Response(201, json={"chat_id": "private-chat"})
+            if calls[-1] == "/create-chat-completion":
+                return httpx.Response(
+                    200, json={"messages": [{"role": "agent", "content": "Thursday"}]}
+                )
+            assert calls[-1] == "/end-chat/private-chat"
+            return httpx.Response(202)
+
+        monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", respond)
+        with pytest.raises(ValueError, match="schedule"):
+            team_jobs.process(*args, False, **options, at=1, until=2)
+        replies.return_value = row
+        with pytest.raises(ValueError, match="terminal"):
+            team_jobs.process(*args, False, **options)
+        monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+        with pytest.raises(ValueError, match="terminal"):
+            team_jobs.process(*args, False, dataset="incomplete", dataset_revision=invalid)
+        assert "private-" not in capsys.readouterr().err
+        monkeypatch.setattr(sys.stderr, "isatty", lambda: True)
+        with pytest.raises(ValueError, match="private-missing is missing"):
+            team_jobs.process(*args, False, dataset="incomplete", dataset_revision=invalid)
+        monkeypatch.setattr("builtins.input", lambda: "start 2")
+        with pytest.raises(ValueError, match="confirmed"):
+            team_jobs.process(*args, False, **options)
+        prompt = capsys.readouterr()
+        assert not prompt.out and "private-a" in prompt.err and "start 4" in prompt.err
+        assert "private-key" not in prompt.err and "retell" in prompt.err
+
+        def approve():
+            assert db.rollback.called and not w.launch_ids(key) and not calls
+            return "start 4"
+
+        monkeypatch.setattr("builtins.input", approve)
+        replies.side_effect = [row, None]
+        with pytest.raises(ValueError, match="eligible"):
+            team_jobs.process(*args, False, **options)
+        replies.side_effect = [row, (*row[:-1], False)]
+        with pytest.raises(ValueError, match="changed"):
+            team_jobs.process(*args, False, **options)
+
+        def approve_stale():
+            w.account_edits += 1
+            return approve()
+
+        replies.side_effect = [row, row]
+        monkeypatch.setattr("builtins.input", approve_stale)
+        with pytest.raises(ValueError, match="current worker case plan"):
+            team_jobs.process(*args, False, **options)
+        monkeypatch.setattr("builtins.input", approve)
+        db.reset_mock()
+        replies.side_effect = [row, row, (True,)]
+        team_jobs.process(*args, False, **options)
+        saved = capsys.readouterr().out
+        assert "private" not in saved and revision not in saved
+        results = json.loads(saved)["summary"]["results"]
+        assert [r["execution"] for r in results] == ["error", "cancelled"]
+        assert calls == ["/create-chat", "/create-chat-completion", "/end-chat/private-chat"]
+        assert len(w.launch_ids(key)) == 2
+        monkeypatch.setattr("builtins.input", lambda: pytest.fail("prompt on recovery"))
+        replies.side_effect = [row, (True,)]
+        team_jobs.process(*args, True, **options)
+        assert capsys.readouterr().out == saved and len(calls) == 3
+    finally:
+        w.resources.close()

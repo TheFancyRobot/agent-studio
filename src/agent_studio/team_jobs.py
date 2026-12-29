@@ -3,6 +3,7 @@
 import asyncio
 import json
 import os
+import sys
 import time
 from contextlib import nullcontext, suppress
 from pathlib import Path
@@ -106,7 +107,9 @@ def arguments(commands):
     share.add_argument("--confirm", metavar="REVISION")
     worker.add_argument("--selection", required=True)
     worker.add_argument("--target", required=True)
-    worker.add_argument("--dataset", help="Use a worker-local case dataset with demo or demo-fixed")
+    worker.add_argument(
+        "--dataset", help="Use local cases. Configured targets require interactive approval."
+    )
     worker.add_argument("--dataset-revision", help="Exact saved revision for --dataset")
     worker.add_argument("--recover", action="store_true")
     worker.add_argument(
@@ -442,6 +445,41 @@ def work(workspace, *, operation="work", **args):
         w.resources.close()
 
 
+def confirm_cases(w, plan, job, scope, spec, share):
+    if not all(stream and stream.isatty() for stream in (sys.stdin, sys.stderr)):
+        raise ValueError("Review configured case targets in a private interactive terminal.")
+    # Resolving a missing value can identify the private row in a validation error.
+    preview = w.plan_preview(plan, worker_revision=spec.revision)
+    # Escape case and provider text, and reserve stdout for the job receipt.
+    count = preview["external_attempts"]
+    print(
+        json.dumps(
+            {
+                "job": job.hex,
+                "scope": scope,
+                "published_version": spec.version,
+                "share_summary": share,
+                **preview,
+            },
+            indent=2,
+        ),
+        file=sys.stderr,
+    )
+    print(
+        f"Up to {count} attempts can send data, incur charges and invoke tools. "
+        f"Type start {count} to approve this job: ",
+        file=sys.stderr,
+        end="",
+        flush=True,
+    )
+    try:
+        if input().strip() == f"start {count}":
+            return preview["preview"]
+    except (EOFError, OSError):
+        pass
+    raise ValueError("External attempts were not confirmed. No tests started.")
+
+
 def process(
     w,
     job,
@@ -472,8 +510,10 @@ def process(
             dataset=dataset,
             dataset_revision=dataset_revision,
         )
-        if plan.external_targets:
-            raise ValueError("Worker case plans require a built-in local demo target.")
+        if plan.external_targets and (at is not None or approved is not None):
+            raise ValueError(
+                "Cannot schedule configured case targets. Approve one job interactively."
+            )
     if (at is None) != (until is None) or (recover and at is not None):
         raise ValueError("Use --at and --until together, without --recover.")
     scope = (organization, project, environment)
@@ -482,11 +522,16 @@ def process(
         if not w.encrypted:
             raise ValueError("Use a dedicated encrypted worker workspace.")
         with connect("agent-studio-worker") as db:
-            row = db.execute("SELECT * FROM studio.claim_job(%s,%s)", (job, recover)).fetchone()
-            if not row:
-                # Persist automatic cancellation when a submitter lost access.
-                db.commit()
-                raise ValueError("No eligible job. Check its state and current grants.")
+
+            def claim():
+                row = db.execute("SELECT * FROM studio.claim_job(%s,%s)", (job, recover)).fetchone()
+                if not row:
+                    # Persist automatic cancellation when a submitter lost access.
+                    db.commit()
+                    raise ValueError("No eligible job. Check its state and current grants.")
+                return row
+
+            row = claim()
             org, proj, env, version, encrypted, share = row
             if (org, proj, env) != scope:
                 raise ValueError("Check the worker scope.")
@@ -501,6 +546,13 @@ def process(
                 raise ValueError("Scheduled approval no longer matches this job.")
 
             key = launch_key(scope, job, version, spec.revision)
+            confirmed = None
+            if plan and plan.external_targets and not recover and not w.launch_ids(key):
+                # Leave the job cancellable while the operator reviews the resolved rows.
+                db.rollback()
+                confirmed = confirm_cases(w, plan, job, scope, spec, share)
+                if claim() != row:
+                    raise ValueError("Job or sharing changed. Review the job again.")
             summary = asyncio.run(
                 execute(
                     w,
@@ -511,6 +563,7 @@ def process(
                     db.commit,
                     approved[2:] if approved else None,
                     plan=plan,
+                    confirmed=confirmed,
                 )
             )
         payload = seal(cipher, scope, job, version, summary) if share else None
@@ -535,7 +588,7 @@ def process(
     print(Receipt(id=job.hex, state="finished", version=version, summary=summary).model_dump_json())
 
 
-async def execute(w, key, spec, target, recover, commit, window=None, *, plan=None):
+async def execute(w, key, spec, target, recover, commit, window=None, *, plan=None, confirmed=None):
     def check_window():
         if window and not window[0] <= time.time() < window[1]:
             raise ValueError("Outside the approved window. Check job status before recovery.")
@@ -560,7 +613,7 @@ async def execute(w, key, spec, target, recover, commit, window=None, *, plan=No
         raise ValueError("No saved launch in this workspace. Never restart an uncertain job.")
     else:
         if plan:
-            ids = w.launch_worker_cases(key, plan, spec.revision, before_dispatch)
+            ids = w.launch_worker_cases(key, plan, spec.revision, before_dispatch, confirmed)
         else:
             ids = w.launch(
                 spec.selection,
