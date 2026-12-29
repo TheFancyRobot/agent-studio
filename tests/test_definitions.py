@@ -125,11 +125,33 @@ def test_discovery_skips_unrelated_resources_without_weakening_mappings(repo, re
             definitions.inspect_checkout(repo)
 
 
-@pytest.mark.parametrize("kind", ["scenarios", "suites"])
-def test_rename_can_reuse_a_path_released_in_the_same_edit(repo, kind):
+@pytest.mark.parametrize(
+    ("kind", "mapping"),
+    [
+        ("scenarios", None),
+        ("scenarios", ["scenarios/reschedule.yaml", "scenarios/confirm.yaml"]),
+        ("scenarios", "scenarios/*.yaml"),
+        ("scenarios", "drafts/"),
+        ("suites", None),
+        ("suites", "suites/*.yaml"),
+    ],
+)
+def test_rename_can_reuse_a_path_released_in_the_same_edit(repo, kind, mapping):
     init(repo, examples=True, split=True)
     scenario = repo / "studio/scenarios/confirm.yaml"
     suite = repo / "studio/suites/booking.yaml"
+    if mapping:
+        if mapping == "drafts/":
+            scenario.parent.rename(repo / "studio/drafts")
+            target = repo / "studio/drafts/extra/confirm.yml"
+            target.parent.mkdir()
+            (repo / "studio/drafts/confirm.yaml").rename(target)
+            scenario = target
+        put(
+            repo,
+            CONFIG,
+            dump({"version": 1, "name": "Agent tests", "studio": {"paths": {kind: mapping}}}),
+        )
     if kind == "scenarios":
         scenario.write_text(scenario.read_text().replace("id: confirm", "id: confirm-visit"))
         suite.write_text(suite.read_text().replace("confirm", "confirm-visit"))
