@@ -111,7 +111,7 @@ studio:
     caller_profiles: personas/
 ```
 
-Use a directory, file, glob or list. Directories include their subdirectories. Use a trailing slash for a directory that may be empty or absent. A `*` matches inside one component. A single `**/` matches zero or more directories. For `prompts/**/*.md`, the assistant at `prompts/team/hello.md` has logical ID `team/hello`. A file mapped individually uses its filename without the extension. Studio stops on an ambiguous ID, a file mapped twice, a missing required path or an unsafe link. Use non-hidden paths within the checkout. Nested Git repositories, hard links, symbolic links and private key files cannot be mapped.
+Use a directory, file, glob or list. Directories include their subdirectories. Use a trailing slash for a directory that may be empty or absent. A `*` matches inside one component. A single `**/` matches zero or more directories. For `prompts/**/*.md`, the assistant at `prompts/team/hello.md` has logical ID `team/hello`. A file mapped individually uses its filename without the extension. Studio stops on an ambiguous ID, a file mapped twice, a missing required path or an unsafe link. Paths and provider IDs that differ only by case or Unicode normalization can collide on a different filesystem. Studio rejects those overlaps. Use non-hidden paths within the checkout. Nested Git repositories, hard links, symbolic links and private key files cannot be mapped.
 
 | Provider | Defaults and overrides |
 | --- | --- |

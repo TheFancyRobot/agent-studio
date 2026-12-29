@@ -19,7 +19,7 @@ from .layouts import (
     mapped,
 )
 from .schema import Name, Project, Schema, Text, digest, parse
-from .worktree import YAML, PreviewTree, Tree, relative
+from .worktree import YAML, PreviewTree, Tree, path_key, relative
 
 
 class Metadata(Schema):
@@ -59,17 +59,17 @@ class Definitions:
             self.files[self.meta] = source
             metadata = validate(Metadata, load_yaml(source, self.meta), self.meta)
         data = {}
-        reserved = {str(p).casefold() for p in (CONFIG, SINGLE, self.meta)}
+        reserved = {path_key(p) for p in (CONFIG, SINGLE, self.meta)}
         remaining = 1024000
         for kind, spec in self.specs.items():
             values = {}
             data[kind] = values
             for path, _ in mapped(tree, self.root, spec, YAML):
-                if str(path).casefold() in reserved:
+                if path_key(path) in reserved:
                     raise ValueError(f"Overlapping mappings at {path}.")
                 if len(self.locations) >= 1000:
                     raise ValueError("Use at most 1,000 Studio files.")
-                reserved.add(str(path).casefold())
+                reserved.add(path_key(path))
                 text = tree.read(path, limit=min(remaining, 256000))
                 self.files[path] = text
                 remaining -= len(text)
