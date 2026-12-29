@@ -77,7 +77,7 @@ def exclusive(path, *, wait=False):
             fcntl.flock(fd, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise ValueError("Workspace in use. Stop Studio first.") from None
-        yield
+        yield os.fstat(fd)
     finally:
         os.close(fd)
 
@@ -204,7 +204,9 @@ def _reject_tracked_evidence(root):
 def relink(id, directory):
     root = directory.resolve(strict=True)
     registry = _prepare(root)
-    with exclusive(root), exclusive(registry, wait=True):
+    with exclusive(root) as locked_root, exclusive(registry, wait=True):
+        if not os.path.samestat(locked_root, root.lstat()):
+            raise ValueError("Checkout changed while waiting for the registry.")
         identity = identity_of(root)
         records = list(_records(registry))
         folder = next((d for d, _ in records if d.name == id), None)
@@ -250,6 +252,8 @@ def private_root(root, *, create):
     new = False
     with ExitStack() as stack:
         with exclusive(registry, wait=True):
+            if identity is None or identity_of(root) != identity:
+                raise ValueError("Checkout changed while waiting for the registry.")
             folder = next((d for d, r in _records(registry) if _matches(r, root, identity)), None)
             if folder:
                 if local:

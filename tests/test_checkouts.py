@@ -311,21 +311,34 @@ def test_evidence_in_index_only_blocks_open_and_relink(repo, tmp_path, monkeypat
     assert registered(monkeypatch, capsys) == [record]
 
 
-def test_relink_refuses_replacement_during_validation(repo, tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize("during_wait", [False, True])
+def test_relink_refuses_replacement(repo, tmp_path, monkeypatch, capsys, during_wait):
     assert command(monkeypatch, "init", repo) is None
     (record,) = registered(monkeypatch, capsys)
     replacement = tmp_path / "replacement"
     replacement.mkdir()
     git(replacement, "init", "-q")
     validate = checkouts._validate_checkout
+    exclusive = checkouts.exclusive
 
-    def swap(root):
+    def swap():
+        replacement.rename(tmp_path / "removed")
+        replacement.mkdir()
+        git(replacement, "init", "-q")
+
+    def lock(path, *, wait=False):
+        if wait and during_wait:
+            swap()
+        return exclusive(path, wait=wait)
+
+    def validate_then_swap(root):
         validate(root)
-        root.rename(tmp_path / "removed")
-        root.mkdir()
-        git(root, "init", "-q")
+        if not during_wait:
+            swap()
 
-    monkeypatch.setattr(checkouts, "_validate_checkout", swap)
-    with pytest.raises(ValueError, match="changed"):
-        checkouts.relink(record["id"], replacement)
+    with monkeypatch.context() as patch:
+        patch.setattr(checkouts, "exclusive", lock)
+        patch.setattr(checkouts, "_validate_checkout", validate_then_swap)
+        with pytest.raises(ValueError, match="changed"):
+            checkouts.relink(record["id"], replacement)
     assert registered(monkeypatch, capsys) == [record]

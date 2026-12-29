@@ -272,7 +272,9 @@ def _new_secret(root, folder, key_file):
 @contextmanager
 def locked(root, *, create=False):
     root = root.resolve()
-    with exclusive(root), private_root(root, create=create) as state:
+    with exclusive(root) as locked_root, private_root(root, create=create) as state:
+        if not os.path.samestat(locked_root, root.lstat()):
+            raise ValueError("Checkout changed while opening the workspace.")
         if state != root and (key := os.getenv("STUDIO_KEY_FILE")):
             _outside(Path(key), state)
         for name in (".agent-studio", STAGING):
