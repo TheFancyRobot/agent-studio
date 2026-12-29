@@ -206,7 +206,7 @@ Use chat-capable agents. A phone-only configuration may reject a chat. Studio do
 
 ### Verify a Retell chat ended
 
-Use a test chat agent with a known answer and no external tools. Run one fictional turn, inspect its cited reply and confirm that the corresponding chat ended in Retell. In the live exercise a Friday answer passed at event 2. [Get Chat](https://docs.retellai.com/api-references/get-chat) returned `chat_status` of `ended`. Rejudging the saved reply opened no new chat. A passing answer alone does not confirm cleanup.
+Use a test chat agent with a known answer and no external tools. Run one fictional turn, inspect its cited reply and locate the chat in Retell by agent and start time. Use the chat ID to confirm it ended. In the live exercise a Friday answer passed at event 2. [Get Chat](https://docs.retellai.com/api-references/get-chat) returned `chat_status` of `ended`. Rejudging the saved reply opened no new chat. A passing answer alone does not confirm cleanup.
 
 ### Check a Retell chat tool call
 
