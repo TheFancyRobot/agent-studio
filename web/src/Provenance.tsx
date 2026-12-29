@@ -12,9 +12,10 @@ export function VersionFields({ ref }: { ref: Ref<HTMLFormElement> }) {
         onSubmit={(e) => e.preventDefault()}
       >
         <p className="muted">
-          Labels appear in exports. Keep secrets out. For Retell voice, use a
-          label like retell-v2 to compare with the call version. Studio cannot
-          verify the source code.
+          Labels appear in exports. Keep secrets out. To compare a voice call
+          with an expected version, use a label like retell-v2,
+          vapi-assistant-v2 or vapi-squad-v2. Studio cannot verify the source
+          code.
         </p>
         <label className="field">
           Git commit
