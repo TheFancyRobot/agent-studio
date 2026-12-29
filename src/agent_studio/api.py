@@ -224,7 +224,11 @@ def create_app(root: Path, *, created_key=None, port=None, expected_id=None):
 
     @app.get("/api/workspaces")
     def workspaces():
-        return checkouts.picker(w.directory.parent) if w.registered else []
+        if w.registered:
+            return checkouts.picker(w.directory.parent)
+        if w.checkout_name:
+            return [{"name": w.checkout_name, "id": "", "current": True, "port": None}]
+        return []
 
     @app.get("/api/resources")
     async def resources():

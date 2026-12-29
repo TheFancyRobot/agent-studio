@@ -326,3 +326,33 @@ def test_filtered_registry_paths_still_protect_ownership(repo):
         response = api.put("/api/resources", json=save)
         assert response.status_code == 422 and "Overlapping" in response.text
         assert file.read_text() == "name: Desk"
+
+
+def test_git_checkout_with_legacy_history_offers_its_own_mapped_files(repo):
+    start(repo.with_name("unrelated"), "vapi")
+    init(repo, plaintext=True)
+    checkouts.git(repo, "init", "-q", "--template=")
+    path = "resources/dev/tools/hours.yml"
+    file = put(repo, path, "type: function\n")
+    put(
+        repo,
+        CONFIG,
+        dump(
+            {
+                "version": 1,
+                "name": "Desk",
+                "providers": {"vapi": {"type": "vapi"}},
+                "studio": {"file": "studio.yaml"},
+            }
+        ),
+    )
+    with client(repo) as api:
+        assert api.get("/api/project").json()["checkout"] == repo.name
+        assert api.get("/api/workspaces").json() == [
+            {"name": repo.name, "id": "", "current": True, "port": None}
+        ]
+        save, _ = propose(api, draft(api, path, "type: function\n# desk\n"))
+        api.put("/api/resources", json=save).raise_for_status()
+        assert file.read_text().endswith("# desk\n")
+    assert (repo / ".agent-studio").is_dir()
+    assert len(checkouts.workspaces()) == 1

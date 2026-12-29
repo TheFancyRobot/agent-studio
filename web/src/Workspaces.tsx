@@ -135,7 +135,9 @@ function Checkouts({ query }: { query: string }) {
               <FolderGit2 />
               <div className="min-w-0 flex-1">
                 <strong>{row.name}</strong>
-                <div className="muted font-mono">{row.id.slice(0, 8)}</div>
+                <div className="muted font-mono">
+                  {row.id ? row.id.slice(0, 8) : "History in checkout"}
+                </div>
               </div>
               {row.current ? (
                 <span className="text-primary font-semibold">Current</span>

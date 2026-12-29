@@ -262,6 +262,9 @@ class Workspace:
         root = root.resolve()
         self.path = root / "studio.yaml"
         self.checkout = checkouts.identity_of(root)
+        self.checkout_name = (
+            root.name if self.checkout and checkouts.repository(root) == root else None
+        )
         self.overrides = {
             f"{provider}.{name}"
             for provider in ("vapi", "retell")
@@ -913,7 +916,7 @@ class Workspace:
             if scenario.caller_profile
         }
         return {
-            **({"checkout": self.path.parent.name} if self.registered else {}),
+            **({"checkout": self.checkout_name} if self.checkout_name else {}),
             "encrypted": self.encrypted,
             "unlock_mode": unlock_mode(self.directory),
             "keychain_prompt": keychain_prompt(self.directory),
