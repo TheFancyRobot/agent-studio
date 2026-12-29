@@ -291,7 +291,7 @@ class VapiCall(HostedCall):
     provider = "Vapi"
 
     def __init__(self, factory):
-        super().__init__(None, VAPI_RATE)
+        super().__init__(None, VAPI_RATE, settings={"type": "vapi"})
         self.factory = factory
 
     async def expects_greeting(self, account):

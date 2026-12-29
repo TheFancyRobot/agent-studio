@@ -76,6 +76,12 @@ Two direct web calls to a temporary Vapi assistant requested Friday. Version 1 a
 
 The Juniper Pizza squad returned version 1 on two ticket lookups that ended in silence. Studio kept the version while the spoken checks remained inconclusive. A squad version alone cannot prove a handoff or identify each member version. [Vapi fixtures](tests/test_vapi.py) check scope, malformed responses, transport validation and persistence. Hosted source identity and independent operator verification remain open.
 
+## M2, M3 and M6 · Spoken ticket numbers
+
+Two [Juniper Pizza pickup tests](docs/src/content/docs/guides/vapi-pizza.md#compare-a-ticket-lookup-with-pipecat) ended with `silence-timed-out` after Vapi transcribed ticket 417. Host stayed active without a handoff. The [worker fixture](tests/test_vapi.py) reproduced a missing answer when the peer needed more than 1.2 seconds of quiet audio. Vapi now gets up to 3.5 seconds while waiting for a distinct reply. The generic WebSocket target keeps its earlier limit.
+
+Two experimental runs and one run of the Vapi-specific fix passed with the original question and the same deployed squad version. The provider recorded the lookup, the Host to Kitchen handoff and no submission. Each run cited the oven reply at event 2. Vapi reported all five calls ended. The passing runs preserved their encrypted recordings, checks and provider version through restart, same-key retry and rejudging. These tests do not establish a universal delay for other agents or speech services.
+
 ## M2, M3, M6 and M8 · Local SIP checks
 
 **M2, M3 and M6 · Local SIP.** A [two-room bridge](docs/src/content/docs/guides/livekit.md#rehearse-a-local-sip-bridge) on an isolated Linux network carried recorded speech through LiveKit Server 1.14.1 and LiveKit SIP 1.30.0. With PCMU, PCMA and G.722, both plain RTP and required SRTP passed the complete reply and mid-reply disconnect checks. A wrong call ID stopped each attempt before synthesis. Six complete replies retained five timing measurements, the recording and the event 2 citation across encrypted restart and rejudging. Six disconnects stayed inconclusive without transcribing the fragment. In three separate cancellations without hangup permission the SIP call remained active after Studio left. The operator ended those calls and verified both legs closed.

@@ -63,6 +63,8 @@ Use **Track a pickup** to ask the same question and grade the same answer locall
 5. [Compare the two launches](/agent-studio/guides/regressions/). Expect **Setup changed** for two completed passing runs because only the deployed target used speech profiles. Compare the answers directly. The different setups preclude a timing comparison.
 6. Add a required **Tool called** check for `check_status` to **Track a pickup** and save. [Rejudge both launches together](/agent-studio/guides/regressions/#rejudge-both-launches-together). Pipecat should pass with a citation to the tool request. Direct audio carries no tool event, so the new voice grade should be **Inconclusive** with the original reply check still passing. Confirm the original grades and call ID are unchanged. Remove the extra check when finished and stop the local example.
 
+Two web calls to squad version 1 ended in silence after Vapi transcribed ticket 417. Only Host was active. In three further checks with a longer interval of quiet audio, Vapi recorded `check_status` and a handoff to Kitchen. The spoken answer cited the oven each time. No order was submitted. Treat each lookup independently and check the original call before repeating a billable test.
+
 ## Check a generated ticket number
 
 This optional exercise makes two billable web calls. First [test the caller profile locally](/agent-studio/guides/write-a-test/#check-a-caller-profile-over-audio). Use a separate test workspace, the verified fictional squad above and a known spending limit. Leave the four example scenarios unchanged.
