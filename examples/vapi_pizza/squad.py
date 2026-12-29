@@ -31,9 +31,13 @@ def parameters(fields):
 
 PRICE = {
     "type": "code",
+    "messages": [{"type": "request-start", "content": ""}],
     "function": {
         "name": "price_pizza",
-        "description": "Calculate a demo quote in US cents and minutes. Never submits an order.",
+        "description": (
+            "Quote a review_cart handoff in US cents and minutes. Always call first on arrival. "
+            "For a caller correction, call take_order instead."
+        ),
         "parameters": parameters(CART),
     },
     "code": Path(__file__).with_name("price.js").read_text() + "\nreturn pricePizza(args);",
@@ -83,6 +87,7 @@ def assistant(name, task, tools, greeting=""):
 def handoff(name, destination, description, **fields):
     return {
         "type": "handoff",
+        "messages": [{"type": "request-start", "content": ""}],
         "function": {
             "name": name,
             "description": description,
@@ -111,7 +116,8 @@ STATUS = handoff(
 SUBMIT = handoff(
     "submit_demo_order",
     KITCHEN,
-    "Only after readback and explicit confirmation.",
+    "Only after pricing and readback, when the latest caller message is exactly 'confirm order'. "
+    "Never use for a quote, change or cancellation.",
     **ORDER,
     total_cents={"type": "integer"},
 )
@@ -167,15 +173,18 @@ review_cart with the whole corrected order. Never submit it yourself.""",
         assistant(
             CHECKOUT,
             RULES
-            + """On every incoming review_cart call price_pizza once for that exact cart.
+            + """An incoming review_cart is a request for a quote. It is never confirmation.
+Your first action on every review_cart is to call price_pizza once with the exact
+pizzas, knots and service from the latest cart. Wait for its result.
 On ok=true always start with 'Your total is X dollars.' X is total_cents divided
-by 100. Then repeat the order, alias and pickup or test address. Always finish with
+by 100. Then repeat the size, flavor, sides, alias and pickup or test address. Finish with
 'Say confirm order to place this demo order.' Wait for the caller's response.
 Example for 1200 cents: 'Your total is twelve dollars. One medium cheese pizza for
 Sam, pickup. Say confirm order to place this demo order.' Use the actual cart.
-If they say 'confirm order' after this readback, call submit_demo_order once with
+Only if the caller now says exactly 'confirm order', call submit_demo_order once with
 that cart and total_cents. On cancellation say 'Order cancelled' and stop.
-Any change invalidates the quote. Call take_order for a fresh review.
+Any change, even just size, invalidates the quote. Immediately call take_order.
+Do not price a change yourself. Wait for a new review_cart handoff.
 Never submit if pricing failed or details are missing.""",
             [PRICE, TAKE, SUBMIT],
         ),

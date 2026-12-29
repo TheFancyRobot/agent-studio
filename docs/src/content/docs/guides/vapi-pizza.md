@@ -33,6 +33,8 @@ A saved or supplied organization ID pins the destination. Studio checks it again
 
 Expect four verified assistant names and **Juniper Pizza Demo** with its squad ID. Deployment makes no call. It creates missing resources, checks the saved settings and reuses matching resources. Run one deployment at a time. If a request fails, inspect the Vapi dashboard before retrying. A partial deployment can leave assistants behind. Resolve duplicate names or conflicting settings manually. The script never overwrites or deletes a resource. To remove the demo, verify the IDs and remove its squad first, then its four assistants. The tools live on the assistants.
 
+An earlier demo may have different Checkout instructions or tool messages. The deployment check stops on a conflict. Compare the saved demo with the local preview before changing anything. For an isolated trial, use a fresh test account. Keep any squad connected to a public phone number unchanged while testing.
+
 ## Test one delivery
 
 1. Enable [Vapi voice](/agent-studio/guides/vapi/) and configure both speech roles. For a saved account, start Studio and unlock your workspace. For an environment-only server profile, supply `STUDIO_VAPI_QA_KEY` to Studio and set `STUDIO_VAPI_QA_ORG_ID` to the verified organization ID even if you omitted it for the initial deployment. Set `STUDIO_VAPI_QA_SQUAD_ID` to the returned squad ID and include `qa` in both `STUDIO_VAPI_PROFILES` and `STUDIO_VAPI_VOICE_PROFILES` before starting Studio.
@@ -41,6 +43,16 @@ Expect four verified assistant names and **Juniper Pizza Demo** with its squad I
 4. Review the target and costs, then run one attempt. The script orders a large pepperoni with garlic knots for delivery to 10 Test Lane under Alex, then says “Confirm order.” Expect a $27 quote, a confirmation prompt and demo ticket 618. Verify names and amounts manually. The text checks look for phrases and cannot establish a correct tool result.
 
 The other tests change a garden pizza before cancelling, ask about pickup ticket 417 and ask about a severe allergy. Delivery is limited to the two fictional addresses 10 Test Lane and 22 Demo Way. The [handoff rule](https://docs.vapi.ai/squads/handoff/messages-and-rejection) checks the latest caller message for the confirmation phrase. Never rely on this demonstration for actual purchase authorization.
+
+## Check a correction and cancellation
+
+Run **Change the size before confirming pickup** on a test squad. Verify each step in the provider record as well as the two spoken checks.
+
+1. Find the medium garden pizza in the first `review_cart` and `price_pizza`. Expect 1400 cents with pickup and no sides.
+2. After the caller requests a large instead, look for a return to Orders, a new `review_cart` and a second `price_pizza`. Expect 1800 cents. The second spoken answer should read back the large size.
+3. Check that Checkout acknowledges the cancellation. There should be no `submit_demo_order` request and no transfer to Kitchen. A rejected submission still counts as an attempted submission.
+
+The [tool start messages](https://docs.vapi.ai/tools/tool-messages) are silent so a short progress message is less likely to be mistaken for the whole reply. Compare the call transcript and tool history if a spoken check fails. Keep the confirmation rule in place. A prompt cannot guarantee that a model will use tools in the intended order.
 
 ## Compare a ticket lookup with Pipecat
 
@@ -91,6 +103,12 @@ On 24 December 2026, two Studio WebSocket calls used macOS caller synthesis and 
 - **Pickup status** passed the same ticket 417 question and oven check as the local Pipecat 1.19.0 text example. Host handed the request to Kitchen. No order was submitted. Adding the tool check and rejudging both saved runs produced **Pass** locally and **Inconclusive** on direct audio. The original grades, attempts and call ID were unchanged.
 - **Delivery** reached Host, Orders, Checkout and Kitchen in order. The pricing result matched all six fields above. The caller confirmed after the quote. The demo handoff preserved the cart, address, alias and total. Studio cited the spoken quote and confirmation request, then the reply giving demo ticket 618.
 
-These checks used scripted caller audio. They did not test a physical microphone, the revision and allergy scenarios or a second organization.
+In a later call to the saved demo, Checkout attempted submission twice before confirmation. The handoff rule rejected both attempts. The caller cancelled and Kitchen never received an order.
+
+Separate web calls used a temporary inline copy of the updated example with Studio’s audio worker. The [size change and cancellation](#check-a-correction-and-cancellation) followed both pricing steps and made no submission attempt. The delivery test sent one confirmed order to Kitchen after the 2700-cent quote. The allergy test warned about the shared kitchen without invoking a tool. The pickup question passed on a second call after the first ended in silence. These calls left the saved squad unchanged.
+
+On 29 December 2026, a separate saved copy used distinct squad and assistant names, including the handoff destinations. A second deployment check reused all five resources. Studio ran all four scenarios with macOS synthesis and transcription. Each passed on the first call to this copy. Provider records confirmed the 1400-cent and 1800-cent quotes before cancellation, one confirmed delivery, the handoff for ticket 417 and no tool use for the allergy question. All four calls ended and cost $0.1494 in total on that account. Your cost can differ.
+
+The test removed the separate copy and verified that the original squad and phone route were unchanged. These checks used scripted audio in one organization. A physical microphone and a second organization remain untested.
 
 An earlier test with [Vapi Web SDK](https://docs.vapi.ai/quickstart/web) 3.1.1 sent scripted text during a browser voice call. It reached all four assistants, returned 2700 cents and handed the confirmed cart to Kitchen. The transcript rendered some names and address words incorrectly. The structured ticket retained the intended values. A separate chat request required a payment method. Check your account before selecting Chat.
