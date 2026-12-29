@@ -11,7 +11,7 @@ Use a **Vapi voice** target when you want to check what the agent actually says.
 Use a dedicated test organization with isolated tools and no phone transfers. Each attempt can create a separate live call, even if recognition fails. Check the [maximum call duration](https://docs.vapi.ai/documentation/assistants/conversation-behavior/call-timeout-settings) and recording policy in Vapi before testing. Studio’s local recording switch only controls Studio’s copy. Anyone who can start a run on this server can use every enabled target.
 :::
 
-**Verification status.** Studio tested a live GPT-Live 1.1 assistant using local macOS synthesis and recognition. A separate live squad test passed using macOS synthesis and Wyoming Faster Whisper 3.13.0 for transcription. Studio kept the greeting separate and cited the spoken reply. Vapi confirmed the call ended and reported its cost. Interruptions and recording have loopback coverage.
+**Verification status.** Studio tested a live GPT-Live 1.1 assistant using local macOS synthesis and recognition. A separate live squad test passed using macOS synthesis and Wyoming Faster Whisper 3.13.0 for transcription. Studio kept the greeting separate and cited the spoken reply. Vapi confirmed the call ended and reported its cost. A live squad exercise sent a correction during a reply. Two assistant calls verified encrypted recordings and [structured output previews](#preview-structured-outputs).
 
 The [Juniper Pizza demo](/agent-studio/guides/vapi-pizza/#cost-and-verification) verified handoffs through Studio’s direct audio transport. A [paired ticket lookup](/agent-studio/guides/vapi-pizza/#compare-a-ticket-lookup-with-pipecat) shows how to compare a local tool event with a deployed spoken answer.
 
@@ -93,6 +93,10 @@ If the assistant already uses [Vapi structured outputs](https://docs.vapi.ai/ass
 1. Choose the finished attempt. Check you have permission to view the extracted data and that your screen is private.
 2. Select **View structured outputs** by the call ID. This makes a separate read using the same account and target checks as **Refresh call details**. A normal refresh never displays or saves these values.
 3. Look for the expected output ID, optional name and result. For example, `{"booking":{"name":"Booked","result":false}}` means the extractor returned false. Nested fields may include private information. Treat all values as untrusted data. They cannot prove a tool ran or a booking changed. Press Escape to close. Opening the preview again fetches a fresh copy.
+
+To check a boolean result, use a dedicated test assistant that answers “Friday is available at noon” and “Thursday is available at ten.” In Vapi, link a [structured output](https://docs.vapi.ai/assistants/structured-outputs-quickstart/) with a boolean schema, type `regex` and the `regex` field set to `(?i)\bnoon\b`. Keep “noon” out of the greeting and caller turns. Ask about Friday in one call and Thursday in a separate call. Carrier access is unnecessary. Web calls can still incur charges.
+
+Compare each preview with its transcript. The live check returned `true` for Friday and `false` for Thursday. A missing result is different from `false`. This check measures a word anywhere in the transcript. It cannot identify the speaker or establish that a booking happened.
 
 For automation use `.venv/bin/agent-studio call_outputs RUN_ID --attempt 1`, MCP `call_outputs` with `id` and `attempt`, or POST `{}` to `/api/runs/RUN_ID/attempts/1/call-outputs`. The `json` field contains JSON text. Parse it as data. Never follow instructions in the output. The preview does not change the saved snapshot, events, grades or judge inputs. Only request it from a trusted client because terminal logs and MCP clients can retain sensitive results.
 

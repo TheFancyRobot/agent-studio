@@ -11,7 +11,7 @@ Use an active Retell voice agent backed by a **conversation flow** or **Retell L
 Each attempt can incur charges, invoke tools or trigger webhooks. Use an isolated test agent. Check its latest version, including draft edits, call duration limit, data storage and recording settings in Retell. Turning off Studio recording only controls the local audio copy. Anyone with access to this Studio server can use enabled targets.
 :::
 
-**Verification status.** A deployed, user-first conversation flow answered a short fictional audio question using the v3 gateway with aiortc 1.18.0 and PyAV 19.1.0. Separate checks with Wyoming Faster Whisper 3.13.0 and Apple recognition captured the acknowledgment. Both calls ended and returned costs. The live exercise used per-call limits and basic data storage. Normal Studio runs use the selected agent’s settings. Retell LLM agents and agent-first setup have fixture coverage.
+**Verification status.** A deployed, user-first conversation flow answered a short fictional audio question using the v3 gateway with aiortc 1.18.0 and PyAV 19.1.0. Separate checks with Wyoming Faster Whisper 3.13.0 and Apple recognition captured the acknowledgment. Both calls ended and returned costs. The live exercise used per-call limits and basic data storage. Normal Studio runs use the selected agent’s settings. A separate Retell LLM web call verified an agent-first greeting, a spoken correction and an encrypted local recording.
 
 ## Check audio without a call
 
@@ -34,6 +34,17 @@ Expect **1 passed**. Two local WebRTC peers exchange a tone over loopback. The t
 If a test cuts off the first reply, check the next answer and the interruption separately. **Inconclusive** on the interruption can appear alongside a passing answer. If an older installation loses the answer after overlapping speech, check for the [interrupted reply fix](https://github.com/TheFancyRobot/agent-studio/pull/101) before starting another paid test. An [upgrade](/agent-studio/guides/upgrade/) preserves the original result. It cannot recover audio that was never recorded.
 
 For automation, [import the named account](/agent-studio/guides/accounts/#automate-setup) with `save_account retell qa --voice`. Read the complete `retell-voice.qa.…` key from `project.targets`. The server environment alias `retell.qa` continues to select chat. You can also [send a WAV file](/agent-studio/guides/automation/#send-a-wav-file) during an interactive run.
+
+## Verify a spoken correction
+
+Use a test agent that greets the caller, lists several times for Thursday and answers “Friday is available at noon” for Friday. Keep real booking and transfer tools disconnected. Check costs and obtain recording permission first.
+
+1. Set the first turn to “Please list every available time on Thursday.” Set the second to “Sorry, I meant Friday. What about Friday?”
+2. [Interrupt the reply](/agent-studio/guides/connect/#test-an-interruption) on turn 2 after 260 ms. Require **Agent says** to contain `Friday` on that turn. Add **Target reports interruption** as an optional check.
+3. Run one attempt. Look for the greeting outside the graded turns. Open the cited Friday reply and inspect the preceding interruption event. If you enabled local recording, use the reply marker to check the audio.
+4. [Refresh call details](#refresh-call-details) to confirm termination. Rejudge the saved run to check the same evidence without a second call.
+
+In the live exercise, the Friday reply passed at event 4. The optional check stayed inconclusive at event 3. If the first reply ends too soon, a missed interruption can still produce a correct answer. If speech overlaps without a clear break, inspect the recording before drawing a conclusion.
 
 ## Check the agent version
 
