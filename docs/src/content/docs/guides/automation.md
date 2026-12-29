@@ -221,7 +221,7 @@ Grades are numbered from 1. The default is the latest. Compare uses the pinned g
 
 If grading is cancelled, `grading_error` explains the interruption in both `runs` and `show`. A previous verdict still belongs to its last completed grade. Check `busy` and `grading_error` before treating it as a fresh result. A successful rejudge clears the warning.
 
-For **livekit-sip**, `sip_hangup_on_cancel: true` means the server is configured to attempt hangup. The cancellation response only acknowledges the request. Poll `show` until `busy` is false. Only `sip_disconnected: true` confirms the SIP participant left LiveKit. Check the carrier for active calls and billing even if the run says **Cancelled**.
+For **livekit-sip**, `sip_hangup_on_cancel: true` means the server is configured to attempt hangup. The cancellation response only acknowledges the request. Poll `show` until `busy` is false. Only `sip_disconnected: true` confirms the SIP participant left LiveKit. For [Twilio Elastic SIP](/agent-studio/guides/livekit/#twilio-elastic-sip-termination), only `twilio_end_confirmed: true` confirms that specific carrier leg ended. Check the carrier for unconfirmed calls, transfers and billing even if the run says **Cancelled**.
 
 For Pipecat audio, Vapi voice or Retell voice, pass [speech profile names](/agent-studio/guides/speech-profiles/) as `tts` and, for two-way speech, `stt`.
 

@@ -191,6 +191,7 @@ class PcmCall(VoiceProcess):
             self.socket_settings = {
                 **self.socket_settings,
                 "carrier_attributes": self.carrier.attributes,
+                "twilio_elastic": bool(self.carrier.elastic_trunk),
             }
         if self.elevenlabs_agent:
             from .elevenlabs import address

@@ -908,3 +908,227 @@ async def test_carrier_outage_keeps_grade_separate(carrier, tmp_path, monkeypatc
             assert secret not in evidence
     finally:
         await w.stop()
+
+
+@pytest.mark.parametrize("carrier", ["Twilio"], indirect=True)
+@pytest.mark.parametrize(
+    "case",
+    [
+        "confirmed",
+        "delayed",
+        "absent",
+        "wrong trunk",
+        "wrong account",
+        "wrong call",
+        "wrong direction",
+        "unfinished",
+        "no end",
+        "bad time",
+        "record timeout",
+        "wrong initial trunk",
+        "redirect",
+        "denied",
+        "malformed",
+        "unconfirmed removal",
+        "replaced",
+        "conflicting account",
+        "wrong owner",
+    ],
+)
+async def test_elastic_cancel_checks_completed_leg(
+    hangup, carrier, case, tmp_path, monkeypatch, caplog
+):
+    monkeypatch.setenv("STUDIO_LIVEKIT_URL", "wss://livekit.example")
+    trunk = "TK" + "d" * 32
+    monkeypatch.setenv("STUDIO_TWILIO_ELASTIC_TRUNK_SID", trunk)
+    account = carrier.body["account_sid"]
+    attrs = {
+        "sip.callStatus": "active",
+        "sip.callID": os.environ["STUDIO_LIVEKIT_SIP_CALL_ID"],
+        "sip.twilio.callSid": carrier.body["sid"],
+    }
+    peer = {
+        "identity": "agent",
+        "kind": "SIP",
+        "state": "ACTIVE",
+        "sid": "pin",
+        "attributes": attrs,
+    }
+    steps = []
+    connected = asyncio.Event()
+
+    async def start(self):
+        assert self.socket_settings["twilio_elastic"]
+        assert trunk not in repr(self.socket_settings)
+        self.sip_sid = "pin"
+
+    async def turn(self, text):
+        connected.set()
+        yield await asyncio.Future()
+
+    async def respond(self, request):
+        assert request.url.scheme == "https"
+        if request.url.host == "trunking.twilio.com":
+            assert request.method == "GET" and request.url.path == "/v1/Trunks/" + trunk
+            assert request.headers["authorization"] == carrier.auth
+            steps.append("trunk")
+            return httpx.Response(
+                200,
+                json={
+                    "sid": "other" if case == "wrong initial trunk" else trunk,
+                    "account_sid": "other" if case == "wrong owner" else account,
+                },
+            )
+        if request.url.host == "api.twilio.com":
+            assert request.method == "GET" and str(request.url) == carrier.url
+            assert request.headers["authorization"] == carrier.auth
+            steps.append("record")
+            if case == "record timeout":
+                raise httpx.ReadTimeout("not available")
+            if case == "absent" or case == "delayed" and steps.count("record") == 1:
+                return httpx.Response(404)
+            if case == "redirect":
+                return httpx.Response(302, headers={"location": "https://elsewhere.example/"})
+            if case == "denied":
+                return httpx.Response(401)
+            if case == "malformed":
+                return httpx.Response(200, content=b"private-key")
+            body = dict(
+                carrier.body,
+                status="completed",
+                trunk_sid=trunk,
+                direction="trunking-terminating",
+                end_time="unknown" if case == "bad time" else "Tue, 29 Dec 2026 06:00:00 +0000",
+            )
+            for why, field in [
+                ("wrong trunk", "trunk_sid"),
+                ("wrong call", "sid"),
+                ("wrong account", "account_sid"),
+                ("wrong direction", "direction"),
+                ("unfinished", "status"),
+                ("no end", "end_time"),
+            ]:
+                if case == why:
+                    body[field] = None
+            return httpx.Response(200, json=body)
+        assert request.method == "POST" and request.url.host == "livekit.example"
+        method = request.url.path.rsplit("/", 1)[1]
+        steps.append(method)
+        if method == "RemoveParticipant":
+            return httpx.Response(503 if case == "unconfirmed removal" else 200, json={})
+        assert method == "ListParticipants"
+        return httpx.Response(
+            200, json={"participants": [peer] if "RemoveParticipant" not in steps else []}
+        )
+
+    caplog.set_level("INFO")
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", respond)
+    monkeypatch.setattr(VoiceProcess, "start", start)
+    monkeypatch.setattr(PcmCall, "turn", turn)
+    init(tmp_path, examples=True)
+    w = Workspace(tmp_path)
+    try:
+        assert "Twilio Elastic SIP" in w.project()["targets"]["livekit-sip"]["version"]
+        (id,) = w.launch("confirm", "", "livekit-sip", False, "one")
+        job = w.jobs[id]
+        async with asyncio.timeout(6):
+            if case not in ("wrong owner", "wrong initial trunk"):
+                await connected.wait()
+                if case == "replaced":
+                    attrs["sip.twilio.callSid"] = "other"
+                if case == "conflicting account":
+                    attrs["sip.twilio.accountSid"] = "other"
+                w.cancel(id)
+            await job
+        run = w.get(id)
+        assert run["verdict"] == "inconclusive"
+        assert steps[0] == "trunk"
+        if case in ("wrong owner", "wrong initial trunk"):
+            assert steps == ["trunk"] and run["execution"] == "error"
+        else:
+            assert run["execution"] == "cancelled"
+            if case in ("replaced", "conflicting account", "unconfirmed removal"):
+                assert steps[:2] == ["trunk", "ListParticipants"]
+                assert "record" not in steps and not run.get("sip_disconnected")
+                assert "twilio_end_confirmed" not in run
+                assert steps.count("RemoveParticipant") == int(case == "unconfirmed removal")
+            else:
+                assert steps[:4] == [
+                    "trunk",
+                    "ListParticipants",
+                    "RemoveParticipant",
+                    "ListParticipants",
+                ]
+                assert steps[4:] == ["record"] * {"absent": 3, "delayed": 2}.get(case, 1)
+                assert run["sip_disconnected"]
+                assert run["twilio_end_confirmed"] is (case in ("confirmed", "delayed"))
+        for secret in [*carrier.config.values(), trunk, "omit-number", attrs["sip.callID"]]:
+            assert secret not in repr(run) + repr(w.project()) + caplog.text
+    finally:
+        await w.stop()
+
+
+@pytest.mark.parametrize("carrier", ["Twilio"], indirect=True)
+async def test_shutdown_during_twilio_lookup_stays_unconfirmed(
+    hangup, carrier, tmp_path, monkeypatch
+):
+    from agent_studio.carrier import Carrier
+    from agent_studio.sip import SipHangup
+
+    monkeypatch.setenv("STUDIO_TWILIO_ELASTIC_TRUNK_SID", "TK" + "d" * 32)
+    connected, checking = asyncio.Event(), asyncio.Event()
+
+    async def start(self):
+        self.sip_sid = "pin"
+
+    async def turn(self, text):
+        connected.set()
+        yield await asyncio.Future()
+
+    async def confirmed_end(self):
+        checking.set()
+        await asyncio.Future()
+
+    monkeypatch.setattr(PcmCall, "start", start)
+    monkeypatch.setattr(PcmCall, "turn", turn)
+    monkeypatch.setattr(SipHangup, "disconnect", AsyncMock(return_value=True))
+    monkeypatch.setattr(Carrier, "confirmed_end", confirmed_end)
+    init(tmp_path, examples=True)
+    w = Workspace(tmp_path)
+    try:
+        async with asyncio.timeout(5):
+            (id,) = w.launch("confirm", "", "livekit-sip", False, None)
+            await connected.wait()
+            w.cancel(id)
+            await checking.wait()
+            await w.stop()
+        w = Workspace(tmp_path)
+        run = w.get(id)
+        assert run["execution"] == "cancelled" and run["sip_disconnected"]
+        assert run["twilio_end_confirmed"] is False
+    finally:
+        await w.stop()
+
+
+@pytest.mark.parametrize("carrier", ["Twilio"], indirect=True)
+async def test_elastic_account_is_optional_only_for_trunk_calls(carrier, monkeypatch):
+    for value in ("", "not-a-trunk", "TK" + "b" * 31 + "/"):
+        monkeypatch.setenv("STUDIO_TWILIO_ELASTIC_TRUNK_SID", value)
+        with pytest.raises(ValueError, match="carrier"):
+            adapters()
+    for elastic in (False, True):
+        audio = LiveKitAudio("agent", 16000, "studio-call", carrier.attrs, twilio_elastic=elastic)
+        try:
+            attrs = {"sip.callStatus": "active", "sip.callID": "studio-call", **carrier.attrs}
+            peer = SimpleNamespace(
+                identity="agent", kind=rtc.ParticipantKind.PARTICIPANT_KIND_SIP, attributes=attrs
+            )
+            assert audio.accepts(peer)
+            attrs["sip.twilio.accountSid"] = "other"
+            assert not audio.accepts(peer)
+            del attrs["sip.twilio.accountSid"]
+            assert audio.accepts(peer) is elastic
+            del attrs["sip.twilio.callSid"]
+            assert not audio.accepts(peer)
+        finally:
+            await audio.close()

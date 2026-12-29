@@ -644,6 +644,27 @@ for (const enabled of [false, true]) {
             : /SIP call may still be active/,
         ),
       ).toBeVisible();
+      if (enabled) {
+        const status = page
+          .getByRole("status")
+          .filter({ hasText: "SIP participant left LiveKit" });
+        await expect(status).toContainText("Check with the carrier");
+        for (const colorScheme of ["light", "dark"] as const) {
+          await page.emulateMedia({ colorScheme });
+          for (const confirmed of [false, true]) {
+            run.twilio_end_confirmed = confirmed;
+            await page.reload();
+            await expect(status).toContainText(
+              confirmed
+                ? "Twilio confirmed this call leg ended"
+                : "Check the call in Twilio now",
+            );
+            expect(
+              await status.evaluate((el) => el.scrollWidth <= el.clientWidth),
+            ).toBe(true);
+          }
+        }
+      }
     },
   );
 }

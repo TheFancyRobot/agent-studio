@@ -2896,8 +2896,12 @@ function App() {
                       )}
                       {run.sip_disconnected && (
                         <p role="status" className="mt-3">
-                          The SIP participant left LiveKit. Check with the
-                          carrier that the call ended.
+                          The SIP participant left LiveKit.{" "}
+                          {run.twilio_end_confirmed === true
+                            ? "Twilio confirmed this call leg ended. Check Twilio for transfers and final charges."
+                            : run.twilio_end_confirmed === false
+                              ? "Twilio has not confirmed hangup. Check the call in Twilio now."
+                              : "Check with the carrier that the call ended."}
                         </p>
                       )}
                       {(run.error || otherIssue) && (

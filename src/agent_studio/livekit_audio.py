@@ -5,11 +5,16 @@ from contextlib import AsyncExitStack
 
 from livekit import rtc
 
+from .sip import matches_sip
+
 MIC = rtc.TrackSource.SOURCE_MICROPHONE
 
 
 class LiveKitAudio:
-    def __init__(self, agent, rate, sip_call=None, carrier_attributes=None):
+    def __init__(
+        self, agent, rate, sip_call=None, carrier_attributes=None, *, twilio_elastic=False
+    ):
+        self.twilio_elastic = twilio_elastic
         self.carrier_attributes = carrier_attributes or {}
         self.sip_call = sip_call
         self.agent = agent
@@ -37,11 +42,11 @@ class LiveKitAudio:
         sip = peer.kind == rtc.ParticipantKind.PARTICIPANT_KIND_SIP
         if not self.sip_call:
             return not sip
-        return (
-            sip
-            and peer.attributes.get("sip.callID") == self.sip_call
-            and peer.attributes.get("sip.callStatus") == "active"
-            and all(peer.attributes.get(k) == v for k, v in self.carrier_attributes.items())
+        return sip and matches_sip(
+            peer.attributes,
+            self.sip_call,
+            self.carrier_attributes,
+            twilio_elastic=self.twilio_elastic,
         )
 
     def subscribe(self, publication, participant):
