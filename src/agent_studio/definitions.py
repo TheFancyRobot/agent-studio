@@ -224,8 +224,11 @@ def split_checkout(directory, apply=None):
         checkouts._validate_checkout(root)
         tree = Tree(root, checkouts.identity_of(root))
         previous = tree.read(CONFIG, optional=True)
-        if previous is not None and not Definitions(tree, previous).layout.studio.file:
-            raise ValueError("This workspace already uses split definitions.")
+        if previous is not None:
+            current = Definitions(tree, previous)
+            if not current.layout.studio.file:
+                raise ValueError("This workspace already uses split definitions.")
+            current.catalog()
         original = tree.read(SINGLE)
         try:
             project = parse(original)

@@ -387,8 +387,10 @@ def test_moving_mapped_directory_during_read_cannot_redirect_save(repo, monkeypa
     assert path.read_text() == (moved / path.name).read_text() == "initial"
 
 
-def test_preview_rejects_conversion_over_provider_paths(repo):
+@pytest.mark.parametrize("selector", ["studio/scenarios/", "*.yaml"])
+def test_preview_rejects_conversion_over_provider_paths(repo, selector):
     init(repo, examples=True)
+    put(repo, "also.yaml", "name: Provider eval")
     put(
         repo,
         CONFIG,
@@ -403,6 +405,8 @@ providers:
         paths: {evals: studio/scenarios/}
 """,
     )
+    path = repo / CONFIG
+    path.write_text(path.read_text().replace("studio/scenarios/", f"'{selector}'"))
     before = snapshot(repo)
     with pytest.raises(ValueError, match="Overlapping"):
         definitions.split_checkout(repo)
