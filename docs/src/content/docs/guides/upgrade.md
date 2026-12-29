@@ -37,6 +37,21 @@ export STUDIO_PORT=18767
 
 Use a run with launch tracking for the `verification` command. Compare its gate with the recorded decision. If the workspace has a call recording, open its original attempt, play it and seek within the audio. Repeat this check on the restored backup before using it. Stop and restart the new server and check again. Before reconnecting clients, verify the target configuration, plugin versions and any pending work with the operator. Designate one copy as the active workspace so old and new installations cannot both process the same work.
 
+### Check an existing case plan
+
+Before the backup, record the [plan request key](/agent-studio/guides/automation/#case-datasets-and-launch-plans), dataset name and revision, run IDs and expected outcomes privately. If the plan compared two targets, keep one run ID from each launch. Repeat these reads on the isolated upgrade and again after restart. Replace the uppercase arguments. The dataset can contain private inputs.
+
+```sh
+.venv/bin/agent-studio launch_plan_status REQUEST_KEY
+.venv/bin/agent-studio dataset DATASET_NAME --revision SAVED_REVISION
+# Only for a plan with two launches
+.venv/bin/agent-studio regressions LATER_RUN_ID --baseline EARLIER_RUN_ID
+```
+
+Match the original launches, case IDs, saved values and comparison rows. A newer dataset revision can coexist with the one used in the plan. For a reviewed change, compare `agent-studio change_review CHANGE_REFERENCE` with the recorded review and check the automated decision separately with `agent-studio verification RUN_ID` for a run in that change.
+
+These commands only read evidence. If a receipt is missing or the IDs differ, stop and check the backup date and workspace path before reconnecting any clients. A new plan can repeat paid calls.
+
 ### Check voice accounts after an upgrade
 
 In **Settings → Integrations**, compare **Provider accounts** with your pre-upgrade list. A saved catalog can show agents even when this installation cannot run them. In **Test setup**, check the profile, mode and agent name together. Selecting a target does not start a call. Check each [Vapi profile](/agent-studio/guides/accounts/#replace-or-remove) separately, especially when agents have similar names.

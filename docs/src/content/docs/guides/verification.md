@@ -125,6 +125,22 @@ The [GitHub run ID](https://docs.github.com/en/actions/reference/workflows-and-a
 
 The repository demo automatically supplies the current commit only for an isolated, credential-free target. It verifies that a retry reuses the two original runs. The job then adds a required manual check in the disposable workspace. A stale approval and a policy mismatch each exit 2 without a report or new runs. A separate approval for the revised definition and the suite's `warn` policy exits 0 and reports one pass and one incomplete run. For real approvals, keep the approval and workflow outside the control of the code being tested. Environment values are assertions by the runner. Anyone controlling the runner or local API can bypass this CLI check.
 
+### Rehearse a local upgrade
+
+For a local upgrade rehearsal, start a disposable Studio workspace initialized with `--examples`. Use the sample `STUDIO_GITHUB_APPROVAL` above with `"report": "counts"` and no `organization` field. Keep real credentials out of this exercise. In a private test shell, match the repository ID and commit to the approval.
+
+```sh
+export GITHUB_ACTIONS=true GITHUB_SERVER_URL=https://github.com
+export GITHUB_REPOSITORY_ID=123456 GITHUB_SHA=0123456789abcdef0123456789abcdef01234567
+GITHUB_RUN_ID=109 .venv/bin/agent-studio github-check
+```
+
+1. With `demo-fixed`, expect exit 0 and two passes. Change only the approved target to `demo` and run the check with `GITHUB_RUN_ID=110`. Expect exit 1, one pass and one failure.
+2. Counts omit IDs. Record the four Studio run IDs privately with `.venv/bin/agent-studio runs --change "$GITHUB_SHA"`. Back up the workspace.
+3. On the isolated upgrade and again after restart, repeat both checks with their original workflow IDs and matching approvals. Verify the same exit codes, counts and four run IDs. Switching workflow 109 to `demo` must exit 2 without a report or new runs.
+
+This checks receipt recovery in one workspace. A protected GitHub environment needs its own approval test.
+
 ## Reuse a check across runners
 
 Use this optional setup when a retry can land on another trusted runner. Each runner needs a reviewed local Studio service, the same approval, the `team` extra and access to the same PostgreSQL database. A fresh run ID still permits a new launch. Keep one suite and target pairing per workflow run. Never give these credentials to a contributor checkout.
