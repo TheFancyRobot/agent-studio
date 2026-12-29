@@ -265,3 +265,21 @@ def test_open_binds_distinct_loopback_ports(repo, monkeypatch):
     assert command(monkeypatch, "open", repo) is None
     assert len(ports) == 2
     assert "STUDIO_PORT" not in os.environ
+
+
+def test_ignore_swapped_while_prompting_never_writes_elsewhere(repo, monkeypatch, capsys):
+    monkeypatch.setenv("STUDIO_KEY_STORE", "passphrase")
+    external = repo.with_name("external")
+    external.write_text("preserve")
+    ignore = repo / ".gitignore"
+
+    def prompt(_):
+        if not ignore.is_symlink():
+            ignore.symlink_to(external)
+        return "a fictional passphrase"
+
+    monkeypatch.setattr(storage, "_prompt", prompt)
+    assert command(monkeypatch, "init", repo) == 2
+    assert external.read_text() == "preserve"
+    assert not (repo / "studio.yaml").exists()
+    assert registered(monkeypatch, capsys) == []

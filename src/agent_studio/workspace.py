@@ -90,21 +90,16 @@ def _caller(events, turn, text):
 def init(root, *, plaintext=False, examples=False):
     root.mkdir(parents=True, exist_ok=True)
     definition = root / "studio.yaml"
-    ignore = root / ".gitignore"
     with locked(root, create=True) as folder:
         if os.path.lexists(definition) or folder.exists():
             raise ValueError("Workspace already exists")
-        if ignore.is_symlink() or (
-            ignore.exists() and (not ignore.is_file() or ignore.stat().st_nlink != 1)
-        ):
-            raise ValueError("Refusing linked .gitignore")
-        existing = ignore.read_text().splitlines() if ignore.exists() else []
-        rules = [".agent-studio/", ".agent-studio-staging/", ".env*"]
-        missing = [rule for rule in rules if rule not in existing]
+        checkout = checkouts.identity_of(root.resolve())
         with (
             staged_history(root, folder, plaintext=plaintext) as (stage, created_key),
             tempfile.NamedTemporaryFile(dir=root) as draft,
         ):
+            if checkouts.identity_of(root.resolve()) != checkout:
+                raise ValueError("Checkout changed during initialization. Check the workspace.")
             draft.write(
                 Path(__file__).with_name("studio.yaml").read_bytes()
                 if examples
@@ -114,9 +109,7 @@ def init(root, *, plaintext=False, examples=False):
             os.link(draft.name, definition)
             try:
                 stage.rename(folder)
-                if missing:
-                    with ignore.open("a") as f:
-                        f.write("\n" + "\n".join(missing) + "\n")
+                checkouts.add_ignore_rules(root)
             except BaseException:
                 if not stage.exists():
                     folder.rename(stage)

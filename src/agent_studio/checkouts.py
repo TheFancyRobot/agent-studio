@@ -51,6 +51,24 @@ def initialize(root, *, legacy=False):
         git(root, "init", "--quiet", "--template=")
 
 
+def add_ignore_rules(root):
+    flags = os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK
+    try:
+        fd = os.open(root / ".gitignore", flags, 0o666)
+    except OSError:
+        raise ValueError("Check .gitignore is writable and not linked.") from None
+    with os.fdopen(fd, "a+", encoding="utf-8") as f:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise ValueError("Refusing linked .gitignore")
+        f.seek(0)
+        existing = f.read().splitlines()
+        rules = [".agent-studio/", ".agent-studio-staging/", ".env*"]
+        missing = [rule for rule in rules if rule not in existing]
+        if missing:
+            f.write("\n" + "\n".join(missing) + "\n")
+
+
 @contextmanager
 def exclusive(path, *, wait=False):
     fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -92,10 +110,10 @@ def identity_of(root):
     return [
         info.st_dev,
         info.st_ino,
-        getattr(info, "st_birthtime_ns", None),
+        getattr(info, "st_birthtime", None),
         marker.st_dev,
         marker.st_ino,
-        getattr(marker, "st_birthtime_ns", None),
+        getattr(marker, "st_birthtime", None),
     ]
 
 
