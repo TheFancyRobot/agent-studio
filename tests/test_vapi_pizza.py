@@ -67,13 +67,17 @@ async def test_saved_profile_retry_and_handoffs(tmp_path, catalog, monkeypatch, 
         assert a["monitorPlan"] == {"listenEnabled": False, "controlEnabled": False}
         for tool in a["model"]["tools"]:
             assert tool["type"] in {"handoff", "code"} and "server" not in tool
+            assert tool["messages"] == [{"type": "request-start", "content": ""}]
             if tool["type"] == "handoff":
                 dest = tool["destinations"][0]["assistantName"]
                 assert dest in {item["name"] for item in members}
                 assert tool["function"]["parameters"]["properties"]["destination"]["enum"] == [dest]
     condition = squad.SUBMIT["rejectionPlan"]["conditions"][0]
+    assert condition["target"] == {"role": "user", "position": -1}
     assert condition["negate"] and re.match(condition["regex"], "Confirm order.")
     assert not re.match(condition["regex"], "Don't confirm order")
+    assert not re.match(condition["regex"], "Make it a large instead.")
+    assert not re.match(condition["regex"], "Cancel the order.")
     assert "fictional-test-key" not in capsys.readouterr().out + json.dumps(catalog)
     host = catalog["squad"][sid]["members"][0]
     host["assistant"] = {"firstMessageMode": "assistant-waits-for-user"}
@@ -137,6 +141,8 @@ def test_price_pizza():
         {"pizzas": ["large_pepperoni"], "knots": True, "service": "delivery"},
         {"pizzas": ["medium_cheese", "large_garden"], "knots": False, "service": "pickup"},
         {"pizzas": ["constructor"], "knots": False, "service": "pickup"},
+        {"pizzas": ["medium_garden"], "knots": False, "service": "pickup"},
+        {"pizzas": ["large_garden"], "knots": False, "service": "pickup"},
     ]
     script = (
         "function quote(args) {\n" + squad.PRICE["code"] + "\n}\n"
@@ -151,7 +157,8 @@ def test_price_pizza():
         check=True,
         timeout=5,
     )
-    delivery, pickup, invalid = json.loads(result.stdout)
+    delivery, pickup, invalid, medium, large = json.loads(result.stdout)
+    assert (medium["total_cents"], large["total_cents"]) == (1400, 1800)
     assert delivery == {
         "ok": True,
         "pizza_cents": 1800,
