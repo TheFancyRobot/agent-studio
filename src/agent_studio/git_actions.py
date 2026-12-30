@@ -10,7 +10,7 @@ from pydantic import Field
 from .checkouts import git
 from .definitions import Definitions
 from .layouts import CONFIG, SINGLE
-from .schema import Schema, Text, digest, parse
+from .schema import Schema, digest, parse
 from .workspace_git import STALE, _blob, checkout, patch, reviewed_file, status
 from .worktree import Tree, path_key, private, relative
 
@@ -24,7 +24,7 @@ class FileAction(Schema):
 
 class Commit(Schema):
     paths: list[str] = Field(min_length=1, max_length=100)
-    message: Text
+    message: str = Field(min_length=1, max_length=8000)
     revision: str
 
 
@@ -110,7 +110,7 @@ def commit(workspace, body):
     root = workspace.path.parent
     if not state["branch"]:
         raise ValueError("Create a branch before committing.")
-    if "\0" in body.message or len(set(body.paths)) != len(body.paths):
+    if not body.message.strip() or "\0" in body.message or len(set(body.paths)) != len(body.paths):
         raise ValueError("Check the commit message and select each file once.")
     staged = {f["path"]: f for f in state["files"] if f["staged"]}
     previews = []
@@ -158,23 +158,44 @@ def commit(workspace, body):
         for path in sorted(body.paths, key=lambda item: staged[item]["index"] is not None):
             row = staged[path]
             _entry(root, path, row["modes"][1], row["index"], index=index)
-        ready(workspace, state["revision"])
-        try:
+        tree = git(root, "write-tree", index=index).decode().strip()
+    parent = state["commit"]
+    ref = "refs/heads/" + state["branch"]
+    args = ["-p", parent] if parent else []
+    if git(root, "config", "--bool", "--default", "false", "commit.gpgSign").strip() == b"true":
+        args.append("-S")
+    try:
+        oid = (
             git(
                 root,
-                "commit",
-                "--quiet",
-                "--cleanup=verbatim",
+                "commit-tree",
+                tree,
+                *args,
                 "-F",
                 "-",
-                index=index,
-                data=(body.message + "\n").encode(),
+                data=(body.message.removesuffix("\n") + "\n").encode(),
             )
-        except ValueError:
-            raise ValueError(
-                "Check Git author settings, signing, the index and git log before retrying."
-            ) from None
-    return {"commit": git(root, "rev-parse", "HEAD").decode().strip()}
+            .decode()
+            .strip()
+        )
+    except ValueError:
+        raise ValueError("Check Git author and signing settings before retrying.") from None
+    ready(workspace, state["revision"])
+    # A different client can still commit while signing. Publish only against the reviewed parent.
+    try:
+        git(
+            root,
+            "update-ref",
+            "--no-deref",
+            "-m",
+            "commit: " + body.message.strip().split("\n", 1)[0],
+            ref,
+            oid,
+            parent or "0" * len(oid),
+        )
+    except ValueError:
+        raise ValueError("Check git status and git log before retrying. " + STALE) from None
+    return {"commit": oid}
 
 
 class CommitTree(Tree):
@@ -230,7 +251,58 @@ class CommitTree(Tree):
 def validate_target(root, oid):
     tree = CommitTree(root, oid)
     mapping = tree.read(CONFIG, optional=True)
-    parse(Definitions(tree, mapping).source if mapping is not None else tree.read(SINGLE))
+    definitions = Definitions(tree, mapping) if mapping is not None else None
+    parse(definitions.source if definitions else tree.read(SINGLE))
+
+    # An ignored file can become part of the target mapping without appearing in Git status.
+    paths = [CONFIG, SINGLE]
+    if definitions and not definitions.layout.studio.file:
+        paths.append(definitions.root)
+    ignored = git(
+        root,
+        "--literal-pathspecs",
+        "ls-files",
+        "--others",
+        "--ignored",
+        "--exclude-standard",
+        "-z",
+        "--",
+        *map(str, paths),
+    )
+    for name in ignored.split(b"\0"):
+        path = Path(os.fsdecode(name))
+        if path.suffix.lower() in (".yml", ".yaml") and not any(private(p) for p in path.parts):
+            raise ValueError("Move ignored YAML outside the target Studio paths before switching.")
+    if git(
+        root, "config", "--bool", "--default", "false", "core.sparseCheckout"
+    ).strip() == b"true" or any(
+        row.startswith((b"S ", b"s ")) or row[:1].islower()
+        for row in git(root, "ls-files", "-v", "-z").split(b"\0")
+    ):
+        raise ValueError("Use a full checkout without hidden index changes.")
+    files = definitions.files if definitions else [SINGLE]
+    attrs = git(
+        root,
+        "check-attr",
+        "--source=" + oid,
+        "-z",
+        "--stdin",
+        "filter",
+        "working-tree-encoding",
+        data=b"".join(os.fsencode(p) + b"\0" for p in files),
+    )
+    if any(value not in (b"unspecified", b"unset") for value in attrs.split(b"\0")[2::3]):
+        raise ValueError("Switch branches with filtered definitions in your Git client.")
+
+
+def supported_branch(name):
+    return (
+        bool(name)
+        and len(name) <= 240
+        and not name.startswith("-")
+        and name not in ("HEAD", "@")
+        and name.isprintable()
+    )
 
 
 def branches(workspace):
@@ -240,7 +312,12 @@ def branches(workspace):
         "--format=%(refname:strip=2) %(objectname)",
         "refs/heads/",
     )
-    return dict(line.split(" ", 1) for line in raw.decode().splitlines())
+    result = {}
+    for line in raw.split(b"\n"):
+        name, _, oid = line.partition(b" ")
+        if supported_branch(os.fsdecode(name)):
+            result[name.decode()] = oid.decode()
+    return result
 
 
 def switch(workspace, body):
@@ -249,7 +326,7 @@ def switch(workspace, body):
     name = body.name
     if not state["commit"]:
         raise ValueError("Make a first commit before working on a branch.")
-    if name.startswith("-") or name in ("HEAD", "@") or not name.isprintable():
+    if not supported_branch(name):
         raise ValueError("Choose a valid local branch name.")
     git(root, "check-ref-format", "refs/heads/" + name)
     check_hooks(root, "post-checkout", "post-index-change", "reference-transaction")

@@ -161,11 +161,11 @@ Configure a Git author name and email on your workstation first. In **Workspaces
 
 1. Stage `studio.config.yml`, `.gitignore` and the files for the example you want to keep. Use **Commit files** and check the exact paths to include. A filter on the Git list does not select files.
 2. Enter a commit message and select **Review commit**. Compare the staged text with the previous commit, then choose **Create commit**. Later edits and other staged files stay in place. This records a local commit. It does not push or deploy anything.
-3. Check the new commit ID and remaining changes. If another client changes the index, refresh and review again. If Git reports an error, inspect `git status` and `git log -1` before retrying. Repositories using executable commit hooks require your Git client.
+3. Check the new commit ID and remaining changes. If another client changes the index, refresh and review again. If Git reports an error, inspect `git status` and `git log -1` before retrying. Studio honors Git’s commit signing setting and updates the selected branch only if its previous commit still matches. Repositories using executable commit hooks require your Git client.
 
 ## Work on a branch
 
-After the first commit, choose **Branches**. Enter a new local branch name such as `review/desk` and choose **Create branch**. It starts at the current commit and carries your local edits. To switch to an existing branch, finish active runs, commit or move pending changes yourself and select the branch. Check its commit before switching. The target must contain a usable Studio definition without tracked private history. Studio does not force a switch, overwrite an ignored file or automatically stash changes.
+After the first commit, choose **Branches**. Enter a new local branch name such as `review/desk` and choose **Create branch**. It starts at the current commit and carries your local edits. To switch to an existing branch, finish active runs, commit or move pending changes yourself and select the branch. Check its commit before switching. Use Git 2.43 or later and a full checkout. The target must contain a usable Studio definition without tracked private history. Move ignored YAML out of the target Studio paths. Use your Git client for filtered definitions, sparse checkouts or files marked assume-unchanged. Studio does not force a switch, overwrite an ignored file or automatically stash changes.
 
 The checkout keeps its private history and credentials across branch changes. A linked worktree has its own registration. Resolve an unfinished merge, a branch held by another worktree or an incompatible project in your Git client. Refresh Studio afterward.
 

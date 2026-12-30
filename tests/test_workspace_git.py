@@ -401,3 +401,73 @@ def test_stage_and_commit_replacements_between_directories_and_files(repo, rever
         api.post("/api/git/commit", json=body).raise_for_status()
         assert git(repo, "show", "HEAD:" + new) == "new"
         assert not git(repo, "status", "--porcelain")
+
+
+def test_commit_keeps_message_whitespace_and_rejects_blanks(repo):
+    with client(repo) as api:
+        stage(api, "studio.config.yml")
+        body, _ = prepare(api, ["studio.config.yml"], "    subject\n  body  ")
+        bad = {**body, "message": "   \n"}
+        bad.pop("preview_revision")
+        assert api.post("/api/git/commit/preview", json=bad).status_code == 422
+        api.post("/api/git/commit", json=body).raise_for_status()
+        assert checkouts.git(repo, "cat-file", "commit", "HEAD").endswith(
+            b"\n\n    subject\n  body  \n"
+        )
+
+
+def test_concurrent_commit_never_becomes_parent_or_loses_changes(repo, monkeypatch):
+    from agent_studio import git_actions
+
+    (repo / "other").write_text("old")
+    commit(repo)
+    (repo / "selected").write_text("for Studio")
+    (repo / "other").write_text("external edit")
+    with client(repo) as api:
+        stage(api, "selected")
+        body, _ = prepare(api, ["selected"])
+
+        def interleave(root, *args, **kwargs):
+            if args[0] in ("commit", "update-ref"):
+                git(root, "commit", "-qm", "external", "--", "other")
+            return checkouts.git(root, *args, **kwargs)
+
+        monkeypatch.setattr(git_actions, "git", interleave)
+        assert api.post("/api/git/commit", json=body).status_code == 422
+        assert git(repo, "show", "HEAD:other") == "external edit"
+        assert git(repo, "log", "-1", "--format=%s") == "external"
+        assert git(repo, "diff", "--cached", "--name-only") == "selected"
+
+
+def test_branch_list_skips_unsupported_ref_without_breaking_picker(repo):
+    commit(repo)
+    git(repo, "branch", "split\u2028name")
+    git(repo, "branch", "review")
+    with client(repo) as api:
+        names = api.get("/api/git/branches").raise_for_status().json()
+        assert "review" in names and "split\u2028name" not in names
+
+
+@pytest.mark.parametrize("case", ["ignored", "filtered", "sparse"])
+def test_branch_switch_refuses_obscured_definitions(repo, case):
+    (repo / ".gitignore").write_text("examples/\n")
+    commit(repo)
+    start = git(repo, "branch", "--show-current")
+    git(repo, "switch", "-qc", "target")
+    mapping = repo / "studio.config.yml"
+    mapping.write_text("version: 1\nname: Example\nstudio:\n  root: examples\n")
+    if case == "filtered":
+        (repo / ".gitattributes").write_text("studio.config.yml filter=example\n")
+    commit(repo)
+    git(repo, "switch", "-q", start)
+    if case == "ignored":
+        (repo / "examples").mkdir()
+        (repo / "examples/project.yaml").write_text("broken: [")
+    if case == "sparse":
+        git(repo, "update-index", "--skip-worktree", mapping.name)
+    with client(repo) as api:
+        assert api.get("/api/project").status_code == 200
+        response = api.post("/api/git/branches", json=branch(api, "target"))
+        assert response.status_code == 422
+        assert status(api)["branch"] == start
+        assert api.get("/api/project").status_code == 200
