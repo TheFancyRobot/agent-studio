@@ -330,6 +330,28 @@ def test_https_destination_disables_url_specific_redirects(pair):
     assert git(root, *query) == "true"
 
 
+@pytest.mark.parametrize("operation", ["clone", "fetch"])
+def test_transfers_skip_extra_bundle_destinations(pair, monkeypatch, operation):
+    root, bare, other = pair
+    monkeypatch.setenv("HOME", str(root.parent))
+    bundle = root.parent / "extra.bundle"
+    write(other, "outside the remote")
+    git(other, "bundle", "create", str(bundle), "trunk")
+    if operation == "clone":
+        git(bare, "config", "uploadpack.advertiseBundleURIs", "true")
+        git(bare, "config", "bundle.extra.uri", bundle.as_uri())
+        git(root, "config", "--global", "transfer.bundleURI", "true")
+        root = root.parent / "clone"
+        git_remote.clone(str(bare), root)
+        assert git(root, "config", "transfer.bundleURI") == "true"
+    else:
+        git(root, "config", "fetch.bundleURI", bundle.as_uri())
+        with client(root) as api:
+            fetch(api).raise_for_status()
+        assert git(root, "config", "fetch.bundleURI") == bundle.as_uri()
+    assert not git(root, "for-each-ref", "refs/bundles/")
+
+
 def test_clone_refuses_git_url_rewrites_before_connecting(pair, monkeypatch):
     root, bare, _ = pair
     monkeypatch.setenv("HOME", str(root.parent))
