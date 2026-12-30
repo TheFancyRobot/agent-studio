@@ -36,7 +36,7 @@ Use a new directory with an existing parent outside any checkout. Replace the ex
 
 Clone prints the checkout path and branch. It does not open a service, copy private history, initialize submodules or install dependencies. Review the mapping and save it if needed. An empty provider template can have no organizations to discover. Add the [configuration](#map-an-existing-repository) for the account you intend to use.
 
-Use an absolute local path, HTTPS or SSH (including `git@host:owner/repo.git`). Configure a Git credential helper or SSH agent first. Studio uses your installed Git and disables terminal prompts and HTTP redirects. Never include a password, access token, query string or fragment in a remote URL. Inspect filters in your Git client before cloning a repository that requires them.
+Use an absolute local path, HTTPS or SSH (including `git@host:owner/repo.git`). Configure a Git credential helper or SSH agent first. Studio uses your installed Git and disables terminal prompts and HTTP redirects, including URL-specific redirect settings. Use the full clone URL. Studio rejects URLs that Git would rewrite during a clone. Never include a password, access token, query string or fragment in a remote URL. Inspect filters in your Git client before cloning a repository that requires them.
 
 ## Choose a provider starter
 
