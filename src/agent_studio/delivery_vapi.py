@@ -70,17 +70,20 @@ def matches(path, patterns):
             or pattern.count("*") > 12
         ):
             raise ValueError("Check the provider resource globs.")
-        expression = "".join(
-            ".*"
-            if token == "**"
-            else "[^/]*"
-            if token == "*"
-            else "[^/]"
-            if token == "?"
-            else re.escape(token)
-            for token in re.findall(r"\*\*|.", pattern)
-        )
-        if re.fullmatch(expression, path):
+        # Track reachable offsets once per token so repeated stars never backtrack.
+        offsets = {0}
+        for token in re.findall(r"\*\*|[*?]|[^*?]+", pattern):
+            if token in ("*", "**"):
+                for i, char in enumerate(path):
+                    if i in offsets and (token == "**" or char != "/"):
+                        offsets.add(i + 1)
+            elif token == "?":
+                offsets = {i + 1 for i in offsets if i < len(path) and path[i] != "/"}
+            else:
+                offsets = {i + len(token) for i in offsets if path.startswith(token, i)}
+            if not offsets:
+                break
+        if len(path) in offsets:
             return True
     return False
 
