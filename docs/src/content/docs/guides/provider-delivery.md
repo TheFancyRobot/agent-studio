@@ -103,7 +103,7 @@ export STUDIO_PORT=52140
 .venv/bin/ags workspace delivery stage promote --source sandbox --pipeline desk
 ```
 
-Run only the command for your task. The other actions are `deploy`, `reconcile` and `handoff`. Review the JSON, then repeat the same command with `--apply PREVIEW_REVISION` using the returned `preview_revision`. A null revision means there is nothing to confirm. Confirmations expire after ten minutes, a new actionable preview for that target or a server restart. Studio checks the deadline before each provider write and CI push. If time runs out after some writes, reconcile the pending results before preparing the remaining changes.
+Run only the command for your task. The other actions are `deploy`, `reconcile` and `handoff`. Review the JSON, then repeat the same command with `--apply PREVIEW_REVISION` using the returned `preview_revision`. A null revision means there is nothing to confirm. Confirmations expire after ten minutes, a new actionable preview for that target or a server restart. Each delivery request has a three-minute limit. Studio checks both deadlines before each provider write and CI push. If Git is still running, Studio waits for it to finish. Check the remote branch before retrying a timeout. If time runs out after some writes, reconcile the pending results before preparing the remaining changes.
 
 Local clients can use `GET /api/delivery` and `POST /api/delivery/preview` with `{"target":"sandbox","action":"compare"}`. For a reviewed change, send the same body plus `preview_revision` to `POST /api/delivery/apply`. Use the same [local client safeguards](/agent-studio/reference/threat-model/) as the CLI.
 

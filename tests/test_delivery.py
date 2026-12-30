@@ -364,14 +364,8 @@ def test_explicit_policy_and_sanitized_errors(lab):
         client(root)
 
 
-@pytest.mark.parametrize("expired", [False, True])
-def test_ci_handoff_never_uses_a_provider_key(lab, monkeypatch, expired):
-    from types import SimpleNamespace
-
-    from agent_studio import delivery, git_remote
-
-    now = 0
-    monkeypatch.setattr(delivery, "time", SimpleNamespace(monotonic=lambda: now))
+@pytest.fixture
+def ci(lab, monkeypatch):
     root, provider = lab
     bare = root.parent / "ci.git"
     git(root, "init", "--bare", "--template=", str(bare))
@@ -383,6 +377,18 @@ def test_ci_handoff_never_uses_a_provider_key(lab, monkeypatch, expired):
     target["remote"] = str(bare)
     policy(root, data)
     monkeypatch.delenv("STUDIO_DELIVERY_LAB")
+    return root, provider, bare, head
+
+
+@pytest.mark.parametrize("expired", [0, 180, 600])
+def test_ci_handoff_never_uses_a_provider_key(ci, monkeypatch, expired):
+    from types import SimpleNamespace
+
+    from agent_studio import delivery, git_remote
+
+    now = 0
+    monkeypatch.setattr(delivery, "time", SimpleNamespace(monotonic=lambda: now))
+    root, provider, bare, head = ci
     with client(root, "origin") as api:
         for action in ("deploy", "compare", "pull"):
             assert post(api, action).status_code == 422
@@ -390,6 +396,7 @@ def test_ci_handoff_never_uses_a_provider_key(lab, monkeypatch, expired):
         assert plan["destination"] == str(bare)
         assert plan["items"][0]["operation"] == "push"
         if expired:
+            now = 500 if expired == 600 else 0
             original = git_remote._compare
             calls = 0
 
@@ -398,7 +405,7 @@ def test_ci_handoff_never_uses_a_provider_key(lab, monkeypatch, expired):
                 result = original(*args)
                 calls += 1
                 if calls == 2:
-                    now = 600
+                    now = expired
                 return result
 
             monkeypatch.setattr(git_remote, "_compare", slow)
@@ -410,6 +417,59 @@ def test_ci_handoff_never_uses_a_provider_key(lab, monkeypatch, expired):
         assert git(bare, "rev-parse", "review") == head
         apply(api, body, 422)
         assert not provider.requests
+
+
+@pytest.mark.asyncio
+async def test_cancelled_handoff_waits_for_the_worker_and_revokes_push(ci, monkeypatch):
+    import asyncio
+    import threading
+
+    from agent_studio import delivery, git_remote
+    from agent_studio.workspace import Workspace
+
+    root, _, bare, _ = ci
+    path = root.parent / "operator.yml"
+    workspace = Workspace(root)
+    blocked, release, finished = threading.Event(), threading.Event(), threading.Event()
+    original = git_remote._compare
+    calls = 0
+
+    def slow(*args):
+        nonlocal calls
+        result = original(*args)
+        calls += 1
+        if calls == 2:
+            blocked.set()
+            assert release.wait(5)
+            finished.set()
+        return result
+
+    try:
+        operator = delivery.Delivery(
+            workspace,
+            path,
+            delivery.policy(path, root),
+            git_remote.bind(root, "origin"),
+            asyncio.Lock(),
+        )
+        review = await operator.run(delivery.Request(action="handoff", target="sandbox"))
+        body = delivery.Confirm(
+            action="handoff", target="sandbox", preview_revision=review["preview_revision"]
+        )
+        monkeypatch.setattr(git_remote, "_compare", slow)
+        task = asyncio.create_task(operator.run(body))
+        assert await asyncio.to_thread(blocked.wait, 5)
+        task.cancel()
+        await asyncio.sleep(0)
+        assert operator.lock.locked()
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert finished.is_set() and not operator.lock.locked()
+        assert not git(bare, "for-each-ref")
+    finally:
+        release.set()
+        await workspace.stop()
 
 
 def test_promotion_is_forward_scoped_and_rebinds_without_copying_ids(lab):
@@ -599,6 +659,7 @@ def test_approval_expires_during_last_provider_check(lab, monkeypatch, already_s
     monkeypatch.setattr(delivery_resources.Resources, "candidates", slow)
     with client(root) as api:
         body, _ = preview(api)
+        now = 500
         apply(api, body, 422)
         assert len(provider.writes) == already_sent
         assert bool(api.get("/api/delivery").json()["sandbox"]["pending"]) == bool(already_sent)
