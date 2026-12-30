@@ -2,6 +2,7 @@
 
 import os
 from difflib import unified_diff
+from io import StringIO
 
 from . import checkouts
 from .checkouts import git
@@ -14,9 +15,13 @@ STALE = "Git changed. Refresh the list and review the changes again."
 
 def checkout(workspace):
     root = workspace.path.parent
+    try:
+        identity = checkouts.identity_of(root)
+    except OSError:
+        identity = None
     if (
         not workspace.checkout_name
-        or checkouts.identity_of(root) != workspace.checkout
+        or identity != workspace.checkout
         or git(root, "rev-parse", "--show-toplevel") != os.fsencode(root) + b"\n"
     ):
         raise ValueError("Reopen the registered Git checkout.")
@@ -129,14 +134,34 @@ def _working(workspace, path):
     return Tree(root, workspace.checkout).read(relative(path), limit=MAX_FILE)
 
 
-def patch(path, before, after):
+def patch(path, before, after, *, root=None):
     for text in (before, after):
         if text is not None and ("\0" in text or len(text.encode()) > MAX_FILE):
             raise ValueError("Review binary files or files larger than 1 MB in your Git client.")
-    left = (before or "").splitlines(keepends=True)
-    right = (after or "").splitlines(keepends=True)
+    left = StringIO(before or "").readlines()
+    right = StringIO(after or "").readlines()
     if len(left) + len(right) > 4000:
         raise ValueError("Review this long file in your Git client.")
+    if root is not None:
+        # Git applies the checkout's line ending rules before comparing with the index.
+        diff = git(
+            root,
+            "--literal-pathspecs",
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-color",
+            "--no-renames",
+            "--no-relative",
+            "--no-prefix",
+            "--",
+            path,
+        )
+        if len(diff) > 2 * MAX_FILE + 128000:
+            raise ValueError("Review this large diff in your Git client.")
+        text = diff.decode().rstrip("\n")
+        body = text.partition("\n--- ")[2]
+        return "--- " + body if body else text
     lines = unified_diff(
         left,
         right,
@@ -164,7 +189,9 @@ def review(workspace, path, revision):
             diffs["staged"] = patch(path, _blob(root, row["head"]), indexed)
         if row["unstaged"]:
             current = None if row["unstaged"] == "D" else _working(workspace, path)
-            diffs["unstaged"] = patch(path, indexed, current)
+            diffs["unstaged"] = patch(
+                path, indexed, current, root=None if row["unstaged"] == "?" else root
+            )
     except (OSError, UnicodeError):
         raise ValueError("Review unreadable or binary files in your Git client.") from None
     if status(workspace)["revision"] != revision:

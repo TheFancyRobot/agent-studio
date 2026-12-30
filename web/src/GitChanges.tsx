@@ -148,7 +148,7 @@ function Review({ file, revision }: { file: Change; revision: string }) {
                 </p>
               )}
               {data[side] ? (
-                <FileDiff diff={data[side]} />
+                <FileDiff diff={data[side].replaceAll("\r", "␍")} />
               ) : (
                 <p>No text changes.</p>
               )}

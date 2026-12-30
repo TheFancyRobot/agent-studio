@@ -57,6 +57,9 @@ def test_new_and_detached_branches_and_a_new_file(repo, monkeypatch):
         }
         assert "+Hello\n\\ No newline" in read(api, file.name).json()["unstaged"]
         assert ".agent-studio/" in read(api, ".gitignore").json()["unstaged"]
+        file.write_text("Hello\u2028world\n")
+        result = read(api, file.name, new).json()["unstaged"]
+        assert "+Hello\u2028world" in result and "No newline" not in result
         commit(repo)
         assert not status(api)["files"]
         assert read(api, file.name, new).status_code == 422
@@ -117,6 +120,7 @@ def test_git_review_never_follows_links_or_reads_private_or_unlisted_paths(repo)
             assert result.status_code == 422 and "private marker" not in result.text
         renamed = repo.with_name("moved")
         repo.rename(renamed)
+        assert api.get("/api/git").status_code == 422
         repo.mkdir()
         (repo / ".git").mkdir()
         assert api.get("/api/git").status_code == 422
@@ -166,3 +170,19 @@ def test_recreated_path_retains_both_sides_of_a_staged_deletion(repo):
         assert change["staged"] == "D" and change["unstaged"] == "?"
         result = read(api, file.name).json()
         assert "-original" in result["staged"] and "+back" in result["unstaged"]
+
+
+def test_git_review_uses_working_tree_filters_and_preserves_ignore_endings(repo):
+    (repo / ".gitattributes").write_text("*.txt text eol=crlf\n.gitignore -text\n")
+    file = repo / "name.txt"
+    file.write_bytes(b"first\r\nsecond\r\n")
+    ignore = repo / ".gitignore"
+    ignore.write_bytes(b".env\r\n.private\r\n")
+    commit(repo)
+    file.write_bytes(b"first\r\nthird\r\n")
+    ignore.write_bytes(b".env\r\n.private\n")
+    with client(repo) as api:
+        change = read(api, file.name).json()["unstaged"]
+        assert "-first" not in change and "-second\n+third" in change
+        change = read(api, ignore.name).json()["unstaged"]
+        assert "-.env" not in change and "-.private\r\n+.private" in change
