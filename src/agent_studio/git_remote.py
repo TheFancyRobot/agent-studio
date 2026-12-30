@@ -10,7 +10,9 @@ from uuid import uuid4
 
 from .checkouts import git, repository
 from .git_actions import (
+    NO_HOOKS,
     CommitTree,
+    check_configured_hooks,
     check_filters,
     check_hooks,
     ready,
@@ -73,6 +75,7 @@ def clone(url, destination, branch=None):
     parent = destination.parent.resolve(strict=True)
     if os.path.lexists(destination) or repository(parent):
         raise ValueError("Choose a new directory outside any Git checkout.")
+    check_configured_hooks(parent, "reference-transaction", "post-index-change", "post-checkout")
     if git(parent, "ls-remote", "--get-url", "--", url) != os.fsencode(url) + b"\n":
         raise ValueError("Use the full clone URL without Git URL rewrites.")
     args = []
@@ -85,6 +88,7 @@ def clone(url, destination, branch=None):
         root = Path(folder) / "checkout"
         git(
             parent,
+            *NO_HOOKS,
             "clone",
             "--no-local",
             "--no-checkout",
@@ -101,7 +105,7 @@ def clone(url, destination, branch=None):
             tree = CommitTree(root, "HEAD")
             check_hooks(root, "post-index-change")
             check_filters(root, "HEAD", tree.entries)
-            git(root, "read-tree", "-m", "-u", "HEAD")
+            git(root, *NO_HOOKS, "read-tree", "-m", "-u", "HEAD")
         elif git(root, "for-each-ref", "--count=1", "refs/remotes/"):
             raise ValueError("The default branch is unavailable. Specify --branch.")
         destination.mkdir(mode=0o700)
@@ -274,6 +278,9 @@ def exchange(workspace, remote, body, *, before_push=None):
             root,
             "-c",
             "submodule.recurse=false",
+            *NO_HOOKS,
+            "-c",
+            "hook.post-merge.enabled=false",
             "merge",
             "--ff-only",
             "--no-squash",
