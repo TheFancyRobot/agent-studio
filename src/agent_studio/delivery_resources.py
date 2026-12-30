@@ -38,6 +38,8 @@ def check_data(value, target):
                     "token",
                     "accesstoken",
                     "refreshtoken",
+                    "shareabletoken",
+                    "mtlsauthconnection",
                     "privatekey",
                     "authheaders",
                     "requestheaders",

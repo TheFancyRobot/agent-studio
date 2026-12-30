@@ -3,7 +3,7 @@
 import json
 from pathlib import Path
 
-from .delivery import CHANGED, formatted, identity, includes
+from .delivery import CHANGED, formatted, identity
 from .delivery_resources import Resources, check_data, label, slug
 from .layouts import ELEVENLABS, dump
 from .provider_files import _append_entry, _json, _span, parse_file
@@ -14,6 +14,38 @@ ENDPOINT = {
     kind: "/v1/convai/" + ("agent-testing" if kind == "tests" else kind) for kind in ELEVENLABS
 }
 AGENT_FIELDS = {"name", "conversation_config", "platform_settings", "tags", "workflow"}
+
+AUTHORED = {"include_procedure_generated_workflow_elements": "false"}
+TOOL_TYPES = ("client", "webhook")
+
+
+def agent_settings(data):
+    # Inline criteria and data collection can publish changes to every agent using an item.
+    settings = data.get("platform_settings") or {}
+    return {
+        "archived": settings.get("archived", False),
+        "criteria": (settings.get("evaluation") or {}).get("criteria") or [],
+        "data_collection": settings.get("data_collection") or {},
+        "data_collection_scopes": settings.get("data_collection_scopes") or {},
+        "analysis_items": settings.get("analysis_items"),
+    }
+
+
+def agent_write(data):
+    settings = (data.get("platform_settings") or {}).copy()
+    for name in ("archived", "data_collection", "data_collection_scopes", "analysis_items"):
+        settings.pop(name, None)
+    if "evaluation" in settings:
+        evaluation = (settings.pop("evaluation") or {}).copy()
+        evaluation.pop("criteria", None)
+        if evaluation:
+            settings["evaluation"] = evaluation
+    body = data.copy()
+    if settings:
+        body["platform_settings"] = settings
+    else:
+        body.pop("platform_settings", None)
+    return body
 
 
 def unpack(kind, item):
@@ -38,6 +70,10 @@ def normalize(kind, data, row):
             prompt.pop("tools", None)
     else:
         if kind == "tests":
+            if "parent_folder_id" in data or "folder_parent_id" in data:
+                raise ValueError(
+                    "Manage test folders at ElevenLabs and remove folder IDs from test files."
+                )
             if "id" in data and data["id"] != row.get("remote_id"):
                 raise ValueError("Check the test ID against tests.json.")
             data = unpack(kind, data)
@@ -46,7 +82,7 @@ def normalize(kind, data, row):
             and data.setdefault("type", row["registry_type"]) != row["registry_type"]
         ):
             raise ValueError(f"Match the type recorded in {kind}.json.")
-        if kind == "tools" and data.get("type") not in ("client", "webhook"):
+        if kind == "tools" and data.get("type") not in TOOL_TYPES:
             raise ValueError("Use an ElevenLabs client or webhook tool.")
     return data
 
@@ -54,15 +90,11 @@ def normalize(kind, data, row):
 def toml(value):
     # Provider configs contain JSON values. Round-trip the result before offering a save.
     if isinstance(value, dict):
-        return (
-            "{ "
-            + ", ".join(f"{toml(k)} = {toml(v)}" for k, v in value.items() if v is not None)
-            + " }"
-        )
+        return "{ " + ", ".join(f"{toml(k)} = {toml(v)}" for k, v in value.items()) + " }"
     if isinstance(value, list):
         return "[" + ", ".join(toml(v) for v in value) + "]"
     if value is None:
-        raise ValueError("TOML cannot store null array elements. Use JSON for this resource.")
+        raise ValueError("TOML cannot store null values. Use JSON for this resource.")
     return json.dumps(value, ensure_ascii=False, allow_nan=False)
 
 
@@ -71,8 +103,8 @@ def render(path, data):
     if ext == ".json":
         return formatted(data)
     if ext == ".toml":
-        text = "".join(f"{toml(k)} = {toml(v)}\n" for k, v in data.items() if v is not None)
-        if not includes(parse_file(path, text), data):
+        text = "".join(f"{toml(k)} = {toml(v)}\n" for k, v in data.items())
+        if digest(parse_file(path, text)) != digest(data):
             raise ValueError("Use JSON to preserve the provider configuration.")
         return text
     return dump(data)
@@ -115,6 +147,7 @@ class ElevenLabs(Resources):
         self.metadata = {}
         self.assigned = {}
         self.test_usage = None
+        self.folders = None
         self.selected = {
             ref: row
             for ref, row in self.rows.items()
@@ -126,7 +159,9 @@ class ElevenLabs(Resources):
             self.registry[kind] = source
             if source is None:
                 continue
-            for i, entry in enumerate(_json(source)[kind]):
+            entries = _json(source)
+            check_data(entries, self.target)
+            for i, entry in enumerate(entries[kind]):
                 item = entry.get("id")
                 if kind != "agents" and (entry.get("branches") or entry.get("branch_id")):
                     raise ValueError("Shared tools and tests cannot have agent branches.")
@@ -169,6 +204,8 @@ class ElevenLabs(Resources):
 
     async def listing(self, kind):
         found = {}
+        if kind == "tests":
+            self.folders = {}
         async for doc in self.pages(ENDPOINT[kind]):
             for item in doc[kind]:
                 if kind == "tests" and item.get("type") == "folder":
@@ -178,6 +215,20 @@ class ElevenLabs(Resources):
                     raise ValueError(
                         "Duplicate ID in the ElevenLabs listing. Refresh before continuing."
                     )
+                if kind == "tests":
+                    folder = item.get("folder_parent_id")
+                    self.folders[key] = identity(folder) if folder is not None else None
+                if (
+                    kind == "tools"
+                    and self.plan.body.action == "pull"
+                    and item["tool_config"].get("type") not in TOOL_TYPES
+                ):
+                    if (kind, key) in self.primary:
+                        raise ValueError(
+                            "A registered ElevenLabs tool changed to an unsupported type."
+                        )
+                    self.plan.warnings.append(f"Skipped unsupported ElevenLabs tool {key}.")
+                    continue
                 found[key] = label(item["tool_config"] if kind == "tools" else item)
         return found
 
@@ -205,7 +256,10 @@ class ElevenLabs(Resources):
 
     def proposed(self, ref, before, payload):
         if self.rows[ref]["kind"] == "agents":
-            return super().proposed(ref, before, payload)
+            result = super().proposed(ref, before, payload)
+            if agent_settings(result) != agent_settings(before or {}):
+                raise ValueError("Manage archiving and shared analysis items at ElevenLabs.")
+            return result
         return payload
 
     async def affected(self, kind, key):
@@ -234,7 +288,9 @@ class ElevenLabs(Resources):
                 for agent in await self.listing("agents"):
                     for bid, name in (await self.branches(agent)).items():
                         item = await self.plan.request(
-                            "GET", ENDPOINT["agents"] + "/" + agent, params={"branch_id": bid}
+                            "GET",
+                            ENDPOINT["agents"] + "/" + agent,
+                            params={**AUTHORED, "branch_id": bid},
                         )
                         if item["agent_id"] != agent or item.get("branch_id") != bid:
                             raise ValueError(CHANGED)
@@ -250,11 +306,10 @@ class ElevenLabs(Resources):
         kind = row["kind"]
         key = self.ids[ref]
         branch = row.get("branch_id")
-        item = await self.plan.request(
-            "GET",
-            ENDPOINT[kind] + "/" + key,
-            params={"branch_id": identity(branch)} if branch else None,
-        )
+        params = AUTHORED.copy() if kind == "agents" else {}
+        if branch:
+            params["branch_id"] = identity(branch)
+        item = await self.plan.request("GET", ENDPOINT[kind] + "/" + key, params=params)
         if item["agent_id" if kind == "agents" else "id"] != key:
             raise ValueError("ElevenLabs returned a different resource.")
         details = {}
@@ -271,7 +326,15 @@ class ElevenLabs(Resources):
                 raise ValueError("Verify the agent branch name, ID and active status.")
             if current in self.assigned and self.assigned[current] != row["path"]:
                 raise ValueError("The returned branch belongs to a different file.")
+            versions = {}
+            for pid, procedure in item.get("procedures", {}).items():
+                if procedure["procedure_id"] != pid or not procedure.get("version_id"):
+                    raise ValueError(
+                        "Publish or resolve unversioned procedures at ElevenLabs first."
+                    )
+                versions[identity(pid)] = identity(procedure["version_id"])
             details = {
+                "procedures": versions,
                 "branch_id": current,
                 "agent_branch": self.branch or "main",
                 "version_id": identity(item["version_id"]),
@@ -280,6 +343,12 @@ class ElevenLabs(Resources):
             if ref in self.revisions:
                 self.test_usage = None
             details = {"impact": await self.affected(kind, key)}
+            if kind == "tests":
+                if self.folders is None or ref in self.revisions:
+                    await self.listing("tests")
+                if key not in self.folders:
+                    raise ValueError("Verify test folder visibility before updating a shared test.")
+                details["parent_folder_id"] = self.folders[key]
         data = normalize(kind, unpack(kind, item), row)
         self.metadata[ref] = details
         self.plan.observed["revision/" + ref] = digest([details, data])
@@ -289,8 +358,14 @@ class ElevenLabs(Resources):
         extra = self.metadata.get(ref, {})
         if ref.startswith("agents/"):
             extra.setdefault("agent_branch", self.branch or "main")
+            if extra.get("procedures"):
+                self.plan.warnings.append(
+                    f"{ref} keeps the published procedure versions. Review drafts at ElevenLabs."
+                )
         else:
             extra["shared"] = True
+            if extra.get("parent_folder_id"):
+                self.plan.warnings.append(f"{ref} stays in folder {extra['parent_folder_id']}.")
         super().observe(ref, operation, before, after, **kwargs, **extra)
 
     def payload(self, ref, *, preview, initial=False):
@@ -301,10 +376,19 @@ class ElevenLabs(Resources):
         current = self.ids.get(ref)
         path = ENDPOINT[kind]
         params = None
+        if kind == "agents":
+            payload = agent_write(payload)
         if current:
             path += "/" + current
             if kind == "agents":
-                params = {"branch_id": self.metadata[ref]["branch_id"]}
+                params = {**AUTHORED, "branch_id": self.metadata[ref]["branch_id"]}
+                # An omitted map can publish unrelated procedure drafts.
+                payload["procedures"] = {
+                    pid: {"procedure_id": pid, "version_id": version}
+                    for pid, version in self.metadata[ref]["procedures"].items()
+                }
+            elif kind == "tests" and self.metadata[ref]["parent_folder_id"]:
+                payload = {**payload, "parent_folder_id": self.metadata[ref]["parent_folder_id"]}
         elif kind != "tools":
             path += "/create"
         method = "POST" if not current else "PUT" if kind == "tests" else "PATCH"
@@ -427,9 +511,9 @@ class ElevenLabs(Resources):
                 check_data(actual, self.target)
                 self.data[ref] = actual
                 before = p.source(path)
-                if before is None or digest(
-                    normalize(kind, parse_file(path, before), row)
-                ) != digest(actual):
+                local = parse_file(path, before) if before is not None else None
+                check_data(local, self.target)
+                if local is None or digest(normalize(kind, local, row)) != digest(actual):
                     p.change(path, render(path, actual), ref)
                 self.observe(
                     ref,
@@ -465,9 +549,9 @@ class ElevenLabs(Resources):
             if row["read_only"]:
                 raise ValueError(f"Review {ref} in a supported native format first.")
             path = Path(row["path"])
-            data = normalize(row["kind"], parse_file(path, p.source(path)), row)
+            data = parse_file(path, p.source(path))
             check_data(data, self.target)
-            self.data[ref] = data
+            self.data[ref] = normalize(row["kind"], data, row)
             self.dependencies[ref] = set()
         if p.body.action == "reconcile":
             if any(e["ref"] not in self.data for e in p.pending["entries"]):

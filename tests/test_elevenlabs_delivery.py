@@ -104,6 +104,7 @@ class Provider:
             "tools": {"tool_one": deepcopy(TOOL)},
             "tests": {"test_one": deepcopy(TEST)},
         }
+        self.folders = {}
         self.branch_names = {"primary": "main", "preview": "beta"}
         self.main = {"agent_one": "primary"}
         self.version = "version_A"
@@ -159,7 +160,12 @@ class Provider:
             if not key:
                 return ok(
                     {
-                        kind: [item(k) for k in items],
+                        kind: [
+                            {**item(k), "folder_parent_id": self.folders.get(k)}
+                            if kind == "tests"
+                            else item(k)
+                            for k in items
+                        ],
                         "has_more": self.more,
                         "next_cursor": "same" if self.more else None,
                     }
@@ -192,9 +198,11 @@ class Provider:
                         "has_more": False,
                     }
                 )
+            if kind == "agents":
+                assert params["include_procedure_generated_workflow_elements"] == "false"
             return ok(item(key))
         body = json.loads(request.content)
-        self.writes.append((request.method, path, dict(params), body))
+        self.writes.append((request.method, path, dict(params), deepcopy(body)))
         if kind == "tools":
             body = body["tool_config"]
         if request.method == "POST":
@@ -212,9 +220,16 @@ class Provider:
         else:
             assert request.method == ("PUT" if kind == "tests" else "PATCH")
             if kind == "agents":
-                items[key][params["branch_id"]].update(body)
+                assert params["include_procedure_generated_workflow_elements"] == "false"
+                assert "procedures" in body
+                agent = items[key][params["branch_id"]]
+                if "platform_settings" in body:
+                    agent.setdefault("platform_settings", {}).update(body.pop("platform_settings"))
+                agent.update(body)
                 self.version = "version_B"
             else:
+                if kind == "tests":
+                    self.folders[key] = body.pop("parent_folder_id", None)
                 items[key] = body
             response = item(key)
         if self.lost:
@@ -258,7 +273,7 @@ def test_named_branch_review_rechecks_version_then_updates_only_selected_agent(l
         assert provider.writes[0][:3] == (
             "PATCH",
             "/v1/convai/agents/agent_one",
-            {"branch_id": "preview"},
+            {"branch_id": "preview", "include_procedure_generated_workflow_elements": "false"},
         )
         assert provider.resources["agents"]["agent_one"]["primary"] == AGENT
         assert provider.resources["agents"]["agent_one"]["preview"]["name"] == "Beta edit"
@@ -541,3 +556,137 @@ def test_recheck_tool_impact_again_immediately_before_write(lab, monkeypatch):
     with client(root) as api:
         apply(api, preview(api, kind="tools")[0], 422)
         assert not provider.writes and not api.get("/api/delivery").json()["sandbox"]["pending"]
+
+
+@pytest.mark.parametrize("location", ["provider", "file", "registry"])
+@pytest.mark.parametrize(
+    "auth",
+    [
+        {"shareable_token": "fixture-access"},
+        {"mtls_auth_connection": {"env_var_label": "fixture-access"}},
+    ],
+)
+def test_auth_never_enters_a_pull_diff_or_write(lab, auth, location):
+    root, provider = lab
+    authored(root)
+    if location == "provider":
+        provider.resources["agents"]["agent_one"]["primary"]["platform_settings"]["auth"] = auth
+    else:
+        path = "agent_configs/reception.json" if location == "file" else "agents.json"
+        data = json.loads((root / path).read_text())
+        if location == "file":
+            data["platform_settings"]["auth"] = auth
+        else:
+            data["extra"] = auth
+        put(root, path, json.dumps(data))
+        commit(root)
+    with client(root) as api:
+        for action in ("pull", "compare", "deploy"):
+            response = post(api, action, kind="agents")
+            assert response.status_code == 422 and "fixture-access" not in response.text
+        assert not provider.writes and not git(root, "status", "--porcelain")
+
+
+def test_agent_patch_preserves_approved_procedure_versions_and_excludes_generated_nodes(lab):
+    root, provider = lab
+    authored(root)
+    agent = provider.resources["agents"]["agent_one"]["primary"]
+    procedure = {"procedure_id": "proc", "version_id": "v1", "name": "Phone tree"}
+    agent.update(name="Remote", procedures={"proc": procedure}, workflow={"nodes": {}, "edges": {}})
+    with client(root) as api:
+        _, imported = preview(api, "pull", kind="agents")
+        assert "Phone tree" not in str(imported["files"])
+        body, plan = preview(api, kind="agents")
+        assert plan["items"][0]["procedures"] == {"proc": "v1"}
+        procedure["version_id"] = "v2"
+        apply(api, body, 422)
+        assert not provider.writes
+        procedure["version_id"] = None
+        assert post(api, "deploy", kind="agents").status_code == 422
+        procedure["version_id"] = "v2"
+        apply(api, preview(api, kind="agents")[0])
+        assert provider.writes[0][3]["procedures"] == {
+            "proc": {"procedure_id": "proc", "version_id": "v2"}
+        }
+        apply(api, preview(api, "reconcile")[0])
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        {"archived": True},
+        {"evaluation": {"criteria": [{"id": "service", "name": "Edited"}]}},
+        {"data_collection": {"status": {"description": "Edited"}}},
+        {"analysis_items": {"criteria": ["shared"]}},
+    ],
+)
+def test_branch_review_cannot_publish_shared_analysis_or_archive_an_agent(lab, settings):
+    root, provider = lab
+    authored(root)
+    policy(root, configuration(root, "beta"))
+    data = deepcopy(AGENT)
+    data["platform_settings"].update(settings)
+    put(root, "other/reception.beta.yml", data)
+    commit(root)
+    with client(root) as api:
+        assert post(api, "deploy", kind="agents").status_code == 422
+        assert not provider.writes
+
+
+def test_agent_edit_keeps_unchanged_inline_criteria_out_of_patch(lab):
+    root, provider = lab
+    authored(root)
+    settings = {"evaluation": {"criteria": [{"id": "service"}]}, "archived": False}
+    agent = provider.resources["agents"]["agent_one"]["primary"]
+    agent["platform_settings"].update(settings)
+    put(root, "agent_configs/reception.json", json.dumps({**agent, "name": "New"}))
+    commit(root)
+    with client(root) as api:
+        apply(api, preview(api, kind="agents")[0])
+        payload = provider.writes[0][3]
+        assert payload["procedures"] == {}
+        assert not (set(payload["platform_settings"]) & settings.keys())
+        apply(api, preview(api, "reconcile")[0])
+
+
+def test_shared_test_update_rechecks_and_preserves_folder(lab):
+    root, provider = lab
+    authored(root)
+    provider.folders["test_one"] = "old"
+    with client(root) as api:
+        body, plan = preview(api, kind="tests")
+        assert plan["items"][0]["parent_folder_id"] == "old"
+        provider.folders["test_one"] = "new"
+        apply(api, body, 422)
+        assert not provider.writes
+        apply(api, preview(api, kind="tests")[0])
+        assert provider.writes[0][3]["parent_folder_id"] == "new"
+        assert provider.folders["test_one"] == "new"
+        apply(api, preview(api, "reconcile")[0])
+        assert not preview(api, kind="tests")[1]["preview_revision"]
+
+
+def test_pull_rejects_nested_null_in_toml_instead_of_dropping_it(lab):
+    root, provider = lab
+    authored(root)
+    provider.resources["tests"]["test_one"]["dynamic_variables"] = {"example": {"key": None}}
+    with client(root) as api:
+        response = post(api, "pull", kind="tests")
+        assert response.status_code == 422 and "JSON" in response.text
+        assert not git(root, "status", "--porcelain")
+
+
+def test_mixed_tool_pull_skips_unsupported_types_but_detects_registered_type_changes(lab):
+    root, provider = lab
+    authored(root)
+    tools = provider.resources["tools"]
+    tools["system"] = {"type": "system"}
+    tools["mcp"] = {"type": "mcp"}
+    with client(root) as api:
+        body, plan = preview(api, "pull", kind="tools")
+        assert [item["remote_id"] for item in plan["items"]] == ["tool_one"]
+        assert sum("Skipped unsupported" in warning for warning in plan["warnings"]) == 2
+        tools["tool_one"]["type"] = "system"
+        apply(api, body, 422)
+        assert post(api, "pull", kind="tools").status_code == 422
+        assert not git(root, "status", "--porcelain")
