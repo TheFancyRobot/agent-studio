@@ -271,6 +271,27 @@ def test_supported_transports_and_masked_credential_errors(pair):
     assert "private-token" not in str(exc.value)
 
 
+def test_https_destination_disables_url_specific_redirects(pair):
+    root, _, _ = pair
+    url = "https://example.invalid/org/repo=2"
+    git(root, "config", f"http.{url}/.followRedirects", "true")
+    query = ("config", "--get-urlmatch", "http.followRedirects", url + "/")
+    assert git(root, *query) == "true"
+    assert checkouts.git(root, *query, transport=git_remote._transport(url)).strip() == b"false"
+    assert git(root, *query) == "true"
+
+
+def test_clone_refuses_git_url_rewrites_before_connecting(pair, monkeypatch):
+    root, bare, _ = pair
+    monkeypatch.setenv("HOME", str(root.parent))
+    url = "https://example.invalid/alias"
+    git(root.parent, "config", "--global", f"url.{bare}.insteadOf", url)
+    target = root.parent / "redirected"
+    with pytest.raises(ValueError, match="URL rewrites"):
+        git_remote.clone(url, target)
+    assert not target.exists()
+
+
 def test_branch_squash_configuration_cannot_stage_a_pull(pair):
     root, _, other = pair
     write(other, "upstream")
