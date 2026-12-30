@@ -22,6 +22,8 @@ New workspaces use Git. [Start with a provider layout](docs/src/content/docs/gui
 
 For a hosted example, [deploy the Juniper Pizza squad](docs/src/content/docs/guides/vapi-pizza.md) with your Vapi test profile and try the four included scenarios. For an existing [Retell voice agent](docs/src/content/docs/guides/retell.md), start with `uv run --locked --extra voice --extra retell ags serve` and enable voice on its saved account.
 
+To test an [ElevenLabs agent](docs/src/content/docs/guides/elevenlabs.md) or [OpenAI Realtime](docs/src/content/docs/guides/realtime.md), use the voice extra and open **Settings → Integrations → Provider accounts**. Verify access, configure caller speech and transcription, then select the saved voice target in **Test setup**. Saving starts no call.
+
 For the optional team preview, [test passkey sign-in](docs/src/content/docs/reference/passkeys.md) separately. Signing in lists accessible environments and optionally shows [published test catalogs](docs/src/content/docs/reference/team-projects.md). Use a [separate team worker](docs/src/content/docs/reference/team-jobs.md) to approve and execute queued tests. Keep the local workspace private.
 
 ## Contribute

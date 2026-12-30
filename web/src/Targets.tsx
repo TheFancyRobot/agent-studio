@@ -1,4 +1,10 @@
-import type { Project, SpeechProfile, SpeechRole, Summary } from "./types";
+import {
+  accountProviders,
+  type Project,
+  type SpeechProfile,
+  type SpeechRole,
+  type Summary,
+} from "./types";
 
 export function targetLabel(
   key: string,
@@ -7,7 +13,12 @@ export function targetLabel(
 ) {
   const target = targets[key];
   if (!target?.label) return key;
-  const kind = { assistant: "Assistant", squad: "Squad", agent: "Agent" };
+  const kind = {
+    assistant: "Assistant",
+    squad: "Squad",
+    agent: "Agent",
+    model: "Model",
+  };
   return [
     target.account,
     target.label,
@@ -30,6 +41,8 @@ export function recordedTarget(
     vapi: "Assistant",
     "vapi-squad": "Squad",
     retell: "Agent",
+    elevenlabs: "Agent",
+    "openai-realtime": "Model",
   };
   return [
     run.target_account,
@@ -153,7 +166,7 @@ export function TargetChoices({
         return (
           <optgroup
             key={account}
-            label={`${provider === "vapi" ? "Vapi" : "Retell"} · ${profile}`}
+            label={`${accountProviders[provider] ?? provider} · ${profile}`}
           >
             {options
               .sort((a, b) => a.label.localeCompare(b.label))

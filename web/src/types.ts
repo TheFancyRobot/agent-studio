@@ -1,3 +1,10 @@
+export const accountProviders: Record<string, string> = {
+  vapi: "Vapi",
+  retell: "Retell",
+  elevenlabs: "ElevenLabs Agents",
+  "openai-realtime": "OpenAI Realtime",
+};
+
 export type CallerProfile = {
   behavior: "correction" | "brevity" | "handoff";
   goal: string;
@@ -89,6 +96,8 @@ export type Project = {
     overridden: boolean;
     catalog_loaded?: boolean;
     catalog_count?: number;
+    model?: string;
+    output_voice?: string;
   }[];
   revision: string;
   source: string;
@@ -121,7 +130,7 @@ export type Project = {
       speech: Partial<Record<SpeechRole, SpeechProfile[]>>;
       account?: string;
       label?: string;
-      kind?: "assistant" | "squad" | "agent";
+      kind?: "assistant" | "squad" | "agent" | "model";
       alias?: boolean;
     }
   >;
