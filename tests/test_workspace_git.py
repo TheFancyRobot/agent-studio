@@ -448,21 +448,22 @@ def test_branch_list_skips_unsupported_ref_without_breaking_picker(repo):
         assert "review" in names and "split\u2028name" not in names
 
 
-@pytest.mark.parametrize("case", ["ignored", "filtered", "sparse"])
+@pytest.mark.parametrize("case", ["ignored", "filtered", "sparse", "ignored-alias"])
 def test_branch_switch_refuses_obscured_definitions(repo, case):
-    (repo / ".gitignore").write_text("examples/\n")
+    directory = "CAFÉ" if case == "ignored-alias" else "examples"
+    (repo / ".gitignore").write_text(directory + "/\n")
     commit(repo)
     start = git(repo, "branch", "--show-current")
     git(repo, "switch", "-qc", "target")
     mapping = repo / "studio.config.yml"
-    mapping.write_text("version: 1\nname: Example\nstudio:\n  root: examples\n")
+    mapping.write_text(f"version: 1\nname: Example\nstudio:\n  root: {directory.lower()}\n")
     if case == "filtered":
         (repo / ".gitattributes").write_text("studio.config.yml filter=example\n")
     commit(repo)
     git(repo, "switch", "-q", start)
-    if case == "ignored":
-        (repo / "examples").mkdir()
-        (repo / "examples/project.yaml").write_text("broken: [")
+    if case.startswith("ignored"):
+        (repo / directory).mkdir()
+        (repo / directory / "project.yaml").write_text("broken: [")
     if case == "sparse":
         git(repo, "update-index", "--skip-worktree", mapping.name)
     with client(repo) as api:

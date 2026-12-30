@@ -267,21 +267,24 @@ def validate_target(root, oid):
     # An ignored file can become part of the target mapping without appearing in Git status.
     paths = [CONFIG, SINGLE]
     if definitions and not definitions.layout.studio.file:
-        paths.append(definitions.root)
+        paths.append(Path(path_key(definitions.root)))
     ignored = git(
         root,
-        "--literal-pathspecs",
         "ls-files",
         "--others",
         "--ignored",
         "--exclude-standard",
         "-z",
         "--",
-        *map(str, paths),
+        ":(icase,glob)**/*.y*ml",
     )
     for name in ignored.split(b"\0"):
-        path = Path(os.fsdecode(name))
-        if path.suffix.lower() in (".yml", ".yaml") and not any(private(p) for p in path.parts):
+        path = Path(path_key(os.fsdecode(name)))
+        if (
+            path.suffix in (".yml", ".yaml")
+            and not any(private(p) for p in path.parts)
+            and any(path.is_relative_to(target) for target in paths)
+        ):
             raise ValueError("Move ignored YAML outside the target Studio paths before switching.")
     if git(
         root, "config", "--bool", "--default", "false", "core.sparseCheckout"
