@@ -385,7 +385,15 @@ def switch(workspace, body):
     git(root, "check-ref-format", "refs/heads/" + name)
     check_hooks(root, "post-checkout", "post-index-change", "reference-transaction")
     if body.target is None:
-        git(root, "switch", "--no-recurse-submodules", "-c", name, state["commit"])
+        git(
+            root,
+            "switch",
+            "--no-overwrite-ignore",
+            "--no-recurse-submodules",
+            "-c",
+            name,
+            state["commit"],
+        )
     else:
         if state["files"] or state["hidden"]:
             raise ValueError("Commit or move pending changes before switching branches.")

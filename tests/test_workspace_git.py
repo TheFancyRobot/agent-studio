@@ -507,6 +507,32 @@ def test_branch_rejects_definition_aliases_before_switch(repo):
         assert status(api)["branch"] == start
 
 
+def test_new_branch_preserves_ignored_file_created_during_switch(repo, monkeypatch):
+    from agent_studio import git_actions
+
+    note = repo / "note"
+    note.write_text("original")
+    with (repo / ".gitignore").open("a") as file:
+        file.write("\nnote\n")
+    git(repo, "add", "-f", "note")
+    commit(repo)
+    start = git(repo, "branch", "--show-current")
+
+    def interleave(root, *args, **kwargs):
+        if args[0] == "switch":
+            git(root, "rm", "note")
+            commit(root)
+            note.write_text("private")
+        return checkouts.git(root, *args, **kwargs)
+
+    monkeypatch.setattr(git_actions, "git", interleave)
+    with client(repo) as api:
+        response = api.post("/api/git/branches", json=branch(api, "new", create=True))
+        assert response.status_code == 422
+        assert status(api)["branch"] == start
+        assert note.read_text() == "private"
+
+
 @pytest.mark.parametrize("reason", ["HEAD.lock", "reftable"])
 def test_unsupported_head_update_leaves_files_and_index_untouched(repo, reason):
     if reason == "reftable":
