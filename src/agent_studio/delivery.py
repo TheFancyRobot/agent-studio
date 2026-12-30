@@ -11,7 +11,6 @@ from typing import Literal
 
 import httpx
 from pydantic import Field, ValidationError
-from starlette.concurrency import run_in_threadpool
 
 from . import checkouts, git_remote
 from .definitions import Definitions
@@ -23,6 +22,7 @@ from .storage import read_private
 from .workspace_git import _blob, checkout, patch
 from .worktree import PreviewTree, Tree, relative
 
+REVIEW_TIMEOUT = 180
 CHANGED = "The checkout, account, policy or remote result changed. Review a fresh plan."
 RECOVERY = "A delivery needs reconciliation. Review the provider result before retrying."
 HOSTS = {"vapi": "https://api.vapi.ai", "elevenlabs": "https://api.elevenlabs.io"}
@@ -177,7 +177,9 @@ class Plan:
     """One preview, built from the commit again on confirmation. Never retain a provider key."""
 
     def __init__(self, service, body, target, approved_at):
-        self.approved_at = approved_at
+        self.deadline = time.monotonic() + REVIEW_TIMEOUT
+        if approved_at is not None:
+            self.deadline = min(self.deadline, approved_at + 600)
         self.service = service
         self.workspace = service.workspace
         self.body = body
@@ -256,8 +258,26 @@ class Plan:
             )
 
     def check_approval(self):
-        if self.approved_at is not None and time.monotonic() - self.approved_at >= 600:
+        if time.monotonic() >= self.deadline:
             raise ValueError(CHANGED)
+
+    async def exchange(self, body):
+        # Cancelling a thread await does not stop Git. Hold the checkout lock until it settles.
+        task = asyncio.create_task(
+            asyncio.to_thread(
+                git_remote.exchange,
+                self.workspace,
+                self.service.remote,
+                body,
+                before_push=self.before_push,
+            )
+        )
+        try:
+            return await asyncio.shield(task)
+        except asyncio.CancelledError:
+            self.deadline = float("-inf")
+            await asyncio.gather(task, return_exceptions=True)
+            raise
 
     def before_push(self):
         if policy(self.service.path, self.root) != self.service.targets:
@@ -459,9 +479,13 @@ class Delivery:
             ):
                 raise ValueError("Choose inputs for this delivery action.")
             try:
-                async with asyncio.timeout(180):
+                async with asyncio.timeout(REVIEW_TIMEOUT):
                     return await self._review(body, target)
             except TimeoutError:
+                if body.action == "handoff":
+                    raise ValueError(
+                        "Git handoff timed out. Check the remote branch before retrying."
+                    ) from None
                 raise ValueError(
                     "Delivery timed out. Check for pending provider results before retrying."
                 ) from None
@@ -511,12 +535,7 @@ class Delivery:
             timeout=15,
         ) as plan.client:
             if body.action == "handoff":
-                result = await run_in_threadpool(
-                    git_remote.exchange,
-                    self.workspace,
-                    self.remote,
-                    git_remote.Fetch(revision=plan.state["revision"]),
-                )
+                result = await plan.exchange(git_remote.Fetch(revision=plan.state["revision"]))
                 if result["action"] != "push":
                     raise ValueError(
                         "A CI handoff needs a new branch or commits ahead of the remote."
@@ -573,16 +592,12 @@ class Delivery:
             if token != approval[3]:
                 raise ValueError(CHANGED)
             if body.action == "handoff":
-                await run_in_threadpool(
-                    git_remote.exchange,
-                    self.workspace,
-                    self.remote,
+                await plan.exchange(
                     git_remote.Transfer(
                         action="push",
                         revision=result["revision"],
                         preview_revision=result["preview_revision"],
-                    ),
-                    before_push=plan.before_push,
+                    )
                 )
                 return {
                     "message": "Pushed the reviewed commit for CI. Check deployment on the Git host."
