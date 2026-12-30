@@ -760,3 +760,50 @@ def test_explicit_review_of_additional_readback_defaults_is_content_bound(lab):
         model["temperature"] = 1
         assert preview(api)[1]["items"][0]["drift"]
         assert preview(api)[1]["preview_revision"]
+
+
+def test_promoting_a_stock_personality_alias_to_a_fresh_org(lab):
+    root, provider = lab
+    data = settings(root)
+    data["targets"]["stage"] = {
+        **data["targets"]["sandbox"],
+        "environment": "stage",
+        "org": "desk-stage",
+        "account": "org-b",
+    }
+    policy(root, data)
+    stock = "a0000000-0000-4000-8000-000000000001"
+    put(
+        root,
+        "resources/desk-dev/simulations/personalities/stock.yml",
+        {"name": "Platform", "_platformDefault": True},
+    )
+    put(
+        root,
+        "state/desk-dev/state.json",
+        json.dumps({"personalities": {"stock": {"uuid": stock, "origin": "pulled"}}}),
+    )
+    put(
+        root,
+        "resources/desk-dev/simulations/tests/desk.yml",
+        {"name": "Desk", "personalityId": "stock"},
+    )
+    put(
+        root,
+        "promotion.yml",
+        {
+            "version": 1,
+            "orgs": {"desk-dev": {}, "desk-stage": {}},
+            "pipelines": {
+                "qa": {"orgs": ["desk-dev", "desk-stage"], "resources": ["simulations/**"]}
+            },
+        },
+    )
+    commit(root)
+    with client(root) as api:
+        body, plan = preview(api, "promote", source="sandbox", target="stage", pipeline="qa")
+        assert len(plan["files"]) == 1 and stock in plan["files"][0]["diff"]
+        apply(api, body)
+        assert stock in (root / "resources/desk-stage/simulations/tests/desk.yml").read_text()
+        assert not (root / "resources/desk-stage/simulations/personalities").exists()
+        assert not provider.requests

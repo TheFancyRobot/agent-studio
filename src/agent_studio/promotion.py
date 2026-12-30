@@ -80,13 +80,12 @@ def promote(destination):
                 raise ValueError(f"Check the destination binding for {kind}/{name}.")
         else:
             dep = kind + "/" + name
+            global_id = source.ids.get(dep, name)
+            if stock_personality(kind, global_id):
+                return global_id
             if dep in source.rows and dep not in seen:
                 queue.append(dep)
-            elif (
-                dep not in source.rows
-                and dep not in destination.ids
-                and not stock_personality(kind, name)
-            ):
+            elif dep not in source.rows and dep not in destination.ids:
                 raise ValueError(f"Check the source and destination for dependency {dep}.")
         return alias
 
