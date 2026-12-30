@@ -6,6 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Literal
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 from .checkouts import git, repository
 from .git_actions import (
@@ -119,8 +120,7 @@ def bind(root, name):
         raise ValueError("Select one non-mirror remote with a single shared fetch and push URL.")
     url = fetch.removesuffix(b"\n").decode()
     protocol(url)
-    # Use the reviewed URL directly. A named remote can redirect the transfer or
-    # remap the pushed ref onto an unrelated local branch via its fetch refspec.
+    # Applying the reviewed URL a second time must not redirect the transfer.
     if git(root, "ls-remote", "--get-url", "--", url) != fetch:
         raise ValueError("Use a Git URL without further fetch rewrites.")
     for key in git(root, "config", "--name-only", "--list", "-z").split(b"\0"):
@@ -284,16 +284,21 @@ def exchange(workspace, remote, body, *, before_push=None):
     # Only an ancestor proved by the fresh comparison above may be advanced.
     if tip:
         git(root, "merge-base", "--is-ancestor", tip, local)
+    # Git 2.56 can look up fetch mappings even for URL pushes. Use a one-command
+    # remote with the reviewed URL and no fetch mapping or persistent config.
+    destination = "studio-" + uuid4().hex
     if before_push:
         before_push()
     git(
         root,
+        "-c",
+        f"remote.{destination}.url={remote['url']}",
         "push",
         "--no-follow-tags",
         "--recurse-submodules=no",
         "--force-with-lease=" + ref + ":" + (tip or ""),
         "--",
-        remote["url"],
+        destination,
         local + ":" + ref,
         transport=protocol(remote["url"]),
     )

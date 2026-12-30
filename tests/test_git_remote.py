@@ -131,7 +131,7 @@ def test_new_branch_and_concurrent_remote_creation(pair, monkeypatch):
         assert not plan["remote"] and plan["action"] == "push"
 
         def race(folder, *args, **kwargs):
-            if args[0] == "push":
+            if "push" in args:
                 write(other, "remote-only")
                 git(other, "push", "origin", "HEAD:refs/heads/feature/topic")
             return checkouts.git(folder, *args, **kwargs)
@@ -293,12 +293,13 @@ def test_repointing_remote_after_comparison_cannot_redirect_push(pair, monkeypat
         plan = fetch(api).raise_for_status().json()
 
         def repoint(folder, *args, **kwargs):
-            if args[0] == "push":
+            if "push" in args:
                 git(root, "remote", "set-url", "origin", str(alternate))
             return checkouts.git(folder, *args, **kwargs)
 
         monkeypatch.setattr(git_remote, "git", repoint)
         result = transfer(api, plan)
+        assert git(root, "remote", "get-url", "origin") == str(alternate)
         assert git(alternate, "rev-parse", "trunk") == plan["remote"]
         assert git(bare, "rev-parse", "trunk") == plan["local"]
         assert result.status_code == 200
@@ -318,12 +319,15 @@ def test_push_does_not_apply_operator_tracking_maps_to_local_branches(pair):
     original = git(root, "rev-parse", "HEAD")
     git(root, "branch", "unrelated")
     git(root, "config", "remote.origin.fetch", "+refs/heads/trunk:refs/heads/unrelated")
+    config = (root / ".git/config").read_bytes()
     write(root, "outgoing")
     with client(root) as api:
         plan = fetch(api).raise_for_status().json()
         transfer(api, plan).raise_for_status()
         assert git(bare, "rev-parse", "trunk") == plan["local"]
         assert git(root, "rev-parse", "unrelated") == original
+        assert (root / ".git/config").read_bytes() == config
+        assert git(root, "remote") == "origin"
 
 
 def test_remote_attributes_on_unmapped_files_block_pull(pair):
