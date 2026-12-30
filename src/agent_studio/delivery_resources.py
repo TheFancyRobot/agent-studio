@@ -14,13 +14,26 @@ def label(data):
     return name.strip()
 
 
-def check_data(value, target):
+SCHEMA_MAPS = {"properties", "patternProperties", "definitions", "$defs", "dependentSchemas"}
+
+
+def check_data(value, target, *, schema=False):
     """Do not export inline authentication or provision an unapproved webhook."""
     if isinstance(value, list):
         for item in value:
-            check_data(item, target)
+            check_data(item, target, schema=schema)
     elif isinstance(value, dict):
         for key, item in value.items():
+            # Schema property names belong to the data. Inspect each subschema for settings.
+            if (
+                schema
+                and key in SCHEMA_MAPS
+                and isinstance(item, dict)
+                and all(isinstance(child, (dict, bool)) for child in item.values())
+            ):
+                for child in item.values():
+                    check_data(child, target, schema=True)
+                continue
             field = re.sub("[^a-z]", "", key.lower())
             if item and (
                 field
@@ -55,7 +68,7 @@ def check_data(value, target):
                 raise ValueError(
                     "Expand shared blocks with the trusted provider tools before delivery."
                 )
-            check_data(item, target)
+            check_data(item, target, schema=schema or key in ("parameters", "schema"))
 
 
 class Resources:

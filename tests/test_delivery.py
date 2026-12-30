@@ -236,6 +236,42 @@ def test_vapi_review_dependency_apply_and_readback(lab):
         assert len(provider.writes) == 4
 
 
+def test_same_account_separates_environment_baselines_but_blocks_pending_writes(lab):
+    root, provider = lab
+    data = settings(root)
+    data["targets"]["stage"] = {
+        **data["targets"]["sandbox"],
+        "org": "desk-stage",
+        "environment": "stage",
+    }
+    policy(root, data)
+    provider.items["/assistant"] = {}
+    for env in ("dev", "stage"):
+        provider.items["/assistant"][env] = {"name": "Desk " + env}
+        put(root, f"state/desk-{env}/state.json", json.dumps({"assistants": {"desk": env}}))
+        # Ignore the assistant registered in the other environment.
+        put(root, f"resources/desk-{env}/.vapi-ignore", "assistants/desk-*\n")
+    commit(root)
+    with client(root) as api:
+        for target in ("sandbox", "stage"):
+            apply(api, preview(api, "pull", target=target, kind="assistants")[0])
+            commit(root)
+    with client(root) as api:
+        for target, expected in (("sandbox", "dev"), ("stage", "stage")):
+            (row,) = preview(api, "compare", target=target)[1]["items"]
+            assert row["remote_id"] == expected and not row["drift"]
+            assert not preview(api, "deploy", target=target)[1]["preview_revision"]
+        provider.items["/assistant"]["dev"]["name"] = "Changed"
+        body, report = preview(api)
+        assert report["items"][0]["drift"]
+        assert not preview(api, "compare", target="stage")[1]["items"][0]["drift"]
+        apply(api, body)
+        assert post(api, "deploy", target="stage").status_code == 422
+        assert provider.writes[0][1] == "/assistant/dev"
+        apply(api, preview(api, "reconcile")[0])
+        assert not preview(api, "deploy", target="stage")[1]["preview_revision"]
+
+
 def test_lost_create_and_partial_batch_reconcile_after_restart(lab):
     root, provider = lab
     authored(root)
@@ -665,6 +701,18 @@ def test_approval_expires_during_last_provider_check(lab, monkeypatch, already_s
         assert bool(api.get("/api/delivery").json()["sandbox"]["pending"]) == bool(already_sent)
 
 
+def test_provider_patterns_match_separators_and_repeated_stars():
+    from agent_studio.delivery_vapi import matches
+
+    assert matches("tools/ticket", ["tools/other", "tools/*tick?t*"])
+    assert matches("tools/team/ticket", ["tools/**"])
+    assert not matches("tools/team/ticket", ["tools/*", "tools/team?ticket"])
+    assert not matches("tools/ticketXyml", ["tools/*.yml"])
+    assert not matches("tools/" + "ticket-" * 28, ["tools/" + "*t" * 12 + "z"])
+    with pytest.raises(ValueError, match="globs"):
+        matches("tools/ticket", ["*" * 13])
+
+
 def test_ignore_patterns_protect_excluded_definitions_and_references(lab):
     root, provider = lab
     put(root, "resources/desk-dev/.vapi-ignore", "# retained on the provider\ntools/tick?t\n")
@@ -743,6 +791,53 @@ def test_promotion_cannot_remove_everything_from_an_empty_mapping(lab):
         commit(root)
         assert post(api, "promote", **args).status_code == 422
         assert path.exists() and not provider.requests
+
+
+def test_schema_property_names_are_data_and_server_settings_still_need_approval(lab):
+    root, provider = lab
+    schema = {
+        "type": "object",
+        "properties": {
+            "url": {"type": "string"},
+            "headers": {"type": "object", "properties": {"token": {"type": "string"}}},
+            "password": {"type": "string"},
+            "toolId": {"type": "string"},
+        },
+    }
+    tool = {"type": "function", "function": {"name": "ticket", "parameters": schema}}
+    path = "resources/desk-dev/tools/ticket.yml"
+    put(root, path, tool)
+    put(
+        root,
+        "resources/desk-dev/structuredOutputs/report.yml",
+        {"type": "ai", "name": "Report", "schema": schema},
+    )
+    commit(root)
+    with client(root) as api:
+        apply(api, preview(api)[0])
+        (created_tool,) = provider.items["/tool"].values()
+        assert created_tool["function"]["parameters"] == schema
+        (report,) = provider.items["/structured-output"].values()
+        assert report["schema"] == schema
+        apply(api, preview(api, "reconcile")[0])
+        commit(root)
+        assert not preview(api)[1]["preview_revision"]
+        for server in (
+            {"url": "https://unapproved.invalid"},
+            {"headers": {"Authorization": "secret"}},
+        ):
+            put(root, path, {**tool, "server": server})
+            commit(root)
+            assert post(api, "deploy").status_code == 422
+        for field in (
+            {"password": "inline"},
+            {"extra": {"server": {"url": "https://unapproved.invalid"}}},
+        ):
+            schema["properties"] = field
+            put(root, path, tool)
+            commit(root)
+            assert post(api, "deploy").status_code == 422
+        assert len(provider.writes) == 2
 
 
 def test_nested_schema_removal_is_a_change_and_must_be_verified(lab):
