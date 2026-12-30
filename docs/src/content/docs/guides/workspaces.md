@@ -147,6 +147,14 @@ While Studio prepares the preview, the fields are locked. Choose **Back to edito
 
 Review every changed path, including new registry entries. If the checkout changes during review, return to the editor, copy your draft somewhere private and reopen the file after refreshing. Compare it with the latest version before submitting again. After an interruption, review the resource and its registry together before retrying.
 
+## Review Git changes
+
+Open the checkout menu and choose **Git**. The header shows your local branch and commit. A new branch can have no commits yet. A detached checkout shows the current commit without a branch. Ahead and behind counts compare with the last fetched upstream. Opening this view does not contact the remote.
+
+After saving the repair desk example, filter by `desk.md` and open the file. **Unstaged** compares your working copy with the index. **Staged** compares the index with the current commit. If you edit a staged file again, review both versions. Renames appear as a deletion and an addition. Use **Refresh list** after changing files in another application. Conflicts require resolution in your Git client.
+
+Studio shows ordinary UTF-8 files up to 1 MB and 4,000 lines across the two versions. The root `.gitignore` has a 256,000 character limit. Check binary files, links, submodules, unusually named files and hidden paths other than the root `.gitignore` in your Git client. A count of excluded changes means the checkout still has changes. Keep secrets out of tracked files. The Git view can read files outside the resource mapping, including unrelated edits in a monorepo.
+
 ## Edit Studio definitions
 
 New repositories start with `studio.config.yml`. The default Studio root is `studio/`. A directory appears as soon as its first file is saved. The [project schema](/agent-studio/reference/definitions/) still describes the combined YAML in the editor, API, CLI and MCP.

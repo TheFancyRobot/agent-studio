@@ -17,6 +17,7 @@ from .startup import _user_directory, check_directory, data_home
 def git(root, *args, public=False):
     # Git must use this checkout, not the parent process's repository or index.
     env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "STUDIO_"))}
+    env.update(GIT_NO_LAZY_FETCH="1", GIT_TERMINAL_PROMPT="0")
     if public:
         env.update(
             GIT_CONFIG_GLOBAL=os.devnull,

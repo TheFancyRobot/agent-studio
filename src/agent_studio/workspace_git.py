@@ -1,0 +1,172 @@
+"""Git's index and working copy for the active local checkout."""
+
+import os
+from difflib import unified_diff
+
+from . import checkouts
+from .checkouts import git
+from .schema import digest
+from .worktree import Tree, relative
+
+MAX_FILE = 1_024_000
+STALE = "Git changed. Refresh the list and review the changes again."
+
+
+def checkout(workspace):
+    root = workspace.path.parent
+    if (
+        not workspace.checkout_name
+        or checkouts.identity_of(root) != workspace.checkout
+        or git(root, "rev-parse", "--show-toplevel") != os.fsencode(root) + b"\n"
+    ):
+        raise ValueError("Reopen the registered Git checkout.")
+    return root
+
+
+def _allowed(tree, path):
+    try:
+        if path == ".gitignore":
+            file = tree.root / path
+            return not os.path.lexists(file) or (
+                not file.is_symlink() and file.is_file() and file.stat().st_nlink == 1
+            )
+        return tree.kind(relative(path)) in (None, "file")
+    except (ValueError, OSError):
+        return False
+
+
+def status(workspace):
+    root = checkout(workspace)
+    tree = Tree(root, workspace.checkout)
+    raw = git(
+        root,
+        "status",
+        "--porcelain=v2",
+        "-z",
+        "--branch",
+        "--no-renames",
+        "--untracked-files=all",
+        "--ignore-submodules=none",
+    )
+    if len(raw) > 8_000_000 or raw.count(b"\0") > 20_010:
+        raise ValueError("Too many Git changes. Review them in your Git client first.")
+    headers = {}
+    files = {}
+    hidden = 0
+    conflicts = 0
+    for line in raw.split(b"\0"):
+        if not line:
+            continue
+        if line.startswith(b"# "):
+            _, name, value = line.decode().split(" ", 2)
+            headers[name] = value
+            continue
+        conflict = line.startswith(b"u ")
+        conflicts += conflict
+        if line.startswith(b"? "):
+            name, xy = line[2:], ".?"
+            modes = []
+            head = index = None
+        elif line.startswith((b"1 ", b"u ")):
+            parts = line.split(b" ", 10 if conflict else 8)
+            name, xy = parts[-1], parts[1].decode()
+            modes = parts[3 : 7 if conflict else 6]
+            head, index = (None, None) if conflict else parts[6:8]
+        else:
+            raise ValueError("Unexpected Git status. Review this checkout in your Git client.")
+        path = os.fsdecode(name)
+        if (
+            not path.isprintable()
+            or any(mode not in (b"000000", b"100644", b"100755") for mode in modes)
+            or not _allowed(tree, path)
+        ):
+            hidden += 1
+            continue
+        # Git reports a staged deletion and a recreated untracked file separately.
+        if xy == ".?" and path in files:
+            files[path]["unstaged"] = "?"
+            continue
+        files[path] = {
+            "path": path,
+            "staged": None if conflict or xy[0] == "." else xy[0],
+            "unstaged": None if conflict or xy[1] == "." else xy[1],
+            "conflict": conflict,
+            "head": head.decode() if head and head.strip(b"0") else None,
+            "index": index.decode() if index and index.strip(b"0") else None,
+            "modes": [m.decode() for m in modes],
+        }
+    branch = headers["branch.head"]
+    oid = headers["branch.oid"]
+    counts = headers.get("branch.ab", "").split()
+    return {
+        "branch": None if branch == "(detached)" else branch,
+        "commit": None if oid == "(initial)" else oid,
+        "upstream": headers.get("branch.upstream"),
+        "ahead": int(counts[0]) if counts and counts[0][1:].isdigit() else None,
+        "behind": -int(counts[1]) if counts and counts[1][1:].isdigit() else None,
+        "files": list(files.values()),
+        "hidden": hidden,
+        "conflicts": conflicts,
+        "revision": digest([workspace.preview_session, raw.hex()]),
+    }
+
+
+def _blob(root, oid):
+    if not oid:
+        return None
+    if int(git(root, "cat-file", "-s", oid)) > MAX_FILE:
+        raise ValueError("Review files larger than 1 MB in your Git client.")
+    return git(root, "cat-file", "blob", oid).decode()
+
+
+def _working(workspace, path):
+    root = workspace.path.parent
+    if path == ".gitignore":
+        text = checkouts.read_definition(root / path, workspace.checkout)
+        if len(text) > 256000:
+            raise ValueError("Review this large ignore file in your Git client.")
+        return text
+    return Tree(root, workspace.checkout).read(relative(path), limit=MAX_FILE)
+
+
+def patch(path, before, after):
+    for text in (before, after):
+        if text is not None and ("\0" in text or len(text.encode()) > MAX_FILE):
+            raise ValueError("Review binary files or files larger than 1 MB in your Git client.")
+    left = (before or "").splitlines(keepends=True)
+    right = (after or "").splitlines(keepends=True)
+    if len(left) + len(right) > 4000:
+        raise ValueError("Review this long file in your Git client.")
+    lines = unified_diff(
+        left,
+        right,
+        path if before is not None else "/dev/null",
+        path if after is not None else "/dev/null",
+    )
+    return "\n".join(
+        line[:-1] if line.endswith("\n") else line + "\n\\ No newline at end of file"
+        for line in lines
+    )
+
+
+def review(workspace, path, revision):
+    state = status(workspace)
+    row = next((r for r in state["files"] if r["path"] == path), None)
+    if not row or state["revision"] != revision:
+        raise ValueError(STALE)
+    if row["conflict"]:
+        raise ValueError("Resolve conflicts in your Git client and refresh the list.")
+    root = workspace.path.parent
+    try:
+        indexed = _blob(root, row["index"])
+        diffs = {}
+        if row["staged"]:
+            diffs["staged"] = patch(path, _blob(root, row["head"]), indexed)
+        if row["unstaged"]:
+            current = None if row["unstaged"] == "D" else _working(workspace, path)
+            diffs["unstaged"] = patch(path, indexed, current)
+    except (OSError, UnicodeError):
+        raise ValueError("Review unreadable or binary files in your Git client.") from None
+    if status(workspace)["revision"] != revision:
+        raise ValueError(STALE)
+    return diffs

@@ -8,6 +8,8 @@ import {
 } from "lucide-react";
 import { FileDiff, FormResult, Modal, Seg } from "./editor";
 import { api } from "./types";
+import { useFileData } from "./useFileData";
+import { GitChanges } from "./GitChanges";
 
 type Checkout = {
   id: string;
@@ -41,22 +43,6 @@ type Preview = {
   preview_revision: string;
 };
 
-function useFileData<T>(url: string) {
-  const [data, setData] = useState<T>();
-  const [error, setError] = useState("");
-  useEffect(() => {
-    if (!url) return;
-    const abort = new AbortController();
-    api<T>(url, undefined, "GET", false, abort.signal)
-      .then(setData)
-      .catch((e) => {
-        if (!abort.signal.aborted) setError(e.message);
-      });
-    return () => abort.abort();
-  }, [url]);
-  return { data, error };
-}
-
 export type ResourceDraft = {
   canLeave: () => boolean;
   state: unknown;
@@ -83,7 +69,7 @@ export function Workspaces({
       <div className="p-4 space-y-4 wrap-anywhere">
         <div className="flex flex-wrap items-center gap-2">
           <Seg
-            values={["Checkouts", "Resources"]}
+            values={["Checkouts", "Resources", "Git"]}
             current={view}
             choose={(v) => {
               search("");
@@ -102,11 +88,15 @@ export function Workspaces({
         <input
           className="input w-full"
           type="search"
-          aria-label={"Find " + view.toLowerCase()}
+          aria-label={
+            view === "Git" ? "Find changed files" : "Find " + view.toLowerCase()
+          }
           placeholder={
             view === "Checkouts"
               ? "Find a checkout by name or ID"
-              : "Filter by path, provider or environment"
+              : view === "Git"
+                ? "Filter changed files"
+                : "Filter by path, provider or environment"
           }
           value={query}
           onChange={(e) => search(e.target.value)}
@@ -114,6 +104,8 @@ export function Workspaces({
         {saved && <FormResult>Saved {saved} in this checkout.</FormResult>}
         {view === "Checkouts" ? (
           <Checkouts key={version} query={query.trim().toLowerCase()} />
+        ) : view === "Git" ? (
+          <GitChanges key={version} query={query.trim().toLowerCase()} />
         ) : (
           <Resources
             key={version}
