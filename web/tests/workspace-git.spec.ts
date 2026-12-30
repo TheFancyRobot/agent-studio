@@ -60,6 +60,27 @@ const test = base.extend<{
   },
 });
 
+test("limit a commit to 100 staged files and allow replacing a selection", async ({
+  checkout: { root, git },
+  page,
+}) => {
+  for (let i = 0; i <= 100; ++i) writeFileSync(join(root, "file-" + i), "ok");
+  git("add", "--", "file-*");
+  for (const name of ["Workspaces", "Git", "Commit files"])
+    await button(page, name).press("Enter");
+  const files = page.getByRole("checkbox", { name: /^file-/ });
+  await expect(files).toHaveCount(101);
+  for (let i = 0; i < 100; ++i) await files.nth(i).press("Space");
+  const limit = page.getByText(/100-file limit reached/);
+  await expect(limit).toBeVisible();
+  await expect(files.last()).toBeDisabled();
+  await files.first().press("Space");
+  await expect(limit).toBeHidden();
+  await files.last().press("Space");
+  await expect(files.first()).toBeDisabled();
+  await expect(files.last()).toBeChecked();
+});
+
 test("review staged and working copy changes separately with the keyboard", async ({
   checkout: { root, git },
   page,

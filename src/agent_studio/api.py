@@ -153,6 +153,14 @@ class Turn(Schema):
 def create_app(root: Path, *, created_key=None, port=None, expected_id=None):
     w = Workspace(root, created_key=created_key, expected_id=expected_id)
 
+    checkout_lock = asyncio.Lock()
+
+    async def checkout_access():
+        async with checkout_lock:
+            yield
+
+    checkout_writers = [Depends(checkout_access, scope="function")]
+
     @asynccontextmanager
     async def lifespan(app):
         async with AsyncExitStack() as services:
@@ -238,24 +246,24 @@ def create_app(root: Path, *, created_key=None, port=None, expected_id=None):
     def git_diff(path: str, revision: str):
         return workspace_git.review(w, path, revision)
 
-    @app.post("/api/git/index")
-    async def index_file(body: git_actions.FileAction):
+    @app.post("/api/git/index", dependencies=checkout_writers)
+    def index_file(body: git_actions.FileAction):
         return git_actions.stage(w, body)
 
     @app.post("/api/git/commit/preview")
     def review_commit(body: git_actions.Commit):
         return git_actions.commit(w, body)
 
-    @app.post("/api/git/commit")
-    async def create_commit(body: git_actions.CreateCommit):
+    @app.post("/api/git/commit", dependencies=checkout_writers)
+    def create_commit(body: git_actions.CreateCommit):
         return git_actions.commit(w, body)
 
     @app.get("/api/git/branches")
     def local_branches():
         return git_actions.branches(w)
 
-    @app.post("/api/git/branches")
-    async def switch_branch(body: git_actions.Branch):
+    @app.post("/api/git/branches", dependencies=checkout_writers)
+    def switch_branch(body: git_actions.Branch):
         return git_actions.switch(w, body)
 
     @app.get("/api/resources")
@@ -270,7 +278,7 @@ def create_app(root: Path, *, created_key=None, port=None, expected_id=None):
     async def preview_resource(body: provider_files.Edit):
         return provider_files.edit(w, body)
 
-    @app.put("/api/resources")
+    @app.put("/api/resources", dependencies=checkout_writers)
     async def save_resource(body: provider_files.Save):
         return provider_files.edit(w, body)
 
@@ -284,11 +292,11 @@ def create_app(root: Path, *, created_key=None, port=None, expected_id=None):
     async def preview(body: Write):
         return w.preview(**body.model_dump())
 
-    @app.post("/api/project/examples")
+    @app.post("/api/project/examples", dependencies=checkout_writers)
     async def examples(body: ProjectRevision):
         return w.add_examples(body.revision)
 
-    @app.put("/api/project")
+    @app.put("/api/project", dependencies=checkout_writers)
     async def save(body: Write):
         return w.save(**body.model_dump())
 
@@ -484,7 +492,7 @@ def create_app(root: Path, *, created_key=None, port=None, expected_id=None):
     async def save_change_review(body: ChangeReview, request: Request):
         return w.save_change_review(**body.model_dump(), actor=client_name(request))
 
-    @app.post("/api/runs", status_code=202)
+    @app.post("/api/runs", dependencies=checkout_writers, status_code=202)
     async def launch(body: Launch, request: Request):
         return {"ids": w.launch(actor=client_name(request), **body.model_dump())}
 
@@ -492,7 +500,7 @@ def create_app(root: Path, *, created_key=None, port=None, expected_id=None):
     async def launch_plan_preview(body: PlanSelection):
         return w.plan_preview(body)
 
-    @app.post("/api/launch-plans", status_code=202)
+    @app.post("/api/launch-plans", dependencies=checkout_writers, status_code=202)
     async def launch_plan_start(body: PlanStart, request: Request):
         return w.start_plan(body, client_name(request))
 
@@ -655,11 +663,11 @@ def create_app(root: Path, *, created_key=None, port=None, expected_id=None):
     async def launch_grades(id: str, baseline: str = ""):
         return w.launch_grades(id, baseline=baseline)
 
-    @app.post("/api/runs/{id}/rejudge-launch", status_code=202)
+    @app.post("/api/runs/{id}/rejudge-launch", dependencies=checkout_writers, status_code=202)
     async def rejudge_launch(id: str, body: RejudgeLaunch):
         return w.launch_grades(id, body.revision, body.baseline)
 
-    @app.post("/api/runs/{id}/rejudge", status_code=202)
+    @app.post("/api/runs/{id}/rejudge", dependencies=checkout_writers, status_code=202)
     async def rejudge(id: str, body: Rejudge | None = None):
         return w.rejudge(id, body.revision if body else None)
 

@@ -1,13 +1,16 @@
 """Operator-initiated local Git actions. Never stage an entire checkout."""
 
 import os
+import select
+import subprocess
+from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Literal
 
 from pydantic import Field
 
-from .checkouts import git
+from .checkouts import git, git_environment
 from .definitions import Definitions, read_checkout
 from .layouts import CONFIG, SINGLE
 from .schema import Schema, digest, parse
@@ -339,6 +342,33 @@ def branches(workspace):
     return result
 
 
+@contextmanager
+def _pin_branch(root, name, target):
+    # Git locks the verified ref at prepare and releases it on EOF.
+    with subprocess.Popen(
+        ["git", "--no-optional-locks", "-c", "core.fsmonitor=false", "update-ref", "--stdin"],
+        cwd=root,
+        env=git_environment(),
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+    ) as tx:
+        try:
+            tx.stdin.write(f"verify refs/heads/{name} {target}\nprepare\n".encode())
+            tx.stdin.flush()
+            if (
+                not select.select([tx.stdout], [], [], 15)[0]
+                or tx.stdout.readline() != b"prepare: ok\n"
+            ):
+                raise ValueError(STALE)
+            yield
+        finally:
+            try:
+                tx.communicate(timeout=15)
+            except subprocess.TimeoutExpired:
+                tx.kill()
+
+
 def switch(workspace, body):
     state = ready(workspace, body.revision)
     root = workspace.path.parent
@@ -350,7 +380,7 @@ def switch(workspace, body):
     git(root, "check-ref-format", "refs/heads/" + name)
     check_hooks(root, "post-checkout", "post-index-change", "reference-transaction")
     if body.target is None:
-        git(root, "switch", "--no-recurse-submodules", "-c", name)
+        git(root, "switch", "--no-recurse-submodules", "-c", name, state["commit"])
     else:
         if state["files"] or state["hidden"]:
             raise ValueError("Commit or move pending changes before switching branches.")
@@ -358,17 +388,16 @@ def switch(workspace, body):
             raise ValueError(STALE)
         validate_target(root, body.target)
         ready(workspace, body.revision)
-        if branches(workspace).get(name) != body.target:
-            raise ValueError(STALE)
-        git(
-            root,
-            "switch",
-            "--no-overwrite-ignore",
-            "--no-guess",
-            "--no-recurse-submodules",
-            "--",
-            name,
-        )
+        with _pin_branch(root, name, body.target):
+            git(
+                root,
+                "switch",
+                "--no-overwrite-ignore",
+                "--no-guess",
+                "--no-recurse-submodules",
+                "--",
+                name,
+            )
     after = status(workspace)
     if after["branch"] != name or after["commit"] != (body.target or state["commit"]):
         raise ValueError("The branch changed during the switch. Check git status and git log.")
