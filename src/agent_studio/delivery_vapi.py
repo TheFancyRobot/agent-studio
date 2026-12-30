@@ -6,7 +6,7 @@ from copy import deepcopy
 from pathlib import Path
 
 from .delivery import formatted, identity
-from .delivery_resources import Resources, check_data, label
+from .delivery_resources import Resources, check_data, label, slug
 from .layouts import VAPI, dump
 from .provider_files import parse_file
 from .schema import digest, unique_fields
@@ -162,10 +162,6 @@ def transform(value, resolve, *, reverse=False):
             raise ValueError("Specify each provider reference once.")
         result[key] = converted
     return result
-
-
-def slug(title, remote_id):
-    return re.sub("[^a-z0-9]+", "-", title.lower()).strip("-")[:70] or identity(remote_id)
 
 
 class Vapi(Resources):

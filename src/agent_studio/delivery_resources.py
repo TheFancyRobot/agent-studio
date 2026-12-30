@@ -2,9 +2,13 @@
 
 import re
 
-from .delivery import CHANGED, RECOVERY, formatted, identity, includes, ordered, subset
+from .delivery import CHANGED, RECOVERY, WEBHOOK_SCHEMAS, formatted, identity, includes, ordered
 from .schema import digest
 from .workspace_git import patch
+
+
+def slug(title, remote_id):
+    return re.sub("[^a-z0-9]+", "-", title.lower()).strip("-")[:70] or identity(remote_id)
 
 
 def label(data):
@@ -60,8 +64,14 @@ def check_data(value, target, *, context="provider", property_name=None):
                     "token",
                     "accesstoken",
                     "refreshtoken",
+                    "shareabletoken",
+                    "mtlsauthconnection",
                     "privatekey",
                     "authheaders",
+                    "requestheaders",
+                    "authconnection",
+                    "authresolvedparams",
+                    "secretid",
                     "serverurlsecret",
                 }
                 or field.endswith(("password", "apikey", "clientsecret"))
@@ -84,6 +94,13 @@ def check_data(value, target, *, context="provider", property_name=None):
             child_context = context
             if context == "provider" and key in ("parameters", "schema"):
                 child_context = "schema"
+            elif context == "provider" and key == "api_schema" and target.type == "elevenlabs":
+                child_context = "webhook"
+            elif context == "webhook":
+                child_context = "schema" if key in WEBHOOK_SCHEMAS else "provider"
+                if key == "path_params_schema":
+                    # Path declarations map names directly to schemas.
+                    item = {"properties": item}
             check_data(item, target, context=child_context, property_name=property_name)
 
 
@@ -97,6 +114,7 @@ class Resources:
         self.dependencies = {}
         self.data = {}
         self.snapshots = {}
+        self.revisions = {}
         self.deferred = {}
 
     def register(self, ref, remote_id):
@@ -134,6 +152,10 @@ class Resources:
         )
         return [id for id, title in rows.items() if title == name]
 
+    def proposed(self, ref, before, payload):
+        # PATCH leaves unspecified top-level properties alone.
+        return (before or {}) | payload
+
     async def compare(self):
         seen = set()
         # A dependency already bound to an ID can be referenced before its own update.
@@ -152,6 +174,7 @@ class Resources:
             if ref in self.ids:
                 before = await self.get(ref)
                 self.snapshots[ref] = digest(before)
+                self.revisions[ref] = self.plan.observed.get("revision/" + ref)
                 self.plan.observed[ref] = self.snapshots[ref]
             else:
                 key = (ref.split("/")[0], label(payload))
@@ -161,16 +184,16 @@ class Resources:
                     )
                 seen.add(key)
             accepted = baseline == [self.ids.get(ref), digest(before), digest(payload)]
-            changed = before is None or (not accepted and not subset(payload, before))
+            result = self.proposed(ref, before, payload)
+            changed = before is None or (not accepted and digest(result) != digest(before))
             operation = ("create" if before is None else "update") if changed else "unchanged"
             if changed:
                 self.writes.append(ref)
-            # PATCH leaves unspecified top-level properties alone.
             self.observe(
                 ref,
                 operation,
                 before,
-                (before or {}) | payload if changed else before,
+                result if changed else before,
                 path=self.rows[ref]["path"],
             )
 
@@ -189,7 +212,10 @@ class Resources:
             payload = self.payload(ref, preview=False, initial=ref in self.deferred)
             check_data(payload, self.target)
             if ref in self.ids:
-                if digest(await self.get(ref)) != self.snapshots[ref]:
+                if (
+                    digest(await self.get(ref)) != self.snapshots[ref]
+                    or self.plan.observed.get("revision/" + ref) != self.revisions[ref]
+                ):
                     raise ValueError(CHANGED)
             elif await self.candidates(ref, payload):
                 raise ValueError(CHANGED)
@@ -233,7 +259,7 @@ class Resources:
             except (ValueError, KeyError, TypeError, AttributeError):
                 raise ValueError(RECOVERY) from None
         return {
-            "message": f"Sent {len(self.writes)} provider changes. Reconcile the results before retrying or switching branches."
+            "message": f"Sent {len(self.writes)} provider change{'s' if len(self.writes) != 1 else ''}. Reconcile the results before retrying or switching branches."
         }
 
     async def reconcile(self):
@@ -262,7 +288,7 @@ class Resources:
                 remote_id = matches[0]
             self.register(ref, remote_id)
             actual = await self.get(ref)
-            if subset(payload, actual):
+            if digest(self.proposed(ref, actual, payload)) == digest(actual):
                 self.link(ref, remote_id, "pushed")
                 p.baseline[ref] = [remote_id, digest(actual)]
                 self.observe(ref, "verified", actual, actual)

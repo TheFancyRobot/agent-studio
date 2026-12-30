@@ -773,7 +773,9 @@ def main(*, quick_start=False):
         default="compare",
         choices=("compare", "pull", "deploy", "promote", "handoff", "reconcile"),
     )
-    delivery.add_argument("--kind", help="One resource type to pull")
+    delivery.add_argument(
+        "--kind", help="One resource type to pull, or an ElevenLabs type to compare or deploy"
+    )
     delivery.add_argument("--source", help="Source destination for promotion")
     delivery.add_argument("--pipeline", help="Pipeline from promotion.yml")
     delivery.add_argument("--apply", metavar="PREVIEW_REVISION", help="Confirm a reviewed plan")

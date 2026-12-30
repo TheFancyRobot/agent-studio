@@ -1,6 +1,6 @@
 ---
 title: Review and deliver provider changes
-description: Compare a commit with Vapi, import provider files, promote changes between organizations and reconcile interrupted deployments.
+description: Compare a commit with Vapi or ElevenLabs, import provider files, promote changes between organizations and reconcile interrupted deployments.
 sidebar:
   order: 2
 ---
@@ -55,15 +55,51 @@ Use **Pull from provider** to review an import. Pull all types together to resol
 - Local references use logical IDs such as `model.toolIds: [ticket]`. A pull can record a changed baseline even when the files already match. A pull can link a matching file and provider name. Check the proposed ID and resolve collisions explicitly. Restore missing IDs from a trusted commit before deploying. Never copy a state file to a different organization.
 - To allow a reviewed tool endpoint, add an exact URL under the target’s `allowed_urls` list. Use `bindings: {credentials: {desk: credential-id}, phoneNumbers: {office: phone-id}}` to map logical aliases to approved account-local IDs. Tool parameters and structured outputs can declare JSON Schema properties named `url` or `token`. Studio checks defaults, constants and each example or enumerated value. For a URL field, allow every listed destination in the policy. Keep secret values, tokens and authentication headers out of files. Inspect diffs for sensitive text before sharing anything.
 
+## Compare and pull ElevenLabs files
+
+Create the [ElevenLabs starter](/agent-studio/guides/workspaces/#choose-a-provider-starter) or map an existing [ElevenLabs GitOps project](https://elevenlabs.io/docs/eleven-agents/customization/agents-as-code/gitops). Inspect `agents.json`, `tools.json`, `tests.json` and the configuration paths in each registry. Commit the reviewed files. Use a private policy like this one, replacing the checkout path and workspace ID.
+
+```yaml
+version: 1
+checkout: /home/operator/appointments
+targets:
+  lab:
+    type: elevenlabs
+    provider: elevenlabs
+    environment: dev
+    account: replace-with-workspace-id
+    mode: read
+    key_env: STUDIO_DELIVERY_LAB
+    branch: review/desk
+```
+
+Open the checkout with `--delivery-policy` as above. Grant the key access to [the workspace identity](https://elevenlabs.io/docs/api-reference/user/get) and the resources needed for the review. Studio compares `workspace_id` with `account` before reading agent data at `https://api.elevenlabs.io`. Keep separate workspace registries for separate accounts. Use `allowed_urls` for exact approved URLs. Use the trusted provider workflow for configurations requiring credentials, secret references, shareable tokens, mutual TLS bindings or authentication headers. Studio rejects these fields during delivery review. Remove any secrets from local files and rotate exposed credentials before retrying.
+
+The [agent response](https://elevenlabs.io/docs/eleven-agents/api-reference/agents/get) can omit version information. You can pull and compare a primary agent without a registered branch ID or version. Studio requires verified branch and version IDs to update an existing agent or inspect a named branch.
+
+**Git and agent branches are separate.** The `branch` above restricts the local Git branch. Omit `agent_branch` for primary agent configurations. To import an existing [named branch](https://elevenlabs.io/docs/api-reference/agents/branches/list), first pull the primary agents and commit their registries. Add `agent_branch: beta` to a second policy target for the same checkout and account. Reopen the service, select that target and pull **agents**. Review the branch name and ID, the new file and its registration under `branches.beta`. No branch is created at the provider. If a branch is missing, renamed or archived, check it at the provider and repair the registry before retrying.
+
+- **Agents** show the selected branch and [provider version](https://elevenlabs.io/docs/api-reference/agents/get). Review the name, conversation configuration, platform settings, authored workflow and tags. Studio requests only authored workflow elements. An update retains the approved procedure versions. Resolve unversioned procedures at ElevenLabs before retrying. Manage agent archiving, evaluation criteria, data collection and shared analysis items there as well. Studio blocks changes to these settings because they can affect other branches or agents. For new dependencies, deliver the shared tool or test first, reconcile, then use its provider ID in the agent file.
+- **Shared tools** show [dependent agents and branches](https://elevenlabs.io/docs/api-reference/tools/get-dependent-agents) reported by the provider, including restricted agent IDs when available. Studio supports client and webhook tools. [Webhook tools](https://elevenlabs.io/docs/api-reference/tools/create) can declare parameters named `url` or `token` in the path, query, request body or response body schema. Studio checks the endpoint and assigned values separately. Keep credentials out of defaults, enumerations and fixed values such as `constant_value`. For object and array declarations, Studio translates the CLI’s optional [`property_kind`](https://github.com/elevenlabs/cli/blob/ccbc3ddf0b2face5d736d78b61de143a57a9c15a/elevenlabs-types/src/types/object_json_schema_property_input.rs) to `type` for the API. Conflicting types stop the preview. Review the authored schema again if the provider returns a different definition. A pull lists skipped tools of other types. If a registered tool changes to an unsupported type, repair the registration before importing.
+- **Shared tests** show visible active agents and branches that attach the test [directly or through a folder](https://elevenlabs.io/docs/changelog/2026/12/14). Studio reads the [test listing](https://elevenlabs.io/docs/api-reference/tests/list) and checks the parent folder for the full path if needed. An update preserves the parent folder. A changed path or set of affected branches requires a fresh review. If the path cannot be verified, check your access to the folders, tests and agents. Manage moves at ElevenLabs. Review uses outside this key’s visibility before updating a test. Native provider tests remain separate from Studio evaluations.
+
+Use **Pull from provider** to preview local imports. Existing registered files keep their paths and formats. New files use JSON. TOML cannot represent null values, even inside nested objects. If a pull cannot preserve a value, convert the file to JSON, update its registry path and commit before retrying. Resolve duplicate IDs and ambiguous names before importing. Changes to the registry can invalidate an outstanding preview.
+
+:::caution[Save unpublished agent drafts]
+Updating an existing agent [discards the API user’s draft on that branch](https://elevenlabs.io/docs/eleven-agents/operate/versioning#committing-changes). Copy any work you want to keep before confirming. If you commit the draft at ElevenLabs, run a fresh comparison first.
+:::
+
+For a direct deployment, choose **one** resource type per review. Shared [tool configurations](https://elevenlabs.io/docs/api-reference/tools/update) and [tests](https://elevenlabs.io/docs/api-reference/tests/update) can affect other agents immediately, even when the selected agent branch is a preview. Check the diff for removed fields. A missing reference in the displayed list does not guarantee that a resource is unused.
+
 ## Deploy and reconcile
 
 For an approved test destination, change `mode` to `direct` outside Git and reopen. Ensure nobody else is editing the provider or the checkout during this operation.
 
 1. Select **Deploy committed resources** and preview. Inspect every proposed create and update, including references that receive IDs after creation. Confirm the account and commit. Studio repeats the comparison and checks each affected resource again. A stale preview requires a new review.
 2. After sending, open **Provider delivery** again and choose the same destination. **Reconcile previous delivery** reads back the results, including IDs returned by the provider. Inspect additional provider fields in the diff. Confirmation accepts those additions only for this exact request and result. Review the result and choose **Record results** to update local state. Commit the state files and compare again. A successful comparison should show the intended resources as unchanged.
-3. Verify the actual deployment in the provider dashboard. Use a separate [voice test](/agent-studio/guides/vapi/) only if calls are authorized. A Git commit alone cannot establish which version answered a call.
+3. Verify the actual deployment in the provider dashboard. Use a separate [Vapi](/agent-studio/guides/vapi/) or [ElevenLabs](/agent-studio/guides/elevenlabs/) voice test only if calls are authorized. A Git commit alone cannot establish which version answered a call.
 
-A provider can accept some changes before a timeout or failure. Studio keeps a private per-account record of the request, resource IDs and content hashes. To reconcile after a restart, reopen the same target, provider mapping, environment, Git branch and commit. Renaming a target or pointing it at a different environment blocks recovery. Check the provider for late arrivals before clearing an unanswered request. If multiple results match, resolve the ambiguity at the provider. Fix unexpected results before continuing. Reconciliation sends no further writes. Only preview remaining changes after recording and committing the results. To undo a remote update, review the prior resource version as a new change. Studio never deletes provider resources automatically.
+A provider can accept some changes before a timeout or failure. Studio keeps a private per-account record of the request, resource IDs and content hashes. To reconcile after a restart, reopen the same target, provider mapping, environment, Git branch, commit and ElevenLabs agent branch if selected. Renaming a target or pointing it at a different environment blocks recovery. Check the provider for late arrivals before clearing an unanswered request. If multiple results match, resolve the ambiguity at the provider. Fix unexpected results before continuing. Reconciliation sends no further writes. Only preview remaining changes after recording and committing the results. To undo a remote update, review the prior resource version as a new change. Studio never deletes provider resources automatically.
 
 ## Promote Vapi files
 
@@ -91,6 +127,8 @@ For a CI destination set `mode: ci`, `branch: review/desk` and `remote: https://
 
 Review the history, files, workflow and remote URL. **Push for CI** shows the branch and commit. Confirmation publishes the same branch by fast-forward or creates it. Inspect the build and deployment at the host. Studio stops at the push. The Git remote option separately enables Git transfers for the service. Enforce branch protection, approvals and deployment controls on the host.
 
+If you switch from direct delivery to a pipeline using `elevenlabs agents push`, [reconcile the published version first](https://elevenlabs.io/docs/eleven-agents/customization/agents-as-code/gitops#handle-a-change-made-outside-git). A version published directly by Studio lacks the upstream CLI marker. The pipeline can skip that agent until you review and synchronize it with the official CLI.
+
 ## Use the CLI or local API
 
 Set `STUDIO_PORT` to the port printed by the running service. Keep the output private.
@@ -103,10 +141,12 @@ export STUDIO_PORT=52140
 .venv/bin/ags workspace delivery stage promote --source sandbox --pipeline desk
 ```
 
+For the ElevenLabs example, start with `ags workspace delivery lab compare`. Use `ags workspace delivery lab pull --kind agents` to preview the selected provider branch. After enabling direct deployment, preview `ags workspace delivery lab deploy --kind agents`, `--kind tools` or `--kind tests`. Reconcile using the original target and commit.
+
 Run only the command for your task. The other actions are `deploy`, `reconcile` and `handoff`. Review the JSON, then repeat the same command with `--apply PREVIEW_REVISION` using the returned `preview_revision`. A null revision means there is nothing to confirm. Confirmations expire after ten minutes, a new actionable preview for that target or a server restart. Each delivery request has a three-minute limit. Studio checks both deadlines before each provider write and CI push. If Git is still running, Studio waits for it to finish. Check the remote branch before retrying a timeout. If time runs out after some writes, reconcile the pending results before preparing the remaining changes.
 
 Local clients can use `GET /api/delivery` and `POST /api/delivery/preview` with `{"target":"sandbox","action":"compare"}`. For a reviewed change, send the same body plus `preview_revision` to `POST /api/delivery/apply`. Use the same [local client safeguards](/agent-studio/reference/threat-model/) as the CLI.
 
 ## Verification limits
 
-The offline tests use a simulated API and temporary Git remotes. With contributor dependencies installed, run `.venv/bin/python -m pytest -q tests/test_delivery.py` and, after the web build, `npm test --prefix web -- tests/delivery.spec.ts`. The Vapi example from [GitOps revision 8f2dbb7](https://github.com/VapiAI/gitops/tree/8f2dbb7b5d74b9a1891eea3ed0c9fe8670f035eb/examples/starter) also completed a simulated deployment, two follow-up links and readback of twelve resources. Live account permissions, provider validation, protected branches and hosted CI need separate verification.
+The offline tests use a simulated API and temporary Git remotes. With contributor dependencies installed, run `.venv/bin/python -m pytest -q tests/test_delivery.py tests/test_elevenlabs_delivery.py` and, after the web build, `npm test --prefix web -- tests/delivery.spec.ts`. The Vapi example from [GitOps revision 8f2dbb7](https://github.com/VapiAI/gitops/tree/8f2dbb7b5d74b9a1891eea3ed0c9fe8670f035eb/examples/starter) also completed a simulated deployment, two follow-up links and readback of twelve resources. With the [ElevenLabs CLI 1.21.0 example](https://github.com/elevenlabs/cli/tree/ccbc3ddf0b2face5d736d78b61de143a57a9c15a/cli/elevenlabs/workflow/fixtures/graph), the simulated API matched five primary resources and verified a separate update of the registered beta branch. Live account permissions, provider validation, protected branches and hosted CI need separate verification.

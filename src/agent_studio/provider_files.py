@@ -101,26 +101,39 @@ def missing_references(data, rows, provider, environment):
     return sorted(missing)
 
 
+def _span(source, *path):
+    """Locate an object member or array element without re-encoding unrelated metadata."""
+    decoder = json.JSONDecoder()
+    start = len(source) - len(source.lstrip())
+    obj = _json(source)
+    end = len(source.rstrip())
+    for key in path:
+        pos = start + 1
+        for name in obj if isinstance(obj, dict) else range(len(obj)):
+            while source[pos] in " \t\r\n,":
+                pos += 1
+            if isinstance(obj, dict):
+                _, pos = decoder.raw_decode(source, pos)
+                pos = source.index(":", pos) + 1
+                while source[pos].isspace():
+                    pos += 1
+            value, end = decoder.raw_decode(source, pos)
+            if name == key:
+                obj, start = value, pos
+                break
+            pos = end
+        else:
+            raise KeyError(key)
+    return obj, start, end
+
+
 def _append_entry(source, kind, entry):
     if source is None:
         return json.dumps({kind: [entry]}, indent=4, ensure_ascii=False)
 
-    # Locate the validated top-level array. Re-encoding the whole registry can round numbers.
-    content = _json(source)
-    rows = content[kind]
+    rows, start, end = _span(source, kind)
     if not isinstance(rows, list):
         raise TypeError
-    decoder = json.JSONDecoder()
-    end = 0
-    for key in content:
-        _, end = decoder.raw_decode(source, source.index('"', end))
-        start = source.index(":", end) + 1
-        while source[start].isspace():
-            start += 1
-        _, end = decoder.raw_decode(source, start)
-        if key == kind:
-            break
-
     prefix = source[: end - 1].rstrip()
     insertion = json.dumps(entry, ensure_ascii=False)
     if "\n" in source[start:end]:

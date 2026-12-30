@@ -9,7 +9,8 @@ type Target = {
   type: string;
   environment: string;
   account: string;
-  org: string;
+  org?: string;
+  agent_branch?: string;
   mode: "read" | "direct" | "ci";
   branch?: string;
   destination: string;
@@ -23,6 +24,11 @@ type Item = {
   dependencies?: string[];
   diff?: string;
   drift?: boolean;
+  agent_branch?: string;
+  branch_id?: string;
+  version_id?: string;
+  shared?: boolean;
+  impact?: string[];
 };
 type Plan = {
   branch: string;
@@ -41,7 +47,7 @@ const operations = {
   handoff: ["Push for CI", "Push reviewed commit"],
 };
 type Action = keyof typeof operations;
-const kinds = [
+const vapiKinds = [
   "assistants",
   "tools",
   "squads",
@@ -94,11 +100,17 @@ export function Delivery({
     if (current?.type === "vapi" && sources.length) actions.push("promote");
   }
   const choice = action ?? actions[0];
+  const eleven = current?.type === "elevenlabs";
+  const kinds = eleven ? ["agents", "tools", "tests"] : vapiKinds;
+  const separate = eleven && choice === "deploy";
+  const showKinds =
+    choice === "pull" ||
+    (eleven && (choice === "compare" || choice === "deploy"));
   const body = {
     target,
     action: choice,
     ...(choice === "promote" ? { source, pipeline } : {}),
-    ...(choice === "pull" && kind ? { kind } : {}),
+    ...(showKinds && kind ? { kind } : {}),
   };
   async function submit() {
     wait(true);
@@ -178,7 +190,8 @@ export function Delivery({
                     {current.type} · {current.provider} / {current.environment}
                   </h3>
                   <p>
-                    {current.org} · Account <code>{current.account}</code>
+                    {current.org && current.org + " · "}Account{" "}
+                    <code>{current.account}</code>
                   </p>
                   <p className="muted">
                     {current.mode === "ci"
@@ -188,6 +201,12 @@ export function Delivery({
                         : "Read only"}{" "}
                     · {current.destination}
                   </p>
+                  {eleven && current.mode !== "ci" && (
+                    <p>
+                      Agent branch <code>{current.agent_branch || "main"}</code>{" "}
+                      · Tools and tests are shared
+                    </p>
+                  )}
                   {current.pending ? (
                     <p className="text-warning">
                       Reconcile {current.pending.target} at{" "}
@@ -214,6 +233,7 @@ export function Delivery({
                         value={choice}
                         onChange={(e) => {
                           select(e.target.value as Action);
+                          resource("");
                           fail("");
                         }}
                       >
@@ -224,7 +244,7 @@ export function Delivery({
                         ))}
                       </select>
                     </label>
-                    {choice === "pull" && (
+                    {showKinds && (
                       <label className="field">
                         Resource type
                         <select
@@ -232,10 +252,14 @@ export function Delivery({
                           value={kind}
                           onChange={(e) => resource(e.target.value)}
                         >
-                          <option value="">All supported types</option>
+                          <option value="">
+                            {separate
+                              ? "Choose one resource type"
+                              : "All supported types"}
+                          </option>
                           {kinds.map((k) => (
                             <option key={k} value={k}>
-                              {k}
+                              {eleven && k !== "agents" ? "Shared " + k : k}
                             </option>
                           ))}
                         </select>
@@ -274,7 +298,10 @@ export function Delivery({
                     </p>
                     <button
                       className="btn btn-primary"
-                      disabled={choice === "promote" && (!source || !pipeline)}
+                      disabled={
+                        (separate && !kind) ||
+                        (choice === "promote" && (!source || !pipeline))
+                      }
                       onClick={submit}
                     >
                       Preview changes
@@ -283,7 +310,8 @@ export function Delivery({
                 ) : (
                   <>
                     <h3 role="status">
-                      {operations[choice][0]} · {plan.items.length} resources
+                      {operations[choice][0]} · {plan.items.length}{" "}
+                      {plan.items.length === 1 ? "resource" : "resources"}
                     </h3>
                     <p>
                       Branch <code>{plan.branch}</code> · Commit{" "}
@@ -316,6 +344,36 @@ export function Delivery({
                               Remote ID <code>{item.remote_id}</code>
                             </p>
                           )}
+                          {item.agent_branch && (
+                            <p>
+                              Agent branch <code>{item.agent_branch}</code>
+                              {item.branch_id && (
+                                <>
+                                  {" "}
+                                  · <code>{item.branch_id}</code>
+                                </>
+                              )}
+                            </p>
+                          )}
+                          {item.version_id && (
+                            <p>
+                              Provider version <code>{item.version_id}</code>
+                            </p>
+                          )}
+                          {item.shared && <p>Shared across agent versions</p>}
+                          {item.impact &&
+                            (item.impact.length ? (
+                              <>
+                                <p>Affected agents and branches</p>
+                                <ul className="list-disc pl-5">
+                                  {item.impact.map((name) => (
+                                    <li key={name}>{name}</li>
+                                  ))}
+                                </ul>
+                              </>
+                            ) : (
+                              <p>No visible references found.</p>
+                            ))}
                           {!!item.dependencies?.length && (
                             <p>Depends on {item.dependencies.join(", ")}</p>
                           )}
