@@ -185,11 +185,40 @@ def defaults(provider, name, env):
     return {}
 
 
-def _registry(tree, root, kind):
+def vapi_backup(path):
+    return path.suffix.lower() in YAML | {".md"} and path.stem.lower().endswith(
+        (".bkp", ".dashboard")
+    )
+
+
+def formats(provider, kind):
+    if provider == "elevenlabs":
+        return (".json", ".yaml", ".yml", ".toml")
+    if provider == "vapi":
+        return ((".md",) if kind == "assistants" else ()) + (".yml", ".yaml")
+    return ()
+
+
+def destinations(tree, layout):
+    for alias, provider in layout.providers.items():
+        for name, env in provider.environments.items():
+            for kind, spec in (defaults(provider, name, env) | env.paths).items():
+                extensions = formats(provider.type, kind)
+                if not extensions or not isinstance(spec, str) or any(c in spec for c in "*?["):
+                    continue
+                directory = relative(provider.root) / relative(spec)
+                if spec.endswith("/") or tree.kind(directory) == "dir":
+                    yield {
+                        "provider": alias,
+                        "environment": name,
+                        "kind": kind,
+                        "directory": str(directory),
+                        "formats": extensions,
+                    }
+
+
+def _registry(root, kind, source):
     path = root / f"{kind}.json"
-    source = tree.read(path, optional=True, limit=1024000)
-    if source is None:
-        return {}
     try:
         rows = json.loads(source, object_pairs_hook=unique_fields)[kind]
         if not isinstance(rows, list):
@@ -206,6 +235,10 @@ def _registry(tree, root, kind):
                     k: v
                     for k, v in (
                         ("remote_id", entry.get("id")),
+                        (
+                            "registry_type",
+                            entry.get("type") if kind in ("tools", "tests") else None,
+                        ),
                         ("branch", branch),
                         ("branch_id", reference.get("branch_id")),
                     )
@@ -221,16 +254,52 @@ def _registry(tree, root, kind):
 
 def inventory(tree, layout, reserved):
     seen = {path_key(path) for path in reserved}
-    rows = []
+    state = tuple(
+        path_key(relative(p.root) / "state") + "/"
+        for p in layout.providers.values()
+        if p.type == "vapi"
+    )
+    # Explicit path filters can hide a registry entry, but cannot give its file to another owner.
+    registries = {}
+    versions = {}
+    claimed = set()
     remaining = 16000000
+    for provider in layout.providers.values():
+        if provider.type != "elevenlabs":
+            continue
+        root = relative(provider.root)
+        for kind in ELEVENLABS:
+            registry = root / f"{kind}.json"
+            if (root, kind) in registries:
+                continue
+            key = path_key(registry)
+            if key in seen or key in claimed:
+                raise ValueError(f"Overlapping mappings at {registry}.")
+            seen.add(key)
+            source = tree.read(registry, optional=True, limit=min(remaining, 1024000))
+            registries[root, kind] = {}
+            if source is None:
+                continue
+            remaining -= len(source)
+            versions[str(registry)] = digest(source)
+            refs = _registry(root, kind, source)
+            for path in refs:
+                key = path_key(path)
+                if key in seen or key in claimed or key.startswith(state):
+                    raise ValueError(f"Overlapping mappings at {path}.")
+                claimed.add(key)
+            registries[root, kind] = refs
+    rows = []
     for alias, provider in layout.providers.items():
         root = relative(provider.root)
         if tree.kind(root) != "dir":
             raise ValueError(f"Missing provider directory for {alias}.")
         for name, env in provider.environments.items():
             for kind, spec in (defaults(provider, name, env) | env.paths).items():
-                refs = _registry(tree, root, kind) if provider.type == "elevenlabs" else {}
+                refs = registries[root, kind] if provider.type == "elevenlabs" else {}
                 files = list(mapped(tree, root, spec, DATA))
+                if provider.type == "vapi":
+                    files = [(p, id) for p, id in files if not vapi_backup(p)]
                 if (
                     not files
                     and kind in env.paths
@@ -245,7 +314,11 @@ def inventory(tree, layout, reserved):
                 ids = set()
                 for path, id in files:
                     key = path_key(path)
-                    if key in seen:
+                    if (
+                        key in seen
+                        or key.startswith(state)
+                        or (key in claimed and path not in refs)
+                    ):
                         raise ValueError(f"Overlapping mappings at {path}.")
                     if path_key(id) in ids:
                         raise ValueError(f"Ambiguous {kind} ID {id} in {alias}/{name}.")
@@ -264,8 +337,8 @@ def inventory(tree, layout, reserved):
                             "id": id,
                             "path": str(path),
                             "revision": digest(source),
-                            "read_only": path.suffix.lower() == ".ts",
+                            "read_only": path.suffix.lower() not in formats(provider.type, kind),
                             **refs.get(path, {}),
                         }
                     )
-    return rows
+    return rows, versions

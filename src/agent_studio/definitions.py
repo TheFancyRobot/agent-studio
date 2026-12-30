@@ -6,7 +6,18 @@ from difflib import unified_diff
 from pydantic import Field, ValidationError
 
 from . import checkouts
-from .layouts import CONFIG, SINGLE, STUDIO, config, discover, dump, inventory, load_yaml, mapped
+from .layouts import (
+    CONFIG,
+    SINGLE,
+    STUDIO,
+    config,
+    destinations,
+    discover,
+    dump,
+    inventory,
+    load_yaml,
+    mapped,
+)
 from .schema import Name, Project, Schema, Text, digest, parse
 from .worktree import YAML, PreviewTree, Tree, path_key, relative
 
@@ -148,13 +159,14 @@ class Definitions:
         return deletions | changes
 
     def catalog(self):
-        resources = inventory(self.tree, self.layout, {*self.files, self.meta, SINGLE})
+        resources, registries = inventory(self.tree, self.layout, {*self.files, self.meta, SINGLE})
         return {
             "config": self.layout.model_dump(exclude_unset=True),
             "resources": resources,
+            "destinations": list(destinations(self.tree, self.layout)),
             "studio": [str(p) for p in self.files if p != CONFIG],
             "revision": digest(self.source),
-            "mapping_revision": digest([self.files[CONFIG], self.source, resources]),
+            "mapping_revision": digest([self.files[CONFIG], self.source, resources, registries]),
         }
 
 
@@ -221,8 +233,10 @@ def read_checkout(root):
     return Definitions(tree, text).source if text is not None else tree.read(SINGLE)
 
 
-def new_files(tree, project, *, original=None, previous=None):
+def new_files(tree, project, *, original=None, previous=None, providers=None):
     layout = load_yaml(previous if previous is not None else discover(tree), CONFIG)
+    if providers is not None:
+        layout["providers"] = providers
     layout.update(name=project.project, studio={"root": "studio"})
     text = dump(layout)
     blank = Definitions(tree, text, converting=original is not None)

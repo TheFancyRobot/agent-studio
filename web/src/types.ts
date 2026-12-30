@@ -44,6 +44,7 @@ export type SpeechProfile = {
 };
 export type SpeechRole = "tts" | "stt";
 export type Project = {
+  checkout?: string;
   split?: boolean;
   encrypted: boolean;
   credentials_enabled: boolean;

@@ -105,7 +105,7 @@ def _single_file(root, source):
             raise
 
 
-def init(root, *, plaintext=False, examples=False, split=False):
+def init(root, *, plaintext=False, examples=False, split=False, providers=None):
     root.mkdir(parents=True, exist_ok=True)
     root = root.resolve()
     with locked(root, create=True) as folder:
@@ -118,7 +118,7 @@ def init(root, *, plaintext=False, examples=False, split=False):
                 raise ValueError("Checkout changed during initialization. Check the workspace.")
             if split:
                 tree = Tree(root, checkout)
-                files = tree.edit(new_files(tree, parse(source)))
+                files = tree.edit(new_files(tree, parse(source), providers=providers))
             else:
                 files = _single_file(root, source)
             with files:
@@ -252,7 +252,7 @@ def change_summary(before: Project, after: Project) -> list[str]:
 
 
 class Workspace:
-    def __init__(self, root, *, created_key=None):
+    def __init__(self, root, *, created_key=None, expected_id=None):
         try:
             self.gate = GatePolicy.model_validate_json(os.getenv("STUDIO_GATE_POLICY", "{}"))
         except ValueError:
@@ -262,6 +262,9 @@ class Workspace:
         root = root.resolve()
         self.path = root / "studio.yaml"
         self.checkout = checkouts.identity_of(root)
+        self.checkout_name = (
+            root.name if self.checkout and checkouts.repository(root) == root else None
+        )
         self.overrides = {
             f"{provider}.{name}"
             for provider in ("vapi", "retell")
@@ -279,8 +282,9 @@ class Workspace:
         self.evaluator = load_role(evaluator, "evaluator") if evaluator else None
         with ExitStack() as stack:
             self.db, self.encrypted, self.directory = stack.enter_context(
-                open_history(root, initial_key=created_key)
+                open_history(root, initial_key=created_key, expected_id=expected_id)
             )
+            self.registered = self.directory.parent != root
             self._schema()
             self.datasets = Datasets(self.db)
             self.credentials_enabled = self.encrypted or bool(
@@ -877,8 +881,17 @@ class Workspace:
         text = tree.read(CONFIG, optional=detect)
         return Definitions(tree, text if text is not None else discover(tree))
 
+    def edit_revision(self, catalog):
+        return digest([self.preview_session, catalog["mapping_revision"]])
+
     def resources_catalog(self):
-        return self.definitions(detect=True).catalog()
+        definitions = self.definitions(detect=True)
+        catalog = definitions.catalog()
+        return {
+            **catalog,
+            "configured": definitions.tree.kind(CONFIG) == "file",
+            "edit_revision": self.edit_revision(catalog),
+        }
 
     def read_project(self):
         if definitions := self.definitions():
@@ -903,6 +916,7 @@ class Workspace:
             if scenario.caller_profile
         }
         return {
+            **({"checkout": self.checkout_name} if self.checkout_name else {}),
             "encrypted": self.encrypted,
             "unlock_mode": unlock_mode(self.directory),
             "keychain_prompt": keychain_prompt(self.directory),

@@ -120,6 +120,45 @@ export function Modal({
     </dialog>
   );
 }
+export function FileDiff({ diff }: { diff: string }) {
+  return (
+    <pre className="text-sm" role="group" aria-label="Proposed changes">
+      {diff.split("\n").map((line, i) => {
+        if (
+          i < 2 ||
+          line.startsWith("@@") ||
+          line.startsWith("--- ") ||
+          line.startsWith("+++ ")
+        ) {
+          return (
+            <span className="block muted" key={i}>
+              {line}
+            </span>
+          );
+        }
+        return (
+          <span
+            key={i}
+            className={
+              "flex px-1 " +
+              (line.startsWith("+")
+                ? "bg-success/10"
+                : line.startsWith("-")
+                  ? "bg-error/10"
+                  : "")
+            }
+          >
+            <span className="w-5 shrink-0 font-bold">{line[0]}</span>
+            <span className="min-w-0 whitespace-break-spaces">
+              {line.slice(1)}
+            </span>
+          </span>
+        );
+      })}
+    </pre>
+  );
+}
+
 export function passRate(threshold: number) {
   return threshold.toLocaleString("en-US", {
     style: "percent",
@@ -914,44 +953,7 @@ export function Editor({
               <p>
                 <strong>−</strong> Removed · <strong>+</strong> Added
               </p>
-              <pre
-                className="text-sm"
-                role="group"
-                aria-label="Proposed changes"
-              >
-                {preview.diff.split("\n").map((line, i) => {
-                  if (
-                    i < 2 ||
-                    line.startsWith("@@") ||
-                    line.startsWith("--- ") ||
-                    line.startsWith("+++ ")
-                  ) {
-                    return (
-                      <span className="block muted" key={i}>
-                        {line}
-                      </span>
-                    );
-                  }
-                  return (
-                    <span
-                      key={i}
-                      className={
-                        "flex px-1 " +
-                        (line.startsWith("+")
-                          ? "bg-success/10"
-                          : line.startsWith("-")
-                            ? "bg-error/10"
-                            : "")
-                      }
-                    >
-                      <span className="w-5 shrink-0 font-bold">{line[0]}</span>
-                      <span className="min-w-0 whitespace-break-spaces">
-                        {line.slice(1)}
-                      </span>
-                    </span>
-                  );
-                })}
-              </pre>
+              <FileDiff diff={preview.diff} />
             </details>
           )}
           <details>
