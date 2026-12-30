@@ -15,6 +15,8 @@ Use a dedicated test organization with isolated tools and no phone transfers. Ea
 
 The [Juniper Pizza demo](/agent-studio/guides/vapi-pizza/#cost-and-verification) verified handoffs through Studio’s direct audio transport. A [paired ticket lookup](/agent-studio/guides/vapi-pizza/#compare-a-ticket-lookup-with-pipecat) shows how to compare a local tool event with a deployed spoken answer.
 
+To compare or publish the agent first, use [provider delivery](/agent-studio/guides/provider-delivery/). Its account permissions and deployment record are separate from the call target below.
+
 ## Enable a test account
 
 For a squad, choose members that support squad calls. [Vapi lists GPT-Live squads and handoffs as unsupported](https://docs.vapi.ai/gpt-live/configuration) and says these calls are rejected at creation. A connection or greeting alone does not establish compatibility. Use GPT-Live with a standalone assistant.

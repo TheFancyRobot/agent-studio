@@ -10,6 +10,7 @@ import {
 import { FileDiff, FormResult, Modal, Seg } from "./editor";
 import { api } from "./types";
 import { useFileData } from "./useFileData";
+import { Delivery } from "./Delivery";
 import { GitChanges } from "./GitChanges";
 
 type Checkout = {
@@ -111,6 +112,7 @@ export function Workspaces({
             key={version}
             draftRef={draftRef}
             query={query.trim().toLowerCase()}
+            done={reload}
             saved={(path) => reload("Saved " + path + " in this checkout.")}
           />
         )}
@@ -197,16 +199,18 @@ function Checkouts({ query }: { query: string }) {
 }
 
 function Resources({
+  done,
   query,
   saved,
   draftRef,
 }: {
   query: string;
+  done: (message: string) => void;
   draftRef: Ref<WorkspaceDraft>;
   saved: (path: string) => void;
 }) {
   const { data, error } = useFileData<Catalog>("resources");
-  const [selected, select] = useState<Resource | "new">();
+  const [selected, select] = useState<Resource | "new" | "delivery">();
   if (error) return <FormResult role="alert">{error}</FormResult>;
   if (!data) return <FormResult>Loading files…</FormResult>;
   if (!data.configured)
@@ -226,12 +230,17 @@ function Resources({
     <>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3>Provider files · {matches.length}</h3>
-        {!!data.destinations.length && (
-          <button className="btn btn-sm" onClick={() => select("new")}>
-            <Plus />
-            New resource
+        <div className="flex flex-wrap gap-2">
+          <button className="btn btn-sm" onClick={() => select("delivery")}>
+            Provider delivery
           </button>
-        )}
+          {!!data.destinations.length && (
+            <button className="btn btn-sm" onClick={() => select("new")}>
+              <Plus />
+              New resource
+            </button>
+          )}
+        </div>
       </div>
       {!matches.length && (
         <p>
@@ -263,14 +272,22 @@ function Resources({
           </li>
         ))}
       </ul>
-      {selected && (
-        <ResourceEditor
-          catalog={data}
+      {selected === "delivery" ? (
+        <Delivery
           draftRef={draftRef}
-          row={selected === "new" ? undefined : selected}
           close={() => select(undefined)}
-          saved={saved}
+          done={done}
         />
+      ) : (
+        selected && (
+          <ResourceEditor
+            catalog={data}
+            draftRef={draftRef}
+            row={selected === "new" ? undefined : selected}
+            close={() => select(undefined)}
+            saved={saved}
+          />
+        )
       )}
     </>
   );

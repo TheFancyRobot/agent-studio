@@ -246,7 +246,7 @@ def _compare(root, remote, local, branch):
     }
 
 
-def exchange(workspace, remote, body):
+def exchange(workspace, remote, body, *, before_push=None):
     if not remote:
         raise ValueError("Reopen the checkout with --git-remote NAME to enable transfers.")
     root = checkout(workspace)
@@ -306,6 +306,8 @@ def exchange(workspace, remote, body):
     # Git 2.56 can look up fetch mappings even for URL pushes. Use a one-command
     # remote with the reviewed URL and no fetch mapping or persistent config.
     destination = "studio-" + uuid4().hex
+    if before_push:
+        before_push()
     git(
         root,
         "-c",
