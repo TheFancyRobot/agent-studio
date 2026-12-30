@@ -230,7 +230,7 @@ def _compare(root, remote, local, branch):
     }
 
 
-def exchange(workspace, remote, body):
+def exchange(workspace, remote, body, *, before_push=None):
     if not remote:
         raise ValueError("Reopen the checkout with --git-remote NAME to enable transfers.")
     root = checkout(workspace)
@@ -284,6 +284,8 @@ def exchange(workspace, remote, body):
     # Only an ancestor proved by the fresh comparison above may be advanced.
     if tip:
         git(root, "merge-base", "--is-ancestor", tip, local)
+    if before_push:
+        before_push()
     git(
         root,
         "push",
