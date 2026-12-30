@@ -21,25 +21,25 @@ def label(data):
 SCHEMA_MAPS = {"properties", "patternProperties", "definitions", "$defs", "dependentSchemas"}
 
 
-def check_data(value, target, *, schema=False, property_name=None):
+def check_data(value, target, *, context="provider", property_name=None):
     """Do not export inline authentication or provision an unapproved webhook."""
     if isinstance(value, list):
         for item in value:
-            check_data(item, target, schema=schema, property_name=property_name)
+            check_data(item, target, context=context, property_name=property_name)
     elif isinstance(value, dict):
         for key, item in value.items():
             # Schema property names belong to the data. Inspect each subschema for settings.
             if (
-                schema
+                context == "schema"
                 and key in SCHEMA_MAPS
                 and isinstance(item, dict)
                 and all(isinstance(child, (dict, bool)) for child in item.values())
             ):
                 for name, child in item.items():
-                    check_data(child, target, schema=True, property_name=name)
+                    check_data(child, target, context="schema", property_name=name)
                 continue
-            # A literal or default supplies a value for the declared property.
-            if property_name and key in (
+            # Validate concrete data under its declared name, including each choice.
+            if context == "schema" and key in (
                 "const",
                 "constant_value",
                 "default",
@@ -47,7 +47,10 @@ def check_data(value, target, *, schema=False, property_name=None):
                 "examples",
                 "example",
             ):
-                key = property_name
+                values = item if key in ("enum", "examples") and isinstance(item, list) else [item]
+                for literal in values:
+                    check_data({property_name or key: literal}, target, context="literal")
+                continue
             field = re.sub("[^a-z]", "", key.lower())
             if item and (
                 field
@@ -88,12 +91,10 @@ def check_data(value, target, *, schema=False, property_name=None):
                 raise ValueError(
                     "Expand shared blocks with the trusted provider tools before delivery."
                 )
-            check_data(
-                item,
-                target,
-                schema=schema or key in ("parameters", "schema"),
-                property_name=property_name,
-            )
+            child_context = context
+            if context == "provider" and key in ("parameters", "schema"):
+                child_context = "schema"
+            check_data(item, target, context=child_context, property_name=property_name)
 
 
 class Resources:

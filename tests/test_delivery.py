@@ -820,10 +820,14 @@ def test_promotion_cannot_remove_everything_from_an_empty_mapping(lab):
 
 def test_schema_property_names_are_data_and_server_settings_still_need_approval(lab):
     root, provider = lab
+    urls = ["https://approved.invalid/a", "https://approved.invalid/b"]
+    data = settings(root)
+    data["targets"]["sandbox"]["allowed_urls"] = urls
+    policy(root, data)
     schema = {
         "type": "object",
         "properties": {
-            "url": {"type": "string"},
+            "url": {"type": "string", "enum": urls, "examples": [urls[0]]},
             "headers": {"type": "object", "properties": {"token": {"type": "string"}}},
             "password": {"type": "string"},
             "toolId": {"type": "string"},
@@ -857,7 +861,9 @@ def test_schema_property_names_are_data_and_server_settings_still_need_approval(
         for field in (
             {"token": {"type": "string", "default": "inline"}},
             {"password": {"oneOf": [{"const": "inline"}]}},
-            {"url": {"type": "string", "examples": ["https://unapproved.invalid"]}},
+            {"url": {"type": "string", "examples": [urls[0], "https://unapproved.invalid"]}},
+            {"url": {"type": "string", "enum": ["https://unapproved.invalid", urls[1]]}},
+            {"metadata": {"default": {"properties": {"headers": {"key": "inline"}}}}},
             {"password": "inline"},
             {"extra": {"server": {"url": "https://unapproved.invalid"}}},
         ):

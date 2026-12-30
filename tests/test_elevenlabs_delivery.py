@@ -611,6 +611,16 @@ def test_tool_schema_declarations_do_not_export_assigned_credentials(lab):
         for action in ("pull", "compare", "deploy"):
             response = post(api, action, kind="tools")
             assert response.status_code == 422 and "fixture-access" not in response.text
+        parameters = provider.resources["tools"]["tool_one"]["parameters"]
+        parameters["required"] = ["data"]
+        parameters["properties"] = {
+            "data": {
+                "type": "object",
+                "constant_value": {"properties": {"shareable_token": {"key": "fixture-access"}}},
+            }
+        }
+        response = post(api, "pull", kind="tools")
+        assert response.status_code == 422 and "fixture-access" not in response.text
         assert not provider.writes and not git(root, "status", "--porcelain")
 
 
