@@ -17,6 +17,9 @@ from .schema import Schema, digest, parse
 from .workspace_git import STALE, _blob, checkout, patch, reviewed_file, status
 from .worktree import Tree, path_key, private, relative
 
+# The incoming tree may add hooks to a worktree-relative core.hooksPath after preflight.
+NO_HOOKS = ("-c", f"core.hooksPath={os.devnull}")
+
 
 class FileAction(Schema):
     action: Literal["stage", "unstage"]
@@ -351,7 +354,15 @@ def _pin_branch(root, name, target):
         raise ValueError("Use your Git client to switch branches with this reference storage.")
     # Git locks the verified ref at prepare and releases it on EOF.
     with subprocess.Popen(
-        ["git", "--no-optional-locks", "-c", "core.fsmonitor=false", "update-ref", "--stdin"],
+        [
+            "git",
+            "--no-optional-locks",
+            "-c",
+            "core.fsmonitor=false",
+            *NO_HOOKS,
+            "update-ref",
+            "--stdin",
+        ],
         cwd=root,
         env=git_environment(),
         stdin=subprocess.PIPE,
@@ -387,6 +398,7 @@ def switch(workspace, body):
     if body.target is None:
         git(
             root,
+            *NO_HOOKS,
             "switch",
             "--no-overwrite-ignore",
             "--no-recurse-submodules",
@@ -404,6 +416,7 @@ def switch(workspace, body):
         with _pin_branch(root, name, body.target):
             git(
                 root,
+                *NO_HOOKS,
                 "switch",
                 "--no-overwrite-ignore",
                 "--no-guess",
