@@ -272,6 +272,31 @@ def test_same_account_separates_environment_baselines_but_blocks_pending_writes(
         assert not preview(api, "deploy", target="stage")[1]["preview_revision"]
 
 
+def test_recovery_cannot_follow_a_renamed_mapping_or_git_branch(lab):
+    root, provider = lab
+    for org in ("desk-dev", "desk-stage"):
+        put(root, f"resources/{org}/assistants/desk.yml", {"name": "Desk"})
+    commit(root)
+    with client(root) as api:
+        apply(api, preview(api)[0])
+    for changes in ({"environment": "stage", "org": "desk-stage"}, {"branch": "other"}):
+        data = settings(root)
+        data["targets"]["sandbox"].update(changes)
+        policy(root, data)
+        if "branch" in changes:
+            git(root, "switch", "-qc", "other")
+        with client(root) as api:
+            assert post(api, "reconcile").status_code == 422
+            assert api.get("/api/delivery").json()["sandbox"]["pending"]
+    git(root, "switch", "-q", "review")
+    policy(root, settings(root))
+    with client(root) as api:
+        apply(api, preview(api, "reconcile")[0])
+        assert (root / "state/desk-dev/state.json").exists()
+        assert not (root / "state/desk-stage").exists()
+    assert len(provider.writes) == 1
+
+
 def test_lost_create_and_partial_batch_reconcile_after_restart(lab):
     root, provider = lab
     authored(root)
@@ -830,6 +855,9 @@ def test_schema_property_names_are_data_and_server_settings_still_need_approval(
             commit(root)
             assert post(api, "deploy").status_code == 422
         for field in (
+            {"token": {"type": "string", "default": "inline"}},
+            {"password": {"oneOf": [{"const": "inline"}]}},
+            {"url": {"type": "string", "examples": ["https://unapproved.invalid"]}},
             {"password": "inline"},
             {"extra": {"server": {"url": "https://unapproved.invalid"}}},
         ):
