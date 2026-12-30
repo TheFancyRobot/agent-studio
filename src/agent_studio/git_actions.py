@@ -204,6 +204,7 @@ class CommitTree(Tree):
     def __init__(self, root, oid):
         self.root = root
         self.entries = {}
+        self.spellings = {}
         self.children = {}
         raw = git(root, "ls-tree", "-rz", "-t", oid)
         if len(raw) > 16_000_000 or raw.count(b"\0") > 100_000:
@@ -217,16 +218,25 @@ class CommitTree(Tree):
                 raise ValueError("Refusing a branch with tracked private evidence.")
             mode, _, blob = fields.decode().split()
             self.entries[path] = (mode, blob)
+            key = path_key(path)
+            if self.spellings.setdefault(key, path) != path:
+                self.spellings[key] = None
             if not private(path.name):
                 self.children.setdefault(path.parent, []).append(path.name)
 
+    def check_spelling(self, path):
+        if self.spellings.get(path_key(path), path) != path:
+            raise ValueError("Use consistent case and Unicode spelling for Studio paths.")
+
     def names(self, path):
+        self.check_spelling(path)
         return sorted(self.children.get(path, []))
 
     def kind(self, path):
         if not path.parts:
             return "dir"
         relative(str(path))
+        self.check_spelling(path)
         if path not in self.entries:
             return None
         mode = self.entries[path][0]
@@ -280,19 +290,27 @@ def validate_target(root, oid):
         for row in git(root, "ls-files", "-v", "-z").split(b"\0")
     ):
         raise ValueError("Use a full checkout without hidden index changes.")
-    files = definitions.files if definitions else [SINGLE]
-    attrs = git(
-        root,
-        "check-attr",
-        "--source=" + oid,
-        "-z",
-        "--stdin",
-        "filter",
-        "working-tree-encoding",
-        data=b"".join(os.fsencode(p) + b"\0" for p in files),
-    )
+    check_filters(root, oid, definitions.files if definitions else [SINGLE])
+
+
+def check_filters(root, oid, paths):
+    # Apple Git 2.39 can read the target's attributes through a temporary index.
+    with TemporaryDirectory() as folder:
+        index = Path(folder) / "index"
+        git(root, "read-tree", oid, index=index)
+        attrs = git(
+            root,
+            "check-attr",
+            "--cached",
+            "-z",
+            "--stdin",
+            "filter",
+            "working-tree-encoding",
+            index=index,
+            data=b"".join(os.fsencode(p) + b"\0" for p in paths),
+        )
     if any(value not in (b"unspecified", b"unset") for value in attrs.split(b"\0")[2::3]):
-        raise ValueError("Switch branches with filtered definitions in your Git client.")
+        raise ValueError("Handle worktree filters and encodings in your Git client.")
 
 
 def supported_branch(name):
@@ -350,4 +368,7 @@ def switch(workspace, body):
             "--",
             name,
         )
+    after = status(workspace)
+    if after["branch"] != name or after["commit"] != (body.target or state["commit"]):
+        raise ValueError("The branch changed during the switch. Check git status and git log.")
     return {"branch": name}

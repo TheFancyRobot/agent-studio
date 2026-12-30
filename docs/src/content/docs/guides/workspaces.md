@@ -165,9 +165,9 @@ Configure a Git author name and email on your workstation first. In **Workspaces
 
 ## Work on a branch
 
-After the first commit, choose **Branches**. Enter a new local branch name such as `review/desk` and choose **Create branch**. It starts at the current commit and carries your local edits. To switch to an existing branch, finish active runs, commit or move pending changes yourself and select the branch. Check its commit before switching. Use Git 2.43 or later and a full checkout. The target must contain a usable Studio definition without tracked private history. Move ignored YAML out of the target Studio paths. Use your Git client for filtered definitions, sparse checkouts or files marked assume-unchanged. Studio does not force a switch, overwrite an ignored file or automatically stash changes.
+After the first commit, choose **Branches**. Enter a new local branch name such as `review/desk` and choose **Create branch**. It starts at the current commit and carries your local edits. To switch to an existing branch, finish active runs, commit or move pending changes yourself and select the branch. Check its commit before switching. Use a full checkout with consistent capitalization and Unicode spelling for Studio paths. The target must contain a usable Studio definition without tracked private history. Move ignored YAML out of the target Studio paths. Use your Git client for filtered definitions, sparse checkouts or files marked assume-unchanged. Studio does not force a switch, overwrite an ignored file or automatically stash changes.
 
-The checkout keeps its private history and credentials across branch changes. A linked worktree has its own registration. Resolve an unfinished merge, a branch held by another worktree or an incompatible project in your Git client. Refresh Studio afterward.
+The checkout keeps its private history and credentials across branch changes. A linked worktree has its own registration. Resolve an unfinished merge, a branch held by another worktree or an incompatible project in your Git client. If Git changes during the switch, inspect `git status` and `git log -1` before editing. Refresh Studio afterward.
 
 ## Edit Studio definitions
 

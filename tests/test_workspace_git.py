@@ -471,3 +471,39 @@ def test_branch_switch_refuses_obscured_definitions(repo, case):
         assert response.status_code == 422
         assert status(api)["branch"] == start
         assert api.get("/api/project").status_code == 200
+
+
+def test_branch_rejects_definition_aliases_before_switch(repo):
+    commit(repo)
+    start = git(repo, "branch", "--show-current")
+    git(repo, "switch", "-qc", "target")
+    (repo / "studio.config.yml").write_text("version: 1\nname: Target\nstudio: {root: project}\n")
+    (repo / "PROJECT").mkdir()
+    (repo / "PROJECT/project.yaml").write_text("invalid: [")
+    commit(repo)
+    git(repo, "switch", "-q", start)
+    with client(repo) as api:
+        result = api.post("/api/git/branches", json=branch(api, "target"))
+        assert result.status_code == 422
+        assert status(api)["branch"] == start
+
+
+def test_branch_moving_during_switch_is_not_reported_as_success(repo, monkeypatch):
+    from agent_studio import git_actions
+
+    commit(repo)
+    git(repo, "branch", "target")
+    (repo / "note").write_text("a later commit")
+    commit(repo)
+    with client(repo) as api:
+        plan = branch(api, "target")
+
+        def interleave(root, *args, **kwargs):
+            if args[0] == "switch":
+                git(root, "branch", "-f", "target", "HEAD")
+            return checkouts.git(root, *args, **kwargs)
+
+        monkeypatch.setattr(git_actions, "git", interleave)
+        response = api.post("/api/git/branches", json=plan)
+        assert response.status_code == 422 and "switch" in response.text
+        assert (repo / "note").is_file()
