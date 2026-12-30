@@ -35,7 +35,9 @@ def git(root, *args, public=False):
         )
     except FileNotFoundError:
         raise ValueError("Install Git to use a repository workspace.") from None
-    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+    except subprocess.TimeoutExpired:
+        raise ValueError("Git took too long. Review this checkout in your Git client.") from None
+    except subprocess.CalledProcessError:
         raise ValueError(
             "Cannot use this checkout. Check Git access and the repository root."
         ) from None

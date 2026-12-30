@@ -9,6 +9,17 @@ from agent_studio.api import create_app
 from agent_studio.workspace import init
 
 
+def test_git_timeout_has_separate_guidance(tmp_path, monkeypatch):
+    def timed_out(*args, **kwargs):
+        raise subprocess.TimeoutExpired(["git", "private"], 15)
+
+    monkeypatch.setattr(checkouts.subprocess, "check_output", timed_out)
+    with pytest.raises(
+        ValueError, match=r"^Git took too long\. Review this checkout in your Git client\.$"
+    ):
+        checkouts.git(tmp_path, "status")
+
+
 @pytest.fixture
 def repo(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
