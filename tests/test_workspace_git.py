@@ -507,6 +507,31 @@ def test_branch_rejects_definition_aliases_before_switch(repo):
         assert status(api)["branch"] == start
 
 
+@pytest.mark.parametrize("reason", ["HEAD.lock", "reftable"])
+def test_unsupported_head_update_leaves_files_and_index_untouched(repo, reason):
+    if reason == "reftable":
+        if git(repo, "rev-parse", "--show-ref-format") == "--show-ref-format":
+            pytest.skip("This Git predates reftable.")
+        repo = repo.parent / "reftable"
+        git(repo.parent, "init", "--template=", "--ref-format=reftable", str(repo))
+        init(repo, plaintext=True, split=True)
+        git(repo, "config", "user.name", "Test author")
+        git(repo, "config", "user.email", "studio@example.invalid")
+    commit(repo)
+    git(repo, "branch", "target")
+    (repo / "note").write_text("local")
+    commit(repo)
+    before = git(repo, "rev-parse", "HEAD")
+    if reason == "HEAD.lock":
+        (repo / ".git/HEAD.lock").touch()
+    with client(repo) as api:
+        response = api.post("/api/git/branches", json=branch(api, "target"))
+        assert response.status_code == 422
+        assert git(repo, "rev-parse", "HEAD") == before
+        assert (repo / "note").read_text() == "local"
+        assert not git(repo, "status", "--short")
+
+
 def test_branch_moving_before_lock_leaves_checkout_unchanged(repo, monkeypatch):
     from agent_studio import git_actions
 
