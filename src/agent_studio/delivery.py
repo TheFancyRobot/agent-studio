@@ -11,6 +11,7 @@ from typing import Literal
 
 import httpx
 from pydantic import Field, ValidationError
+from starlette.concurrency import run_in_threadpool
 
 from . import checkouts, git_remote
 from .definitions import Definitions
@@ -175,7 +176,8 @@ def headers(target, key):
 class Plan:
     """One preview, built from the commit again on confirmation. Never retain a provider key."""
 
-    def __init__(self, service, body, target):
+    def __init__(self, service, body, target, approved_at):
+        self.approved_at = approved_at
         self.service = service
         self.workspace = service.workspace
         self.body = body
@@ -253,6 +255,15 @@ class Plan:
                 "The mapped files differ from the commit. Check ignored files and filters."
             )
 
+    def check_approval(self):
+        if self.approved_at is not None and time.monotonic() - self.approved_at >= 600:
+            raise ValueError(CHANGED)
+
+    def before_push(self):
+        if policy(self.service.path, self.root) != self.service.targets:
+            raise ValueError(CHANGED)
+        self.check_approval()
+
     def recheck(self):
         self.service.current()
         state = self.clean()
@@ -266,6 +277,7 @@ class Plan:
             raise ValueError(CHANGED)
         if self.key and os.getenv(self.target.key_env) != self.key:
             raise ValueError(CHANGED)
+        self.check_approval()
 
     def source(self, path):
         if path in self.inputs:
@@ -340,6 +352,8 @@ class Plan:
         return result
 
     async def request(self, method, path, *, data=None, params=None):
+        if method != "GET":
+            self.check_approval()
         # Endpoint prefixes are adapter constants. Dynamic path segments pass identity().
         try:
             async with self.client.stream(method, path, json=data, params=params) as response:
@@ -469,16 +483,17 @@ class Delivery:
         from .delivery_vapi import Vapi
 
         request = body.model_dump(exclude={"preview_revision"})
+        approval = None
         if isinstance(body, Confirm):
             approval = self.approvals.pop(body.target, None)
             if (
                 not approval
                 or approval[0] != body.preview_revision
                 or approval[1] != request
-                or time.monotonic() - approval[2] > 600
+                or time.monotonic() - approval[2] >= 600
             ):
                 raise ValueError(CHANGED)
-        plan = Plan(self, body, target)
+        plan = Plan(self, body, target, approval[2] if approval else None)
         if body.action not in ("handoff", "promote"):
             plan.key = os.getenv(target.key_env, "")
             if (
@@ -496,8 +511,11 @@ class Delivery:
             timeout=15,
         ) as plan.client:
             if body.action == "handoff":
-                result = await git_remote.exchange(
-                    self.workspace, self.remote, git_remote.Fetch(revision=plan.state["revision"])
+                result = await run_in_threadpool(
+                    git_remote.exchange,
+                    self.workspace,
+                    self.remote,
+                    git_remote.Fetch(revision=plan.state["revision"]),
                 )
                 if result["action"] != "push":
                     raise ValueError(
@@ -552,10 +570,11 @@ class Delivery:
                 if revision:
                     self.approvals[body.target] = (revision, request, time.monotonic(), token)
                 return {**public, "preview_revision": revision}
-            if token != approval[3] or time.monotonic() - approval[2] > 600:
+            if token != approval[3]:
                 raise ValueError(CHANGED)
             if body.action == "handoff":
-                await git_remote.exchange(
+                await run_in_threadpool(
+                    git_remote.exchange,
                     self.workspace,
                     self.remote,
                     git_remote.Transfer(
@@ -563,6 +582,7 @@ class Delivery:
                         revision=result["revision"],
                         preview_revision=result["preview_revision"],
                     ),
+                    before_push=plan.before_push,
                 )
                 return {
                     "message": "Pushed the reviewed commit for CI. Check deployment on the Git host."

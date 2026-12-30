@@ -412,6 +412,7 @@ function GitDialog({
     }
   }
   const commit = { paths, revision, message: text };
+  const atLimit = paths.length >= 100;
   return (
     <Modal
       title={
@@ -564,9 +565,14 @@ function GitDialog({
             ) : (
               <>
                 <p className="muted">
-                  Choose the staged files to include, regardless of your search
+                  Choose up to 100 staged files, regardless of your search
                   filter.
                 </p>
+                {atLimit && (
+                  <p role="status">
+                    100-file limit reached. Deselect a file to include another.
+                  </p>
+                )}
                 {state.files
                   .filter((f) => f.staged)
                   .map((f) => (
@@ -575,13 +581,12 @@ function GitDialog({
                         type="checkbox"
                         className="checkbox checkbox-sm"
                         checked={paths.includes(f.path)}
-                        onChange={(e) =>
-                          choose(
-                            e.target.checked
-                              ? [...paths, f.path]
-                              : paths.filter((p) => p !== f.path),
-                          )
-                        }
+                        disabled={atLimit && !paths.includes(f.path)}
+                        onChange={(e) => {
+                          if (!e.target.checked)
+                            choose(paths.filter((p) => p !== f.path));
+                          else if (!atLimit) choose([...paths, f.path]);
+                        }}
                       />
                       {f.path} · {names[f.staged!]}
                     </label>

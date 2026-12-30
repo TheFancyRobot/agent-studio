@@ -1,6 +1,5 @@
 """One operator-selected Git remote. Only exchange the current branch."""
 
-import asyncio
 import os
 import re
 from pathlib import Path
@@ -231,7 +230,7 @@ def _compare(root, remote, local, branch):
     }
 
 
-async def exchange(workspace, remote, body):
+def exchange(workspace, remote, body, *, before_push=None):
     if not remote:
         raise ValueError("Reopen the checkout with --git-remote NAME to enable transfers.")
     root = checkout(workspace)
@@ -240,7 +239,7 @@ async def exchange(workspace, remote, body):
     if not local or not supported_branch(branch):
         raise ValueError("Choose a local branch with a commit.")
     check_hooks(root, "reference-transaction", "post-fetch", "pre-auto-gc")
-    result = await asyncio.to_thread(_compare, root, remote, local, branch)
+    result = _compare(root, remote, local, branch)
     # Fetch may legitimately change the upstream counts in status.
     latest = ready(workspace, None)
     if (
@@ -285,8 +284,9 @@ async def exchange(workspace, remote, body):
     # Only an ancestor proved by the fresh comparison above may be advanced.
     if tip:
         git(root, "merge-base", "--is-ancestor", tip, local)
-    await asyncio.to_thread(
-        git,
+    if before_push:
+        before_push()
+    git(
         root,
         "push",
         "--no-follow-tags",

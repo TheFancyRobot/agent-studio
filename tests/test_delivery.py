@@ -364,7 +364,14 @@ def test_explicit_policy_and_sanitized_errors(lab):
         client(root)
 
 
-def test_ci_handoff_never_uses_a_provider_key(lab, monkeypatch):
+@pytest.mark.parametrize("expired", [False, True])
+def test_ci_handoff_never_uses_a_provider_key(lab, monkeypatch, expired):
+    from types import SimpleNamespace
+
+    from agent_studio import delivery, git_remote
+
+    now = 0
+    monkeypatch.setattr(delivery, "time", SimpleNamespace(monotonic=lambda: now))
     root, provider = lab
     bare = root.parent / "ci.git"
     git(root, "init", "--bare", "--template=", str(bare))
@@ -382,6 +389,23 @@ def test_ci_handoff_never_uses_a_provider_key(lab, monkeypatch):
         body, plan = preview(api, "handoff")
         assert plan["destination"] == str(bare)
         assert plan["items"][0]["operation"] == "push"
+        if expired:
+            original = git_remote._compare
+            calls = 0
+
+            def slow(*args):
+                nonlocal now, calls
+                result = original(*args)
+                calls += 1
+                if calls == 2:
+                    now = 600
+                return result
+
+            monkeypatch.setattr(git_remote, "_compare", slow)
+            apply(api, body, 422)
+            assert calls == 2 and not git(bare, "for-each-ref")
+            assert not provider.requests
+            return
         apply(api, body)
         assert git(bare, "rev-parse", "review") == head
         apply(api, body, 422)
@@ -551,6 +575,33 @@ def test_delayed_or_replayed_confirmation_never_contacts_provider(lab, monkeypat
     with client(root) as api:
         apply(api, body, 422)
         assert len(provider.requests) == count
+
+
+@pytest.mark.parametrize("already_sent", [0, 1])
+def test_approval_expires_during_last_provider_check(lab, monkeypatch, already_sent):
+    from types import SimpleNamespace
+
+    from agent_studio import delivery, delivery_resources
+
+    root, provider = lab
+    authored(root)
+    now = 0
+    monkeypatch.setattr(delivery, "time", SimpleNamespace(monotonic=lambda: now))
+    original = delivery_resources.Resources.candidates
+
+    async def slow(self, ref, payload):
+        nonlocal now
+        result = await original(self, ref, payload)
+        if self.writes and ref in self.writes and len(provider.writes) == already_sent:
+            now = 600
+        return result
+
+    monkeypatch.setattr(delivery_resources.Resources, "candidates", slow)
+    with client(root) as api:
+        body, _ = preview(api)
+        apply(api, body, 422)
+        assert len(provider.writes) == already_sent
+        assert bool(api.get("/api/delivery").json()["sandbox"]["pending"]) == bool(already_sent)
 
 
 def test_ignore_patterns_protect_excluded_definitions_and_references(lab):
