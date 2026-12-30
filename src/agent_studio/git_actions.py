@@ -8,7 +8,7 @@ from typing import Literal
 from pydantic import Field
 
 from .checkouts import git
-from .definitions import Definitions
+from .definitions import Definitions, read_checkout
 from .layouts import CONFIG, SINGLE
 from .schema import Schema, digest, parse
 from .workspace_git import STALE, _blob, checkout, patch, reviewed_file, status
@@ -229,7 +229,8 @@ class CommitTree(Tree):
             raise ValueError("Use consistent case and Unicode spelling for Studio paths.")
 
     def names(self, path):
-        self.check_spelling(path)
+        if self.kind(path) == "file":
+            raise ValueError("Expected a directory for Studio files.")
         return sorted(self.children.get(path, []))
 
     def kind(self, path):
@@ -237,6 +238,8 @@ class CommitTree(Tree):
             return "dir"
         relative(str(path))
         self.check_spelling(path)
+        if path.parent.parts and self.kind(path.parent) == "file":
+            raise ValueError("Expected a directory for Studio files.")
         if path not in self.entries:
             return None
         mode = self.entries[path][0]
@@ -269,23 +272,18 @@ def validate_target(root, oid):
     if definitions and not definitions.layout.studio.file:
         paths.append(Path(path_key(definitions.root)))
     ignored = git(
-        root,
-        "ls-files",
-        "--others",
-        "--ignored",
-        "--exclude-standard",
-        "-z",
-        "--",
-        ":(icase,glob)**/*.y*ml",
+        root, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"
     )
     for name in ignored.split(b"\0"):
+        if not name:
+            continue
         path = Path(path_key(os.fsdecode(name)))
-        if (
-            path.suffix in (".yml", ".yaml")
-            and not any(private(p) for p in path.parts)
-            and any(path.is_relative_to(target) for target in paths)
+        if not any(private(p) for p in path.parts) and any(
+            path.is_relative_to(target) or target.is_relative_to(path) for target in paths
         ):
-            raise ValueError("Move ignored YAML outside the target Studio paths before switching.")
+            raise ValueError(
+                "Move ignored entries outside the target Studio paths before switching."
+            )
     if git(
         root, "config", "--bool", "--default", "false", "core.sparseCheckout"
     ).strip() == b"true" or any(
@@ -374,4 +372,11 @@ def switch(workspace, body):
     after = status(workspace)
     if after["branch"] != name or after["commit"] != (body.target or state["commit"]):
         raise ValueError("The branch changed during the switch. Check git status and git log.")
+    if body.target:
+        try:
+            parse(read_checkout(root))
+        except (OSError, ValueError):
+            raise ValueError(
+                "The branch switched but the project is invalid. Inspect the checkout in your Git client."
+            ) from None
     return {"branch": name}

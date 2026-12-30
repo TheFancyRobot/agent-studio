@@ -448,20 +448,38 @@ def test_branch_list_skips_unsupported_ref_without_breaking_picker(repo):
         assert "review" in names and "split\u2028name" not in names
 
 
-@pytest.mark.parametrize("case", ["ignored", "filtered", "sparse", "ignored-alias"])
+@pytest.mark.parametrize(
+    "case",
+    [
+        "ignored",
+        "filtered",
+        "sparse",
+        "ignored-alias",
+        "ignored-file",
+        "ignored-link",
+        "tracked-file",
+    ],
+)
 def test_branch_switch_refuses_obscured_definitions(repo, case):
     directory = "CAFÉ" if case == "ignored-alias" else "examples"
-    (repo / ".gitignore").write_text(directory + "/\n")
+    (repo / ".gitignore").write_text(directory + "\n")
     commit(repo)
     start = git(repo, "branch", "--show-current")
     git(repo, "switch", "-qc", "target")
     mapping = repo / "studio.config.yml"
     mapping.write_text(f"version: 1\nname: Example\nstudio:\n  root: {directory.lower()}\n")
+    if case == "tracked-file":
+        (repo / directory).write_text("file, not directory")
+        git(repo, "add", "-f", directory)
     if case == "filtered":
         (repo / ".gitattributes").write_text("studio.config.yml filter=example\n")
     commit(repo)
     git(repo, "switch", "-q", start)
-    if case.startswith("ignored"):
+    if case == "ignored-file":
+        (repo / directory).write_text("local file")
+    elif case == "ignored-link":
+        (repo / directory).symlink_to(repo.parent)
+    elif case.startswith("ignored"):
         (repo / directory).mkdir()
         (repo / directory / "project.yaml").write_text("broken: [")
     if case == "sparse":
