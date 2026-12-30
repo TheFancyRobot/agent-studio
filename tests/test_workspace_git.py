@@ -57,12 +57,16 @@ def test_new_and_detached_branches_and_a_new_file(repo, monkeypatch):
         }
         assert "+Hello\n\\ No newline" in read(api, file.name).json()["unstaged"]
         assert ".agent-studio/" in read(api, ".gitignore").json()["unstaged"]
+        (repo / ".gitignore").write_bytes(b".private\r\n")
+        assert "+.private\r" in read(api, ".gitignore").json()["unstaged"]
         file.write_text("Hello\u2028world\n")
         result = read(api, file.name, new).json()["unstaged"]
         assert "+Hello\u2028world" in result and "No newline" not in result
         commit(repo)
         assert not status(api)["files"]
         assert read(api, file.name, new).status_code == 422
+        git(repo, "switch", "-qc", "(detached)")
+        assert status(api)["branch"] == "(detached)"
         git(repo, "switch", "--detach", "-q")
         detached = status(api)
         assert detached["commit"] == git(repo, "rev-parse", "HEAD")

@@ -102,9 +102,15 @@ def status(workspace):
         }
     branch = headers["branch.head"]
     oid = headers["branch.oid"]
+    if (
+        branch == "(detached)"
+        and oid != "(initial)"
+        and git(root, "rev-parse", "--symbolic-full-name", "HEAD").strip() == b"HEAD"
+    ):
+        branch = None
     counts = headers.get("branch.ab", "").split()
     return {
-        "branch": None if branch == "(detached)" else branch,
+        "branch": branch,
         "commit": None if oid == "(initial)" else oid,
         "upstream": headers.get("branch.upstream"),
         "ahead": int(counts[0]) if counts and counts[0][1:].isdigit() else None,
@@ -112,7 +118,7 @@ def status(workspace):
         "files": list(files.values()),
         "hidden": hidden,
         "conflicts": conflicts,
-        "revision": digest([workspace.preview_session, raw.hex()]),
+        "revision": digest([workspace.preview_session, branch, raw.hex()]),
     }
 
 
@@ -127,7 +133,7 @@ def _blob(root, oid):
 def _working(workspace, path):
     root = workspace.path.parent
     if path == ".gitignore":
-        text = checkouts.read_definition(root / path, workspace.checkout)
+        text = checkouts.read_definition(root / path, workspace.checkout, newline="")
         if len(text) > 256000:
             raise ValueError("Review this large ignore file in your Git client.")
         return text

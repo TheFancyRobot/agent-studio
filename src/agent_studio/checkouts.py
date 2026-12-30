@@ -125,14 +125,15 @@ def identity_of(root):
     ]
 
 
-def read_definition(path, identity):
+def read_definition(path, identity, *, newline=None):
     if identity is None:
-        return path.read_text()
+        with path.open(newline=newline) as stream:
+            return stream.read()
     try:
         if identity_of(path.parent) != identity:
             raise ValueError("Checkout changed. Stop Studio and verify the workspace registration.")
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-        with os.fdopen(fd, encoding="utf-8") as stream:
+        with os.fdopen(fd, encoding="utf-8", newline=newline) as stream:
             info = os.fstat(fd)
             if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
                 raise ValueError("Use a regular unlinked project definition.")
