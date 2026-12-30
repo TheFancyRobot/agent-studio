@@ -156,6 +156,17 @@ for (const theme of ["Dark", "Light"]) {
       await expect(account.getByLabel("Model voice")).toHaveValue("cedar");
       await button("Load models").press("Enter");
       await expect(models).toBeVisible();
+      await models.fill("gpt-realtime");
+      await models.press("Enter");
+      await expect(models).toHaveValue("gpt-realtime");
+      await button("Back to workspace").click();
+      await expect(
+        page.getByRole("dialog", { name: "Discard unsaved changes?" }),
+      ).toBeVisible();
+      await button("Stay").click();
+      await expect(models).toBeFocused();
+      await models.press("Escape");
+      await expect(models).toHaveValue("gpt-realtime");
       await account
         .getByRole("button", { name: "Cancel", exact: true })
         .press("Enter");

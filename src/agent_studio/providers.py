@@ -373,7 +373,7 @@ class Account(AccountRef):
                 not realtime.audio_model(self.model)
                 or self.output_voice not in realtime.VOICES
                 or (not prompt.strip() and (prompt or not self.revision))
-                or len(prompt.encode("utf-8")) > 65536
+                or len(prompt.encode("utf-8")) > realtime.INSTRUCTION_BYTES
             ):
                 raise ValueError("Check the Realtime model, output voice and instructions.")
         elif self.model or self.output_voice or prompt:

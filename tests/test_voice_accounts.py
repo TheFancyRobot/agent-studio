@@ -181,6 +181,27 @@ async def test_realtime_list_rotate_and_remove(tmp_path, accounts):
         assert not client.get("/api/project").json()["accounts"]
 
 
+def test_realtime_instruction_byte_limit(tmp_path, accounts):
+    with serve(tmp_path) as client:
+        prompt = "A" + "\f" * 65535
+        saved = client.post("/api/accounts", json=dict(OPENAI, instructions=prompt))
+        assert saved.is_success and "instructions" not in saved.text
+        for body in (
+            dict(OPENAI, name="other", instructions=prompt[:-1] + "é"),
+            dict(ELEVEN, key="x" * 9000),
+        ):
+            assert client.post("/api/accounts", json=body).status_code == 413
+        assert (
+            client.post(
+                "/api/accounts",
+                content=b" " * 8192 + b'{"provider":"elevenlabs","name":"qa","key":"test"}',
+                headers={"Content-Type": "application/json"},
+            ).status_code
+            == 413
+        )
+        assert len(accounts) == 1
+
+
 def test_realtime_read_uses_only_the_selected_account(tmp_path, accounts):
     with serve(tmp_path) as client:
         first = client.post("/api/accounts", json=OPENAI).json()

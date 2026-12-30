@@ -10,6 +10,7 @@ from uuid import uuid4
 
 ENDPOINT = "wss://api.openai.com/v1/realtime"
 RATE = 24000
+INSTRUCTION_BYTES = 65536
 VOICES = {"alloy", "ash", "ballad", "coral", "echo", "sage", "shimmer", "verse", "marin", "cedar"}
 
 

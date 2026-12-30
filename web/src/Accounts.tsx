@@ -14,12 +14,21 @@ import {
 const voiceOnly = (provider: string) =>
   provider === "elevenlabs" || provider === "openai-realtime";
 
+const voiceGuides: Record<string, string> = {
+  vapi: "vapi/#enable-a-test-account",
+  retell: "retell/",
+  elevenlabs: "elevenlabs/",
+  "openai-realtime": "realtime/",
+};
+
 function AccountFields({
   provider,
   selected,
+  markDirty,
 }: {
   provider: string;
   selected?: Account;
+  markDirty: Editor["markDirty"];
 }) {
   const [key, setKey] = useState("");
   const realtime = provider === "openai-realtime";
@@ -48,6 +57,7 @@ function AccountFields({
               " If you change the model or voice, select the new target in any saved tests that use this profile."}
           </p>
           <ModelPicker
+            onSelect={markDirty}
             accountName={selected?.name}
             provider={provider}
             apiKey={key}
@@ -88,7 +98,7 @@ function AccountFields({
               name="instructions"
               className="textarea w-full"
               rows={4}
-              maxLength={4000}
+              maxLength={65536}
               required={!selected}
               aria-describedby="instruction-help"
               spellCheck={false}
@@ -104,7 +114,7 @@ function AccountFields({
               "Leave blank to keep the saved instructions, even if you replace the key. Use a separate profile for a different OpenAI project. "}
             Each test sends these instructions and caller audio to OpenAI. The
             caller speaks first. Sessions can incur charges. App tools are
-            disabled.
+            disabled. Instructions can use up to 64 KiB of UTF-8 text.
           </p>
         </>
       ) : provider === "elevenlabs" ? (
@@ -309,11 +319,7 @@ function Readiness({
           className="link"
           href={
             "https://thefancyrobot.github.io/agent-studio/guides/" +
-            ({
-              retell: "retell/",
-              elevenlabs: "elevenlabs/",
-              "openai-realtime": "realtime/",
-            }[account.provider] ?? "vapi/#enable-a-test-account")
+            (voiceGuides[account.provider] ?? "accounts/")
           }
           target="_blank"
           rel="noreferrer"
@@ -487,6 +493,7 @@ export function Accounts({
                     key={provider}
                     provider={provider}
                     selected={selected}
+                    markDirty={editor.markDirty}
                   />
                   <p className="muted">
                     {provider !== "openai-realtime" &&

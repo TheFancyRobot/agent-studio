@@ -20,7 +20,7 @@ Start Studio with the voice extra. In **Settings → Integrations**, configure [
 3. Choose **Model voice** and enter **Session instructions**. For the booking example, try “You are a fictional appointment desk. Say the next appointment is Thursday at 10 AM. Answer in one sentence.”
 4. Choose **Verify and save**. Studio checks that the key lists the model. This step sends no instructions or audio and starts no session. The profile appears in **Test setup → Target** once both speech roles are available. No restart is needed.
 
-Each profile has one model and voice. For a comparison, save another profile. Changing the model or voice changes the target key. Update any scenario that used the old key. Under **Manage**, leave the key or instructions blank to keep the stored value. Studio shows the model and voice, and never pre-fills the key or instructions. Keep a private copy of instructions you want to edit. Account requests are limited to 8 KiB including the key and JSON encoding.
+Each profile has one model and voice. Save another profile to compare models or use a different OpenAI project. Changing the model or voice changes the target key. Update any scenario that used the old key. Under **Manage**, leave the key or instructions blank to keep the stored value. Studio shows the model and voice, and never pre-fills the key or instructions. Keep a private copy of instructions you want to edit. Saved instructions can use up to 64 KiB of UTF-8 text.
 
 ## Use a server settings file
 
@@ -47,7 +47,7 @@ Check `.venv/bin/agent-studio project` from another terminal. Expect **openai-re
 
 ## Inspect a completed reply
 
-Open **Confirm an existing booking** and choose your model under **OpenAI Realtime · qa**. Check that you have one attempt and the desired speech profiles. Choose **Run test** once. Inspect the transcribed date and time and compare them to the check. An equivalent spoken phrase can still fail a literal text comparison.
+Open **Confirm an existing booking**. In **Test setup → Target**, choose your model under **OpenAI Realtime · qa** for a saved profile or **openai-realtime** for the server settings file. Check that you have one attempt and the desired speech profiles. Choose **Run test** once. Inspect the transcribed date and time and compare them to the check. An equivalent spoken phrase can still fail a literal text comparison.
 
 For CLI, REST and MCP, copy the target key from `project.targets` for that profile. For the server settings file, use `.venv/bin/agent-studio run confirm --target openai-realtime --wait`.
 

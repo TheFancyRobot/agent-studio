@@ -44,7 +44,9 @@ Run `.venv/bin/agent-studio project` in another terminal. Expect **elevenlabs** 
 
 ## Run and inspect
 
-Choose a single scripted test with one attempt, check the speech profiles and run it once. For a saved account, read the exact key under `project.targets` and pass it to CLI, REST or MCP. For the server target, `.venv/bin/agent-studio run confirm --target elevenlabs --wait` runs the sample appointment question. Check the question and expected date first. An unrelated test agent can correctly fail this check.
+Choose a single scripted test with one attempt. In **Test setup → Target**, select your agent under the saved profile or choose **elevenlabs** for the server configuration. Check the speech profiles and run the test once.
+
+For a saved account, read the exact key under `project.targets` and pass it to CLI, REST or MCP. For the server target, `.venv/bin/agent-studio run confirm --target elevenlabs --wait` runs the sample appointment question. Check the question and expected date first. An unrelated test agent can correctly fail this check.
 
 Studio separates the greeting from graded turns. It transcribes received audio with your selected recognizer and ignores provider transcripts and response text. When the agent explicitly marks an [audio chunk](https://elevenlabs.io/docs/eleven-agents/api-reference/eleven-agents/websocket.md) as unfinished, Studio waits for a final chunk. If the agent omits the marker, a pause of about 800 ms can split a long answer. Use [local recording](/agent-studio/guides/connect/#review-call-audio) with fictional data to check what was heard. Audio marked as stale after an interruption is discarded. Checks requiring tool events can be inconclusive because the deployment controls its tools.
 
