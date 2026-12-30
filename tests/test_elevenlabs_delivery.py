@@ -595,6 +595,25 @@ def test_auth_never_enters_a_pull_diff_or_write(lab, auth, location):
         assert not provider.writes and not git(root, "status", "--porcelain")
 
 
+def test_tool_schema_declarations_do_not_export_assigned_credentials(lab):
+    root, provider = lab
+    authored(root)
+    declaration = {"type": "string"}
+    provider.resources["tools"]["tool_one"]["parameters"] = {
+        "type": "object",
+        "properties": {"shareable_token": declaration},
+        "required": ["shareable_token"],
+    }
+    with client(root) as api:
+        body, _ = preview(api, "pull", kind="tools")
+        declaration["constant_value"] = "fixture-access"
+        apply(api, body, 422)
+        for action in ("pull", "compare", "deploy"):
+            response = post(api, action, kind="tools")
+            assert response.status_code == 422 and "fixture-access" not in response.text
+        assert not provider.writes and not git(root, "status", "--porcelain")
+
+
 def test_agent_patch_preserves_approved_procedure_versions_and_excludes_generated_nodes(lab):
     root, provider = lab
     authored(root)

@@ -207,19 +207,14 @@ class Plan:
         self.expected_paths = {}
         self.key = ""
         self.bucket = digest([target.type, target.account])
-        self.scope = digest(
-            [
-                target.provider,
-                target.environment,
-                target.org,
-                target.agent_branch,
-                self.state["branch"],
-            ]
-        )
         self.record = service.read(self.bucket)
         self.pending = self.record.get("pending")
         # An unfinished write blocks the account. Logical IDs belong to one mapping.
         self.baseline_key = digest([target.provider, target.environment, target.org])
+        scope = [self.baseline_key, self.state["branch"]]
+        if target.agent_branch:
+            scope.append(target.agent_branch)
+        self.scope = digest(scope)
         self.previous_baseline = self.record.get("baselines", {}).get(self.baseline_key, {})
         self.baseline = self.previous_baseline.copy()
         if self.pending and body.action != "reconcile":
@@ -228,9 +223,11 @@ class Plan:
             not self.pending
             or self.pending["commit"] != self.commit
             or self.pending["target"] != body.target
-            or self.pending.get("scope", self.scope) != self.scope
+            or self.pending.get("scope") != self.scope
         ):
-            raise ValueError("Reopen the original target and commit with a pending delivery.")
+            raise ValueError(
+                "Reopen the original target, mapping, branch and commit with a pending delivery."
+            )
 
     def mapping(self, target):
         provider = self.definitions.layout.providers.get(target.provider)
