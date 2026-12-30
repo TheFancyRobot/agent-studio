@@ -91,6 +91,37 @@ def test_pull_and_push_advance_only_the_reviewed_branch(pair):
         assert git(bare, "show", "trunk:outgoing") == "example"
 
 
+def test_fetch_serialized_with_checkout_writes_while_history_stays_available(pair, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from agent_studio import git_actions
+
+    started, release, staged = Event(), Event(), Event()
+    compare = git_remote._compare
+
+    def paused(*args):
+        started.set()
+        assert release.wait(10)
+        return compare(*args)
+
+    monkeypatch.setattr(git_remote, "_compare", paused)
+    monkeypatch.setattr(git_actions, "stage", lambda *_: staged.set())
+    with client(pair[0]) as api, ThreadPoolExecutor(max_workers=3) as pool:
+        fetching = pool.submit(fetch, api)
+        try:
+            assert started.wait(5)
+            data = {"path": "note", "action": "stage", "revision": "r", "file_revision": "f"}
+            writing = pool.submit(api.post, "/api/git/index", json=data)
+            pool.submit(api.get, "/api/runs").result(timeout=5).raise_for_status()
+            assert not staged.wait(0.1)
+        finally:
+            release.set()
+        fetching.result().raise_for_status()
+        writing.result().raise_for_status()
+        assert staged.is_set()
+
+
 def test_new_branch_and_concurrent_remote_creation(pair, monkeypatch):
     root, bare, other = pair
     git(root, "switch", "-qc", "feature/topic")

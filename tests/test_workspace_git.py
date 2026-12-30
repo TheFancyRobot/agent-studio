@@ -507,22 +507,95 @@ def test_branch_rejects_definition_aliases_before_switch(repo):
         assert status(api)["branch"] == start
 
 
-def test_branch_moving_during_switch_is_not_reported_as_success(repo, monkeypatch):
+def test_branch_moving_before_lock_leaves_checkout_unchanged(repo, monkeypatch):
+    from agent_studio import git_actions
+
+    commit(repo)
+    start = git(repo, "branch", "--show-current")
+    git(repo, "branch", "target")
+    git(repo, "switch", "-qc", "unreviewed")
+    (repo / ".agent-studio").mkdir()
+    (repo / ".agent-studio/history").write_text("private")
+    git(repo, "add", "-f", ".agent-studio/history")
+    git(repo, "commit", "-qm", "private")
+    git(repo, "switch", "-q", start)
+    original = git_actions._pin_branch
+
+    def interleave(root, name, target):
+        git(root, "branch", "-f", name, "unreviewed")
+        return original(root, name, target)
+
+    monkeypatch.setattr(git_actions, "_pin_branch", interleave)
+    with client(repo) as api:
+        response = api.post("/api/git/branches", json=branch(api, "target"))
+        assert response.status_code == 422 and "Git changed" in response.text
+        assert status(api)["branch"] == start
+        assert not (repo / ".agent-studio/history").exists()
+
+
+def test_target_locked_during_switch_and_released_afterwards(repo, monkeypatch):
     from agent_studio import git_actions
 
     commit(repo)
     git(repo, "branch", "target")
     (repo / "note").write_text("a later commit")
     commit(repo)
+    attempted = []
+
+    def interleave(root, *args, **kwargs):
+        if args[0] == "switch":
+            with pytest.raises(ValueError):
+                git(root, "branch", "-f", "target", "HEAD")
+            attempted.append(True)
+        return checkouts.git(root, *args, **kwargs)
+
+    monkeypatch.setattr(git_actions, "git", interleave)
     with client(repo) as api:
         plan = branch(api, "target")
+        api.post("/api/git/branches", json=plan).raise_for_status()
+        assert attempted and status(api)["commit"] == plan["target"]
+        assert not (repo / "note").exists()
+        git(repo, "update-ref", "refs/heads/target", plan["target"], plan["target"])
 
-        def interleave(root, *args, **kwargs):
-            if args[0] == "switch":
-                git(root, "branch", "-f", "target", "HEAD")
-            return checkouts.git(root, *args, **kwargs)
 
-        monkeypatch.setattr(git_actions, "git", interleave)
-        response = api.post("/api/git/branches", json=plan)
-        assert response.status_code == 422 and "switch" in response.text
-        assert (repo / "note").is_file()
+def test_git_write_serializes_changes_and_run_start_but_allows_reads(repo, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from agent_studio import git_actions
+    from agent_studio.workspace import Workspace
+
+    started, release, overlap = Event(), Event(), Event()
+
+    def stage(workspace, body):
+        if body.path == "first":
+            started.set()
+            assert release.wait(10)
+        elif not release.is_set():
+            overlap.set()
+        return {}
+
+    def launch(self, **kwargs):
+        if not release.is_set():
+            overlap.set()
+        return []
+
+    monkeypatch.setattr(git_actions, "stage", stage)
+    monkeypatch.setattr(Workspace, "launch", launch)
+    with client(repo) as api, ThreadPoolExecutor(max_workers=4) as pool:
+
+        def submit(path):
+            data = {"path": path, "action": "stage", "revision": "r", "file_revision": "f"}
+            return pool.submit(api.post, "/api/git/index", json=data)
+
+        first = submit("first")
+        try:
+            assert started.wait(5)
+            second = submit("second")
+            run = pool.submit(api.post, "/api/runs", json={"selection": "demo"})
+            pool.submit(api.get, "/api/runs").result(timeout=5).raise_for_status()
+            assert not overlap.wait(0.1)
+        finally:
+            release.set()
+        for response in (first, second, run):
+            response.result(timeout=5).raise_for_status()
