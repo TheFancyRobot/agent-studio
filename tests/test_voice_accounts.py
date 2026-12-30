@@ -70,6 +70,7 @@ def accounts(tmp_path, monkeypatch):
                     for v in (
                         "gpt-realtime-mini",
                         "gpt-realtime-2.1",
+                        "gpt-realtime-2.1-mini",
                         "gpt-4o",
                         "gpt-realtime-translate",
                         "gpt-realtime-whisper",
@@ -140,6 +141,7 @@ async def test_realtime_list_rotate_and_remove(tmp_path, accounts):
         assert choices.is_success, choices.text
         assert [row["id"] for row in choices.json()["models"]] == [
             "gpt-realtime-2.1",
+            "gpt-realtime-2.1-mini",
             "gpt-realtime-mini",
             "gpt-realtime-mini-2025-12-15",
         ]
@@ -223,17 +225,19 @@ def test_voice_account_validation(tmp_path, accounts):
         absent = client.post("/api/accounts", json=dict(OPENAI, model="gpt-realtime"))
         assert absent.is_client_error and "model" in absent.text.lower()
         assert not client.get("/api/project").json()["accounts"]
+        supported = client.post("/api/accounts", json=dict(OPENAI, model="gpt-realtime-2.1-mini"))
+        assert supported.is_success and supported.json()["model"] == "gpt-realtime-2.1-mini"
 
 
-@pytest.mark.parametrize("opening", ["", "Hello!"])
-async def test_elevenlabs_checks_current_opening(monkeypatch, opening):
+@pytest.mark.parametrize(("opening", "version"), [("", None), ("Hello!", "agtvrsn_123")])
+async def test_elevenlabs_checks_current_opening(monkeypatch, opening, version):
     selected = "agent_safe"
     config = {
         "agent": {"first_message": opening},
         "asr": {"user_input_audio_format": "pcm_16000"},
         "tts": {"agent_output_audio_format": "pcm_16000"},
     }
-    agent = {"agent_id": selected, "conversation_config": config}
+    agent = {"agent_id": selected, "conversation_config": config, "version_id": version}
     calls = []
 
     async def handle(self, request):
@@ -245,6 +249,7 @@ async def test_elevenlabs_checks_current_opening(monkeypatch, opening):
             return httpx.Response(200, json=agent)
         assert request.url.path == "/v1/convai/conversation/get-signed-url"
         assert request.url.params["agent_id"] == selected
+        assert request.url.params.get("version_id") == version
         return httpx.Response(
             200,
             json={
@@ -264,7 +269,12 @@ async def test_elevenlabs_checks_current_opening(monkeypatch, opening):
     monkeypatch.setattr(VoiceProcess, "start", start)
     await attempt().start()
     assert len(calls) == 2
-    for change in ({"agent_id": "different"}, {"archived": True}, {"conversation_config": {}}):
+    for change in (
+        {"agent_id": "different"},
+        {"archived": True},
+        {"conversation_config": {}},
+        {"version_id": "bad&version"},
+    ):
         original = agent.copy()
         agent.update(change)
         with pytest.raises(providers.HostedTargetError, match="Cannot verify"):

@@ -576,6 +576,9 @@ async def test_elevenlabs_signed_address(monkeypatch):
     assert calls == [
         (elevenlabs.SIGN, {"params": {"agent_id": agent}, "headers": {"xi-api-key": "secret"}})
     ]
+    signed = base + "&version_id=other&conversation_signature=private"
+    with pytest.raises(ConnectionError, match="authorization failed"):
+        await elevenlabs.address(agent, "secret", version_id="expected")
     for signed in [
         "wss://example.org/?agent_id=agent_example&token=private",
         base.replace("example", "other") + "&token=private",

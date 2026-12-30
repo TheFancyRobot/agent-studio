@@ -20,7 +20,7 @@ Use an isolated agent with **16 kHz PCM** input and output. Enable audio and int
 3. Choose **Verify and save**. Studio lists [active agents](https://elevenlabs.io/docs/api-reference/agents/list) without opening a session. Check the target count. Complete any missing speech setup, then choose **Back to workspace**.
 4. In **Test setup → Target**, choose the agent under **ElevenLabs Agents · qa**. Confirm the profile, name and **Voice** mode. Use **Refresh targets** to pick up new agents. No restart is needed.
 
-At launch Studio [reads the selected agent](https://elevenlabs.io/docs/api-reference/agents/get) to check its ID, audio formats and current first message. A nonblank message tells Studio to listen for a greeting. A blank message lets the caller speak first. Studio requests a fresh signed URL for each attempt. A successful catalog lookup alone cannot verify these steps.
+At launch Studio [reads the selected agent](https://elevenlabs.io/docs/api-reference/agents/get) to check its ID, audio formats and current first message. A nonblank message tells Studio to listen for a greeting. A blank message lets the caller speak first. When ElevenLabs returns a version ID, Studio requests a [signed URL](https://elevenlabs.io/docs/api-reference/conversations/get-signed-url) for that version so a traffic split cannot change who speaks first. Each attempt reads the settings again. A successful catalog lookup alone cannot verify these steps.
 
 ## Use a server-configured agent
 

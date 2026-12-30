@@ -3,17 +3,18 @@
 import asyncio
 import base64
 import json
+import re
 from urllib.parse import parse_qs
 
 import httpx
 
-from .providers import HostedTargetError, bounded_json
+from .providers import HOSTED_ID, HostedTargetError, bounded_json
 
 ENDPOINT = "wss://api.elevenlabs.io/v1/convai/conversation"
 SIGN = "https://api.elevenlabs.io/v1/convai/conversation/get-signed-url"
 
 
-async def expects_greeting(agent, key):
+async def agent_settings(agent, key):
     """Read the selected agent at launch. The paginated list omits its opening."""
     try:
         async with (
@@ -29,6 +30,9 @@ async def expects_greeting(agent, key):
             data = await bounded_json(response, 8 * 1024 * 1024)
         if data["agent_id"] != agent or data.get("archived", False) is not False:
             raise ValueError
+        version_id = data.get("version_id")
+        if version_id is not None and not re.fullmatch(HOSTED_ID, version_id):
+            raise ValueError
         config = data["conversation_config"]
         first = config["agent"]["first_message"]
         if not isinstance(first, str):
@@ -38,7 +42,7 @@ async def expects_greeting(agent, key):
             or config["tts"]["agent_output_audio_format"] != "pcm_16000"
         ):
             raise HostedTargetError("Select 16 kHz PCM input and output for the ElevenLabs agent.")
-        return bool(first.strip())
+        return bool(first.strip()), version_id
     except HostedTargetError:
         raise
     except (TimeoutError, httpx.HTTPError, ValueError, KeyError, TypeError, RecursionError):
@@ -47,14 +51,16 @@ async def expects_greeting(agent, key):
         ) from None
 
 
-async def address(agent, key):
+async def address(agent, key, *, version_id=None):
     if not key:
         return f"{ENDPOINT}?agent_id={agent}"
+    query = {"agent_id": agent}
+    if version_id:
+        # Traffic splits can route different versions to different greetings.
+        query["version_id"] = version_id
     try:
         async with asyncio.timeout(10), httpx.AsyncClient(trust_env=False) as client:
-            response = await client.get(
-                SIGN, params={"agent_id": agent}, headers={"xi-api-key": key}
-            )
+            response = await client.get(SIGN, params=query, headers={"xi-api-key": key})
             response.raise_for_status()
             url = response.json()["signed_url"]
         if (
@@ -65,6 +71,8 @@ async def address(agent, key):
         ):
             raise ValueError
         params = parse_qs(url.split("?", 1)[1], keep_blank_values=True, strict_parsing=True)
+        if version_id and "version_id" in params and params["version_id"] != [version_id]:
+            raise ValueError
         signatures = params.get("conversation_signature", []) + params.get("token", [])
         if params.get("agent_id") != [agent] or len(signatures) != 1 or not signatures[0].strip():
             raise ValueError

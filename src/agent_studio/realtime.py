@@ -16,7 +16,7 @@ VOICES = {"alloy", "ash", "ballad", "coral", "echo", "sage", "shimmer", "verse",
 def audio_model(name):
     # Translation and transcription models use different session contracts.
     return re.fullmatch(
-        r"gpt-realtime(?:-mini|-\d+(?:\.\d+)*)?(?:-\d{4}-\d{2}-\d{2})?", name, re.ASCII
+        r"gpt-realtime(?:-\d+(?:\.\d+)*)?(?:-mini)?(?:-\d{4}-\d{2}-\d{2})?", name, re.ASCII
     )
 
 
