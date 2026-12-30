@@ -17,7 +17,7 @@ A local client can list changed files in the active checkout and review their st
 
 Open only trusted local checkouts. New [Git workspaces](/agent-studio/guides/workspaces/) keep private data under a local registration. Keep this data home outside Git and accessible only to your account. A relink intentionally authorizes the selected checkout to reuse that evidence and account configuration. Separate services isolate stored data but inherit the settings in their launch environment. A loopback port is not an access control.
 
-Any client with local access to a registered workspace can list registered names, IDs and live ports. It can read mapped files and change supported provider resources in the active checkout. Preview revisions detect stale edits. They do not authenticate a user. Inspect the mapping before opening a checkout, especially broad globs. Keep sensitive files outside every mapping. Review any starter’s code, credentials and CI workflows before running or publishing it. Studio reads mapped TypeScript as text only.
+Any client with local access to a registered workspace can list registered names, IDs and live ports. It can read mapped files and change supported provider resources in the active checkout. Git review can also show changed and untracked files outside the mappings. Preview revisions detect stale edits. They do not authenticate a user. Inspect the mapping before opening a checkout, especially broad globs. Keep sensitive files outside the checkout. Review any starter’s code, credentials and CI workflows before running or publishing it. Studio reads mapped TypeScript as text only.
 
 ## Before enabling a real provider
 
