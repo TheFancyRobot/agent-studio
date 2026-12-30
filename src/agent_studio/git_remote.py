@@ -120,6 +120,15 @@ def bind(root, name):
         raise ValueError("Select one non-mirror remote with a single shared fetch and push URL.")
     url = fetch.removesuffix(b"\n").decode()
     protocol(url)
+    # Use the reviewed URL directly. A named remote can redirect the transfer or
+    # remap the pushed ref onto an unrelated local branch via its fetch refspec.
+    if git(root, "ls-remote", "--get-url", "--", url) != fetch:
+        raise ValueError("Use a Git URL without further fetch rewrites.")
+    for key in git(root, "config", "--name-only", "--list", "-z").split(b"\0"):
+        if key.startswith(b"url.") and key.endswith(b".pushinsteadof"):
+            prefixes = git(root, "config", "-z", "--get-all", os.fsdecode(key)).split(b"\0")[:-1]
+            if any(fetch.startswith(prefix) for prefix in prefixes):
+                raise ValueError("Use a Git URL without further push rewrites.")
     return {"name": name, "url": url}
 
 
@@ -132,7 +141,7 @@ def _tip(root, remote, ref):
         "--heads",
         "--refs",
         "--",
-        remote["name"],
+        remote["url"],
         ref,
         transport=protocol(remote["url"]),
     )
@@ -193,7 +202,7 @@ def _compare(root, remote, local, branch):
             "--no-write-fetch-head",
             "--refmap=",
             "--",
-            remote["name"],
+            remote["url"],
             ref + ":" + tracking,
             transport=protocol(remote["url"]),
         )
@@ -251,6 +260,9 @@ async def exchange(workspace, remote, body):
         if latest["files"] or latest["hidden"]:
             raise ValueError("Commit or move pending changes before pulling.")
         check_hooks(root, "post-merge", "pre-merge-commit", "post-index-change")
+        if git(root, "config", "--default", "", "--get", f"branch.{branch}.mergeOptions").strip():
+            raise ValueError("Use your Git client for a branch with custom merge options.")
+        check_filters(root, local, result["paths"])
         validate_target(root, tip)
         ready(workspace, latest["revision"])
         git(
@@ -259,6 +271,7 @@ async def exchange(workspace, remote, body):
             "submodule.recurse=false",
             "merge",
             "--ff-only",
+            "--no-squash",
             "--no-autostash",
             "--no-overwrite-ignore",
             "--no-edit",
@@ -280,7 +293,7 @@ async def exchange(workspace, remote, body):
         "--recurse-submodules=no",
         "--force-with-lease=" + ref + ":" + (tip or ""),
         "--",
-        remote["name"],
+        remote["url"],
         local + ":" + ref,
         transport=protocol(remote["url"]),
     )

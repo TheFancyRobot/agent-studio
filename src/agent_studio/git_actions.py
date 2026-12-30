@@ -291,7 +291,7 @@ def validate_target(root, oid):
         for row in git(root, "ls-files", "-v", "-z").split(b"\0")
     ):
         raise ValueError("Use a full checkout without hidden index changes.")
-    check_filters(root, oid, definitions.files if definitions else [SINGLE])
+    check_filters(root, oid, tree.entries)
 
 
 def check_filters(root, oid, paths):

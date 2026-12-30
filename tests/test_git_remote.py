@@ -238,3 +238,71 @@ def test_supported_transports_and_masked_credential_errors(pair):
     with pytest.raises(ValueError) as exc:
         client(local)
     assert "private-token" not in str(exc.value)
+
+
+def test_branch_squash_configuration_cannot_stage_a_pull(pair):
+    root, _, other = pair
+    write(other, "upstream")
+    git(other, "push")
+    git(root, "config", "branch.trunk.mergeOptions", "--squash")
+    with client(root) as api:
+        plan = fetch(api).raise_for_status().json()
+        result = transfer(api, plan)
+        assert result.status_code == 422 and "merge options" in result.text
+        assert not git(root, "status", "--porcelain")
+        assert not (root / ".git/SQUASH_MSG").exists()
+
+
+def test_repointing_remote_after_comparison_cannot_redirect_push(pair, monkeypatch):
+    root, bare, _ = pair
+    alternate = root.parent / "different"
+    git(root, "clone", "--bare", "--no-local", str(bare), str(alternate))
+    write(root, "outgoing")
+    with client(root) as api:
+        plan = fetch(api).raise_for_status().json()
+
+        def repoint(folder, *args, **kwargs):
+            if args[0] == "push":
+                git(root, "remote", "set-url", "origin", str(alternate))
+            return checkouts.git(folder, *args, **kwargs)
+
+        monkeypatch.setattr(git_remote, "git", repoint)
+        result = transfer(api, plan)
+        assert git(alternate, "rev-parse", "trunk") == plan["remote"]
+        assert git(bare, "rev-parse", "trunk") == plan["local"]
+        assert result.status_code == 200
+
+
+def test_never_expand_an_effective_git_url_twice(pair):
+    root, bare, _ = pair
+    git(root, "config", f"url.{bare}.insteadOf", "workspace-repo")
+    git(root, "config", f"url.{root.parent}/elsewhere.insteadOf", str(bare))
+    git(root, "remote", "set-url", "origin", "workspace-repo")
+    with pytest.raises(ValueError, match="rewrite"):
+        git_remote.bind(root, "origin")
+
+
+def test_push_does_not_apply_operator_tracking_maps_to_local_branches(pair):
+    root, bare, _ = pair
+    original = git(root, "rev-parse", "HEAD")
+    git(root, "branch", "unrelated")
+    git(root, "config", "remote.origin.fetch", "+refs/heads/trunk:refs/heads/unrelated")
+    write(root, "outgoing")
+    with client(root) as api:
+        plan = fetch(api).raise_for_status().json()
+        transfer(api, plan).raise_for_status()
+        assert git(bare, "rev-parse", "trunk") == plan["local"]
+        assert git(root, "rev-parse", "unrelated") == original
+
+
+def test_remote_attributes_on_unmapped_files_block_pull(pair):
+    root, _, other = pair
+    write(other, "unrelated", "safe fixture")
+    write(other, ".gitattributes", "unrelated filter=example\n")
+    git(other, "push")
+    with client(root) as api:
+        plan = fetch(api).raise_for_status().json()
+        response = transfer(api, plan)
+        assert response.status_code == 422 and "filter" in response.text
+        assert git(root, "rev-parse", "HEAD") == plan["local"]
+        assert not (root / "unrelated").exists()

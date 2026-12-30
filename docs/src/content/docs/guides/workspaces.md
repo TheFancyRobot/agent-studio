@@ -178,13 +178,13 @@ Configure a Git author name and email on your workstation first. In **Workspaces
 
 ## Work on a branch
 
-After the first commit, choose **Branches**. Enter a new local branch name such as `review/desk` and choose **Create branch**. It starts at the current commit and carries your local edits. To switch to an existing branch, finish active runs, commit or move pending changes yourself and select the branch. Check its commit before switching. Use a full checkout with consistent capitalization and Unicode spelling for Studio paths. The target must contain a usable Studio definition without tracked private history. Move ignored files and directories out of the target Studio paths, including differently capitalized copies. If Studio reports a switched branch with an invalid project, inspect the checkout and switch back with your Git client before editing. Use your Git client for filtered definitions, sparse checkouts or files marked assume-unchanged. Studio does not force a switch, overwrite an ignored file or automatically stash changes.
+After the first commit, choose **Branches**. Enter a new local branch name such as `review/desk` and choose **Create branch**. It starts at the current commit and carries your local edits. To switch to an existing branch, finish active runs, commit or move pending changes yourself and select the branch. Check its commit before switching. Use a full checkout with consistent capitalization and Unicode spelling for Studio paths. The target must contain a usable Studio definition without tracked private history. Move ignored files and directories out of the target Studio paths, including differently capitalized copies. If Studio reports a switched branch with an invalid project, inspect the checkout and switch back with your Git client before editing. Use your Git client for filtered files, custom encodings, sparse checkouts or files marked assume-unchanged. Studio does not force a switch, overwrite an ignored file or automatically stash changes.
 
 The checkout keeps its private history and credentials across branch changes. A linked worktree has its own registration. Resolve an unfinished merge, a branch held by another worktree or an incompatible project in your Git client. If Git changes during the switch, inspect `git status` and `git log -1` before editing. Refresh Studio afterward.
 
 ## Fetch, pull or push a branch
 
-Review the destination in the terminal. Choose one trusted non-mirror remote with the same single fetch and push URL. Enabling transfers authorizes any client of this loopback service to use your Git credentials with that remote. Omit `--git-remote` to keep remote transfers off.
+Review the destination in the terminal. Choose one trusted non-mirror remote with the same single fetch and push URL. Avoid chained URL rewrites. Studio uses the reviewed URL directly and leaves custom remote ref mappings alone. Enabling transfers authorizes any client of this loopback service to use your Git credentials with that remote. Omit `--git-remote` to keep remote transfers off.
 
 ```sh
 git -C ../support remote -v
@@ -198,7 +198,7 @@ git -C ../support remote -v
 
 Studio compares again at confirmation and accepts only fast-forward updates or a new branch. A push uses a Git lease against the exact reviewed remote commit after verifying ancestry. If the histories diverge, reconcile them with your Git client. Studio never automatically stashes or resolves a conflict.
 
-Use a complete checkout. For shallow or rewritten history, Git hooks, unusual paths, more than 500 affected paths, private files or complex remotes, use your Git client. Path checks cannot detect secrets inside arbitrary files. If credentials fail or a transfer times out, inspect the remote branch and `git status` before retrying. A push can succeed even if its reply is lost.
+Use a complete checkout. For shallow or rewritten history, Git hooks, branch-specific merge options, unusual paths, more than 500 affected paths, private files or complex remotes, use your Git client. Path checks cannot detect secrets inside arbitrary files. If credentials fail or a transfer times out, inspect the remote branch and `git status` before retrying. A push can succeed even if its reply is lost.
 
 ## Edit Studio definitions
 
