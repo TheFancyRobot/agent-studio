@@ -106,6 +106,7 @@ class Provider:
         }
         self.folders = {}
         self.folder_summary = None
+        self.omit_metadata = ()
         self.branch_names = {"primary": "main", "preview": "beta"}
         self.main = {"agent_one": "primary"}
         self.version = "version_A"
@@ -142,13 +143,16 @@ class Provider:
         def item(key):
             if kind == "agents":
                 bid = params.get("branch_id", self.main[key])
-                return {
+                result = {
                     "agent_id": key,
                     "branch_id": self.override or bid,
                     "main_branch_id": self.main[key],
                     "version_id": self.version,
                     **items[key][bid],
                 }
+                for prop in self.omit_metadata:
+                    result.pop(prop)
+                return result
             if kind == "tools":
                 return {"id": key, "tool_config": items[key], "usage_stats": {"calls": 1}}
             return {
@@ -178,6 +182,10 @@ class Provider:
                         "next_cursor": "same" if self.more else None,
                     }
                 )
+            if kind == "tests" and key == "folders":
+                if extra not in self.folders.values():
+                    return httpx.Response(404)
+                return ok({"id": extra, "folder_path": [{"id": extra}]})
             if key not in items:
                 return httpx.Response(404, json={"error": KEY})
             if extra == "branches":
@@ -261,6 +269,7 @@ def test_named_branch_review_rechecks_version_then_updates_only_selected_agent(l
         assert post(api, "deploy").status_code == 422
         body, plan = preview(api, kind="agents")
         assert plan["commit"] == head and len(plan["items"]) == 1
+        assert any("draft" in message and "discard" in message for message in plan["warnings"])
         item = plan["items"][0]
         assert (item["resource"], item["agent_branch"], item["branch_id"], item["version_id"]) == (
             "agents/reception.beta",
@@ -271,6 +280,10 @@ def test_named_branch_review_rechecks_version_then_updates_only_selected_agent(l
         provider.version = "outside"
         apply(api, body, 422)
         assert not provider.writes
+        provider.omit_metadata = ("version_id",)
+        assert post(api, "pull", kind="agents").status_code == 422
+        assert post(api, "deploy", kind="agents").status_code == 422
+        provider.omit_metadata = ()
         provider.override = "primary"
         assert post(api, kind="agents").status_code == 422
         provider.override = None
@@ -373,6 +386,66 @@ def test_import_all_and_attach_a_named_branch_without_overwriting_main(lab):
         commit(root)
         assert not preview(api, kind="agents")[1]["preview_revision"]
         assert not provider.writes
+
+
+def test_primary_import_without_version_metadata_stays_read_only(lab):
+    root, provider = lab
+    commit(root)
+    provider.omit_metadata = ("branch_id", "main_branch_id", "version_id")
+    with client(root) as api:
+        body, plan = preview(api, "pull", kind="agents")
+        assert any("version" in w for w in plan["warnings"])
+        apply(api, body)
+        (entry,) = json.loads((root / "agents.json").read_text())["agents"]
+        assert entry == {"id": "agent_one", "config": "agent_configs/reception.json"}
+        path = root / entry["config"]
+        assert json.loads(path.read_text()) == AGENT
+        put(root, entry["config"], json.dumps({**AGENT, "name": "Local edit"}))
+        commit(root)
+        assert preview(api, "compare", kind="agents")[1]["items"][0]["operation"] == "update"
+        for omitted in (provider.omit_metadata, ("version_id",), ("main_branch_id",)):
+            provider.omit_metadata = omitted
+            response = post(api, "deploy", kind="agents")
+            assert response.status_code == 422 and "version" in response.text
+        assert not provider.writes
+
+
+def test_impact_includes_test_folder_ancestors_and_rechecks_them(lab, monkeypatch):
+    root, provider = lab
+    authored(root)
+    provider.folder_summary = {
+        "folder_parent_id": "inside",
+        "folder_path": [{"id": "outside"}, {"id": "inside"}],
+    }
+    agents = provider.resources["agents"]["agent_one"]
+    agents["preview"]["platform_settings"] = {
+        "testing": {"attached_tests": [{"test_id": "outside"}]}
+    }
+    agents["primary"]["platform_settings"]["testing"]["attached_tests"].append(
+        {"test_id": "inside"}
+    )
+    from agent_studio.delivery import Plan
+
+    original = Plan.request
+
+    async def move(plan, method, path, **kwargs):
+        if path == ENDPOINT["tests"] and sum(p == path for _, p, _ in provider.requests) == 2:
+            provider.folder_summary["folder_path"][0]["id"] = "elsewhere"
+        return await original(plan, method, path, **kwargs)
+
+    monkeypatch.setattr(Plan, "request", move)
+    with client(root) as api:
+        body, plan = preview(api, kind="tests")
+        assert plan["items"][0]["impact"] == [
+            "agent_one / preview (beta)",
+            "agent_one / primary (main)",
+        ]
+        apply(api, body, 422)
+        assert not provider.writes and not api.get("/api/delivery").json()["sandbox"]["pending"]
+        body, plan = preview(api, kind="tests")
+        assert plan["items"][0]["impact"] == ["agent_one / primary (main)"]
+        apply(api, body)
+        assert provider.folders["test_one"] == "inside"
 
 
 def test_update_existing_toml_and_preserve_registry_metadata(lab):
@@ -739,6 +812,7 @@ def test_shared_folder_requires_explicit_parent_matching_any_path(lab):
             {"folder_path": path},
             {"folder_path": path, "folder_parent_id": None},
             {"folder_path": path, "folder_parent_id": "top"},
+            {"folder_parent_id": "not_visible"},
         ):
             provider.folder_summary = summary
             assert post(api, "deploy", kind="tests").status_code == 422
