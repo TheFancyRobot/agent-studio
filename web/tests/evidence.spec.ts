@@ -433,6 +433,55 @@ test("declining to leave a generated draft preserves historical evidence and the
   await expect(page.getByRole("dialog").getByRole("searchbox")).toHaveValue(id);
 });
 
+test("Back asks before discarding resource edits to restore All runs", async ({
+  page,
+  request,
+}) => {
+  const id = await launch(request);
+  await page.route("**/api/resources", (route) =>
+    route.fulfill({
+      json: {
+        configured: true,
+        resources: [],
+        destinations: [
+          {
+            provider: "vapi",
+            environment: "dev",
+            kind: "assistants",
+            directory: "assistants",
+            formats: [".md"],
+          },
+        ],
+      },
+    }),
+  );
+  await page.goto("/");
+  await openFromSearch(page, id);
+  const url = page.url();
+  const state = await page.evaluate(() => history.state);
+  await button(page, "Workspaces").click();
+  await button(page, "Resources").click();
+  await button(page, "New resource").click();
+  const resourceId = page.getByLabel("Resource ID", { exact: true });
+  await resourceId.fill("desk");
+  page.once("dialog", (prompt) => prompt.dismiss());
+  await page.goBack();
+  await expect(resourceId).toHaveValue("desk");
+  await expect(button(page, "Preview changes")).toBeDisabled();
+  await resourceId.clear();
+  const editor = page.getByLabel("File contents");
+  await editor.fill("Unsaved assistant");
+  page.once("dialog", (prompt) => prompt.dismiss());
+  await page.goBack();
+  await expect(editor).toHaveValue("Unsaved assistant");
+  await expect(page).toHaveURL(url);
+  expect(await page.evaluate(() => history.state)).toEqual(state);
+  page.once("dialog", (prompt) => prompt.accept());
+  await page.goBack();
+  await expect(editor).toHaveCount(0);
+  await expect(page.getByRole("dialog").getByRole("searchbox")).toHaveValue(id);
+});
+
 test("Follow cannot interrupt report preparation", async ({
   page,
   request,

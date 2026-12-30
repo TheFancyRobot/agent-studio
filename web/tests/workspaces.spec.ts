@@ -86,7 +86,23 @@ test("switch running checkouts and review provider edits with the keyboard", asy
     await other
       .getByLabel("File contents")
       .fill('{"name": "Appointment desk"}');
+    const pending = Promise.withResolvers<void>();
+    await other.route("**/api/resources/preview", async (route) => {
+      await pending.promise;
+      await route.continue();
+    });
     await button(other, "Preview changes").press("Enter");
+    try {
+      for (const name of [
+        "Provider, environment and resource",
+        "Resource ID",
+        "Format",
+        "File contents",
+      ])
+        await expect(other.getByLabel(name)).toBeDisabled();
+    } finally {
+      pending.resolve();
+    }
     const diff = other.getByLabel("Proposed changes");
     await expect(diff).toContainText("+++ agents.json");
     await expect(diff).toContainText("+++ agent_configs/desk.json");

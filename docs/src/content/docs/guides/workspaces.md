@@ -143,6 +143,8 @@ Choose **Preview changes**. Expect `resources/sandbox/assistants/desk.md` with n
 
 Preview checks syntax and shows direct Vapi references missing from this connection and environment. A warning lets you add a related resource later. Studio does not expand includes, run the upstream validators or check the live service. Use the provider’s own validation before deploying. New ElevenLabs files also show the proposed registry entry. Adding a resource appends one entry and leaves the rest of the registry intact, including existing branch and agent IDs. For a new tool, specify `type: client` or `type: webhook`. If only the registry declares a tool or test type, the configuration can keep omitting it. Changing a registered type or removing it from a file that specifies it requires reviewing the registry and configuration together outside Studio. Tool and test changes can affect multiple agents.
 
+While Studio prepares the preview, the fields are locked. Choose **Back to editor** to revise the draft. If browser Back would reopen a run list and discard your changes, cancel the prompt to keep editing.
+
 Review every changed path, including new registry entries. If the checkout changes during review, return to the editor, copy your draft somewhere private and reopen the file after refreshing. Compare it with the latest version before submitting again. After an interruption, review the resource and its registry together before retrying.
 
 ## Edit Studio definitions

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useImperativeHandle, useState, type Ref } from "react";
 import {
   ArrowUpRight,
   FileText,
@@ -57,7 +57,19 @@ function useFileData<T>(url: string) {
   return { data, error };
 }
 
-export function Workspaces({ close }: { close: () => void }) {
+export type ResourceDraft = {
+  canLeave: () => boolean;
+  state: unknown;
+  url: string;
+};
+
+export function Workspaces({
+  close,
+  draftRef,
+}: {
+  close: () => void;
+  draftRef: Ref<ResourceDraft>;
+}) {
   const [view, choose] = useState("Checkouts");
   const [version, refresh] = useState(0);
   const [saved, report] = useState("");
@@ -105,6 +117,7 @@ export function Workspaces({ close }: { close: () => void }) {
         ) : (
           <Resources
             key={version}
+            draftRef={draftRef}
             query={query.trim().toLowerCase()}
             saved={reload}
           />
@@ -194,8 +207,10 @@ function Checkouts({ query }: { query: string }) {
 function Resources({
   query,
   saved,
+  draftRef,
 }: {
   query: string;
+  draftRef: Ref<ResourceDraft>;
   saved: (path: string) => void;
 }) {
   const { data, error } = useFileData<Catalog>("resources");
@@ -259,6 +274,7 @@ function Resources({
       {selected && (
         <ResourceEditor
           catalog={data}
+          draftRef={draftRef}
           row={selected === "new" ? undefined : selected}
           close={() => select(undefined)}
           saved={saved}
@@ -273,8 +289,10 @@ function ResourceEditor({
   row,
   close,
   saved,
+  draftRef,
 }: {
   catalog: Catalog;
+  draftRef: Ref<ResourceDraft>;
   row?: Resource;
   close: () => void;
   saved: (path: string) => void;
@@ -297,7 +315,21 @@ function ResourceEditor({
   );
   const original = data?.source ?? "";
   const source = draft ?? original;
-  const dirty = source !== original;
+  const dirty =
+    source !== original ||
+    id !== "" ||
+    index !== 0 ||
+    extension !== destinations[0]?.formats[0];
+  function canLeave() {
+    return (
+      !busy && (!dirty || window.confirm("Discard unsaved resource changes?"))
+    );
+  }
+  useImperativeHandle(draftRef, () => ({
+    canLeave,
+    state: window.history.state,
+    url: location.href,
+  }));
   useEffect(() => {
     if (!dirty) return;
     const warn = (event: BeforeUnloadEvent) => {
@@ -344,11 +376,10 @@ function ResourceEditor({
       }
       busy={busy}
       close={() => {
-        if (!dirty || window.confirm("Discard unsaved resource changes?"))
-          close();
+        if (canLeave()) close();
       }}
     >
-      <div className="p-4 space-y-4 wrap-anywhere">
+      <fieldset disabled={busy} className="min-w-0 p-4 space-y-4 wrap-anywhere">
         {readError ? (
           <FormResult role="alert">{readError}</FormResult>
         ) : row && !data ? (
@@ -455,7 +486,6 @@ function ResourceEditor({
             {preview && (
               <button
                 className="btn"
-                disabled={busy}
                 onClick={() => {
                   review(undefined);
                   fail("");
@@ -466,14 +496,14 @@ function ResourceEditor({
             )}
             <button
               className="btn btn-primary"
-              disabled={busy || !dirty || (!row && !id.trim())}
+              disabled={source === original || (!row && !id.trim())}
               onClick={submit}
             >
               {busy ? "Working…" : preview ? "Save changes" : "Preview changes"}
             </button>
           </div>
         )}
-      </div>
+      </fieldset>
     </Modal>
   );
 }
