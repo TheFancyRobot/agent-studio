@@ -11,6 +11,7 @@ from typing import Literal
 
 import httpx
 from pydantic import Field, ValidationError
+from starlette.concurrency import run_in_threadpool
 
 from . import checkouts, git_remote
 from .definitions import Definitions
@@ -454,8 +455,11 @@ class Delivery:
             timeout=15,
         ) as plan.client:
             if body.action == "handoff":
-                result = await git_remote.exchange(
-                    self.workspace, self.remote, git_remote.Fetch(revision=plan.state["revision"])
+                result = await run_in_threadpool(
+                    git_remote.exchange,
+                    self.workspace,
+                    self.remote,
+                    git_remote.Fetch(revision=plan.state["revision"]),
                 )
                 if result["action"] != "push":
                     raise ValueError(
@@ -513,7 +517,8 @@ class Delivery:
             if token != approval[3] or time.monotonic() - approval[2] > 600:
                 raise ValueError(CHANGED)
             if body.action == "handoff":
-                await git_remote.exchange(
+                await run_in_threadpool(
+                    git_remote.exchange,
                     self.workspace,
                     self.remote,
                     git_remote.Transfer(
