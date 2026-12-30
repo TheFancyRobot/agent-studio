@@ -103,7 +103,7 @@ class PcmSocket:
         self.eleven = eleven
         self.close_window = False
         self.eleven_first = None
-        self.eleven_pending = False
+        self.eleven_pending = None
         self.url, self.live, self.record_path = url, live, record_path
         self.expect_greeting = expect_greeting
         self.recorder = EvalClientRecorder(self.rate) if record_path else None
@@ -303,7 +303,7 @@ class PcmSocket:
         self.caller_end = None
         self.caller_prepare_ms = prepare_ms
         self.eleven_first = None
-        self.eleven_pending = False
+        self.eleven_pending = None
         self.awaiting_old_end = interrupt and bool(self.settings) and not self.realtime
         self.overlap_until = None
         self.settling = interrupt and not self.realtime
@@ -373,7 +373,8 @@ class PcmSocket:
             # Unmarked audio may still be the interrupted reply. Let the detector close
             # the caller turn and allow one quiet interval for a distinct response.
             tail = self.ambiguous and self.settling and not (ended or self.settings or self.eleven)
-            if (
+            # ElevenLabs needs input frames to advance playback through the completion event.
+            if (not ended and self.eleven_pending is not None) or (
                 not self.realtime
                 and not self.retell
                 and (not self.started or tail)
@@ -397,7 +398,7 @@ class PcmSocket:
                         self.overlap_until = None
                     else:
                         wake = min(wake, self.overlap_until)
-                if ended and self.eleven_pending:
+                if ended and self.eleven_pending is not None:
                     raise ConnectionError("ElevenLabs ended before completing the reply")
                 if self.settings and ended and not self.audio_done:
                     raise ConnectionError("Voice session ended before completing the reply")
@@ -444,7 +445,7 @@ class PcmSocket:
                     continue
                 if (
                     gap >= QUIET
-                    and not self.eleven_pending
+                    and self.eleven_pending is None
                     and (not self.settings or self.audio_done)
                 ):
                     audio, self.segment = self.segment, None
@@ -528,7 +529,7 @@ class PcmSocket:
                     deadline = time.monotonic() + 60
                     silence_until = time.monotonic() + self.trailing_silence
                     continue
-                if not self.settings and not self.eleven_pending:
+                if not self.settings and self.eleven_pending is None:
                     wake = min(wake, self.last_voice + QUIET)
             try:
                 await asyncio.wait_for(self.changed.wait(), wake - time.monotonic())

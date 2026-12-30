@@ -120,8 +120,9 @@ function AccountFields({
       ) : provider === "elevenlabs" ? (
         <p className="muted">
           Use a key with agent read access. Choose an agent in Test setup.
-          Studio checks who speaks first and requires 16 kHz PCM in both
-          directions. Web calls can incur charges and trigger agent tools.
+          Studio checks who speaks first. Set both audio formats to 16 kHz PCM
+          and enable the agent_response_complete client event. Web calls can
+          incur charges and trigger agent tools.
         </p>
       ) : (
         <label className="flex gap-2 items-start">

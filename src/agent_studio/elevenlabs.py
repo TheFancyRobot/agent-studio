@@ -30,13 +30,20 @@ async def agent_settings(agent, key):
             data = await bounded_json(response, 8 * 1024 * 1024)
         if data["agent_id"] != agent or data.get("archived", False) is not False:
             raise ValueError
+        # Agent details nest the archive flag, unlike list entries.
+        platform = data.get("platform_settings", {})
+        if not isinstance(platform, dict) or platform.get("archived", False) is not False:
+            raise ValueError
         version_id = data.get("version_id")
         if version_id is not None and not re.fullmatch(HOSTED_ID, version_id):
             raise ValueError
         config = data["conversation_config"]
         first = config["agent"]["first_message"]
-        if not isinstance(first, str):
+        conversation = config.get("conversation", {})
+        if not isinstance(first, str) or not isinstance(conversation, dict):
             raise TypeError
+        if conversation.get("text_only", False) is not False:
+            raise HostedTargetError("This ElevenLabs agent is text only. Select a voice agent.")
         if (
             config["asr"]["user_input_audio_format"] != "pcm_16000"
             or config["tts"]["agent_output_audio_format"] != "pcm_16000"
@@ -137,10 +144,18 @@ async def packets(session):
                     session.window = session.clip = None
                     session.close_window = True
                 session.segment = bytearray()
-                session.started = session.eleven_first = None
-                session.eleven_pending = session.audio_done = False
+                session.started = session.eleven_first = session.eleven_pending = None
+                session.audio_done = False
                 session.ambiguous = session.settling = False
                 session.changed.set()
+        elif data["type"] == "agent_response_complete":
+            # Live streams can mark every chunk unfinished and close the response separately.
+            number = data["agent_response_complete_event"]["event_id"]
+            if type(number) is not int:
+                raise ConnectionError("Invalid ElevenLabs completion event")
+            if session.eleven_pending == number:
+                session.eleven_pending = None
+                session.finish_audio()
         elif data["type"] == "audio":
             event = data["audio_event"]
             number = event["event_id"]
@@ -153,7 +168,7 @@ async def packets(session):
                 if session.eleven_first is None:
                     session.eleven_first = number
                 if "is_final" in event:
-                    session.eleven_pending = not event["is_final"]
+                    session.eleven_pending = None if event["is_final"] else number
             yield chunk
             if event.get("is_final"):
                 session.finish_audio()

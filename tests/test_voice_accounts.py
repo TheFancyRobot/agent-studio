@@ -293,15 +293,22 @@ async def test_elevenlabs_checks_current_opening(monkeypatch, opening, version):
     for change in (
         {"agent_id": "different"},
         {"archived": True},
+        {"platform_settings": {"archived": True}},
+        {"platform_settings": None},
         {"conversation_config": {}},
+        {"conversation_config": None},
+        {"conversation_config": dict(config, conversation=None)},
         {"version_id": "bad&version"},
     ):
         original = agent.copy()
         agent.update(change)
         with pytest.raises(providers.HostedTargetError, match="Cannot verify"):
             await attempt().start()
-        agent.update(original)
-        agent.pop("archived", None)
+        agent = original
+    config["conversation"] = {"text_only": True}
+    with pytest.raises(providers.HostedTargetError, match="text only"):
+        await attempt().start()
+    config["conversation"]["text_only"] = False
     config["tts"]["agent_output_audio_format"] = "ulaw_8000"
     with pytest.raises(providers.HostedTargetError, match="16 kHz"):
         await attempt().start()
