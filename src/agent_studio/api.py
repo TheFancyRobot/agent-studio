@@ -14,7 +14,15 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import Field, SecretStr, ValidationError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import checkouts, git_actions, git_remote, provider_files, transcription, workspace_git
+from . import (
+    checkouts,
+    delivery,
+    git_actions,
+    git_remote,
+    provider_files,
+    transcription,
+    workspace_git,
+)
 from .cases import (
     CaseRevision,
     Curation,
@@ -150,10 +158,20 @@ class Turn(Schema):
     text: Text | None
 
 
-def create_app(root: Path, *, created_key=None, port=None, expected_id=None, remote_name=None):
+def create_app(
+    root: Path,
+    *,
+    created_key=None,
+    port=None,
+    expected_id=None,
+    remote_name=None,
+    delivery_policy=None,
+):
     remote = git_remote.bind(root.resolve(), remote_name)
     transfer = asyncio.Lock()
+    targets = delivery.policy(delivery_policy, root.resolve())
     w = Workspace(root, created_key=created_key, expected_id=expected_id)
+    deliveries = delivery.Delivery(w, delivery_policy, targets, remote, transfer)
 
     @asynccontextmanager
     async def lifespan(app):
@@ -269,6 +287,18 @@ def create_app(root: Path, *, created_key=None, port=None, expected_id=None, rem
     @app.post("/api/git/branches")
     async def switch_branch(body: git_actions.Branch):
         return git_actions.switch(w, body)
+
+    @app.get("/api/delivery")
+    async def destinations():
+        return deliveries.current()
+
+    @app.post("/api/delivery/preview")
+    async def delivery_preview(body: delivery.Request):
+        return await deliveries.run(body)
+
+    @app.post("/api/delivery/apply")
+    async def delivery_apply(body: delivery.Confirm):
+        return await deliveries.run(body)
 
     @app.get("/api/resources")
     async def resources():

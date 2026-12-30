@@ -79,8 +79,11 @@ class Tree:
         finally:
             os.close(fd)
 
-    def read(self, path, *, optional=False, limit=256000, parent=None):
+    def check_file(self, path):
         relative(str(path))
+
+    def read(self, path, *, optional=False, limit=256000, parent=None):
+        self.check_file(path)
         try:
             with self.directory(path.parent) if parent is None else nullcontext(parent) as folder:
                 fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder)
@@ -162,7 +165,7 @@ class Tree:
         return sorted(walk(base, parts))
 
     def replace(self, path, old, new, *, restore_mode=None):
-        relative(str(path))
+        self.check_file(path)
         with self.directory(path.parent, create=old is None) as parent:
             temp = ".studio-" + uuid4().hex
             if new is not None:

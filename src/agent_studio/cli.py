@@ -34,7 +34,11 @@ def call(method, path, **body):
         json=body if method != "GET" else None,
         headers={"X-Studio-Client": CLIENT},
         trust_env=False,
-        timeout=45 if path in ("accounts", "accounts/refresh") else 15,
+        timeout=200
+        if path.startswith("delivery/")
+        else 45
+        if path in ("accounts", "accounts/refresh")
+        else 15,
     )
     if r.is_client_error:
         error = r.json()
@@ -698,6 +702,11 @@ def main(*, quick_start=False):
         sub.add_argument("directory", nargs="?", default=default, type=Path)
         if name in {"open", "serve"}:
             sub.add_argument(
+                "--delivery-policy",
+                type=Path,
+                help="Owner-only provider delivery policy outside Git",
+            )
+            sub.add_argument(
                 "--git-remote",
                 metavar="NAME",
                 help="Enable reviewed transfers to this configured Git remote",
@@ -754,6 +763,20 @@ def main(*, quick_start=False):
     clone.add_argument("repository")
     clone.add_argument("directory", type=Path)
     clone.add_argument("--branch")
+    delivery = actions.add_parser(
+        "delivery", help="Review or confirm delivery on the running checkout"
+    )
+    delivery.add_argument("target", nargs="?", help="List trusted destinations when omitted")
+    delivery.add_argument(
+        "operation",
+        nargs="?",
+        default="compare",
+        choices=("compare", "pull", "deploy", "promote", "handoff", "reconcile"),
+    )
+    delivery.add_argument("--kind", help="One resource type to pull")
+    delivery.add_argument("--source", help="Source destination for promotion")
+    delivery.add_argument("--pipeline", help="Pipeline from promotion.yml")
+    delivery.add_argument("--apply", metavar="PREVIEW_REVISION", help="Confirm a reviewed plan")
     relink = actions.add_parser("relink", help="Associate existing history with a moved checkout")
     relink.add_argument("id")
     relink.add_argument("directory", type=Path)
@@ -824,7 +847,25 @@ def main(*, quick_start=False):
             if args["action"] == "relink":
                 relink(args["id"], args["directory"])
                 return
-            if args["action"] == "clone":
+            if args["action"] == "delivery":
+                if args["target"] is None:
+                    if any(args.get(k) for k in ("apply", "source", "kind", "pipeline")):
+                        parser.error("Choose a delivery target")
+                    result = call("GET", "delivery")
+                else:
+                    body = {
+                        k: args[k]
+                        for k in ("target", "source", "kind", "pipeline")
+                        if args[k] is not None
+                    }
+                    body["action"] = args["operation"]
+                    if args["apply"]:
+                        result = call(
+                            "POST", "delivery/apply", **body, preview_revision=args["apply"]
+                        )
+                    else:
+                        result = call("POST", "delivery/preview", **body)
+            elif args["action"] == "clone":
                 from .git_remote import clone
 
                 result = clone(args["repository"], args["directory"], args["branch"])
@@ -924,6 +965,7 @@ def main(*, quick_start=False):
                             port=studio_port(),
                             expected_id=args.get("id"),
                             remote_name=args.get("git_remote"),
+                            delivery_policy=args.get("delivery_policy"),
                         )
                         del created_key
                         print(
@@ -943,6 +985,7 @@ def main(*, quick_start=False):
                 port=studio_port(),
                 expected_id=args.get("id"),
                 remote_name=args.get("git_remote"),
+                delivery_policy=args.get("delivery_policy"),
             )
             del created_key
             uvicorn.run(
