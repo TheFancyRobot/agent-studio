@@ -34,6 +34,17 @@ When changing the documentation lockfile, run `npm ls svgo css-select css-what d
 
 Build the previous and candidate wheels in separate clean checkouts, each after its web build. Install them in separate fresh virtual environments. Run the [upgrade exercise](docs/src/content/docs/guides/upgrade.md#rehearse-with-fictional-data) from the candidate checkout. Record both commits, Python version and the three results. Preserve the previous build and test recovery on a copy before promoting a release.
 
+For Git-capable versions, also [rehearse a Git workspace upgrade](docs/src/content/docs/guides/upgrade.md#rehearse-a-git-workspace-upgrade) with the prior `ags` executable. Application CI runs `.smoke/bin/python -I scripts/check_workspaces.py` against one freshly installed wheel. That check uses a disposable local Git remote. To verify the [Vapi and ElevenLabs fixtures](docs/src/content/docs/guides/provider-delivery.md#verification-limits) against the installed wheel as well, use a fresh environment after the web and wheel builds.
+
+```sh
+uv venv build/provider-check
+uv export --locked --only-group dev --no-emit-project -o build/provider-check/dev.txt
+uv pip install --python build/provider-check/bin/python dist/*.whl -r build/provider-check/dev.txt
+build/provider-check/bin/python -I -m pytest -q tests/test_delivery.py tests/test_elevenlabs_delivery.py tests/test_provider_files.py tests/test_starters.py
+```
+
+These fixtures simulate provider responses. Record live account, organization and CI checks separately. Never reuse production credentials for qualification.
+
 ## Test local inference
 
 The opt-in test requires the exact tag `qwen2.5:7b` on a local Ollama service at port 11434. Check `ollama list`. If the tag is missing, download it with `ollama pull qwen2.5:7b`. If you already have the same model under another tag, use `ollama cp SOURCE qwen2.5:7b`, replacing `SOURCE` with the installed tag.

@@ -240,7 +240,7 @@ Run `.venv/bin/ags workspace list` locally. Keep its output private. Each regist
 
 Legacy histories still live in the workspace's own `.agent-studio/`. An untracked legacy history takes precedence on a previously unregistered checkout. If both histories exist, Studio stops. Preserve both copies before deciding which to restore.
 
-For [backup, passphrase changes and key rotation](/agent-studio/guides/encryption/), give Studio the checkout path. Choose an external key and backup location outside both directories. Stop all writers before copying the complete private directory and the matching checkout to protected storage. Keep a separate copy of the recovery key.
+For [backup, passphrase changes and key rotation](/agent-studio/guides/encryption/), give Studio the checkout path. Choose an external key and backup location outside both directories. Stop all writers before copying the complete private directory and the matching checkout to protected storage. Keep a separate copy of the recovery key. [Rehearse a Git workspace upgrade](/agent-studio/guides/upgrade/#rehearse-a-git-workspace-upgrade) with fictional data before testing a copy of your own checkout.
 
 ## Move or restore a checkout
 

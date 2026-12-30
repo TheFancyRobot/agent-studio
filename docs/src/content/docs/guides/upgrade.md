@@ -85,3 +85,17 @@ python3 scripts/check_upgrade.py ../old-env/bin/python ../new-env/bin/python
 ```
 
 Expect `original passed`, `candidate passed` and `rollback passed`. The script creates its own temporary directory and uses private key files so it can exercise builds that predate startup passphrases. It compares the saved runs, definition revision and pins, checks a retry, adds a passing launch, reopens the upgraded copy and restores the original snapshot with the previous build. A failure exits nonzero. It never opens your workspace. This exercise does not cover recordings, third-party providers or PostgreSQL.
+
+## Rehearse a Git workspace upgrade
+
+Run this check from the candidate source checkout with Git and an installed candidate wheel, using the Python executable in that wheel’s virtual environment. Use a trusted previous installation that supports `ags open`, `ags workspace relink` and the lightweight Vapi starter. Use a local temporary directory outside Git with room for three checkout copies and private history. The machine needs free loopback ports. No provider keys or Git hosting account are needed.
+
+```sh
+../new-env/bin/python -I scripts/check_workspaces.py --previous ../old-env/bin/ags
+```
+
+The check creates a fictional booking project and a recovery key. The previous version saves an encrypted run and a baseline pin. The candidate opens a copy with its own private registry, a clone and a linked worktree. It compares REST, CLI and MCP revisions, commits one assistant on a topic branch, hands it off to a temporary local Git remote and pulls that commit in the clone. It switches branches and restarts before restoring a separate copy of the original backup with the previous version.
+
+Expect three success messages ending with `Restart and rollback from the untouched snapshot passed`. A failure exits nonzero. Check the installation paths, Git version and permission to bind a loopback port before rerunning. The check removes its temporary files on exit. It never uses a saved checkout or deploys an agent.
+
+Omit `--previous` to exercise backup, restart and recovery with one installed wheel, as in application CI. Use the two-installation command for upgrade evidence. Run the [provider tests](/agent-studio/guides/provider-delivery/#verification-limits) separately. The local remote has no hosted workflows or branch protections. Live account checks still need dedicated test destinations and approval.

@@ -41,12 +41,13 @@ jobs:
           npm test
       - name: Test passkey enrollment, sign-in and revocation
         run: ./scripts/test-passkeys.sh
-      - name: Verify wheel and independent extension
+      - name: Verify installed wheel, independent extension and Git workspaces
         run: |
           uv build --wheel
           uv venv .smoke
           uv pip install --python .smoke/bin/python dist/*.whl ./examples/echo
           STUDIO_PLUGINS=echo .smoke/bin/python scripts/smoke.py
+          .smoke/bin/python -I scripts/check_workspaces.py
       - name: Verify a demo suite with a counts-only report
         env:
           STUDIO_PORT: "18766"
