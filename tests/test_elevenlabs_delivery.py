@@ -751,12 +751,18 @@ def test_webhook_schema_names_round_trip_separately_from_assigned_urls(lab, fiel
         updated = {**tool, "description": "Updated description"}
         if field != "path_params_schema":
             fields["property_kind"] = {"type": "array", "items": {"type": "string"}}
+        if field in ("request_body_schema", "response_body_schema"):
+            fields["lookup"] = {
+                "type": "object",
+                "additional_properties": {"type": "array", "items": {"type": "string"}},
+            }
         authored_tool = deepcopy(updated)
         native = authored_tool["api_schema"][field]
         if field != "path_params_schema":
             native["properties"]["property_kind"]["property_kind"] = "array"
         if field in ("request_body_schema", "response_body_schema"):
             native["property_kind"] = "object"
+            native["properties"]["lookup"]["additional_properties"]["property_kind"] = "array"
         put(root, file, json.dumps(authored_tool))
         commit(root)
         apply(api, preview(api, kind="tools")[0])

@@ -67,6 +67,7 @@ def normalize_schema(schema):
     for child in (schema.get("properties") or {}).values():
         normalize_schema(child)
     normalize_schema(schema.get("items"))
+    normalize_schema(schema.get("additional_properties"))
     for child in schema.get("any_of") or []:
         normalize_schema(child)
 
