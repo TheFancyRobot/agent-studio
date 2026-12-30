@@ -12,6 +12,7 @@ from .checkouts import git, repository
 from .git_actions import (
     NO_HOOKS,
     CommitTree,
+    check_configured_hooks,
     check_filters,
     check_hooks,
     ready,
@@ -74,6 +75,7 @@ def clone(url, destination, branch=None):
     parent = destination.parent.resolve(strict=True)
     if os.path.lexists(destination) or repository(parent):
         raise ValueError("Choose a new directory outside any Git checkout.")
+    check_configured_hooks(parent, "reference-transaction", "post-index-change", "post-checkout")
     if git(parent, "ls-remote", "--get-url", "--", url) != os.fsencode(url) + b"\n":
         raise ValueError("Use the full clone URL without Git URL rewrites.")
     args = []
@@ -86,6 +88,7 @@ def clone(url, destination, branch=None):
         root = Path(folder) / "checkout"
         git(
             parent,
+            *NO_HOOKS,
             "clone",
             "--no-local",
             "--no-checkout",
@@ -276,6 +279,8 @@ def exchange(workspace, remote, body):
             "-c",
             "submodule.recurse=false",
             *NO_HOOKS,
+            "-c",
+            "hook.post-merge.enabled=false",
             "merge",
             "--ff-only",
             "--no-squash",

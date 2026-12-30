@@ -244,6 +244,27 @@ def test_receiving_a_tracked_hooks_directory_does_not_execute_it(pair, monkeypat
     assert git(target, "config", "core.hooksPath") == ".githooks"
 
 
+def test_clone_and_pull_refuse_command_hooks_before_checkout(pair, monkeypatch):
+    local, bare, other = pair
+    monkeypatch.setenv("HOME", str(local.parent))
+    marker = local.parent / "ran"
+    git(local, "config", "--global", "hook.notice.command", f'touch "{marker}"')
+    git(local, "config", "--global", "hook.notice.event", "reference-transaction")
+    copy = local.parent / "copy"
+    with pytest.raises(ValueError, match="hooks"):
+        git_remote.clone(str(bare), copy)
+    assert not marker.exists() and not copy.exists()
+    git(local, "config", "--global", "hook.notice.event", "post-merge")
+    write(other, "upstream")
+    git(other, "push")
+    before = git(local, "rev-parse", "HEAD")
+    with client(local) as api:
+        result = transfer(api, fetch(api).raise_for_status().json())
+        assert result.status_code == 422 and "hooks" in result.text
+        assert not marker.exists()
+        assert git(local, "rev-parse", "HEAD") == before
+
+
 def test_clone_existing_repo_protects_files_and_ignores_local_hooks(pair):
     local, bare, other = pair
     target = local.parent / "duplicate"

@@ -278,24 +278,36 @@ test.describe("remote transfers", () => {
     await press("Remote");
     await press("Fetch branch");
     await expect(dialog).toContainText("0 ahead · 1 behind");
+    writeFileSync(join(other, "new file"), "second edit");
+    push();
     await page.route(
       "**/api/git/fetch",
-      (route) =>
-        route.fulfill({
+      async (route) => {
+        // Simulate a lost response after Git already updated the tracking ref.
+        expect((await route.fetch()).ok()).toBeTruthy();
+        await route.fulfill({
           status: 503,
           json: { detail: "Temporary fetch failure" },
-        }),
+        });
+      },
       { times: 1 },
     );
     await press("Fetch branch");
     await expect(dialog).toContainText("Temporary fetch failure");
     await expect(button(page, "Pull branch")).toHaveCount(0);
     await press("Fetch branch");
-    await expect(dialog).toContainText("0 ahead · 1 behind");
+    await expect(dialog).toContainText("0 ahead · 2 behind");
+    await page.keyboard.press("Escape");
+    await expect(
+      page.getByText("origin/review/desk · 0 ahead · 2 behind"),
+    ).toBeVisible();
+    await press("Remote");
+    await press("Fetch branch");
+    await expect(dialog).toContainText("0 ahead · 2 behind");
     await page.screenshot({ path: info.outputPath("git-remote-light.png") });
     await press("Pull branch");
     await expect(page.getByText(/^Pulled through /)).toBeVisible();
-    expect(git("show", "HEAD:new file")).toBe("other editor");
+    expect(git("show", "HEAD:new file")).toBe("second edit");
     writeFileSync(join(other, "new file"), "remote version");
     push();
     writeFileSync(join(root, "new file"), "local version");
