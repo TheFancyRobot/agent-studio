@@ -35,7 +35,18 @@ def git(root, *args, public=False, index=None, data=None, transport=None):
                 GIT_CONFIG_KEY_0=f"http.{url}.followRedirects",
                 GIT_CONFIG_VALUE_0="false",
             )
-        args = ("-c", "http.followRedirects=false", "-c", "submodule.recurse=false", *args)
+        # Only contact the reviewed destination, even if Git advertises extra bundles.
+        args = (
+            "-c",
+            "http.followRedirects=false",
+            "-c",
+            "submodule.recurse=false",
+            "-c",
+            "transfer.bundleURI=false",
+            "-c",
+            "fetch.bundleURI=",
+            *args,
+        )
     if public:
         env.update(
             GIT_CONFIG_GLOBAL=os.devnull,
