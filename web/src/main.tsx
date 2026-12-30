@@ -4,7 +4,8 @@ import { LaunchReport, GateSummary, type Gate } from "./LaunchReport";
 import { TraceExport, TraceFiles } from "./TraceFiles";
 import { LaunchGrades } from "./LaunchGrades";
 import { Settings } from "./Settings";
-import { Workspaces, type ResourceDraft } from "./Workspaces";
+import { Workspaces } from "./Workspaces";
+import type { WorkspaceDraft } from "./useWorkspaceDraft";
 import { Regressions, type LaunchInvestigation } from "./Regressions";
 import { AgentVersion, ObservedDeployment, VersionFields } from "./Provenance";
 import { VoiceTurn } from "./VoiceTurn";
@@ -1264,7 +1265,7 @@ function App() {
     focusDestination.current = id && !run ? "opening" : null;
   });
   const dirtyDraft = useRef<boolean | "saving">(false);
-  const resourceDraft = useRef<ResourceDraft>(null);
+  const workspaceDraft = useRef<WorkspaceDraft>(null);
   const restoreHistory = useEffectEvent(() => {
     if (
       dialog === "draft" &&
@@ -1284,7 +1285,7 @@ function App() {
     }
     const state = window.history.state;
     const investigation = investigations.current.get(state?.investigation);
-    const resource = resourceDraft.current;
+    const resource = workspaceDraft.current;
     if (investigation && resource && !resource.canLeave()) {
       window.history.pushState(resource.state, "", resource.url);
       return;
@@ -3738,7 +3739,7 @@ function App() {
         </main>
       </div>
       {dialog === "workspaces" && (
-        <Workspaces close={() => modal("")} draftRef={resourceDraft} />
+        <Workspaces close={() => modal("")} draftRef={workspaceDraft} />
       )}
       {(dialog === "case-plans" ||
         dialog === "case-replay" ||

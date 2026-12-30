@@ -155,6 +155,20 @@ After saving the repair desk example, filter by `desk.md` and open the file. **U
 
 Studio shows ordinary UTF-8 files up to 1 MB and 4,000 lines across the two versions. The root `.gitignore` has a 256,000 character limit. Check binary files, links, submodules, unusually named files and hidden paths other than the root `.gitignore` in your Git client. A count of excluded changes means the checkout still has changes. Keep secrets out of tracked files. The Git view can read files outside the resource mapping, including unrelated edits in a monorepo.
 
+## Commit selected files
+
+Configure a Git author name and email on your workstation first. In **Workspaces → Git**, open a change and select **Stage file**. This stages the whole working file. If some lines are already staged, compare both versions before replacing the staged copy. **Unstage file** restores the index entry from the current commit and leaves your working copy in place. Staging or unstaging can replace a version you saved only in the index.
+
+1. Stage `studio.config.yml`, `.gitignore` and the files for the example you want to keep. Use **Commit files** and check the exact paths to include. A filter on the Git list does not select files.
+2. Enter a commit message and select **Review commit**. Compare the staged text with the previous commit, then choose **Create commit**. Later edits and other staged files stay in place. This records a local commit. It does not push or deploy anything.
+3. Check the new commit ID and remaining changes. If another client changes the index, refresh and review again. If Git reports an error, inspect `git status` and `git log -1` before retrying. Repositories using executable commit hooks require your Git client.
+
+## Work on a branch
+
+After the first commit, choose **Branches**. Enter a new local branch name such as `review/desk` and choose **Create branch**. It starts at the current commit and carries your local edits. To switch to an existing branch, finish active runs, commit or move pending changes yourself and select the branch. Check its commit before switching. The target must contain a usable Studio definition without tracked private history. Studio does not force a switch, overwrite an ignored file or automatically stash changes.
+
+The checkout keeps its private history and credentials across branch changes. A linked worktree has its own registration. Resolve an unfinished merge, a branch held by another worktree or an incompatible project in your Git client. Refresh Studio afterward.
+
 ## Edit Studio definitions
 
 New repositories start with `studio.config.yml`. The default Studio root is `studio/`. A directory appears as soon as its first file is saved. The [project schema](/agent-studio/reference/definitions/) still describes the combined YAML in the editor, API, CLI and MCP.

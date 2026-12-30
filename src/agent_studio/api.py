@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import Field, SecretStr, ValidationError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import checkouts, provider_files, transcription, workspace_git
+from . import checkouts, git_actions, provider_files, transcription, workspace_git
 from .cases import (
     CaseRevision,
     Curation,
@@ -237,6 +237,26 @@ def create_app(root: Path, *, created_key=None, port=None, expected_id=None):
     @app.get("/api/git/diff")
     def git_diff(path: str, revision: str):
         return workspace_git.review(w, path, revision)
+
+    @app.post("/api/git/index")
+    async def index_file(body: git_actions.FileAction):
+        return git_actions.stage(w, body)
+
+    @app.post("/api/git/commit/preview")
+    def review_commit(body: git_actions.Commit):
+        return git_actions.commit(w, body)
+
+    @app.post("/api/git/commit")
+    async def create_commit(body: git_actions.CreateCommit):
+        return git_actions.commit(w, body)
+
+    @app.get("/api/git/branches")
+    def local_branches():
+        return git_actions.branches(w)
+
+    @app.post("/api/git/branches")
+    async def switch_branch(body: git_actions.Branch):
+        return git_actions.switch(w, body)
 
     @app.get("/api/resources")
     async def resources():

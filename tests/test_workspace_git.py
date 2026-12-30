@@ -190,3 +190,169 @@ def test_git_review_uses_working_tree_filters_and_preserves_ignore_endings(repo)
         assert "-first" not in change and "-second\n+third" in change
         change = read(api, ignore.name).json()["unstaged"]
         assert "-.env" not in change and "-.private\r\n+.private" in change
+
+
+def action(api, path, operation="stage"):
+    state = status(api)
+    review = read(api, path, state).raise_for_status().json()
+    return {
+        "action": operation,
+        "path": path,
+        "revision": state["revision"],
+        "file_revision": review["file_revision"],
+    }
+
+
+def stage(api, path):
+    return api.post("/api/git/index", json=action(api, path)).raise_for_status().json()
+
+
+def prepare(api, paths, message="Selected files"):
+    body = {"message": message, "paths": paths, "revision": status(api)["revision"]}
+    preview = api.post("/api/git/commit/preview", json=body).raise_for_status().json()
+    return {**body, "preview_revision": preview["preview_revision"]}, preview
+
+
+def branch(api, name, *, create=False):
+    return {
+        "revision": status(api)["revision"],
+        "name": name,
+        "target": None if create else api.get("/api/git/branches").json()[name],
+    }
+
+
+def test_first_commit_exact_selection_preserves_staged_and_unstaged_files(repo):
+    name = "desk, name"
+    file = repo / name
+    file.write_text("reviewed")
+    with client(repo) as api:
+        stage(api, name)
+        stage(api, ".gitignore")
+        stage(api, "studio.config.yml")
+        file.write_text("later")
+        body, preview = prepare(api, [name, "studio.config.yml"])
+        assert "+reviewed" in preview["files"][0]["diff"]
+        assert "later" not in str(preview)
+        for changed in (
+            {"paths": [name, ".gitignore"]},
+            {"message": "different"},
+            {"preview_revision": "other"},
+        ):
+            assert api.post("/api/git/commit", json={**body, **changed}).status_code == 422
+        assert status(api)["commit"] is None
+        result = api.post("/api/git/commit", json=body).raise_for_status().json()
+        assert result["commit"] == git(repo, "rev-parse", "HEAD")
+        assert git(repo, "show", "HEAD:" + name) == "reviewed"
+        assert git(repo, "diff", "--cached", "--name-only") == ".gitignore"
+        assert git(repo, "diff", "--name-only") == name
+        assert file.read_text() == "later"
+        assert api.post("/api/git/commit", json=body).status_code == 422
+        unstage = action(api, ".gitignore", "unstage")
+        api.post("/api/git/index", json=unstage).raise_for_status()
+        assert not git(repo, "diff", "--cached", "--name-only")
+        assert (repo / ".gitignore").is_file()
+
+
+def test_stage_rechecks_bytes_modes_and_service_and_unstage_keeps_working_file(repo):
+    file = repo / "desk.txt"
+    file.write_text("base")
+    commit(repo)
+    file.write_text("draft")
+    with client(repo) as api:
+        pending = action(api, file.name)
+        file.write_text("later")
+        assert api.post("/api/git/index", json=pending).status_code == 422
+        file.write_text("draft")
+        file.chmod(0o755)
+        assert api.post("/api/git/index", json=pending).status_code == 422
+        assert not git(repo, "diff", "--cached")
+        pending = action(api, file.name)
+    with client(repo) as api:
+        assert api.post("/api/git/index", json=pending).status_code == 422
+        stage(api, file.name)
+        assert git(repo, "ls-files", "-s", file.name).startswith("100755 ")
+        file.write_text("newer")
+        api.post("/api/git/index", json=action(api, file.name, "unstage")).raise_for_status()
+        assert file.read_text() == "newer" and git(repo, "show", ":" + file.name) == "base"
+        file.unlink()
+        stage(api, file.name)
+        body, _ = prepare(api, [file.name])
+        api.post("/api/git/commit", json=body).raise_for_status()
+        assert not git(repo, "ls-tree", "HEAD", "--", file.name)
+
+
+def test_stale_index_and_commit_hooks_never_change_head(repo):
+    file = repo / "tools.json"
+    commit(repo)
+    before = git(repo, "rev-parse", "HEAD")
+    with client(repo) as api:
+        file.write_text("one")
+        stage(api, file.name)
+        body, _ = prepare(api, [file.name])
+        file.write_text("two")
+        git(repo, "add", "--", file.name)
+        assert api.post("/api/git/commit", json=body).status_code == 422
+        hook = repo / ".git/hooks/pre-commit"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text("#!/bin/sh\ntouch ran\n")
+        hook.chmod(0o755)
+        body, _ = prepare(api, [file.name])
+        result = api.post("/api/git/commit", json=body)
+        assert result.status_code == 422 and "hooks" in result.text
+        assert not (repo / "ran").exists() and git(repo, "rev-parse", "HEAD") == before
+
+
+def test_branch_validation_ignored_paths_and_worktree_safety(repo):
+    commit(repo)
+    start = git(repo, "branch", "--show-current")
+    git(repo, "branch", "sibling")
+    git(repo, "worktree", "add", "-q", str(repo.parent / "other"), "sibling")
+    with client(repo) as api:
+
+        def switch(body, code=422):
+            result = api.post("/api/git/branches", json=body)
+            assert result.status_code == code, result.text
+
+        switch(branch(api, "-bad", create=True))
+        switch(branch(api, "sibling"))
+        switch(branch(api, "review/desk", create=True), 200)
+        assert status(api)["branch"] == "review/desk"
+        file = repo / "notes"
+        file.write_text("pending")
+        switch(branch(api, start))
+        assert file.read_text() == "pending"
+        file.unlink()
+        body = branch(api, start)
+        switch({**body, "target": "other"})
+        switch(body, 200)
+        assert status(api)["branch"] == start
+        assert api.get("/api/project").status_code == 200
+        (repo / ".env.test").write_text("fictional")
+        git(repo, "add", "-f", ".env.test")
+        git(repo, "commit", "-qm", "tracked in one branch")
+        switch(branch(api, "review/desk"), 200)
+        (repo / ".env.test").write_text("local")
+        switch(branch(api, start))
+        assert (repo / ".env.test").read_text() == "local"
+        assert status(api)["branch"] == "review/desk"
+
+
+def test_reject_branch_without_valid_project_or_with_tracked_private_data(repo):
+    commit(repo)
+    start = git(repo, "branch", "--show-current")
+    git(repo, "switch", "-qc", "invalid")
+    (repo / "studio.config.yml").write_text("invalid: [")
+    commit(repo)
+    git(repo, "switch", "-q", start)
+    git(repo, "switch", "-qc", "history")
+    (repo / ".agent-studio").mkdir()
+    (repo / ".agent-studio/history").write_text("fake")
+    git(repo, "add", "-f", ".agent-studio/history")
+    git(repo, "commit", "-qm", "private")
+    git(repo, "switch", "-q", start)
+    with client(repo) as api:
+        for name in ("invalid", "history"):
+            assert api.post("/api/git/branches", json=branch(api, name)).status_code == 422
+            assert status(api)["branch"] == start
+            assert api.get("/api/project").status_code == 200
+        assert not (repo / ".agent-studio").exists()

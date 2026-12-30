@@ -180,7 +180,7 @@ def patch(path, before, after, *, root=None):
     )
 
 
-def review(workspace, path, revision):
+def reviewed_file(workspace, path, revision):
     state = status(workspace)
     row = next((r for r in state["files"] if r["path"] == path), None)
     if not row or state["revision"] != revision:
@@ -191,10 +191,13 @@ def review(workspace, path, revision):
     try:
         indexed = _blob(root, row["index"])
         diffs = {}
+        current = mode = None
         if row["staged"]:
             diffs["staged"] = patch(path, _blob(root, row["head"]), indexed)
         if row["unstaged"]:
             current = None if row["unstaged"] == "D" else _working(workspace, path)
+            if current is not None:
+                mode = "100755" if (root / path).lstat().st_mode & 0o100 else "100644"
             diffs["unstaged"] = patch(
                 path, indexed, current, root=None if row["unstaged"] == "?" else root
             )
@@ -202,4 +205,9 @@ def review(workspace, path, revision):
         raise ValueError("Review unreadable or binary files in your Git client.") from None
     if status(workspace)["revision"] != revision:
         raise ValueError(STALE)
-    return diffs
+    diffs["file_revision"] = digest([revision, path, diffs, current, mode])
+    return diffs, row, current, mode
+
+
+def review(workspace, path, revision):
+    return reviewed_file(workspace, path, revision)[0]

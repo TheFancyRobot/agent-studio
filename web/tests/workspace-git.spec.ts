@@ -114,3 +114,80 @@ test("review staged and working copy changes separately with the keyboard", asyn
   }
   expect(git("status", "--short")).toBe(before);
 });
+
+test("stage reviewed bytes, commit one file and switch a clean branch", async ({
+  checkout: { root, git },
+  page,
+}, info) => {
+  await page.setViewportSize({ width: 320, height: 740 });
+  await page.emulateMedia({ colorScheme: "dark" });
+  const file = join(root, "desk.md");
+  writeFileSync(file, "Draft\n");
+  const original = git("branch", "--show-current");
+  const press = (name: string) => button(page, name).press("Enter");
+  await press("Workspaces");
+  await press("Git");
+  await expect(page.getByText("No commits")).toBeVisible();
+  const openFile = async (name: string) => {
+    await page.getByRole("button").filter({ hasText: name }).press("Enter");
+    await expect(button(page, "Stage file")).toBeEnabled();
+  };
+  await openFile("desk.md");
+  writeFileSync(file, "Reviewed\n");
+  await press("Stage file");
+  await expect(page.getByRole("alert")).toContainText("Git changed");
+  await page.keyboard.press("Escape");
+  for (const path of ["desk.md", "studio.config.yml", ".gitignore"]) {
+    await openFile(path);
+    await press("Stage file");
+    await expect(
+      page.getByText("Staged " + path, { exact: true }),
+    ).toBeVisible();
+  }
+  await press("Commit files");
+  const select = async (name: string) =>
+    page.getByRole("checkbox", { name }).press("Space");
+  await select("studio.config.yml");
+  await select("desk.md");
+  await page.getByLabel("Commit message").fill("First version");
+  await press("Review commit");
+  const review = page.getByRole("dialog", { name: "Review commit" });
+  await expect(review).toContainText("+Reviewed");
+  await expect(review).not.toContainText(".gitignore");
+  expect(
+    await review.evaluate((el) => el.scrollWidth <= el.clientWidth),
+  ).toBeTruthy();
+  await page.screenshot({ path: info.outputPath("git-commit-dark.png") });
+  writeFileSync(file, "Newer edit\n");
+  await press("Create commit");
+  await expect(page.getByText(/^Created commit /)).toBeVisible();
+  expect(git("show", "HEAD:desk.md")).toBe("Reviewed");
+  expect(git("diff", "--name-only")).toBe("desk.md");
+  expect(git("diff", "--cached", "--name-only")).toBe(".gitignore");
+  await press("Branches");
+  await page.getByLabel("New branch name").fill("review/desk");
+  await press("Create branch");
+  await expect(
+    page.getByText("Created and switched to review/desk"),
+  ).toBeVisible();
+  expect(git("branch", "--show-current")).toBe("review/desk");
+  git("add", "-A");
+  git("commit", "-qm", "Second version");
+  await page.setViewportSize({ width: 1280, height: 760 });
+  await page.emulateMedia({ colorScheme: "light" });
+  await press("Refresh list");
+  await expect(page.getByText("Working tree clean.")).toBeVisible();
+  await press("Branches");
+  const branches = page.getByRole("dialog", { name: "Branches" });
+  const target = branches
+    .getByRole("button")
+    .filter({ hasText: original + " ·" });
+  await expect(target).toBeEnabled();
+  await page.screenshot({ path: info.outputPath("git-branches-light.png") });
+  page.once("dialog", (d) => d.accept());
+  await target.press("Enter");
+  await expect(
+    page.getByText("Switched to " + original, { exact: true }),
+  ).toBeVisible();
+  expect(git("branch", "--show-current")).toBe(original);
+});
