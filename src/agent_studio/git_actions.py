@@ -18,7 +18,16 @@ from .workspace_git import STALE, _blob, checkout, patch, reviewed_file, status
 from .worktree import Tree, path_key, private, relative
 
 # The incoming tree may add hooks to a worktree-relative core.hooksPath after preflight.
-NO_HOOKS = ("-c", f"core.hooksPath={os.devnull}")
+NO_HOOKS = (
+    "-c",
+    f"core.hooksPath={os.devnull}",
+    "-c",
+    "hook.post-checkout.enabled=false",
+    "-c",
+    "hook.post-index-change.enabled=false",
+    "-c",
+    "hook.reference-transaction.enabled=false",
+)
 
 
 class FileAction(Schema):
@@ -71,7 +80,18 @@ def ready(workspace, revision):
     return state
 
 
+def check_configured_hooks(root, *hooks):
+    # Git 2.54 supports hook commands but not the event-wide disable switch.
+    events = {name.encode() for name in hooks}
+    for key in set(git(root, "config", "--name-only", "--list", "-z").split(b"\0")):
+        if key.startswith(b"hook.") and key.endswith(b".event"):
+            configured = git(root, "config", "-z", "--get-all", os.fsdecode(key))
+            if events.intersection(configured.split(b"\0")):
+                raise ValueError("Use your Git client for configured Git hooks.")
+
+
 def check_hooks(root, *hooks):
+    check_configured_hooks(root, *hooks)
     directory = root / os.fsdecode(git(root, "rev-parse", "--git-path", "hooks").rstrip(b"\n"))
     if any(os.access(directory / name, os.X_OK) for name in hooks):
         raise ValueError("This checkout has active Git hooks. Use your Git client.")

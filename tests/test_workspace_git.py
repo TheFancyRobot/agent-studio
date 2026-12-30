@@ -507,6 +507,20 @@ def test_branch_rejects_definition_aliases_before_switch(repo):
         assert status(api)["branch"] == start
 
 
+def test_switch_refuses_a_configured_hook_before_moving_head(repo):
+    commit(repo)
+    start = git(repo, "branch", "--show-current")
+    git(repo, "branch", "incoming")
+    git(repo, "config", "hook.greeting.command", "touch ran-configured")
+    git(repo, "config", "--add", "hook.greeting.event", "pre-commit")
+    git(repo, "config", "--add", "hook.greeting.event", "post-checkout")
+    with client(repo) as api:
+        result = api.post("/api/git/branches", json=branch(api, "incoming"))
+        assert not (repo / "ran-configured").exists()
+        assert result.status_code == 422 and "hooks" in result.text
+        assert git(repo, "branch", "--show-current") == start
+
+
 def test_switch_cannot_run_hooks_from_the_target_commit(repo):
     commit(repo)
     start = git(repo, "branch", "--show-current")
