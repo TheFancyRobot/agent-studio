@@ -134,6 +134,7 @@ test.describe("ElevenLabs workspace", () => {
     await select("Resource type", "agents");
     await press("Preview changes");
     await expect(dialog).toContainText("Provider version version_A");
+    await expect(dialog).toContainText("unpublished agent draft");
     await expect(dialog).toContainText("Agent branch beta · preview");
     await expect(dialog).not.toContainText("tools/ticket");
     await page.screenshot({

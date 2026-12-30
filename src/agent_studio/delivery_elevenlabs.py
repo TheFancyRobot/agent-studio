@@ -218,9 +218,10 @@ class ElevenLabs(Resources):
                 if kind == "tests" and "folder_parent_id" in item:
                     # PUT defaults to root. Require an explicit parent or explicit null.
                     folder = item["folder_parent_id"]
-                    path = item.get("folder_path")
-                    if path is None or (identity(path[-1]["id"]) if path else None) == folder:
-                        self.folders[key] = identity(folder) if folder is not None else None
+                    self.folders[key] = (
+                        identity(folder) if folder is not None else None,
+                        item.get("folder_path"),
+                    )
                 if (
                     kind == "tools"
                     and self.plan.body.action == "pull"
@@ -265,7 +266,23 @@ class ElevenLabs(Resources):
             return result
         return payload
 
-    async def affected(self, kind, key):
+    async def test_folders(self, key, refresh):
+        if self.folders is None or refresh:
+            await self.listing("tests")
+        if key not in self.folders:
+            raise ValueError("Verify test folder visibility before updating a shared test.")
+        parent, path = self.folders[key]
+        if parent and path is None:
+            folder = await self.plan.request("GET", ENDPOINT["tests"] + "/folders/" + parent)
+            if folder["id"] != parent:
+                raise ValueError(CHANGED)
+            path = folder.get("folder_path")
+        ids = [identity(part["id"]) for part in path or ()]
+        if (ids[-1] if ids else None) != parent:
+            raise ValueError("Verify the full folder path before updating a shared test.")
+        return ids
+
+    async def affected(self, kind, key, folders):
         found = set()
         if kind == "tools":
             async for doc in self.pages(
@@ -301,7 +318,9 @@ class ElevenLabs(Resources):
                             self.test_usage.setdefault(test_id, set()).add(
                                 agent + " / " + bid + " (" + name + ")"
                             )
-            found = self.test_usage.get(key, set())
+            # A branch can attach either a single test or one of its ancestor folders.
+            for entry in (key, *folders):
+                found.update(self.test_usage.get(entry, ()))
         return sorted(found)
 
     async def get(self, ref):
@@ -317,16 +336,21 @@ class ElevenLabs(Resources):
             raise ValueError("ElevenLabs returned a different resource.")
         details = {}
         if kind == "agents":
-            current = identity(item["branch_id"])
-            main = identity(item["main_branch_id"])
-            if branch and branch != current or (not self.branch and current != main):
+            current, main, version = (
+                identity(item[field]) if item.get(field) is not None else None
+                for field in ("branch_id", "main_branch_id", "version_id")
+            )
+            if branch and (branch != current or not main):
                 raise ValueError("Check the current agent branch and its registered ID.")
+            if not self.branch and current and main and current != main:
+                raise ValueError("Check the primary ElevenLabs agent branch.")
             if self.branch and (
                 not branch
+                or not version
                 or current == main
                 or (await self.branches(key)).get(current) != self.branch
             ):
-                raise ValueError("Verify the agent branch name, ID and active status.")
+                raise ValueError("Verify the agent branch name, ID, version and active status.")
             if current in self.assigned and self.assigned[current] != row["path"]:
                 raise ValueError("The returned branch belongs to a different file.")
             versions = {}
@@ -338,20 +362,20 @@ class ElevenLabs(Resources):
                 versions[identity(pid)] = identity(procedure["version_id"])
             details = {
                 "procedures": versions,
-                "branch_id": current,
+                "branch_id": current if main else None,
                 "agent_branch": self.branch or "main",
-                "version_id": identity(item["version_id"]),
+                "version_id": version,
             }
         elif self.plan.body.action in ("compare", "deploy"):
-            if ref in self.revisions:
+            refresh = ref in self.revisions
+            if refresh:
                 self.test_usage = None
-            details = {"impact": await self.affected(kind, key)}
+            folders = []
             if kind == "tests":
-                if self.folders is None or ref in self.revisions:
-                    await self.listing("tests")
-                if key not in self.folders:
-                    raise ValueError("Verify test folder visibility before updating a shared test.")
-                details["parent_folder_id"] = self.folders[key]
+                folders = await self.test_folders(key, refresh)
+                details["folder_path"] = folders
+                details["parent_folder_id"] = folders[-1] if folders else None
+            details["impact"] = await self.affected(kind, key, folders)
         data = normalize(kind, unpack(kind, item), row)
         self.metadata[ref] = details
         self.plan.observed["revision/" + ref] = digest([details, data])
@@ -361,6 +385,16 @@ class ElevenLabs(Resources):
         extra = self.metadata.get(ref, {})
         if ref.startswith("agents/"):
             extra.setdefault("agent_branch", self.branch or "main")
+            updating = operation == "update" and self.plan.body.action == "deploy"
+            if ref in self.ids and not (extra.get("branch_id") and extra.get("version_id")):
+                message = f"{ref} needs a verified primary branch and version before updating."
+                if updating:
+                    raise ValueError(message)
+                self.plan.warnings.append(message)
+            if updating:
+                self.plan.warnings.append(
+                    f"Updating {ref} discards this API user's unpublished agent draft on this branch. Copy any work you want to keep before confirming."
+                )
             if extra.get("procedures"):
                 self.plan.warnings.append(
                     f"{ref} keeps the published procedure versions. Review drafts at ElevenLabs."
@@ -412,7 +446,8 @@ class ElevenLabs(Resources):
         source = self.registry[kind]
         fields = {"config": str(Path(file).relative_to(self.plan.base))}
         if kind == "agents":
-            fields["branch_id"] = self.metadata[ref]["branch_id"]
+            if self.metadata[ref]["branch_id"]:
+                fields["branch_id"] = self.metadata[ref]["branch_id"]
         elif self.data[ref].get("type"):
             fields["type"] = self.data[ref]["type"]
         index = self.paths.get(file)
