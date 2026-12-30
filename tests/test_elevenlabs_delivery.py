@@ -697,6 +697,70 @@ def test_tool_schema_declarations_do_not_export_assigned_credentials(lab):
         assert not provider.writes and not git(root, "status", "--porcelain")
 
 
+@pytest.mark.parametrize(
+    "field",
+    [
+        "request_body_schema",
+        "response_body_schema",
+        "query_params_schema",
+        "path_params_schema",
+    ],
+)
+def test_webhook_schema_names_round_trip_separately_from_assigned_urls(lab, field):
+    root, provider = lab
+    authored(root)
+    endpoint = "https://example.invalid/" + ("{url}" if field == "path_params_schema" else "index")
+    config = configuration(root)
+    config["targets"]["sandbox"]["allowed_urls"] = [endpoint]
+    policy(root, config)
+    put(
+        root,
+        "tools.json",
+        json.dumps(
+            {"tools": [{"config": "tool_configs/ticket.json", "id": "tool_one", "type": "webhook"}]}
+        ),
+    )
+    param = {"type": "string", "description": "A page"}
+    fields = {"url": param}
+    schema = fields if field == "path_params_schema" else {"properties": fields}
+    if field in ("request_body_schema", "response_body_schema"):
+        schema["type"] = "object"
+    tool = {
+        **TOOL,
+        "type": "webhook",
+        "api_schema": {"method": "POST", "url": endpoint, field: schema},
+    }
+    provider.resources["tools"]["tool_one"] = tool
+    file = "tool_configs/ticket.json"
+    put(root, file, json.dumps({**tool, "description": "Old description"}))
+    commit(root)
+    with client(root) as api:
+        apply(api, preview(api, "pull", kind="tools")[0])
+        assert json.loads((root / file).read_text()) == tool
+        commit(root)
+        assert preview(api, "compare", kind="tools")[1]["items"][0]["operation"] == "unchanged"
+        for key, value in (
+            ("constant_value", "unlisted"),
+            ("default", "unlisted"),
+            ("enum", [endpoint, "unlisted"]),
+        ):
+            param[key] = value
+            assert post(api, "pull", kind="tools").status_code == 422
+            del param[key]
+        assert not provider.writes
+        updated = {**tool, "description": "Updated description"}
+        put(root, file, json.dumps(updated))
+        commit(root)
+        apply(api, preview(api, kind="tools")[0])
+        assert provider.writes[0][3] == {"tool_config": updated}
+        remote = provider.resources["tools"]["tool_one"]["api_schema"][field]
+        remote_fields = remote if field == "path_params_schema" else remote["properties"]
+        remote_fields["extra"] = {"type": "string"}
+        assert "Unexpected result" in post(api, "reconcile").text
+        del remote_fields["extra"]
+        apply(api, preview(api, "reconcile")[0])
+
+
 def test_agent_patch_preserves_approved_procedure_versions_and_excludes_generated_nodes(lab):
     root, provider = lab
     authored(root)
