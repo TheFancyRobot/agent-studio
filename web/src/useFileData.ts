@@ -14,5 +14,5 @@ export function useFileData<T>(url: string) {
       });
     return () => abort.abort();
   }, [url]);
-  return { data, error };
+  return { data, error, setData };
 }

@@ -507,6 +507,43 @@ def test_branch_rejects_definition_aliases_before_switch(repo):
         assert status(api)["branch"] == start
 
 
+def test_switch_refuses_a_configured_hook_before_moving_head(repo):
+    commit(repo)
+    start = git(repo, "branch", "--show-current")
+    git(repo, "branch", "incoming")
+    git(repo, "config", "hook.greeting.command", "touch ran-configured")
+    git(repo, "config", "--add", "hook.greeting.event", "pre-commit")
+    git(repo, "config", "--add", "hook.greeting.event", "post-checkout")
+    with client(repo) as api:
+        result = api.post("/api/git/branches", json=branch(api, "incoming"))
+        assert not (repo / "ran-configured").exists()
+        assert result.status_code == 422 and "hooks" in result.text
+        assert git(repo, "branch", "--show-current") == start
+
+
+def test_switch_cannot_run_hooks_from_the_target_commit(repo):
+    commit(repo)
+    start = git(repo, "branch", "--show-current")
+    git(repo, "switch", "-qc", "incoming")
+    hooks = repo / ".githooks"
+    hooks.mkdir()
+    for name in ("post-checkout", "post-index-change", "reference-transaction"):
+        hook = hooks / name
+        hook.write_text(f"#!/bin/sh\ntouch ran-{name}\n")
+        hook.chmod(0o755)
+    commit(repo)
+    git(repo, "switch", "-q", start)
+    git(repo, "config", "core.hooksPath", ".githooks")
+    with client(repo) as api:
+        api.post("/api/git/branches", json=branch(api, "incoming")).raise_for_status()
+        assert (hooks / "post-checkout").is_file()
+        assert not list(repo.glob("ran-*"))
+        assert git(repo, "config", "core.hooksPath") == ".githooks"
+        # The next switch must still respect the operator's now-active hooks.
+        assert api.post("/api/git/branches", json=branch(api, start)).status_code == 422
+        assert git(repo, "branch", "--show-current") == "incoming"
+
+
 def test_new_branch_preserves_ignored_file_created_during_switch(repo, monkeypatch):
     from agent_studio import git_actions
 
@@ -519,7 +556,7 @@ def test_new_branch_preserves_ignored_file_created_during_switch(repo, monkeypat
     start = git(repo, "branch", "--show-current")
 
     def interleave(root, *args, **kwargs):
-        if args[0] == "switch":
+        if "switch" in args:
             git(root, "rm", "note")
             commit(root)
             note.write_text("private")
@@ -594,7 +631,7 @@ def test_target_locked_during_switch_and_released_afterwards(repo, monkeypatch):
     attempted = []
 
     def interleave(root, *args, **kwargs):
-        if args[0] == "switch":
+        if "switch" in args:
             with pytest.raises(ValueError):
                 git(root, "branch", "-f", "target", "HEAD")
             attempted.append(True)
