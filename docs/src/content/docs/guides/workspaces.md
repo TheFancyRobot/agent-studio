@@ -36,7 +36,7 @@ Use a new directory with an existing parent outside any checkout. Replace the ex
 
 Clone prints the checkout path and branch. It does not open a service, copy private history, initialize submodules or install dependencies. Review the mapping and save it if needed. An empty provider template can have no organizations to discover. Add the [configuration](#map-an-existing-repository) for the account you intend to use.
 
-Use an absolute local path, HTTPS or SSH (including `git@host:owner/repo.git`). Configure a Git credential helper or SSH agent first. Studio uses your installed Git and disables terminal prompts and HTTP redirects, including URL-specific redirect settings. Use the full clone URL. Studio rejects URLs that Git would rewrite during a clone. Never include a password, access token, query string or fragment in a remote URL. Inspect filters in your Git client before cloning a repository that requires them.
+Use an absolute local path, HTTPS or SSH (including `git@host:owner/repo.git`). Configure a Git credential helper or SSH agent first. Studio uses your installed Git and disables terminal prompts and HTTP redirects, including URL-specific redirect settings. Use the full clone URL. Studio rejects URLs that Git would rewrite during a clone. Git hooks introduced by a clone or pull cannot run during checkout. Never include a password, access token, query string or fragment in a remote URL. Inspect filters in your Git client before cloning a repository that requires them.
 
 ## Choose a provider starter
 
@@ -196,7 +196,7 @@ git -C ../support remote -v
 1. In **Workspaces → Git**, [create or select a topic branch](#work-on-a-branch) with a commit. Choose **Remote**, check the URL and select **Fetch branch**. This reads the same branch name on that remote and updates its tracking ref if present. It leaves working files in place.
 2. Compare the two commit IDs, ahead and behind counts and affected paths. Review the commit history and contents with your Git client. A new remote branch includes the entire reachable history. Check that no commit contains secrets, including files deleted later.
 3. If behind, finish active runs and commit or move all pending changes. **Pull branch** advances a clean checkout to the reviewed commit. If ahead, **Push branch** sends the commits. **Publish branch** creates a missing branch. Staged files, later edits and local tags stay local. A push can run workflows or trigger a deployment on the host. Check required pull requests and protections first.
-4. Fetch again to verify the two commits match. If the branch or destination changed, refresh and review again. Reopen Studio after changing the remote configuration.
+4. Fetch again to verify the two commits match. If a fetch fails, retry **Fetch branch** in the same dialog. Studio checks the current branch and destination again. If the branch or destination changed, refresh and review again. Reopen Studio after changing the remote configuration.
 
 Studio compares again at confirmation and accepts only fast-forward updates or a new branch. A push uses a Git lease against the exact reviewed remote commit after verifying ancestry. If the histories diverge, reconcile them with your Git client. Studio never automatically stashes or resolves a conflict.
 

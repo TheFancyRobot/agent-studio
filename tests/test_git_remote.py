@@ -216,6 +216,34 @@ def test_no_transfer_of_private_history_even_after_deletion(pair, name):
     assert git(bare, "rev-parse", "trunk") == before
 
 
+@pytest.mark.parametrize("action", ["clone", "pull"])
+def test_receiving_a_tracked_hooks_directory_does_not_execute_it(pair, monkeypatch, action):
+    local, bare, other = pair
+    hooks = other / ".githooks"
+    hooks.mkdir()
+    for name in ("post-index-change", "post-merge"):
+        hook = hooks / name
+        hook.write_text(f"#!/bin/sh\ntouch ran-{name}\n")
+        hook.chmod(0o755)
+    git(other, "add", "-f", ".githooks")
+    git(other, "commit", "-qm", "Tracked hooks")
+    git(other, "push")
+    if action == "clone":
+        monkeypatch.setenv("HOME", str(local.parent))
+        git(local, "config", "--global", "core.hooksPath", ".githooks")
+        target = local.parent / "copy"
+        git_remote.clone(str(bare), target)
+    else:
+        git(local, "config", "core.hooksPath", ".githooks")
+        target = local
+        with client(local) as api:
+            plan = fetch(api).raise_for_status().json()
+            transfer(api, plan).raise_for_status()
+    assert (target / ".githooks/post-index-change").is_file()
+    assert not list(target.glob("ran-*"))
+    assert git(target, "config", "core.hooksPath") == ".githooks"
+
+
 def test_clone_existing_repo_protects_files_and_ignores_local_hooks(pair):
     local, bare, other = pair
     target = local.parent / "duplicate"

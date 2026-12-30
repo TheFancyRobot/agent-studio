@@ -249,6 +249,8 @@ test.describe("remote transfers", () => {
     await press("Publish branch");
     await expect(page.getByText(/^Pushed through /)).toBeVisible();
 
+    git("config", "branch.review/desk.remote", "origin");
+    git("config", "branch.review/desk.merge", "refs/heads/review/desk");
     const other = join(root, "..", "other");
     git("clone", "--no-local", git("remote", "get-url", "origin"), other);
     writeFileSync(join(other, "new file"), "other editor");
@@ -272,7 +274,22 @@ test.describe("remote transfers", () => {
     push();
     await page.setViewportSize({ width: 1280, height: 760 });
     await page.emulateMedia({ colorScheme: "light" });
+    await press("Refresh list");
     await press("Remote");
+    await press("Fetch branch");
+    await expect(dialog).toContainText("0 ahead · 1 behind");
+    await page.route(
+      "**/api/git/fetch",
+      (route) =>
+        route.fulfill({
+          status: 503,
+          json: { detail: "Temporary fetch failure" },
+        }),
+      { times: 1 },
+    );
+    await press("Fetch branch");
+    await expect(dialog).toContainText("Temporary fetch failure");
+    await expect(button(page, "Pull branch")).toHaveCount(0);
     await press("Fetch branch");
     await expect(dialog).toContainText("0 ahead · 1 behind");
     await page.screenshot({ path: info.outputPath("git-remote-light.png") });

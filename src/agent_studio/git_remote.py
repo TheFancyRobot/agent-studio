@@ -10,6 +10,7 @@ from uuid import uuid4
 
 from .checkouts import git, repository
 from .git_actions import (
+    NO_HOOKS,
     CommitTree,
     check_filters,
     check_hooks,
@@ -101,7 +102,7 @@ def clone(url, destination, branch=None):
             tree = CommitTree(root, "HEAD")
             check_hooks(root, "post-index-change")
             check_filters(root, "HEAD", tree.entries)
-            git(root, "read-tree", "-m", "-u", "HEAD")
+            git(root, *NO_HOOKS, "read-tree", "-m", "-u", "HEAD")
         elif git(root, "for-each-ref", "--count=1", "refs/remotes/"):
             raise ValueError("The default branch is unavailable. Specify --branch.")
         destination.mkdir(mode=0o700)
@@ -274,6 +275,7 @@ def exchange(workspace, remote, body):
             root,
             "-c",
             "submodule.recurse=false",
+            *NO_HOOKS,
             "merge",
             "--ff-only",
             "--no-squash",
