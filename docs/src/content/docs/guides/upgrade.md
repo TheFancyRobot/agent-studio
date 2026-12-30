@@ -9,6 +9,8 @@ Keep the old application and its workspace together until you have verified the 
 
 ## Before you start
 
+If you used an earlier [provider delivery preview](/agent-studio/guides/provider-delivery/#deploy-and-reconcile), reconcile all pending changes in that build before upgrading. Keep the original policy, mapping, branch and commit available. The new build may be unable to identify the original destination from an older pending record. Never resend a request solely because you changed versions.
+
 1. Record the installed build or Git commit, enabled plugins and required provider settings. Keep the old installation available. Install the new build in a separate environment. See the [quickstart](/agent-studio/guides/quickstart/) for build steps.
 2. Wait for active runs, grading and publications to finish. Record a known run ID, a pinned baseline, an expected evaluation result and, if relevant, a recording you can play. If you use case plans, [record the original evidence](#check-an-existing-case-plan) while the old server is running. Then stop the server and any other writer.
 3. Back up the entire workspace on protected storage, including hidden files and all Studio definitions. Include the complete `.agent-studio` directory wherever it resides. For a [registered checkout](/agent-studio/guides/workspaces/#find-and-protect-your-evidence), also copy the entire private directory listed by `ags workspace list`. Preserve file permissions. A Git clone alone omits local evidence. For an encrypted workspace, [back up the recovery key](/agent-studio/guides/encryption/#back-up-and-recover) separately with the old build.
