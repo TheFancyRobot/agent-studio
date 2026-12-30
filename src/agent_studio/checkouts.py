@@ -26,7 +26,15 @@ def git(root, *args, public=False, index=None, data=None, transport=None):
     if index is not None:
         env["GIT_INDEX_FILE"] = os.fspath(index)
     if transport:
-        env.update(GIT_ALLOW_PROTOCOL=transport)
+        scheme, url = transport
+        env.update(GIT_ALLOW_PROTOCOL=scheme)
+        if scheme == "https":
+            # A URL-specific value takes precedence over a generic -c option.
+            env.update(
+                GIT_CONFIG_COUNT="1",
+                GIT_CONFIG_KEY_0=f"http.{url}.followRedirects",
+                GIT_CONFIG_VALUE_0="false",
+            )
         args = ("-c", "http.followRedirects=false", "-c", "submodule.recurse=false", *args)
     if public:
         env.update(

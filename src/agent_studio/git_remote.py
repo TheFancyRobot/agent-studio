@@ -63,12 +63,18 @@ def protocol(url):
     raise ValueError(invalid)
 
 
+def _transport(url):
+    return protocol(url), url
+
+
 def clone(url, destination, branch=None):
-    transport = protocol(url)
+    transport = _transport(url)
     destination = destination.absolute()
     parent = destination.parent.resolve(strict=True)
     if os.path.lexists(destination) or repository(parent):
         raise ValueError("Choose a new directory outside any Git checkout.")
+    if git(parent, "ls-remote", "--get-url", "--", url) != os.fsencode(url) + b"\n":
+        raise ValueError("Use the full clone URL without Git URL rewrites.")
     args = []
     if branch is not None:
         if not supported_branch(branch):
@@ -142,7 +148,7 @@ def _tip(root, remote, ref):
         "--",
         remote["url"],
         ref,
-        transport=protocol(remote["url"]),
+        transport=_transport(remote["url"]),
     )
     for line in output.split(b"\n"):
         oid, _, branch = line.partition(b"\t")
@@ -203,7 +209,7 @@ def _compare(root, remote, local, branch):
             "--",
             remote["url"],
             ref + ":" + tracking,
-            transport=protocol(remote["url"]),
+            transport=_transport(remote["url"]),
         )
         if git(root, "rev-parse", "--verify", tracking).strip() != tip.encode():
             raise ValueError(STALE)
@@ -298,6 +304,6 @@ def exchange(workspace, remote, body):
         "--",
         destination,
         local + ":" + ref,
-        transport=protocol(remote["url"]),
+        transport=_transport(remote["url"]),
     )
     return {"commit": local}
