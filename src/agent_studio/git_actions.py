@@ -61,6 +61,7 @@ def ready(workspace, revision):
             "sequencer",
             "BISECT_START",
             "index.lock",
+            "HEAD.lock",
         )
     ):
         raise ValueError("Finish the current Git operation in your Git client and refresh.")
@@ -344,6 +345,10 @@ def branches(workspace):
 
 @contextmanager
 def _pin_branch(root, name, target):
+    # Reftable locks all refs, which would prevent switch from updating HEAD after writing files.
+    storage = git(root, "rev-parse", "--show-ref-format").strip()
+    if storage not in (b"files", b"--show-ref-format"):  # Older Git echoes unknown options.
+        raise ValueError("Use your Git client to switch branches with this reference storage.")
     # Git locks the verified ref at prepare and releases it on EOF.
     with subprocess.Popen(
         ["git", "--no-optional-locks", "-c", "core.fsmonitor=false", "update-ref", "--stdin"],
