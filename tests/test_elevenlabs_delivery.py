@@ -105,6 +105,7 @@ class Provider:
             "tests": {"test_one": deepcopy(TEST)},
         }
         self.folders = {}
+        self.folder_summary = None
         self.branch_names = {"primary": "main", "preview": "beta"}
         self.main = {"agent_one": "primary"}
         self.version = "version_A"
@@ -161,7 +162,14 @@ class Provider:
                 return ok(
                     {
                         kind: [
-                            {**item(k), "folder_parent_id": self.folders.get(k)}
+                            {
+                                **item(k),
+                                **(
+                                    self.folder_summary
+                                    if self.folder_summary is not None
+                                    else {"folder_parent_id": self.folders.get(k)}
+                                ),
+                            }
                             if kind == "tests"
                             else item(k)
                             for k in items
@@ -690,3 +698,24 @@ def test_mixed_tool_pull_skips_unsupported_types_but_detects_registered_type_cha
         apply(api, body, 422)
         assert post(api, "pull", kind="tools").status_code == 422
         assert not git(root, "status", "--porcelain")
+
+
+def test_shared_folder_requires_explicit_parent_matching_any_path(lab):
+    root, provider = lab
+    authored(root)
+    path = [{"id": "top"}, {"id": "nested"}]
+    with client(root) as api:
+        for summary in (
+            {},
+            {"folder_path": path},
+            {"folder_path": path, "folder_parent_id": None},
+            {"folder_path": path, "folder_parent_id": "top"},
+        ):
+            provider.folder_summary = summary
+            assert post(api, "deploy", kind="tests").status_code == 422
+        assert not provider.writes
+        provider.folder_summary = {"folder_path": path, "folder_parent_id": "nested"}
+        body, plan = preview(api, kind="tests")
+        assert plan["items"][0]["parent_folder_id"] == "nested"
+        apply(api, body)
+        assert provider.folders["test_one"] == "nested"

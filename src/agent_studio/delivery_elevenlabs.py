@@ -215,9 +215,12 @@ class ElevenLabs(Resources):
                     raise ValueError(
                         "Duplicate ID in the ElevenLabs listing. Refresh before continuing."
                     )
-                if kind == "tests":
-                    folder = item.get("folder_parent_id")
-                    self.folders[key] = identity(folder) if folder is not None else None
+                if kind == "tests" and "folder_parent_id" in item:
+                    # PUT defaults to root. Require an explicit parent or explicit null.
+                    folder = item["folder_parent_id"]
+                    path = item.get("folder_path")
+                    if path is None or (identity(path[-1]["id"]) if path else None) == folder:
+                        self.folders[key] = identity(folder) if folder is not None else None
                 if (
                     kind == "tools"
                     and self.plan.body.action == "pull"
