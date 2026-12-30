@@ -167,13 +167,26 @@ def exercise(lab, previous):
     }
     original = lab / "original"
     command(env, previous, "keygen", env["STUDIO_KEY_FILE"])
-    command(env, previous, "init", original, "--examples", "--provider", "vapi", "--org", "sandbox")
+    command(
+        env,
+        previous,
+        "init",
+        original,
+        "--examples",
+        "--provider",
+        "vapi",
+        "--template",
+        "lightweight",
+        "--org",
+        "sandbox",
+    )
     seed = ("git", "-C", original)
     command(env, *seed, "config", "user.name", "Studio rehearsal")
     command(env, *seed, "config", "user.email", "demo@example.invalid")
     command(env, *seed, "add", "-A")
     command(env, *seed, "commit", "-qm", "Fictional workspace")
     command(env, *seed, "branch", "-M", "source")
+    seed_head = command(env, *seed, "rev-parse", "HEAD")
     with service(env, previous, original) as api:
         run = demo(api, "first")
         api.post("runs/" + run["id"] + "/pin", json={})
@@ -191,6 +204,10 @@ def exercise(lab, previous):
         shutil.copytree(env["XDG_DATA_HOME"], data)
         restored = {**env, "XDG_DATA_HOME": str(data), "STUDIO_KEY_FILE": str(lab / "recovery.key")}
         command(restored, executable, "workspace", "relink", record["id"], root)
+        assert command(restored, "git", "-C", root, "branch", "--show-current") == "source"
+        assert command(restored, "git", "-C", root, "rev-parse", "HEAD") == seed_head
+        assert not command(restored, "git", "-C", root, "status", "--porcelain")
+        assert not (root / ASSISTANT).exists()
         return root, restored
 
     root, active = restore("candidate", AGS)

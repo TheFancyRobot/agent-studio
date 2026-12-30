@@ -94,7 +94,7 @@ Run this check from the candidate source checkout with Git and an installed cand
 ../new-env/bin/python -I scripts/check_workspaces.py --previous ../old-env/bin/ags
 ```
 
-The check creates a fictional booking project and a recovery key. The previous version saves an encrypted run and a baseline pin. The candidate opens a copy with its own private registry, a clone and a linked worktree. It compares REST, CLI and MCP revisions, commits one assistant on a topic branch, hands it off to a temporary local Git remote and pulls that commit in the clone. It switches branches and restarts before restoring a separate copy of the original backup with the previous version.
+The check creates a fictional booking project and a recovery key. The previous version saves an encrypted run and a baseline pin. The candidate opens a copy with its own private registry, a clone and a linked worktree. It compares REST, CLI and MCP revisions, commits one assistant on a topic branch, hands it off to a temporary local Git remote and pulls that commit in the clone. It switches branches and restarts before restoring a separate copy of the original backup with the previous version. Both restores must have the original Git branch and commit, a clean checkout and no assistant from the candidate.
 
 Expect three success messages ending with `Restart and rollback from the untouched snapshot passed`. A failure exits nonzero. Check the installation paths, Git version and permission to bind a loopback port before rerunning. The check removes its temporary files on exit. It never uses a saved checkout or deploys an agent.
 
