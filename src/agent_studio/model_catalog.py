@@ -6,6 +6,7 @@ import httpx
 
 from .adapters import CLAUDE_VERSION, preset_model, validate_http_endpoint
 from .providers import bounded_json
+from .realtime import audio_model
 
 
 def _usable_text(text, secret):
@@ -18,7 +19,14 @@ def _usable_text(text, secret):
     )
 
 
-async def list_models(setting):
+async def realtime_models(key):
+    from .integrations import IntegrationConnection
+
+    connection = IntegrationConnection(role="target", provider="openai", key=key)
+    return await list_models(connection, realtime=True)
+
+
+async def list_models(setting, *, realtime=False):
     provider, role = setting.provider, setting.role
     secret = setting.credential()
     speech = role in {"stt", "tts"}
@@ -107,6 +115,9 @@ async def list_models(setting):
                         model_id = model_id.removeprefix("models/")
                         if not model_id:
                             continue
+                    elif realtime:
+                        if len(model_id) > 128 or not audio_model(model_id):
+                            continue
                     elif provider == "openai":
                         transcription = "transcrib" in model_id or model_id == "whisper-1"
                         if (
@@ -136,7 +147,7 @@ async def list_models(setting):
                             not model_id.startswith("scribe_") or "realtime" in model_id
                         ):
                             continue
-                    name = row.get(name_field)
+                    name = model_id if realtime else row.get(name_field)
                     models[model_id] = name if _usable_text(name, secret) else model_id
                     if len(models) > 5000:
                         raise ValueError

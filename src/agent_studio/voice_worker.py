@@ -194,8 +194,10 @@ class PcmCall(VoiceProcess):
                 "twilio_elastic": bool(self.carrier.elastic_trunk),
             }
         if self.elevenlabs_agent:
-            from .elevenlabs import address
+            from .elevenlabs import address, expects_greeting
 
+            if self.expect_greeting is None:
+                self.expect_greeting = await expects_greeting(self.elevenlabs_agent, self.agent_key)
             self.url = await address(self.elevenlabs_agent, self.agent_key)
         await super().start()
 

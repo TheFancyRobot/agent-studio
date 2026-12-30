@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { api, type Project } from "./types";
+import { accountProviders, api, type Project } from "./types";
+import { ModelPicker } from "./ModelPicker";
 import {
   accountName,
   keyEdit,
@@ -9,6 +10,125 @@ import {
   type Editor,
   type Role,
 } from "./settingsEdit";
+
+const voiceOnly = (provider: string) =>
+  provider === "elevenlabs" || provider === "openai-realtime";
+
+function AccountFields({
+  provider,
+  selected,
+}: {
+  provider: string;
+  selected?: Account;
+}) {
+  const [key, setKey] = useState("");
+  const realtime = provider === "openai-realtime";
+  const keepKey = !!selected && !key;
+  return (
+    <div className="space-y-2 sm:space-y-3">
+      <label className="field">
+        Private API key
+        <input
+          className="input"
+          name="key"
+          type="password"
+          autoComplete="new-password"
+          autoFocus={!!selected}
+          required={!selected}
+          maxLength={4096}
+          onChange={realtime ? (e) => setKey(e.currentTarget.value) : undefined}
+        />
+      </label>
+      {realtime ? (
+        <>
+          <p id="lookup-help" className="muted">
+            Load available Realtime models from OpenAI or enter a model ID.
+            Saving checks model access without opening a session.
+            {selected &&
+              " If you change the model or voice, select the new target in any saved tests that use this profile."}
+          </p>
+          <ModelPicker
+            accountName={selected?.name}
+            provider={provider}
+            apiKey={key}
+            keepKey={keepKey}
+            revision={selected?.revision ?? ""}
+            initial={selected?.model}
+            ready={!!key || keepKey}
+            azure={false}
+          />
+          <label className="field">
+            Model voice
+            <select
+              className="select"
+              name="output_voice"
+              defaultValue={selected?.output_voice ?? "marin"}
+            >
+              {[
+                "alloy",
+                "ash",
+                "ballad",
+                "cedar",
+                "coral",
+                "echo",
+                "marin",
+                "sage",
+                "shimmer",
+                "verse",
+              ].map((v) => (
+                <option key={v} value={v}>
+                  {v[0].toUpperCase() + v.slice(1)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            Session instructions
+            <textarea
+              name="instructions"
+              className="textarea w-full"
+              rows={4}
+              maxLength={4000}
+              required={!selected}
+              aria-describedby="instruction-help"
+              spellCheck={false}
+              placeholder={
+                selected
+                  ? "Leave blank to keep the saved instructions"
+                  : "You are a fictional booking assistant. The appointment is Thursday at 10 AM."
+              }
+            />
+          </label>
+          <p id="instruction-help" className="muted">
+            {selected &&
+              "Leave blank to keep the saved instructions, even if you replace the key. Use a separate profile for a different OpenAI project. "}
+            Each test sends these instructions and caller audio to OpenAI. The
+            caller speaks first. Sessions can incur charges. App tools are
+            disabled.
+          </p>
+        </>
+      ) : provider === "elevenlabs" ? (
+        <p className="muted">
+          Use a key with agent read access. Choose an agent in Test setup.
+          Studio checks who speaks first and requires 16 kHz PCM in both
+          directions. Web calls can incur charges and trigger agent tools.
+        </p>
+      ) : (
+        <label className="flex gap-2 items-start">
+          <input
+            className="checkbox checkbox-sm"
+            type="checkbox"
+            name="voice"
+            defaultChecked={selected?.voice}
+          />
+          {provider === "retell"
+            ? "Enable voice calls. Web calls can incur charges and trigger agent tools."
+            : "Enable voice calls. Calls may incur charges."}
+        </label>
+      )}
+    </div>
+  );
+}
 
 function Removal({ project, account }: { project: Project; account: Account }) {
   const affected = project.definition.scenarios.filter((s) =>
@@ -107,20 +227,27 @@ function Readiness({
         {account.catalog_loaded ? "Catalog checked" : "Target access checked"}{" "}
         {new Date(account.checked).toLocaleString()}
       </p>
-      {account.catalog_loaded && (
+      {account.model && (
+        <p className="wrap-anywhere">
+          {account.model} · {account.output_voice}
+        </p>
+      )}
+      {account.catalog_loaded && !account.model && (
         <p className="muted">
           {account.catalog_count}{" "}
           {account.catalog_count === 1 ? "target" : "targets"} discovered
         </p>
       )}
       <p>
-        {chat ? "Chat available" : "No chat targets"}
+        {!voiceOnly(account.provider) &&
+          (chat ? "Chat available" : "No chat targets")}
+        {!voiceOnly(account.provider) && account.voice && " · "}
         {account.voice &&
           (!voice
-            ? " · Voice unavailable"
+            ? "Voice unavailable"
             : needsKey.length || setup || appleIssue
-              ? " · Default voice setup incomplete"
-              : " · Voice targets available")}
+              ? "Default voice setup incomplete"
+              : "Voice targets available")}
       </p>
       {needsKey.map((role) => {
         const slot = project.inference_keys[role];
@@ -181,9 +308,12 @@ function Readiness({
         <a
           className="link"
           href={
-            account.provider === "retell"
-              ? "https://thefancyrobot.github.io/agent-studio/guides/retell/"
-              : "https://thefancyrobot.github.io/agent-studio/guides/vapi/#enable-a-test-account"
+            "https://thefancyrobot.github.io/agent-studio/guides/" +
+            ({
+              retell: "retell/",
+              elevenlabs: "elevenlabs/",
+              "openai-realtime": "realtime/",
+            }[account.provider] ?? "vapi/#enable-a-test-account")
           }
           target="_blank"
           rel="noreferrer"
@@ -231,7 +361,11 @@ export function Accounts({
       else
         await api(
           "accounts",
-          { ...Object.fromEntries(data), ...ref, voice: data.has("voice") },
+          {
+            ...Object.fromEntries(data),
+            ...ref,
+            voice: voiceOnly(provider) || data.has("voice"),
+          },
           "POST",
           !project.encrypted,
         );
@@ -306,7 +440,7 @@ export function Accounts({
                       Leave the key blank to keep the current one.
                     </p>
                   ) : (
-                    <div className="grid sm:grid-cols-2 gap-2 sm:gap-3">
+                    <div className="grid items-start sm:grid-cols-2 gap-2 sm:gap-3">
                       <label className="field">
                         Provider
                         <select
@@ -315,11 +449,16 @@ export function Accounts({
                           value={provider}
                           onChange={(e) => choose(e.target.value)}
                         >
-                          <option value="vapi">Vapi</option>
-                          <option value="retell">Retell</option>
+                          {Object.entries(accountProviders).map(
+                            ([id, name]) => (
+                              <option key={id} value={id}>
+                                {name}
+                              </option>
+                            ),
+                          )}
                         </select>
                       </label>
-                      <div className="field">
+                      <div className="field grid gap-1.5">
                         <label htmlFor="profile-name">Profile name</label>
                         <input
                           id="profile-name"
@@ -344,37 +483,21 @@ export function Accounts({
                       </div>
                     </div>
                   )}
-                  <div key={provider} className="space-y-2 sm:space-y-3">
-                    <label className="field">
-                      Private API key
-                      <input
-                        className="input"
-                        name="key"
-                        type="password"
-                        autoComplete="new-password"
-                        autoFocus={!!selected}
-                        required={!selected}
-                        maxLength={4096}
-                      />
-                    </label>
-                    <label className="flex gap-2 items-start">
-                      <input
-                        className="checkbox checkbox-sm"
-                        type="checkbox"
-                        name="voice"
-                        defaultChecked={selected?.voice}
-                      />
-                      {provider === "retell"
-                        ? "Enable voice calls. Web calls can incur charges and trigger agent tools."
-                        : "Enable voice calls. Calls may incur charges."}
-                    </label>
-                  </div>
+                  <AccountFields
+                    key={provider}
+                    provider={provider}
+                    selected={selected}
+                  />
                   <p className="muted">
-                    Studio finds the targets you can choose in Test setup
-                    without starting a session.{" "}
-                    {project.encrypted
-                      ? "Saved credentials are encrypted."
-                      : "Credentials will be saved in plaintext."}
+                    {provider !== "openai-realtime" &&
+                      "Studio finds the targets you can choose in Test setup without starting a session. "}
+                    {provider === "openai-realtime"
+                      ? project.encrypted
+                        ? "Studio encrypts the key and instructions in this workspace."
+                        : "The key and instructions will be saved in plaintext."
+                      : project.encrypted
+                        ? "Saved credentials are encrypted."
+                        : "Credentials will be saved in plaintext."}
                   </p>
                 </>
               )}
@@ -413,8 +536,8 @@ export function Accounts({
           <>
             {!project.accounts.length && (
               <p className="muted">
-                Save a Vapi or Retell account in this workspace. Environment
-                settings take precedence.
+                Add Vapi, Retell, ElevenLabs Agents or OpenAI Realtime.
+                Environment settings take precedence.
               </p>
             )}
             {project.accounts.map((a) => (

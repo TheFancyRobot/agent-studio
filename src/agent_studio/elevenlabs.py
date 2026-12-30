@@ -7,8 +7,44 @@ from urllib.parse import parse_qs
 
 import httpx
 
+from .providers import HostedTargetError, bounded_json
+
 ENDPOINT = "wss://api.elevenlabs.io/v1/convai/conversation"
 SIGN = "https://api.elevenlabs.io/v1/convai/conversation/get-signed-url"
+
+
+async def expects_greeting(agent, key):
+    """Read the selected agent at launch. The paginated list omits its opening."""
+    try:
+        async with (
+            asyncio.timeout(10),
+            httpx.AsyncClient(trust_env=False) as client,
+            client.stream(
+                "GET",
+                f"https://api.elevenlabs.io/v1/convai/agents/{agent}",
+                headers={"xi-api-key": key, "Accept-Encoding": "identity"},
+            ) as response,
+        ):
+            response.raise_for_status()
+            data = await bounded_json(response, 8 * 1024 * 1024)
+        if data["agent_id"] != agent or data.get("archived", False) is not False:
+            raise ValueError
+        config = data["conversation_config"]
+        first = config["agent"]["first_message"]
+        if not isinstance(first, str):
+            raise TypeError
+        if (
+            config["asr"]["user_input_audio_format"] != "pcm_16000"
+            or config["tts"]["agent_output_audio_format"] != "pcm_16000"
+        ):
+            raise HostedTargetError("Select 16 kHz PCM input and output for the ElevenLabs agent.")
+        return bool(first.strip())
+    except HostedTargetError:
+        raise
+    except (TimeoutError, httpx.HTTPError, ValueError, KeyError, TypeError, RecursionError):
+        raise HostedTargetError(
+            "Cannot verify the ElevenLabs agent and its greeting. Check read access and refresh targets."
+        ) from None
 
 
 async def address(agent, key):

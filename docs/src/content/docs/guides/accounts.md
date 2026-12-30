@@ -1,13 +1,13 @@
 ---
 title: Save a provider account
-description: Connect Vapi and Retell accounts, find available agents, and choose a target for each test.
+description: Connect Vapi, Retell, ElevenLabs Agents or OpenAI Realtime and choose a target for each test.
 sidebar:
   order: 4
 ---
 
 For model connections, see [Configure integrations](/agent-studio/guides/settings/).
 
-Save a test account once to reuse it across restarts. This works for Vapi assistants and squads, Retell chat and [Retell web calls](/agent-studio/guides/retell/). For temporary credentials, use [server environment profiles](/agent-studio/guides/connect/#use-separate-hosted-accounts).
+Save a test account once to reuse it across restarts. You can test Vapi assistants and squads, Retell chat and [Retell web calls](/agent-studio/guides/retell/), [ElevenLabs Agents](/agent-studio/guides/elevenlabs/) and [OpenAI Realtime](/agent-studio/guides/realtime/). For temporary credentials, see [server environment profiles](/agent-studio/guides/connect/#use-separate-hosted-accounts).
 
 :::caution[Use a trusted workstation]
 Every local client with access to Studio can use configured targets and change accounts. Test runs can incur charges and trigger real tools. Choose isolated test agents. Keep private keys out of scenarios, command arguments, chat, terminal output and screenshots.
@@ -17,9 +17,9 @@ Every local client with access to Studio can use configured targets and change a
 
 1. [Start Studio](/agent-studio/guides/quickstart/). Open **Settings → Integrations → Provider accounts**. If the workspace uses plaintext history, [encrypt it first](/agent-studio/guides/encryption/#encrypt-an-existing-workspace).
 2. Select **Add account**. Choose the provider and a public profile name such as `qa`. Start with a lowercase letter and use up to 32 lowercase letters, digits or underscores. The name `default` is reserved. Use a different name for each environment.
-3. Enter the private API key. For [Vapi voice](/agent-studio/guides/vapi/) or [Retell voice](/agent-studio/guides/retell/), select **Enable voice calls**. Voice is off by default. You can finish speech setup after saving.
-4. Select **Verify and save**. Studio discovers the [Vapi assistants](https://docs.vapi.ai/api-reference/assistants/list), [Vapi squads](https://docs.vapi.ai/api-reference/squads/list) or [Retell agents](https://docs.retellai.com/api-references/list-agents) the key can read. For Vapi, Studio takes the organization from the provider response when targets are listed. Discovery opens no chat or call.
-5. Choose **Back to workspace**. If you have no tests, choose **Create scenario** and [save one](/agent-studio/guides/write-a-test/). In **Test setup → Target**, pick an assistant, squad or agent by name under its account. Review the target's tools and whether you chose **Chat** or **Voice** before running.
+3. Enter the private API key. For [Vapi voice](/agent-studio/guides/vapi/) or [Retell voice](/agent-studio/guides/retell/), select **Enable voice calls**. ElevenLabs Agents and OpenAI Realtime are voice only. For Realtime, select **Load models**, choose a model and voice, then enter the instructions for the session. You can finish speech setup after saving.
+4. Select **Verify and save**. Studio reads the accessible [Vapi assistants](https://docs.vapi.ai/api-reference/assistants/list), [Vapi squads](https://docs.vapi.ai/api-reference/squads/list), [Retell agents](https://docs.retellai.com/api-references/list-agents), [ElevenLabs agents](https://elevenlabs.io/docs/api-reference/agents/list) or [OpenAI models](https://developers.openai.com/api/reference/resources/models/methods/list/). For Vapi, Studio takes the organization from the provider response. For Realtime, Studio checks the selected model and saves one target per profile. Discovery opens no chat or call.
+5. Choose **Back to workspace**. If you have no tests, choose **Create scenario** and [save one](/agent-studio/guides/write-a-test/). In **Test setup → Target**, pick an assistant, squad, agent or model by name under its account. Review the target's tools and whether you chose **Chat** or **Voice** before running.
 
 **Catalog checked** shows when Studio last read the provider’s target list. Check chat and voice separately. If voice is unavailable, follow the account links to configure missing speech roles and review the warnings at the top of Settings. If the default voice setup is incomplete, follow the link for the missing key or review the local transcription prompt. You must approve installation separately. A saved configuration alone cannot confirm that a call will succeed.
 
@@ -50,29 +50,42 @@ Avoid deleting and reusing a profile name or setting a server override to switch
 
 ## Automate setup
 
-Start the server with an encrypted workspace. In the **client** process, inject `STUDIO_VAPI_QA_KEY` or `STUDIO_RETELL_QA_KEY` using your secret manager. Omit the target ID variables to use discovery. Existing imports with explicit IDs still work.
+Start the server with an encrypted workspace. In the **client** process, supply the variables for the chosen provider through a secret manager. These examples use the profile name `qa`.
+
+| Provider argument | Private client environment |
+| --- | --- |
+| `vapi` | `STUDIO_VAPI_QA_KEY`. Omit target IDs for discovery |
+| `retell` | `STUDIO_RETELL_QA_KEY`. Omit the agent ID for discovery |
+| `elevenlabs` | `STUDIO_ELEVENLABS_QA_KEY` |
+| `openai-realtime` | `STUDIO_OPENAI_REALTIME_QA_KEY`, `STUDIO_OPENAI_REALTIME_QA_MODEL`, `STUDIO_OPENAI_REALTIME_QA_OUTPUT_VOICE` and `STUDIO_OPENAI_REALTIME_QA_INSTRUCTIONS` |
+
+For example, replace `vapi` below with your provider argument. Only Vapi and Retell need `--voice` to enable voice alongside chat.
 
 ```sh
 .venv/bin/agent-studio save_account vapi qa
 .venv/bin/agent-studio project
 ```
 
-Read the matching entry in `accounts` and use the key from `targets` to launch. To replace the account, use `save_account vapi qa --revision ACCOUNT_REVISION` with the new client environment. Include `--voice` on each save that should enable live calls. Use `refresh_account vapi qa ACCOUNT_REVISION` to update the target list or `remove_account vapi qa ACCOUNT_REVISION` to disconnect. Read the account revision again after saving or refreshing. Use `project.accounts[].revision` from the row matching both provider and name. A stale value leaves the account intact. Removal deletes Studio’s stored copy. Revoke the provider key separately at the provider. The YAML revision is separate.
+Read the matching entry in `accounts` and use the key from `targets` to launch. To replace the account, use `save_account vapi qa --revision ACCOUNT_REVISION` with the new client environment. For Vapi and Retell, include `--voice` on each save that should enable live calls. Use `refresh_account vapi qa ACCOUNT_REVISION` to update the target list or `remove_account vapi qa ACCOUNT_REVISION` to disconnect. Read the account revision again after saving or refreshing. Use `project.accounts[].revision` from the row matching both provider and name. A stale value leaves the account intact. Removal deletes Studio’s stored copy. Revoke the provider key separately at the provider. The YAML revision is separate.
 
-MCP exposes `project`, `save_account`, `refresh_account` and `remove_account`. Pass `provider`, `name` and the current `revision` for changes to an existing account. Set `voice` to true on save for live calls. Only grant a trusted MCP process the environment profiles it should be able to import. Restart the MCP client after changing its environment.
+MCP exposes `project`, `save_account`, `refresh_account` and `remove_account`. Pass `provider`, `name` and the current `revision` for changes to an existing account. For Vapi or Retell, set `voice` to true on save for live calls. Only grant a trusted MCP process the environment profiles it should be able to import. Restart the MCP client after changing its environment.
 
 For REST, use the loopback server with JSON. Build the request in memory from your secret manager. Avoid logging request bodies.
 
 | Method and route | Input or result |
 | --- | --- |
 | GET /api/project | Read `encrypted`, `accounts` and `targets` with public display names. Uses the saved list |
-| POST /api/accounts | Send `provider` (`vapi` or `retell`), `name` and `key`. Set `voice` to true to opt into web calls. Include `revision` for replacement, and omit `key` to retain the saved key. Returns the public entry |
+| POST /api/accounts | Send `provider` from the table, `name` and `key`. For Vapi and Retell set `voice` to true to opt into web calls. For OpenAI Realtime also send `model`, `output_voice` and `instructions`. Include `revision` for replacement. Omit `key` or Realtime `instructions` to retain the saved value. Returns the public entry |
+| POST /api/accounts/realtime-models | Send either a new `key` or an `account` object containing `provider` set to `openai-realtime`, `name` and current `revision`. Returns matching models without saving changes |
 | POST /api/accounts/refresh | Send `provider`, `name` and `revision`. Rechecks the provider and returns the updated public entry |
 | POST /api/accounts/remove | Send only `provider`, `name` and `revision`. Expect `{"removed":true}` |
 
 ## Troubleshooting
 
+- **No ElevenLabs agents** — check the key’s access to active agents. Restore access or choose another profile and refresh targets. A public agent ID without a key still works with the [server configuration](/agent-studio/guides/elevenlabs/#use-a-server-configured-agent).
+- **Realtime model unavailable** — allow model listing on the project key, reload models and choose an available speech-to-speech model. A rejected replacement leaves the original profile in place.
+
 - **Retell saved with no targets** — Studio looks for active chat agents by default. For a voice-only account choose **Manage**, leave the key blank, select **Enable voice calls** and save. [Check Retell voice setup](/agent-studio/guides/retell/#enable-voice-calls) if you still see no targets.
 - **Could not list provider targets** — check that the private key can read the intended account. Older Studio versions sent a channel filter without the required type that Retell can reject even with a valid key. Update Studio and restart the server to load the fix. Adding a key in Settings on the updated server needs no restart.
 - **Server connection active · Saved copy inactive** — a profile in the server’s `STUDIO_VAPI_PROFILES` or `STUDIO_RETELL_PROFILES` takes precedence over the entire saved profile of the same provider and name. IDs and keys never mix between sources. Remove the server override and restart to use the saved account again. Removing the saved copy leaves the override active.
-- **Voice calls unavailable** — Studio saves the verified account and keeps its chat targets available. Check the warning at the top of Settings. Configure any missing [speech roles](/agent-studio/guides/settings/#connect-speech-and-an-agent) and watch the warning update after each save. Install any missing extras and restart Studio. Retell web calls require both `voice` and `retell`. For a saved account, the checkbox controls voice. `STUDIO_VAPI_VOICE_PROFILES` applies to server environment profiles.
+- **Voice calls unavailable** — Studio saves the verified account and keeps its chat targets available. Check the warning at the top of Settings. Configure any missing [speech roles](/agent-studio/guides/settings/#connect-speech-and-an-agent) and watch the warning update after each save. Install any missing extras and restart Studio. Retell web calls require both `voice` and `retell`. The voice checkbox applies to Vapi and Retell. `STUDIO_VAPI_VOICE_PROFILES` applies to server environment profiles.

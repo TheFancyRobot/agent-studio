@@ -18,6 +18,7 @@ from urllib.parse import quote
 import httpx
 from pydantic import Field, SecretStr, model_validator
 
+from . import realtime
 from .schema import Schema, digest, unique_fields
 from .sdk import Adapter, Event
 
@@ -169,7 +170,7 @@ CATALOG_MAX_PAGES = 25
 
 
 class CatalogEntry(Schema):
-    kind: Literal["assistant", "squad", "agent", "voice_agent"]
+    kind: Literal["assistant", "squad", "agent", "voice_agent", "model"]
     id: str = Field(pattern=f"^{HOSTED_ID}$")
     name: str = Field(max_length=128)
 
@@ -255,6 +256,31 @@ async def _retell_catalog(client, channel):
     raise HostedTargetError("The Retell catalog exceeded the discovery limit.")
 
 
+async def _elevenlabs_catalog(client):
+    params = {"page_size": CATALOG_PAGE_SIZE, "archived": "false"}
+    seen = set()
+    for _ in range(CATALOG_MAX_PAGES):
+        page = await _catalog_json(client, "GET", "/v1/convai/agents", params=params)
+        if not isinstance(page, dict) or type(page.get("has_more")) is not bool:
+            raise ValueError
+        rows = page.get("agents")
+        if not isinstance(rows, list) or len(rows) > CATALOG_PAGE_SIZE:
+            raise ValueError
+        for row in rows:
+            if not isinstance(row, dict):
+                raise TypeError
+            if row.get("archived", False) is False:
+                yield row
+        if not page["has_more"]:
+            return
+        cursor = page.get("next_cursor")
+        if not isinstance(cursor, str) or not cursor or len(cursor) > 2048 or cursor in seen:
+            raise ValueError
+        seen.add(cursor)
+        params["cursor"] = cursor
+    raise HostedTargetError("The ElevenLabs catalog exceeded the discovery limit.")
+
+
 def hosted():
     entries = {}
     for provider, targets in SPECS.items():
@@ -302,13 +328,18 @@ def hosted_adapter(base, profile, field, agent, key, org):
 
 
 class AccountRef(Schema):
-    provider: Literal["vapi", "retell"]
+    provider: Literal["vapi", "retell", "elevenlabs", "openai-realtime"]
     name: str = Field(pattern=r"^[a-z][a-z0-9_]{0,31}$")
     revision: str = Field(default="", pattern=r"^([0-9a-f]{32})?$")
 
     @property
     def label(self):
         return f"{self.provider}.{self.name}"
+
+
+class RealtimeLookup(Schema):
+    key: SecretStr = SecretStr("")
+    account: AccountRef | None = None
 
 
 class Account(AccountRef):
@@ -318,6 +349,13 @@ class Account(AccountRef):
     squad_id: str = ""
     agent_id: str = ""
     voice: bool = False
+    model: str = Field(default="", max_length=128)
+    output_voice: str = ""
+    instructions: SecretStr = SecretStr("")
+
+    @property
+    def voice_only(self):
+        return self.provider in {"openai-realtime", "elevenlabs"}
 
     @model_validator(mode="after")
     def validate_account(self):
@@ -329,7 +367,22 @@ class Account(AccountRef):
         for value in (self.org_id, self.assistant_id, self.squad_id, self.agent_id):
             if value and not re.fullmatch(HOSTED_ID, value):
                 raise ValueError("Invalid identifier")
-        if self.provider == "vapi":
+        prompt = self.instructions.get_secret_value()
+        if self.provider == "openai-realtime":
+            if (
+                not realtime.audio_model(self.model)
+                or self.output_voice not in realtime.VOICES
+                or (not prompt.strip() and (prompt or not self.revision))
+                or len(prompt.encode("utf-8")) > 65536
+            ):
+                raise ValueError("Check the Realtime model, output voice and instructions.")
+        elif self.model or self.output_voice or prompt:
+            raise ValueError("Only OpenAI Realtime accepts session settings.")
+        if self.voice_only:
+            if self.org_id or self.assistant_id or self.squad_id or self.agent_id:
+                raise ValueError("Voice profiles use discovery, not explicit IDs.")
+            self.voice = True
+        elif self.provider == "vapi":
             if self.agent_id or ((self.assistant_id or self.squad_id) and not self.org_id):
                 raise ValueError("Explicit Vapi target IDs require an organization.")
         elif self.org_id or self.assistant_id or self.squad_id:
@@ -377,7 +430,31 @@ class Account(AccountRef):
 
     async def discover(self):
         key = self.key.get_secret_value()
-        host = "https://api.vapi.ai" if self.provider == "vapi" else "https://api.retellai.com"
+        if self.provider == "openai-realtime":
+            from .model_catalog import realtime_models
+
+            listing = await realtime_models(self.key)
+            if not any(row["id"] == self.model for row in listing["models"]):
+                raise ValueError(
+                    "This key cannot list the selected Realtime model. Check model access."
+                )
+            return self, [
+                CatalogEntry(
+                    kind="model",
+                    id=digest([self.model, self.output_voice])[:24],
+                    name=self.model,
+                )
+            ]
+        host = {
+            "vapi": "https://api.vapi.ai",
+            "retell": "https://api.retellai.com",
+            "elevenlabs": "https://api.elevenlabs.io",
+        }[self.provider]
+        headers = (
+            {"xi-api-key": key}
+            if self.provider == "elevenlabs"
+            else {"Authorization": f"Bearer {key}"}
+        )
         items = {}
         org = self.org_id
         try:
@@ -385,7 +462,7 @@ class Account(AccountRef):
                 asyncio.timeout(30),
                 httpx.AsyncClient(
                     base_url=host,
-                    headers={"Authorization": f"Bearer {key}"},
+                    headers=headers,
                     trust_env=False,
                     follow_redirects=False,
                 ) as client,
@@ -393,15 +470,20 @@ class Account(AccountRef):
                 kinds = ["assistant", "squad"]
                 if self.provider == "retell":
                     kinds = ["agent", "voice_agent"] if self.voice else ["agent"]
+                elif self.provider == "elevenlabs":
+                    kinds = ["voice_agent"]
                 for kind in kinds:
-                    rows = (
-                        _retell_catalog(client, "voice" if kind == "voice_agent" else "chat")
-                        if self.provider == "retell"
-                        else _vapi_catalog(client, kind)
-                    )
+                    if self.provider == "elevenlabs":
+                        rows = _elevenlabs_catalog(client)
+                    elif self.provider == "retell":
+                        rows = _retell_catalog(client, "voice" if kind == "voice_agent" else "chat")
+                    else:
+                        rows = _vapi_catalog(client, kind)
                     async for row in rows:
                         if self.provider == "retell":
                             id, label = row["agent_id"], row.get("agent_name")
+                        elif self.provider == "elevenlabs":
+                            id, label = row["agent_id"], row.get("name")
                         else:
                             id, label = row["id"], row.get("name")
                             actual = row["orgId"]

@@ -27,7 +27,7 @@ from .cases import (
 from .integrations import Integration, IntegrationConnection, IntegrationRef
 from .model_catalog import list_models
 from .plugins import discover
-from .providers import KEY_ROLE, Account, AccountRef
+from .providers import KEY_ROLE, Account, AccountRef, RealtimeLookup
 from .schema import Name, Schema, Text
 from .storage import set_keychain_prompt
 from .traces import TRACE_LIMIT, TraceId, read_trace
@@ -367,6 +367,10 @@ def create_app(root: Path, *, created_key=None, port=None, expected_id=None):
         result = w.change_integration(await account_body(request, IntegrationRef))
         await w.prepare_speech()
         return result
+
+    @app.post("/api/accounts/realtime-models")
+    async def realtime_models(request: Request):
+        return await w.realtime_models(await account_body(request, RealtimeLookup))
 
     @app.post("/api/accounts")
     async def save_account(request: Request):
