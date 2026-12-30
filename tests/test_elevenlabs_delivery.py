@@ -749,15 +749,52 @@ def test_webhook_schema_names_round_trip_separately_from_assigned_urls(lab, fiel
             del param[key]
         assert not provider.writes
         updated = {**tool, "description": "Updated description"}
-        put(root, file, json.dumps(updated))
+        if field != "path_params_schema":
+            fields["property_kind"] = {"type": "array", "items": {"type": "string"}}
+        authored_tool = deepcopy(updated)
+        native = authored_tool["api_schema"][field]
+        if field != "path_params_schema":
+            native["properties"]["property_kind"]["property_kind"] = "array"
+        if field in ("request_body_schema", "response_body_schema"):
+            native["property_kind"] = "object"
+        put(root, file, json.dumps(authored_tool))
         commit(root)
         apply(api, preview(api, kind="tools")[0])
-        assert provider.writes[0][3] == {"tool_config": updated}
+        provider.resources["tools"]["tool_one"] = deepcopy(updated)
         remote = provider.resources["tools"]["tool_one"]["api_schema"][field]
         remote_fields = remote if field == "path_params_schema" else remote["properties"]
         remote_fields["extra"] = {"type": "string"}
         assert "Unexpected result" in post(api, "reconcile").text
         del remote_fields["extra"]
+        apply(api, preview(api, "reconcile")[0])
+        assert provider.writes[0][3] == {"tool_config": updated}
+        assert not preview(api, kind="tools")[1]["preview_revision"]
+        assert not preview(api, "pull", kind="tools")[1]["files"]
+        assert json.loads((root / file).read_text()) == authored_tool
+
+
+def test_client_schema_keeps_literal_property_kind_and_rejects_conflicting_type(lab):
+    root, provider = lab
+    authored(root)
+    parameters = {
+        "type": "object",
+        "property_kind": "array",
+        "properties": {
+            "context": {"type": "object", "constant_value": {"property_kind": "fixture"}}
+        },
+    }
+    file = "tool_configs/ticket.json"
+    put(root, file, json.dumps({**TOOL, "parameters": parameters}))
+    commit(root)
+    with client(root) as api:
+        assert post(api, "deploy", kind="tools").status_code == 422
+        assert not provider.writes
+        parameters["property_kind"] = "object"
+        put(root, file, json.dumps({**TOOL, "parameters": parameters}))
+        commit(root)
+        apply(api, preview(api, kind="tools")[0])
+        del parameters["property_kind"]
+        assert provider.writes[0][3]["tool_config"]["parameters"] == parameters
         apply(api, preview(api, "reconcile")[0])
 
 

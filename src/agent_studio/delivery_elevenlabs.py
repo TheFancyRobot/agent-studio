@@ -56,6 +56,21 @@ def unpack(kind, item):
     return {k: v for k, v in item.items() if k in AGENT_FIELDS and v is not None}
 
 
+def normalize_schema(schema):
+    # The CLI accepts property_kind on objects and arrays. The API returns only type.
+    if not isinstance(schema, dict):
+        return
+    if "property_kind" in schema:
+        kind = schema.pop("property_kind")
+        if kind not in ("array", "object") or schema.setdefault("type", kind) != kind:
+            raise ValueError("Match property_kind to the ElevenLabs tool parameter type.")
+    for child in (schema.get("properties") or {}).values():
+        normalize_schema(child)
+    normalize_schema(schema.get("items"))
+    for child in schema.get("any_of") or []:
+        normalize_schema(child)
+
+
 def normalize(kind, data, row):
     data = data.copy()
     if kind == "agents":
@@ -82,8 +97,13 @@ def normalize(kind, data, row):
             and data.setdefault("type", row["registry_type"]) != row["registry_type"]
         ):
             raise ValueError(f"Match the type recorded in {kind}.json.")
-        if kind == "tools" and data.get("type") not in TOOL_TYPES:
-            raise ValueError("Use an ElevenLabs client or webhook tool.")
+        if kind == "tools":
+            if data.get("type") not in TOOL_TYPES:
+                raise ValueError("Use an ElevenLabs client or webhook tool.")
+            normalize_schema(data.get("parameters"))
+            api = data.get("api_schema") or {}
+            for key in ("query_params_schema", "request_body_schema", "response_body_schema"):
+                normalize_schema(api.get(key))
     return data
 
 
