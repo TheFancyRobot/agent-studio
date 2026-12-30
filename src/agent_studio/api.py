@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import Field, SecretStr, ValidationError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import checkouts, git_actions, provider_files, transcription, workspace_git
+from . import checkouts, git_actions, git_remote, provider_files, transcription, workspace_git
 from .cases import (
     CaseRevision,
     Curation,
@@ -150,7 +150,9 @@ class Turn(Schema):
     text: Text | None
 
 
-def create_app(root: Path, *, created_key=None, port=None, expected_id=None):
+def create_app(root: Path, *, created_key=None, port=None, expected_id=None, remote_name=None):
+    remote = git_remote.bind(root.resolve(), remote_name)
+    transfer = asyncio.Lock()
     w = Workspace(root, created_key=created_key, expected_id=expected_id)
 
     @asynccontextmanager
@@ -232,7 +234,17 @@ def create_app(root: Path, *, created_key=None, port=None, expected_id=None):
 
     @app.get("/api/git")
     def git_status():
-        return workspace_git.status(w)
+        return {**workspace_git.status(w), "remote": remote}
+
+    @app.post("/api/git/fetch")
+    async def fetch_branch(body: git_remote.Fetch):
+        async with transfer:
+            return await git_remote.exchange(w, remote, body)
+
+    @app.post("/api/git/transfer")
+    async def transfer_branch(body: git_remote.Transfer):
+        async with transfer:
+            return await git_remote.exchange(w, remote, body)
 
     @app.get("/api/git/diff")
     def git_diff(path: str, revision: str):

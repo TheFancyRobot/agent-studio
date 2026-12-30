@@ -1,0 +1,240 @@
+import os
+import subprocess
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from agent_studio import checkouts, git_remote
+from agent_studio.api import create_app
+from agent_studio.workspace import init
+
+
+def git(root, *args):
+    return checkouts.git(root, *args).decode().strip()
+
+
+def write(root, path, text="example"):
+    (root / path).write_text(text)
+    git(root, "add", "-f", "--", path)
+    git(root, "commit", "-qm", "change " + path)
+
+
+def author(root):
+    git(root, "config", "user.name", "Test author")
+    git(root, "config", "user.email", "studio@example.invalid")
+    git(root, "config", "commit.gpgsign", "false")
+
+
+@pytest.fixture
+def pair(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    local, bare, other = (tmp_path / name for name in ("working tree", "bare remote", "other"))
+    checkouts.initialize(local)
+    author(local)
+    init(local, plaintext=True, split=True)
+    git(local, "add", "-A")
+    git(local, "commit", "-qm", "initial")
+    git(local, "branch", "-M", "trunk")
+    git(tmp_path, "init", "--template=", "--bare", "-b", "trunk", str(bare))
+    git(local, "remote", "add", "origin", str(bare))
+    git(local, "push", "-qu", "origin", "trunk")
+    git_remote.clone(str(bare), other, "trunk")
+    author(other)
+    return local, bare, other
+
+
+def client(root, remote="origin"):
+    return TestClient(create_app(root, remote_name=remote), base_url="http://127.0.0.1")
+
+
+def status(api):
+    return api.get("/api/git").raise_for_status().json()
+
+
+def fetch(api):
+    return api.post("/api/git/fetch", json={"revision": status(api)["revision"]})
+
+
+def transfer(api, plan, **changes):
+    body = {k: plan[k] for k in ("revision", "preview_revision", "action")}
+    return api.post("/api/git/transfer", json={**body, **changes})
+
+
+def test_pull_and_push_advance_only_the_reviewed_branch(pair):
+    root, bare, other = pair
+    write(other, "from upstream")
+    git(other, "push")
+    with client(root) as api:
+        assert status(api)["remote"] == {"name": "origin", "url": str(bare)}
+        plan = fetch(api).raise_for_status().json()
+        assert plan["action"] == "pull" and plan["paths"] == ["from upstream"]
+        assert plan["behind"] == 1 and status(api)["behind"] == 1
+        assert not (root / "from upstream").exists()
+        assert transfer(api, plan, action="push").status_code == 422
+        transfer(api, plan).raise_for_status()
+        assert (root / "from upstream").read_text() == "example"
+        assert status(api)["commit"] == plan["remote"]
+        assert transfer(api, plan).status_code == 422
+        assert fetch(api).json()["action"] is None
+        write(root, "outgoing")
+        git(root, "tag", "-a", "-m", "private tag", "local")
+        git(root, "config", "push.followTags", "true")
+        (root / "still local").write_text("draft")
+        git(root, "add", "still local")
+        plan = fetch(api).raise_for_status().json()
+        assert plan["action"] == "push" and plan["paths"] == ["outgoing"]
+        transfer(api, plan).raise_for_status()
+        assert git(bare, "rev-parse", "trunk") == plan["local"]
+        assert not git(bare, "tag")
+        assert git(root, "diff", "--cached", "--name-only") == "still local"
+        assert git(bare, "show", "trunk:outgoing") == "example"
+
+
+def test_new_branch_and_concurrent_remote_creation(pair, monkeypatch):
+    root, bare, other = pair
+    git(root, "switch", "-qc", "feature/topic")
+    write(root, "topic")
+    with client(root) as api:
+        plan = fetch(api).raise_for_status().json()
+        assert not plan["remote"] and plan["action"] == "push"
+
+        def race(folder, *args, **kwargs):
+            if args[0] == "push":
+                write(other, "remote-only")
+                git(other, "push", "origin", "HEAD:refs/heads/feature/topic")
+            return checkouts.git(folder, *args, **kwargs)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(git_remote, "git", race)
+            assert transfer(api, plan).status_code == 422
+        assert git(bare, "rev-parse", "feature/topic") == git(other, "rev-parse", "HEAD")
+        divergent = fetch(api).json()
+        assert divergent["action"] is None and divergent["ahead"] == divergent["behind"] == 1
+        assert transfer(api, divergent, action="pull").status_code == 422
+        git(root, "switch", "-qc", "another")
+        plan = fetch(api).json()
+        transfer(api, plan).raise_for_status()
+        assert git(bare, "rev-parse", "another") == plan["local"]
+        assert git(bare, "rev-parse", "trunk") != plan["local"]
+
+
+def test_dirty_or_stale_pull_never_discards_changes(pair):
+    root, _, other = pair
+    write(other, "remote")
+    git(other, "push")
+    original = git(root, "rev-parse", "HEAD")
+    with client(root) as api:
+        first = fetch(api).json()
+        (root / "local").write_text("unsaved")
+        assert transfer(api, first).status_code == 422
+        assert transfer(api, fetch(api).json()).status_code == 422
+        assert (root / "local").read_text() == "unsaved"
+        (root / "local").unlink()
+        write(other, "next")
+        git(other, "push")
+        assert transfer(api, first).status_code == 422
+        current = fetch(api).json()
+        assert current["behind"] == 2
+        assert transfer(api, current, preview_revision="stale").status_code == 422
+        assert git(root, "rev-parse", "HEAD") == original
+    with client(root) as api:
+        assert transfer(api, current).status_code == 422
+        write(other, "studio.config.yml", "broken: [")
+        git(other, "push")
+        assert transfer(api, fetch(api).json()).status_code == 422
+        assert git(root, "rev-parse", "HEAD") == original
+
+
+def test_remote_opt_in_name_destination_and_hook_guards(pair):
+    root, bare, other = pair
+    with client(root, None) as api:
+        assert status(api)["remote"] is None and fetch(api).status_code == 422
+        result = api.post(
+            "/api/git/fetch", json={"revision": status(api)["revision"], "url": str(bare)}
+        )
+        assert result.status_code == 422
+    write(root, "outgoing")
+    with client(root) as api:
+        plan = fetch(api).json()
+        git(root, "remote", "set-url", "origin", str(other))
+        assert transfer(api, plan).status_code == 422
+        git(root, "remote", "set-url", "origin", str(bare))
+        git(root, "remote", "set-url", "--add", "--push", "origin", str(other))
+        assert fetch(api).status_code == 422
+        git(root, "config", "--unset", "remote.origin.pushurl")
+        hook = root / ".git/hooks/pre-push"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text("#!/bin/sh\ntouch ran\n")
+        hook.chmod(0o755)
+        assert transfer(api, plan).status_code == 422
+        assert not (root / "ran").exists()
+        assert git(bare, "rev-parse", "trunk") == plan["remote"]
+
+
+@pytest.mark.parametrize("name", [".env", ".agent-studio", "token.pem"])
+def test_no_transfer_of_private_history_even_after_deletion(pair, name):
+    root, bare, _ = pair
+    write(root, name)
+    git(root, "rm", name)
+    git(root, "commit", "-qm", "remove")
+    before = git(bare, "rev-parse", "trunk")
+    with client(root) as api:
+        response = fetch(api)
+        assert response.status_code == 422 and "private" in response.text
+    assert git(bare, "rev-parse", "trunk") == before
+
+
+def test_clone_existing_repo_protects_files_and_ignores_local_hooks(pair):
+    local, bare, other = pair
+    target = local.parent / "duplicate"
+    result = subprocess.run(
+        [str(Path(".venv/bin/ags").resolve()), "workspace", "clone", str(bare), str(target)],
+        check=False,
+        capture_output=True,
+        text=True,
+        env={**os.environ, "GIT_DIR": "irrelevant"},
+    )
+    assert result.returncode == 0, result.stderr
+    assert "trunk" in result.stdout and (target / "studio.config.yml").is_file()
+    assert checkouts.identity_of(target) != checkouts.identity_of(local)
+    assert not git(target, "status", "--porcelain")
+    with pytest.raises(ValueError, match="new directory"):
+        git_remote.clone(str(bare), target)
+    write(other, ".agent-studio")
+    git(other, "push")
+    blocked = target.parent / "blocked"
+    with pytest.raises(ValueError, match="private evidence"):
+        git_remote.clone(str(bare), blocked)
+    assert not blocked.exists()
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://token@example.org/repo",
+        "https://example.org/repo?token=secret",
+        "ssh://user:pass@example.org/repo",
+        "ext::bad",
+        "-oProxyCommand=unsafe",
+        "http://example.org/repo",
+        "url\nother",
+        "../local",
+        "file:///tmp/repo",
+    ],
+)
+def test_untrusted_url_never_echoed_or_passed_to_git(url):
+    with pytest.raises(ValueError) as exc:
+        git_remote.protocol(url)
+    assert url not in str(exc.value)
+
+
+def test_supported_transports_and_masked_credential_errors(pair):
+    assert git_remote.protocol("git@example.org:work/project.git") == "ssh"
+    assert git_remote.protocol("ssh://git@example.org:22/work/project.git") == "ssh"
+    assert git_remote.protocol("https://example.org/work/project.git") == "https"
+    local, _, _ = pair
+    git(local, "remote", "set-url", "origin", "https://private-token@example.org/work.git")
+    with pytest.raises(ValueError) as exc:
+        client(local)
+    assert "private-token" not in str(exc.value)

@@ -14,12 +14,15 @@ from uuid import uuid4
 from .startup import _user_directory, check_directory, data_home
 
 
-def git(root, *args, public=False, index=None, data=None):
+def git(root, *args, public=False, index=None, data=None, transport=None):
     # Git must use this checkout, not the parent process's repository or index.
     env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "STUDIO_"))}
     env.update(GIT_NO_LAZY_FETCH="1", GIT_TERMINAL_PROMPT="0")
     if index is not None:
         env["GIT_INDEX_FILE"] = os.fspath(index)
+    if transport:
+        env.update(GIT_ALLOW_PROTOCOL=transport)
+        args = ("-c", "http.followRedirects=false", "-c", "submodule.recurse=false", *args)
     if public:
         env.update(
             GIT_CONFIG_GLOBAL=os.devnull,
@@ -34,13 +37,19 @@ def git(root, *args, public=False, index=None, data=None):
             input=data,
             env=env,
             stderr=subprocess.DEVNULL,
-            timeout=90 if public else 15,
+            timeout=90 if public or transport else 15,
         )
     except FileNotFoundError:
         raise ValueError("Install Git to use a repository workspace.") from None
     except subprocess.TimeoutExpired:
+        if transport:
+            raise ValueError("Git timed out. Check the remote branch before retrying.") from None
         raise ValueError("Git took too long. Review this checkout in your Git client.") from None
     except subprocess.CalledProcessError:
+        if transport:
+            raise ValueError(
+                "Check the destination, Git credentials and remote history before retrying."
+            ) from None
         raise ValueError(
             "Cannot use this checkout. Check Git access and the repository root."
         ) from None

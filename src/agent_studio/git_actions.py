@@ -369,14 +369,20 @@ def switch(workspace, body):
             "--",
             name,
         )
+    verify_checkout(workspace, name, body.target or state["commit"], validate=bool(body.target))
+    return {"branch": name}
+
+
+def verify_checkout(workspace, branch, oid, *, validate=True):
     after = status(workspace)
-    if after["branch"] != name or after["commit"] != (body.target or state["commit"]):
-        raise ValueError("The branch changed during the switch. Check git status and git log.")
-    if body.target:
+    if after["branch"] != branch or after["commit"] != oid:
+        raise ValueError(
+            "The branch changed during the switch or pull. Check git status and git log."
+        )
+    if validate:
         try:
-            parse(read_checkout(root))
+            parse(read_checkout(workspace.path.parent))
         except (OSError, ValueError):
             raise ValueError(
-                "The branch switched but the project is invalid. Inspect the checkout in your Git client."
+                "Git updated the checkout but the project is invalid. Inspect it in your Git client."
             ) from None
-    return {"branch": name}

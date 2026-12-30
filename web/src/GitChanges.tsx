@@ -14,6 +14,7 @@ type Change = {
 };
 type Status = {
   branch: string | null;
+  remote: { name: string; url: string } | null;
   commit: string | null;
   upstream: string | null;
   ahead: number | null;
@@ -36,7 +37,7 @@ type Actions = {
   draftRef: Ref<WorkspaceDraft>;
   done: (message: string) => void;
 };
-type Selection = Change | "Commit files" | "Branches";
+type Selection = Change | "Commit files" | "Branches" | "Remote";
 export function GitChanges({ query, ...actions }: { query: string } & Actions) {
   const { data, error } = useFileData<Status>("git");
   const [selected, select] = useState<Selection>();
@@ -81,7 +82,21 @@ export function GitChanges({ query, ...actions }: { query: string } & Actions) {
         >
           Commit files
         </button>
+        {data.remote && (
+          <button
+            className="btn btn-sm"
+            onClick={() => select("Remote")}
+            disabled={!data.branch || !data.commit || !!data.conflicts}
+          >
+            Remote
+          </button>
+        )}
       </div>
+      {!data.remote && (
+        <p className="muted text-sm">
+          To fetch, pull or push, reopen with <code>--git-remote NAME</code>.
+        </p>
+      )}
       {!data.branch && (
         <p className="muted">Create a branch before committing.</p>
       )}
@@ -229,6 +244,123 @@ function Review({
   );
 }
 
+type Comparison = {
+  revision: string;
+  preview_revision: string;
+  action: "pull" | "push" | null;
+  local: string;
+  remote: string | null;
+  paths: string[];
+  ahead: number;
+  behind: number;
+};
+
+function Remote({
+  state,
+  plan,
+  apply,
+}: {
+  state: Status;
+  plan?: Comparison;
+  apply: Apply;
+}) {
+  const dirty = !!(state.files.length || state.hidden);
+  return (
+    <div className="p-4 space-y-4 wrap-anywhere">
+      <h3>
+        {state.remote?.name} · {state.branch}
+      </h3>
+      <p className="font-mono text-sm">{state.remote?.url}</p>
+      {!plan && (
+        <p className="muted">
+          Fetch checks this branch with your Git credentials. It leaves working
+          files in place.
+        </p>
+      )}
+      <button
+        className="btn"
+        onClick={() =>
+          apply("fetch", { revision: plan?.revision ?? state.revision }, "")
+        }
+      >
+        Fetch branch
+      </button>
+      {plan && (
+        <>
+          <h3 role="status">
+            {plan.ahead} ahead · {plan.behind} behind
+          </h3>
+          <p>
+            Local <code>{plan.local}</code>
+          </p>
+          <p>
+            Remote <code>{plan.remote ?? "New branch"}</code>
+          </p>
+          {!plan.action ? (
+            <p>
+              {plan.ahead
+                ? "History diverged. Reconcile the branches in your Git client and refresh."
+                : "The branches match."}
+            </p>
+          ) : (
+            <>
+              <details open>
+                <summary className="cursor-pointer">
+                  Paths in these commits ({plan.paths.length})
+                </summary>
+                <ul
+                  className="max-h-52 overflow-auto font-mono text-sm"
+                  tabIndex={0}
+                  aria-label="Changed paths"
+                >
+                  {plan.paths.map((path) => (
+                    <li key={path}>{path}</li>
+                  ))}
+                </ul>
+              </details>
+              {plan.action === "pull" ? (
+                <p>
+                  {dirty
+                    ? "Commit or move pending changes, then refresh."
+                    : "Pull advances this branch and updates the checkout. No automatic stash or conflict resolution."}
+                </p>
+              ) : (
+                <p>
+                  Push sends these commits only. Check their history for
+                  secrets. The remote may run CI or deploy.
+                </p>
+              )}
+              <button
+                className="btn btn-primary"
+                disabled={dirty && plan.action === "pull"}
+                onClick={() =>
+                  apply(
+                    "transfer",
+                    {
+                      action: plan.action,
+                      revision: plan.revision,
+                      preview_revision: plan.preview_revision,
+                    },
+                    plan.action === "pull"
+                      ? "Pulled through "
+                      : "Pushed through ",
+                  )
+                }
+              >
+                {plan.action === "pull"
+                  ? "Pull branch"
+                  : plan.remote
+                    ? "Push branch"
+                    : "Publish branch"}
+              </button>
+            </>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
 type CommitPreview = {
   files: { path: string; diff: string; modes: string[] }[];
   preview_revision: string;
@@ -249,6 +381,7 @@ function GitDialog({
   const [text, write] = useState("");
   const [paths, choose] = useState<string[]>([]);
   const [preview, review] = useState<CommitPreview>();
+  const [plan, compare] = useState<Comparison>();
   const { revision, branch } = state;
   const branches = useFileData<Record<string, string>>(
     selection === "Branches" ? "git/branches" : "",
@@ -263,13 +396,16 @@ function GitDialog({
     wait(true);
     fail("");
     try {
-      if (path === "commit/preview") {
+      if (path === "fetch") {
+        compare(await api<Comparison>("git/fetch", body));
+      } else if (path === "commit/preview") {
         review(await api<CommitPreview>("git/" + path, body));
       } else {
         const result = await api<{ commit?: string }>("git/" + path, body);
         done(message + (result.commit?.slice(0, 9) ?? ""));
       }
     } catch (e) {
+      compare(undefined);
       fail((e as Error).message);
     } finally {
       wait(false);
@@ -293,6 +429,8 @@ function GitDialog({
       <fieldset disabled={busy} className="min-w-0">
         {typeof selection !== "string" ? (
           <Review file={selection} revision={revision} apply={apply} />
+        ) : selection === "Remote" ? (
+          <Remote state={state} plan={plan} apply={apply} />
         ) : selection === "Branches" ? (
           <div className="p-4 space-y-4 wrap-anywhere">
             <p>

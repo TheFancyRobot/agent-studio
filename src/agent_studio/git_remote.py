@@ -1,0 +1,287 @@
+"""One operator-selected Git remote. Only exchange the current branch."""
+
+import asyncio
+import os
+import re
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from typing import Literal
+from urllib.parse import urlsplit
+
+from .checkouts import git, repository
+from .git_actions import (
+    CommitTree,
+    check_filters,
+    check_hooks,
+    ready,
+    supported_branch,
+    validate_target,
+    verify_checkout,
+)
+from .schema import Schema, digest
+from .workspace_git import STALE, checkout
+from .worktree import path_key
+
+
+class Fetch(Schema):
+    revision: str
+
+
+class Transfer(Fetch):
+    action: Literal["pull", "push"]
+    preview_revision: str
+
+
+def protocol(url):
+    invalid = "Use an absolute path or a credential-free HTTPS or SSH Git URL."
+    if not url or not url.isprintable() or len(url) > 2048:
+        raise ValueError(invalid)
+    if Path(url).is_absolute():
+        return "file"
+    if any(c.isspace() or c in "?#\\" for c in url):
+        raise ValueError(invalid)
+    if re.fullmatch(r"(?:[\w.]+@)?[\w][\w.-]*:[\w./~-]+", url) and "://" not in url:
+        return "ssh"
+    try:
+        parts = urlsplit(url)
+        if (
+            parts.scheme in ("ssh", "https")
+            and parts.hostname
+            and parts.path
+            and not parts.hostname.startswith("-")
+            and parts.password is None
+            and (
+                parts.username is None
+                or parts.scheme == "ssh"
+                and re.fullmatch(r"[\w.]+", parts.username)
+            )
+            and parts.port != 0
+        ):
+            return parts.scheme
+    except ValueError:
+        pass
+    raise ValueError(invalid)
+
+
+def clone(url, destination, branch=None):
+    transport = protocol(url)
+    destination = destination.absolute()
+    parent = destination.parent.resolve(strict=True)
+    if os.path.lexists(destination) or repository(parent):
+        raise ValueError("Choose a new directory outside any Git checkout.")
+    args = []
+    if branch is not None:
+        if not supported_branch(branch):
+            raise ValueError("Specify a valid Git branch.")
+        git(parent, "check-ref-format", "refs/heads/" + branch)
+        args = ["--branch", branch]
+    with TemporaryDirectory(dir=parent) as folder:
+        root = Path(folder) / "checkout"
+        git(
+            parent,
+            "clone",
+            "--no-local",
+            "--no-checkout",
+            "--template=",
+            "--no-recurse-submodules",
+            *args,
+            "--",
+            url,
+            str(root),
+            transport=transport,
+        )
+        head = git(root, "symbolic-ref", "--short", "HEAD").decode().strip()
+        if git(root, "for-each-ref", "--count=1", "refs/heads/"):
+            tree = CommitTree(root, "HEAD")
+            check_hooks(root, "post-index-change")
+            check_filters(root, "HEAD", tree.entries)
+            git(root, "read-tree", "-m", "-u", "HEAD")
+        elif git(root, "for-each-ref", "--count=1", "refs/remotes/"):
+            raise ValueError("The default branch is unavailable. Specify --branch.")
+        destination.mkdir(mode=0o700)
+        root.rename(destination)
+    return {"checkout": str(destination), "branch": head}
+
+
+def bind(root, name):
+    if name is None:
+        return None
+    if not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,79}", name):
+        raise ValueError("Specify a simple configured Git remote name.")
+    git(root, "check-ref-format", f"refs/remotes/{name}/branch")
+    fetch = git(root, "remote", "get-url", "--all", name)
+    push = git(root, "remote", "get-url", "--push", "--all", name)
+    if (
+        fetch != push
+        or fetch.count(b"\n") != 1
+        or git(root, "config", "--bool", "--default", "false", f"remote.{name}.mirror").strip()
+        == b"true"
+    ):
+        raise ValueError("Select one non-mirror remote with a single shared fetch and push URL.")
+    url = fetch.removesuffix(b"\n").decode()
+    protocol(url)
+    return {"name": name, "url": url}
+
+
+def _tip(root, remote, ref):
+    if bind(root, remote["name"]) != remote:
+        raise ValueError("Remote settings changed. Check the URL and reopen this checkout.")
+    output = git(
+        root,
+        "ls-remote",
+        "--heads",
+        "--refs",
+        "--",
+        remote["name"],
+        ref,
+        transport=protocol(remote["url"]),
+    )
+    for line in output.split(b"\n"):
+        oid, _, branch = line.partition(b"\t")
+        if branch == ref.encode() and re.fullmatch(rb"[0-9a-f]{40}|[0-9a-f]{64}", oid):
+            return oid.decode()
+    if output:
+        raise ValueError("Unexpected Git response. Inspect the remote in your Git client.")
+    return None
+
+
+def _changes(root, revs):
+    # Check the complete outgoing history, including files removed in a later commit.
+    raw = git(
+        root, "log", "--format=", "--name-only", "--no-renames", "-m", "--root", "-z", revs, "--"
+    )
+    if len(raw) > 8_000_000:
+        raise ValueError("Review this large transfer in your Git client.")
+    paths = sorted({os.fsdecode(p) for p in raw.split(b"\0") if p})
+    for path in paths:
+        if not path.isprintable() or any(
+            part in (".agent-studio", ".agent-studio-staging", ".env")
+            or part.startswith(".env.")
+            and part != ".env.example"
+            or part.endswith((".key", ".pem", ".pfx", ".p12"))
+            for part in map(path_key, Path(path).parts)
+        ):
+            raise ValueError(
+                "History contains private or unsupported paths. Inspect it in your Git client."
+            )
+    if len(paths) > 500:
+        raise ValueError("Review more than 500 changed paths in your Git client.")
+    return paths
+
+
+def _compare(root, remote, local, branch):
+    ref = "refs/heads/" + branch
+    tracking = "refs/remotes/" + remote["name"] + "/" + branch
+    if branch == "HEAD" or git(root, "for-each-ref", "--format=%(symref)", tracking).strip():
+        raise ValueError("Use a regular remote branch.")
+    if (
+        git(root, "rev-parse", "--is-shallow-repository").strip() == b"true"
+        or git(root, "for-each-ref", "--count=1", "refs/replace/")
+        or (
+            root / os.fsdecode(git(root, "rev-parse", "--git-path", "info/grafts").rstrip(b"\n"))
+        ).exists()
+    ):
+        raise ValueError("Use a complete Git history without grafts or replacement objects.")
+    tip = _tip(root, remote, ref)
+    if tip:
+        git(
+            root,
+            "fetch",
+            "--no-tags",
+            "--no-prune",
+            "--no-recurse-submodules",
+            "--no-write-fetch-head",
+            "--refmap=",
+            "--",
+            remote["name"],
+            ref + ":" + tracking,
+            transport=protocol(remote["url"]),
+        )
+        if git(root, "rev-parse", "--verify", tracking).strip() != tip.encode():
+            raise ValueError(STALE)
+        ahead, behind = map(
+            int, git(root, "rev-list", "--left-right", "--count", local + "..." + tip, "--").split()
+        )
+    else:
+        ahead, behind = int(git(root, "rev-list", "--count", local, "--")), 0
+    action = None
+    paths = []
+    if ahead and not behind:
+        action = "push"
+        paths = _changes(root, tip + ".." + local if tip else local)
+    if behind and not ahead:
+        action = "pull"
+        paths = _changes(root, local + ".." + tip)
+    return {
+        "local": local,
+        "remote": tip,
+        "ahead": ahead,
+        "behind": behind,
+        "action": action,
+        "paths": paths,
+    }
+
+
+async def exchange(workspace, remote, body):
+    if not remote:
+        raise ValueError("Reopen the checkout with --git-remote NAME to enable transfers.")
+    root = checkout(workspace)
+    state = ready(workspace, body.revision)
+    branch, local = state["branch"], state["commit"]
+    if not local or not supported_branch(branch):
+        raise ValueError("Choose a local branch with a commit.")
+    check_hooks(root, "reference-transaction", "post-fetch", "pre-auto-gc")
+    result = await asyncio.to_thread(_compare, root, remote, local, branch)
+    # Fetch may legitimately change the upstream counts in status.
+    latest = ready(workspace, None)
+    if (
+        latest["branch"] != branch
+        or latest["commit"] != local
+        or bind(root, remote["name"]) != remote
+    ):
+        raise ValueError(STALE)
+    token = digest([workspace.preview_session, remote, branch, result])
+    if not isinstance(body, Transfer):
+        return {**result, "revision": latest["revision"], "preview_revision": token}
+    if result["action"] != body.action or body.preview_revision != token:
+        raise ValueError(STALE)
+    ref = "refs/heads/" + branch
+    tip = result["remote"]
+    if body.action == "pull":
+        if latest["files"] or latest["hidden"]:
+            raise ValueError("Commit or move pending changes before pulling.")
+        check_hooks(root, "post-merge", "pre-merge-commit", "post-index-change")
+        validate_target(root, tip)
+        ready(workspace, latest["revision"])
+        git(
+            root,
+            "-c",
+            "submodule.recurse=false",
+            "merge",
+            "--ff-only",
+            "--no-autostash",
+            "--no-overwrite-ignore",
+            "--no-edit",
+            "--no-stat",
+            tip,
+        )
+        verify_checkout(workspace, branch, tip)
+        return {"commit": tip}
+    check_hooks(root, "pre-push")
+    # The explicit lease checks the reviewed tip atomically, including an absent branch.
+    # Only an ancestor proved by the fresh comparison above may be advanced.
+    if tip:
+        git(root, "merge-base", "--is-ancestor", tip, local)
+    await asyncio.to_thread(
+        git,
+        root,
+        "push",
+        "--no-follow-tags",
+        "--recurse-submodules=no",
+        "--force-with-lease=" + ref + ":" + (tip or ""),
+        "--",
+        remote["name"],
+        local + ":" + ref,
+        transport=protocol(remote["url"]),
+    )
+    return {"commit": local}
