@@ -39,7 +39,7 @@ type Actions = {
 };
 type Selection = Change | "Commit files" | "Branches" | "Remote";
 export function GitChanges({ query, ...actions }: { query: string } & Actions) {
-  const { data, error } = useFileData<Status>("git");
+  const { data, error, setData } = useFileData<Status>("git");
   const [selected, select] = useState<Selection>();
   if (error) return <FormResult role="alert">{error}</FormResult>;
   if (!data) return <FormResult>Reading Git status…</FormResult>;
@@ -152,6 +152,7 @@ export function GitChanges({ query, ...actions }: { query: string } & Actions) {
         <GitDialog
           selection={selected}
           state={data}
+          setStatus={setData}
           close={() => select(undefined)}
           {...actions}
         />
@@ -277,12 +278,7 @@ function Remote({
           files in place.
         </p>
       )}
-      <button
-        className="btn"
-        onClick={() =>
-          apply("fetch", { revision: plan?.revision ?? state.revision }, "")
-        }
-      >
+      <button className="btn" onClick={() => apply("fetch", undefined, "")}>
         Fetch branch
       </button>
       {plan && (
@@ -367,12 +363,14 @@ type CommitPreview = {
 };
 function GitDialog({
   state,
+  setStatus,
   selection,
   close,
   draftRef,
   done,
 }: Actions & {
   state: Status;
+  setStatus: (status: Status) => void;
   selection: Selection;
   close: () => void;
 }) {
@@ -392,12 +390,40 @@ function GitDialog({
     !!text || !!paths.length,
     "Discard unsaved Git changes in this form?",
   );
+  async function refreshStatus() {
+    const current = await api<Status>("git");
+    setStatus(current);
+    return current;
+  }
   async function apply(path: string, body: unknown, message: string) {
     wait(true);
     fail("");
     try {
       if (path === "fetch") {
-        compare(await api<Comparison>("git/fetch", body));
+        // A failed request may already have advanced the tracking ref.
+        const current = error ? await refreshStatus() : state;
+        if (
+          current.branch !== branch ||
+          current.commit !== state.commit ||
+          current.remote?.url !== state.remote?.url ||
+          current.remote?.name !== state.remote?.name
+        ) {
+          throw new Error(
+            "Git changed. Check the current branch and remote before fetching again.",
+          );
+        }
+        const result = await api<Comparison>("git/fetch", {
+          revision: current.revision,
+        });
+        if (
+          result.revision !== current.revision &&
+          (await refreshStatus()).revision !== result.revision
+        ) {
+          throw new Error(
+            "Git changed while fetching. Review the branch and fetch again.",
+          );
+        }
+        compare(result);
       } else if (path === "commit/preview") {
         review(await api<CommitPreview>("git/" + path, body));
       } else {
