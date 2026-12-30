@@ -13,6 +13,10 @@ for (const theme of ["Dark", "Light"]) {
       const button = (name: string) =>
         page.getByRole("button", { name, exact: true });
       const account = page.getByRole("region", { name: "Provider accounts" });
+      const fitsDialog = () =>
+        page
+          .getByRole("dialog")
+          .evaluate((e) => e.scrollWidth <= e.clientWidth);
       const provider = account.getByRole("combobox", {
         name: "Provider",
         exact: true,
@@ -115,6 +119,8 @@ for (const theme of ["Dark", "Light"]) {
       await expect(instructions).toHaveCount(0);
       await expect(account.getByRole("checkbox")).toHaveCount(0);
       await expect(account).toContainText("trigger agent tools");
+      await expect(account).toContainText("agent_response_complete");
+      expect(await fitsDialog()).toBe(true);
       await key.fill("sample-eleven");
       await button("Verify and save").press("Enter");
       await expect(account.getByText("1 target discovered")).toBeVisible();
@@ -135,11 +141,7 @@ for (const theme of ["Dark", "Light"]) {
       await models.press("Enter");
       await account.getByLabel("Model voice").selectOption("cedar");
       await instructions.fill("Fictional prompt.");
-      expect(
-        await page
-          .getByRole("dialog")
-          .evaluate((e) => e.scrollWidth <= e.clientWidth),
-      ).toBe(true);
+      expect(await fitsDialog()).toBe(true);
       await page.screenshot({
         path: "test-results/realtime-" + theme + ".png",
       });

@@ -63,4 +63,4 @@ If playback ends before the scheduled interruption or while an accepted live cli
 - **Turn failed.** Check whether the session ended or the provider rejected the request. Verify the recognizer separately. Check charges before launching again. A rejudge only uses the evidence already recorded.
 - **Unexpected answer.** Check the private instructions and selected speech profiles. Use [local recording](/agent-studio/guides/connect/#review-call-audio) with synthetic data to compare spoken and recognized answers.
 
-The automated checks use a local simulated server. Live Realtime verification remains open.
+The automated checks use a local simulated server. A separate live check used a saved `gpt-realtime-2.1-mini` profile with the `marin` voice. The caller asked the booking question first and Studio recognized the correct appointment time in the spoken reply. Live interruptions and longer conversations remain unverified.

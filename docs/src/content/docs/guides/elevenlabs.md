@@ -13,7 +13,7 @@ Opening a conversation can cost money, even if setup fails or no check passes. E
 
 ## Prepare a single test
 
-Use an isolated agent with **16 kHz PCM** input and output. In the agent’s [client events](https://elevenlabs.io/docs/eleven-agents/customization/events/client-events), enable `audio`, `interruption` and `agent_response_complete`. Studio checks the session audio formats before sending caller speech. It does not supply dynamic variables, configuration overrides or client tools.
+Use an isolated agent with **16 kHz PCM** input and output. In the agent’s [client events](https://elevenlabs.io/docs/eleven-agents/customization/events/client-events), enable `audio`, `interruption` and `agent_response_complete`. For a saved profile, Studio checks the agent before requesting a signed URL. If the agent reports its event list, it must include both `audio` and `agent_response_complete`. Studio checks the session audio formats before sending caller speech. It does not supply dynamic variables, configuration overrides or client tools.
 
 1. Start Studio with the voice extra. Under **Settings → Integrations**, configure [Caller voice and Reply transcription](/agent-studio/guides/speech-profiles/). The caller voice can be local even when the agent runs at ElevenLabs.
 2. In **Provider accounts**, choose **Add account → ElevenLabs Agents**. Enter a profile name such as `qa` and a key with permission to read the test agents and obtain signed conversation URLs. This key is separate from any speech profile.
@@ -57,4 +57,4 @@ Studio separates the greeting from graded turns. It transcribes received audio w
 - **Call ended during a turn.** Check provider errors, timeouts and client tool requests. A client tool request or a request for MCP approval ends the session without executing or approving the tool. Check provider activity and charges before deciding to run again.
 - **Wrong transcript.** Check the recording, speech language and recognizer. Rejudging reuses saved evidence. A fresh call incurs a new session.
 
-The automated checks use a local WebSocket agent, synthetic PCM and a simulated signing response. Live ElevenLabs verification remains open.
+The automated checks use a local WebSocket agent, synthetic PCM and a simulated signing response. A separate live check used a private test agent with no tools. Studio kept the greeting separate, recognized the spoken appointment time and passed the single-turn booking check. ElevenLabs confirmed the conversation ended. Live interruptions and longer conversations remain unverified.

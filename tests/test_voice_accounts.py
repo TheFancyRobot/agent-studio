@@ -258,6 +258,8 @@ async def test_elevenlabs_checks_current_opening(monkeypatch, opening, version):
         "asr": {"user_input_audio_format": "pcm_16000"},
         "tts": {"agent_output_audio_format": "pcm_16000"},
     }
+    if version:
+        config["conversation"] = {"client_events": ["audio", "agent_response_complete"]}
     agent = {"agent_id": selected, "conversation_config": config, "version_id": version}
     calls = []
 
@@ -308,7 +310,11 @@ async def test_elevenlabs_checks_current_opening(monkeypatch, opening, version):
     config["conversation"] = {"text_only": True}
     with pytest.raises(providers.HostedTargetError, match="text only"):
         await attempt().start()
-    config["conversation"]["text_only"] = False
+    for events in (["audio"], ["agent_response_complete"], "audio,agent_response_complete"):
+        config["conversation"] = {"client_events": events}
+        with pytest.raises(providers.HostedTargetError, match="client events"):
+            await attempt().start()
+    config["conversation"] = {"text_only": False}
     config["tts"]["agent_output_audio_format"] = "ulaw_8000"
     with pytest.raises(providers.HostedTargetError, match="16 kHz"):
         await attempt().start()

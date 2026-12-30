@@ -44,6 +44,16 @@ async def agent_settings(agent, key):
             raise TypeError
         if conversation.get("text_only", False) is not False:
             raise HostedTargetError("This ElevenLabs agent is text only. Select a voice agent.")
+        if "client_events" in conversation:
+            events = conversation["client_events"]
+            if (
+                not isinstance(events, list)
+                or "audio" not in events
+                or "agent_response_complete" not in events
+            ):
+                raise HostedTargetError(
+                    "Enable audio and agent_response_complete client events on the ElevenLabs agent."
+                )
         if (
             config["asr"]["user_input_audio_format"] != "pcm_16000"
             or config["tts"]["agent_output_audio_format"] != "pcm_16000"
