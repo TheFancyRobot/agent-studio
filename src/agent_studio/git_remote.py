@@ -75,9 +75,6 @@ def clone(url, destination, branch=None):
     parent = destination.parent.resolve(strict=True)
     if os.path.lexists(destination) or repository(parent):
         raise ValueError("Choose a new directory outside any Git checkout.")
-    check_configured_hooks(parent, "reference-transaction", "post-index-change", "post-checkout")
-    if git(parent, "ls-remote", "--get-url", "--", url) != os.fsencode(url) + b"\n":
-        raise ValueError("Use the full clone URL without Git URL rewrites.")
     args = []
     if branch is not None:
         if not supported_branch(branch):
@@ -86,10 +83,19 @@ def clone(url, destination, branch=None):
         args = ["--branch", branch]
     with TemporaryDirectory(dir=parent) as folder:
         root = Path(folder) / "checkout"
+        # Clone rereads conditional Git settings after init. Probe that exact path first.
+        git(parent, "init", "--quiet", "--template=", str(root), public=True)
+        git(root, "config", "--local", "remote.origin.url", url)
+        check_configured_hooks(root, "reference-transaction", "post-index-change", "post-checkout")
+        if git(root, "remote", "get-url", "--all", "origin") != os.fsencode(url) + b"\n":
+            raise ValueError("Use the full clone URL without Git URL rewrites.")
+        root.rename(Path(folder) / "probe")
         git(
             parent,
             *NO_HOOKS,
             "clone",
+            "--origin",
+            "origin",
             "--no-local",
             "--no-checkout",
             "--template=",

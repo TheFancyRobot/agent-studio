@@ -341,6 +341,29 @@ def test_clone_refuses_git_url_rewrites_before_connecting(pair, monkeypatch):
     assert not target.exists()
 
 
+@pytest.mark.parametrize("setting", ["rewrite", "command", "remote"])
+def test_clone_checks_destination_config_before_connecting(pair, monkeypatch, setting):
+    root, bare, other = pair
+    monkeypatch.setenv("HOME", str(root.parent))
+    write(other, "different")
+    rules = root.parent / "destination.config"
+    marker = root.parent / "ran"
+    config = ("config", "--file", str(rules))
+    if setting == "rewrite":
+        git(root.parent, *config, f"url.{other}.insteadOf", str(bare))
+    elif setting == "remote":
+        git(root.parent, *config, "remote.origin.url", str(other))
+    else:
+        git(root.parent, *config, "hook.notice.command", f'touch "{marker}"')
+        git(root.parent, *config, "hook.notice.event", "reference-transaction")
+    git(root.parent, "config", "--global", f"includeIf.gitdir:{root.parent}/**/.path", str(rules))
+    assert git(root.parent, "ls-remote", "--get-url", str(bare)) == str(bare)
+    target = root.parent / "clone"
+    with pytest.raises(ValueError, match="hooks" if setting == "command" else "URL rewrites"):
+        git_remote.clone(str(bare), target)
+    assert not target.exists() and not marker.exists()
+
+
 def test_branch_squash_configuration_cannot_stage_a_pull(pair):
     root, _, other = pair
     write(other, "upstream")
