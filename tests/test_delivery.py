@@ -407,7 +407,9 @@ def test_promotion_is_forward_scoped_and_rebinds_without_copying_ids(lab):
             "version": 1,
             "orgs": {
                 "desk-dev": {},
-                "desk-stage": {"bindings": {"credentials": {"default": "bind"}}},
+                "desk-stage": {
+                    "bindings": {"credentials": {"default": "omit", "aliases": {"desk": "bind"}}}
+                },
             },
             "pipelines": {
                 "reviewed": {"orgs": ["desk-dev", "desk-stage"], "resources": ["assistants/*"]}
@@ -511,6 +513,14 @@ def test_link_existing_name_and_protect_missing_or_replaced_id(lab):
         assert "Welcome" in file.read_text()
         assert not preview(api)[1]["preview_revision"]
         state = root / "state/desk-dev/state.json"
+        state.write_text(state.read_text().replace("existing", "changed"))
+        provider.items["/assistant"]["changed"] = provider.items["/assistant"].pop("existing")
+        commit(root)
+        assert "Changed ID" in post(api, "deploy").text
+        body, plan = preview(api, "pull", kind="assistants")
+        assert not plan["files"] and plan["items"][0]["drift"]
+        assert "already match" in apply(api, body)["message"]
+        assert not preview(api)[1]["preview_revision"]
         state.unlink()
         file.write_text("name: New name\n")
         commit(root)
@@ -590,3 +600,109 @@ def test_ambiguous_create_after_timeout_needs_operator_readback(lab):
         assert plan["items"][0]["remote_id"] == "late"
         apply(api, body)
         assert len(provider.writes) == 1
+
+
+def test_promotion_cannot_remove_everything_from_an_empty_mapping(lab):
+    root, provider = lab
+    data = settings(root)
+    data["targets"]["stage"] = {
+        **data["targets"]["sandbox"],
+        "environment": "stage",
+        "org": "desk-stage",
+        "account": "org-b",
+    }
+    policy(root, data)
+    path = put(root, "resources/desk-stage/assistants/desk.yml", "name: Retain")
+    config = {
+        "version": 1,
+        "orgs": {"desk-dev": {}, "desk-stage": {}},
+        "pipelines": {"ship": {"orgs": ["desk-dev", "desk-stage"], "resources": ["assistants/*"]}},
+    }
+    put(root, "promotion.yml", config)
+    commit(root)
+    with client(root) as api:
+        args = {"source": "sandbox", "target": "stage", "pipeline": "ship"}
+        assert "empty promotion" in post(api, "promote", **args).text
+        put(root, "state/desk-dev/state.json", json.dumps({"assistants": {"desk": "old"}}))
+        commit(root)
+        assert preview(api, "promote", **args)[1]["items"][0]["operation"] == "remove local file"
+        config["orgs"]["desk-stage"] = {"checks": "review"}
+        put(root, "promotion.yml", config)
+        commit(root)
+        assert post(api, "promote", **args).status_code == 422
+        assert path.exists() and not provider.requests
+
+
+def test_nested_schema_removal_is_a_change_and_must_be_verified(lab):
+    root, provider = lab
+    put(
+        root,
+        "resources/desk-dev/structuredOutputs/report.yml",
+        {"type": "ai", "name": "Report", "schema": {"type": "object", "properties": {}}},
+    )
+    put(root, "state/desk-dev/state.json", json.dumps({"structuredOutputs": {"report": "remote"}}))
+    remote = {
+        "type": "ai",
+        "name": "Report",
+        "schema": {"type": "object", "properties": {"old": {"type": "string"}}},
+        "newDefault": True,
+    }
+    provider.items["/structured-output"] = {"remote": deepcopy(remote)}
+    commit(root)
+    with client(root) as api:
+        body, plan = preview(api)
+        assert plan["items"][0]["operation"] == "update"
+        apply(api, body)
+        provider.items["/structured-output"]["remote"]["schema"]["properties"] = {
+            "different": {"type": "number"}
+        }
+        assert "Unexpected result" in post(api, "reconcile").text
+        provider.items["/structured-output"]["remote"]["schema"]["properties"] = {}
+        apply(api, preview(api, "reconcile")[0])
+        commit(root)
+        assert not preview(api)[1]["preview_revision"]
+
+
+def test_global_vapi_personalities_stay_remote_and_foreign_ones_still_fail(lab):
+    root, provider = lab
+    commit(root)
+    stock = "a0000000-0000-4000-8000-000000000001"
+    rows = provider.items["/eval/simulation/personality"] = {
+        stock: {"name": "Stock", "orgId": None},
+        "owned": {"name": "Custom"},
+    }
+    with client(root) as api:
+        body, plan = preview(api, "pull", kind="simulationPersonalities")
+        assert [r["remote_id"] for r in plan["items"]] == ["owned"]
+        rows[stock]["orgId"] = "another-org"
+        apply(api, body, 422)
+        assert not git(root, "status", "--porcelain")
+        assert not provider.writes
+
+
+def test_vapi_sends_replacement_for_nested_fields_even_if_others_match(lab):
+    root, provider = lab
+    put(
+        root,
+        "resources/desk-dev/assistants/reception.yml",
+        {"name": "Desk", "model": {"model": "voice"}},
+    )
+    put(root, "state/desk-dev/state.json", json.dumps({"assistants": {"reception": "anchor"}}))
+    provider.items["/assistant"]["anchor"] = {
+        "name": "Desk",
+        "model": {"model": "voice", "toolIds": ["old"]},
+        "firstMessage": "Preserve",
+    }
+    commit(root)
+    with client(root) as api:
+        body, plan = preview(api)
+        assert "toolIds" in plan["items"][0]["diff"] and plan["items"][0]["operation"] == "update"
+        apply(api, body)
+        assert provider.items["/assistant"]["anchor"] == {
+            "name": "Desk",
+            "model": {"model": "voice"},
+            "firstMessage": "Preserve",
+        }
+        apply(api, preview(api, "reconcile")[0])
+        commit(root)
+        assert not preview(api)[1]["preview_revision"]

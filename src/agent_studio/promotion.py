@@ -4,7 +4,7 @@ from pathlib import Path
 
 from .delivery import HOSTS
 from .delivery_resources import check_data
-from .delivery_vapi import Vapi, matches, render, resource, transform
+from .delivery_vapi import Vapi, matches, render, resource, stock_personality, transform
 from .layouts import VAPI, load_yaml
 from .schema import digest
 
@@ -47,28 +47,32 @@ def promote(destination):
             "Check the forward organization order and owned resources in promotion.yml."
         )
     for name in (origin.org, target.org):
-        org = config["orgs"][name]
+        org = config["orgs"][name] or {}
+        if set(org) - {"check", "bindings", "baseUrl"}:
+            raise ValueError("Check for unknown promotion organization settings.")
         if org.get("baseUrl", HOSTS["vapi"]).rstrip("/") != HOSTS["vapi"]:
             raise ValueError("The promotion region does not match the supported Vapi destination.")
-        if org.get("check"):
+        if "check" in org:
             raise ValueError("Run gated promotions with the approved Vapi workflow.")
-    bindings = config["orgs"][target.org].get("bindings", {})
+    bindings = (config["orgs"][target.org] or {}).get("bindings", {})
 
-    def owned(ref, row):
+    def owned(ref, row=None):
         kind, name = ref.split("/", 1)
         stem = VAPI[kind] + "/" + name
-        return matches(stem, patterns) or matches(stem + Path(row["path"]).suffix, patterns)
+        suffixes = [Path(row["path"]).suffix] if row else (".md", ".yml", ".yaml", ".ts")
+        return matches(stem, patterns) or any(matches(stem + ext, patterns) for ext in suffixes)
 
-    queue = [ref for ref, row in source.rows.items() if owned(ref, row)]
+    queue = [
+        ref for ref, row in source.rows.items() if owned(ref, row) and not destination.ignored(ref)
+    ]
     seen = set()
 
     def resolve(kind, alias):
         name = alias.partition("##")[0].strip()
         if kind in ("credentials", "phoneNumbers"):
             options = bindings.get(kind, {})
-            action = options.get(
-                name, options.get("default", "bind" if kind == "credentials" else "omit")
-            )
+            default = options.get("default", "bind" if kind == "credentials" else "omit")
+            action = options.get(name, options.get("aliases", {}).get(name, default))
             if action == "omit":
                 p.warnings.append(f"Omitting {kind}/{name} from the destination as configured.")
                 return None
@@ -81,10 +85,7 @@ def promote(destination):
             elif (
                 dep not in source.rows
                 and dep not in destination.ids
-                and not (
-                    kind == "simulationPersonalities"
-                    and name.startswith("a0000000-0000-4000-8000-00000000000")
-                )
+                and not stock_personality(kind, name)
             ):
                 raise ValueError(f"Check the source and destination for dependency {dep}.")
         return alias
@@ -119,6 +120,10 @@ def promote(destination):
     for ref, row in destination.rows.items():
         if ref in seen or ref in source.rows or source.ignored(ref) or not owned(ref, row):
             continue
+        if not seen and not any(owned(key) for key in source.ids):
+            raise ValueError(
+                "Refusing to remove files for an empty promotion without matching source state."
+            )
         if row["read_only"]:
             raise ValueError(
                 f"Review the read-only destination resource {ref} with the provider tools."

@@ -46,13 +46,13 @@ You can also pass `--delivery-policy` to `ags serve`. Choose **Provider delivery
 
 ## Compare and pull Vapi files
 
-Choose **Compare with provider → Preview changes**. Review the Git commit, remote IDs, dependencies and field changes. A missing ID means a possible create. **Remote drift** marks a difference from the last locally recorded provider result. The first comparison in a fresh checkout has no such baseline. Studio rechecks the organization at `https://api.vapi.ai` using existing resources. If none can establish its ID, confirm the organization and access in the Vapi dashboard first.
+Choose **Compare with provider → Preview changes**. Review the Git commit, remote IDs, dependencies and field changes. A missing ID means a possible create. A Vapi update leaves omitted top-level fields alone. Each supplied object or list replaces its previous contents, so review removed nested fields too. **Remote drift** marks a difference from the last locally recorded provider result. The first comparison in a fresh checkout has no such baseline. Studio rechecks the organization at `https://api.vapi.ai` using existing resources. If none can establish its ID, confirm the organization and access in the Vapi dashboard first.
 
 Use **Pull from provider** to review an import. Pull all types together to resolve dependencies, or pull referenced tools before assistants and assistants before squads. Check each diff before **Save pulled files**. This may replace formatting, comments and local content. It preserves local-only files. Commit the reviewed changes, then compare again.
 
-- Studio reads [Vapi GitOps](https://docs.vapi.ai/config-as-code) YAML and Markdown assistants with YAML front matter, tools, squads, structured outputs, evals, simulation personalities, scenarios, tests and suites. It respects `resources/<org>/.vapi-ignore` patterns on resource paths without extensions. Resolve references to ignored files first. Use the trusted upstream workflow for TypeScript or shared includes.
+- Studio reads [Vapi GitOps](https://docs.vapi.ai/config-as-code) YAML and Markdown assistants with YAML front matter, tools, squads, structured outputs, evals, simulation personalities, scenarios, tests and suites. It respects `resources/<org>/.vapi-ignore` patterns on resource paths without extensions. Resolve references to ignored files first. Stock simulation personalities remain platform-managed. Use the trusted upstream workflow for TypeScript or shared includes.
 - Preserve [organization state](https://github.com/VapiAI/gitops/blob/8f2dbb7b5d74b9a1891eea3ed0c9fe8670f035eb/state/README.md). The current paths are `state/<org>/state.json` and `state/<org>/org.json`. Studio also updates existing `.vapi-state.<org>.json` and `resources/<org>/.vapi-org.json` in place. Use your Git client to review and commit hidden legacy files. Resolve mixed layouts before continuing.
-- Local references use logical IDs such as `model.toolIds: [ticket]`. A pull can link a matching file and provider name. Check the proposed ID and resolve collisions explicitly. Restore missing IDs from a trusted commit before deploying. Never copy a state file to a different organization.
+- Local references use logical IDs such as `model.toolIds: [ticket]`. A pull can record a changed baseline even when the files already match. A pull can link a matching file and provider name. Check the proposed ID and resolve collisions explicitly. Restore missing IDs from a trusted commit before deploying. Never copy a state file to a different organization.
 - To allow a reviewed tool endpoint, add an exact URL under the target’s `allowed_urls` list. Use `bindings: {credentials: {desk: credential-id}, phoneNumbers: {office: phone-id}}` to map logical aliases to approved account-local IDs. Keep secret values, tokens and authentication headers out of files. Inspect diffs for sensitive text before sharing anything.
 
 ## Deploy and reconcile
@@ -76,14 +76,14 @@ orgs:
   staging:
     bindings:
       credentials: {default: bind}
-      phoneNumbers: {default: omit}
+      phoneNumbers: {default: omit, aliases: {office: bind}}
 pipelines:
   desk:
     orgs: [sandbox, staging]
     resources: ["assistants/*"]
 ```
 
-Choose **stage → Promote Vapi files**, select **sandbox** as the source and enter `desk`. Check the copied assistants, referenced resources, binding omissions and any owned destination files proposed for removal. Promotion moves forward in the listed order. It updates local files only and leaves the destination’s IDs in place. Review and commit separately before deploying. Use the approved upstream workflow for gated promotions, other regions or provider deletions.
+This example omits phone bindings except for `office`, which requires a staging binding if used. Studio blocks removing all selected files from an empty source without matching source state. Choose **stage → Promote Vapi files**, select **sandbox** as the source and enter `desk`. Check the copied assistants, referenced resources, binding omissions and any owned destination files proposed for removal. Promotion moves forward in the listed order. It updates local files only and leaves the destination’s IDs in place. Review and commit separately before deploying. Use the approved upstream workflow for gated promotions, other regions or provider deletions.
 
 ## Hand off through Git
 

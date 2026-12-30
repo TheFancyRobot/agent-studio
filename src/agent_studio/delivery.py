@@ -104,14 +104,8 @@ def formatted(value):
 
 
 def subset(expected, actual):
-    """Provider defaults on a readback may include fields we never sent."""
-    if isinstance(expected, dict) and isinstance(actual, dict):
-        return all(k in actual and subset(v, actual[k]) for k, v in expected.items())
-    if isinstance(expected, list) and isinstance(actual, list):
-        return len(expected) == len(actual) and all(
-            subset(a, b) for a, b in zip(expected, actual, strict=True)
-        )
-    return digest(expected) == digest(actual)
+    """Vapi PATCH preserves omitted top-level fields and replaces supplied subtrees."""
+    return all(k in actual and digest(value) == digest(actual[k]) for k, value in expected.items())
 
 
 def ordered(dependencies):
@@ -186,7 +180,7 @@ class Plan:
         self.bucket = digest([target.type, target.account])
         self.record = service.read(self.bucket)
         self.pending = self.record.get("pending")
-        self.baseline = self.record.get("baseline", {})
+        self.baseline = self.record.get("baseline", {}).copy()
         if self.pending and body.action != "reconcile":
             raise ValueError(RECOVERY)
         if body.action == "reconcile" and (
@@ -323,6 +317,10 @@ class Plan:
                 raise ValueError(CHANGED)
             if self.body.action in ("reconcile", "pull"):
                 self.save(None)
+        if self.body.action == "pull" and not self.changes:
+            return {
+                "message": "Recorded the reviewed provider versions. Local files already match."
+            }
         return {
             "message": f"Reviewed {len(self.items)} resources. Updated {len(self.changes)} local files. Review Git changes."
         }
@@ -460,6 +458,14 @@ class Delivery:
                 await adapter.prepare()
             plan.recheck()
             expected = plan.validate_files()
+            if (
+                body.action == "pull"
+                and not plan.changes
+                and plan.baseline != plan.record.get("baseline", {})
+            ):
+                plan.warnings.append(
+                    "Files already match. Confirm to record the reviewed IDs and provider versions in private history."
+                )
             public = plan.public()
             token = digest(
                 [
@@ -476,6 +482,8 @@ class Delivery:
                 confirmable = body.action != "compare" and (
                     bool(plan.changes)
                     or body.action in ("reconcile", "handoff")
+                    or body.action == "pull"
+                    and plan.baseline != plan.record.get("baseline", {})
                     or body.action == "deploy"
                     and bool(adapter.writes)
                 )

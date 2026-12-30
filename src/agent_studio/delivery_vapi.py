@@ -46,12 +46,19 @@ REFERENCES = {
     "structuredOutputIds": "structuredOutputs",
     "personalityId": "simulationPersonalities",
     "scenarioId": "simulationScenarios",
+    "simulationId": "simulations",
     "simulationIds": "simulations",
     "credentialId": "credentials",
     "credentialIds": "credentials",
     "phoneNumberId": "phoneNumbers",
     "phoneNumberIds": "phoneNumbers",
 }
+
+
+def stock_personality(kind, name):
+    return kind == "simulationPersonalities" and re.fullmatch(
+        "a0000000-0000-4000-8000-00000000000[0-9]", name
+    )
 
 
 def matches(path, patterns):
@@ -265,9 +272,7 @@ class Vapi(Resources):
                 if name not in self.target.bindings.get(kind, {}):
                     raise ValueError(f"Supply an operator binding for {kind} in this account.")
                 return identity(self.target.bindings[kind][name])
-            if kind == "simulationPersonalities" and re.fullmatch(
-                "a0000000-0000-4000-8000-00000000000[0-9]", name
-            ):
+            if stock_personality(kind, name):
                 return name
             dependency = kind + "/" + name
             if self.ignored(dependency) or (
@@ -298,9 +303,7 @@ class Vapi(Resources):
             reverse.update({(kind, id): key for key, id in bindings.items()})
 
         def resolve(kind, remote_id):
-            if kind == "simulationPersonalities" and re.fullmatch(
-                "a0000000-0000-4000-8000-00000000000[0-9]", remote_id
-            ):
+            if stock_personality(kind, remote_id):
                 return remote_id
             if (kind, remote_id) not in reverse:
                 raise ValueError(f"Pull the referenced {kind} or supply the account binding first.")
@@ -336,6 +339,8 @@ class Vapi(Resources):
                 raise TypeError("Unexpected Vapi listing.")
             previous = len(found)
             for item in rows:
+                if stock_personality(kind, item["id"]) and item.get("orgId") is None:
+                    continue
                 remote_id = self.verify_item(item)
                 found[remote_id] = (
                     item.get("name") or (item.get("function") or {}).get("name") or remote_id
