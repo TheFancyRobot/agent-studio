@@ -186,7 +186,7 @@ The checkout keeps its private history and credentials across branch changes. A 
 
 Studio queues other Git changes, project saves and run starts until the transfer finishes. You can still read run history.
 
-Review the destination in the terminal. Choose one trusted non-mirror remote with the same single fetch and push URL. Avoid chained URL rewrites. Studio uses the reviewed URL directly and leaves custom remote ref mappings alone. Enabling transfers authorizes any client of this loopback service to use your Git credentials with that remote. Omit `--git-remote` to keep remote transfers off.
+Review the destination in the terminal. Choose one trusted non-mirror remote with the same single fetch and push URL. Avoid chained URL rewrites. For each push, Studio uses the reviewed URL with a temporary remote name. This keeps Git from updating unrelated local branches through custom tracking rules. The temporary name is never saved in your Git configuration. Enabling transfers authorizes any client of this loopback service to use your Git credentials with that remote. Omit `--git-remote` to keep remote transfers off.
 
 ```sh
 git -C ../support remote -v
