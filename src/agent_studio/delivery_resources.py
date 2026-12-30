@@ -2,7 +2,7 @@
 
 import re
 
-from .delivery import CHANGED, RECOVERY, formatted, identity, includes, ordered
+from .delivery import CHANGED, RECOVERY, WEBHOOK_SCHEMAS, formatted, identity, includes, ordered
 from .schema import digest
 from .workspace_git import patch
 
@@ -94,6 +94,13 @@ def check_data(value, target, *, context="provider", property_name=None):
             child_context = context
             if context == "provider" and key in ("parameters", "schema"):
                 child_context = "schema"
+            elif context == "provider" and key == "api_schema" and target.type == "elevenlabs":
+                child_context = "webhook"
+            elif context == "webhook":
+                child_context = "schema" if key in WEBHOOK_SCHEMAS else "provider"
+                if key == "path_params_schema":
+                    # Path declarations map names directly to schemas.
+                    item = {"properties": item}
             check_data(item, target, context=child_context, property_name=property_name)
 
 

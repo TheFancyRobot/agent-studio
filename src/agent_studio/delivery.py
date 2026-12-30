@@ -22,6 +22,12 @@ from .storage import read_private
 from .workspace_git import _blob, checkout, patch
 from .worktree import PreviewTree, Tree, relative
 
+WEBHOOK_SCHEMAS = {
+    "request_body_schema",
+    "response_body_schema",
+    "query_params_schema",
+    "path_params_schema",
+}
 REVIEW_TIMEOUT = 180
 CHANGED = "The checkout, account, policy or remote result changed. Review a fresh plan."
 RECOVERY = "A delivery needs reconciliation. Review the provider result before retrying."
@@ -120,7 +126,7 @@ def includes(expected, actual):
             k in actual
             and (
                 digest(v) == digest(actual[k])
-                if k in ("parameters", "schema")
+                if k in ("parameters", "schema") or k in WEBHOOK_SCHEMAS
                 else includes(v, actual[k])
             )
             for k, v in expected.items()
