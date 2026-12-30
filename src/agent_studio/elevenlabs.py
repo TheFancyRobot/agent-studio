@@ -179,6 +179,8 @@ async def packets(session):
                     session.eleven_first = number
                 if "is_final" in event:
                     session.eleven_pending = None if event["is_final"] else number
+                    # Start pacing even when the first chunk is silent.
+                    session.changed.set()
             yield chunk
             if event.get("is_final"):
                 session.finish_audio()

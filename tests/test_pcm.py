@@ -604,11 +604,15 @@ def metadata(rate="pcm_16000"):
     )
 
 
-def audio_event(number, pcm):
+def audio_event(number, pcm, **flags):
     return json.dumps(
         {
             "type": "audio",
-            "audio_event": {"event_id": number, "audio_base_64": base64.b64encode(pcm).decode()},
+            "audio_event": {
+                "event_id": number,
+                "audio_base_64": base64.b64encode(pcm).decode(),
+                **flags,
+            },
         }
     )
 
@@ -651,15 +655,16 @@ async def test_elevenlabs_voice_worker(monkeypatch, private):
         await ws.send('{"type":"ping","ping_event":{"event_id":3}}')
         observed.append(json.loads(await ws.recv()))
         await ws.send(metadata())
-        greeting = json.loads(audio_event(0, b"gg" * 1600))
         if private:
-            greeting["audio_event"]["is_final"] = False
-        await ws.send(json.dumps(greeting))
-        if private:
-            for _ in range(3):
-                frame = json.loads(await asyncio.wait_for(ws.recv(), 2))["user_audio_chunk"]
-                assert base64.b64decode(frame) == bytes(640)
+            # Even a silent lead-in can need caller frames to advance playback.
+            for chunk in (bytes(640), b"gg" * 1600):
+                await ws.send(audio_event(0, chunk, is_final=False))
+                for _ in range(3):
+                    frame = json.loads(await asyncio.wait_for(ws.recv(), 2))["user_audio_chunk"]
+                    assert base64.b64decode(frame) == bytes(640)
             await ws.send(response_complete(0))
+        else:
+            await ws.send(audio_event(0, b"gg" * 1600))
         heard = False
         async for packet in ws:
             chunk = base64.b64decode(json.loads(packet)["user_audio_chunk"], validate=True)
@@ -787,9 +792,7 @@ async def test_elevenlabs_grades_only_completed_current_audio(monkeypatch, mode)
             await ws.send('{"type":"queue_status","queue_status_event":{"status":"waiting"}}')
             await ws.send(audio_event(7, b"bb" * 1600))
             return
-        fragment = json.loads(audio_event(7, b"bb" * 1600))
-        fragment["audio_event"]["is_final"] = mode == "transcribing"
-        await ws.send(json.dumps(fragment))
+        await ws.send(audio_event(7, b"bb" * 1600, is_final=mode == "transcribing"))
         if mode == "partial":
             return
         if mode == "error":
@@ -806,9 +809,8 @@ async def test_elevenlabs_grades_only_completed_current_audio(monkeypatch, mode)
             if mode == "transcribing":
                 await asyncio.wait_for(transcribing.wait(), 3)
             await ws.send('{"type":"interruption","interruption_event":{"event_id":7}}')
-        final = json.loads(audio_event(7 if mode in {"gap", "complete"} else 8, b"cc" * 1600))
-        final["audio_event"]["is_final"] = mode != "complete"
-        await ws.send(json.dumps(final))
+        number = 7 if mode in {"gap", "complete"} else 8
+        await ws.send(audio_event(number, b"cc" * 1600, is_final=mode != "complete"))
         if mode == "complete":
             await ws.send(response_complete(7))
         # Ensure the reader consumed both messages before releasing transcription.
