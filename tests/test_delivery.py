@@ -706,3 +706,57 @@ def test_vapi_sends_replacement_for_nested_fields_even_if_others_match(lab):
         apply(api, preview(api, "reconcile")[0])
         commit(root)
         assert not preview(api)[1]["preview_revision"]
+
+
+def test_upstream_stock_files_are_read_only_references(lab):
+    root, provider = lab
+    stock = "a0000000-0000-4000-8000-000000000001"
+    put(
+        root,
+        "resources/desk-dev/simulations/personalities/stock.yml",
+        {"name": "Preinstalled", "_platformDefault": True},
+    )
+    put(
+        root,
+        "state/desk-dev/state.json",
+        json.dumps({"personalities": {"stock": {"uuid": stock, "origin": "pulled"}}}),
+    )
+    put(
+        root,
+        "resources/desk-dev/simulations/tests/example.yml",
+        {"name": "Example", "personalityId": "stock"},
+    )
+    provider.items["/eval/simulation/personality"] = {
+        stock: {"name": "Preinstalled", "orgId": None}
+    }
+    commit(root)
+    with client(root) as api:
+        body, plan = preview(api)
+        assert [r["resource"] for r in plan["items"]] == ["simulations/example"]
+        apply(api, body)
+        assert provider.writes == [
+            ("POST", "/eval/simulation", {"name": "Example", "personalityId": stock})
+        ]
+
+
+def test_explicit_review_of_additional_readback_defaults_is_content_bound(lab):
+    root, provider = lab
+    put(
+        root,
+        "resources/desk-dev/assistants/desk.yml",
+        {"name": "Desk", "model": {"model": "voice"}},
+    )
+    commit(root)
+    with client(root) as api:
+        apply(api, preview(api)[0])
+        model = provider.items["/assistant"]["issued-1"]["model"]
+        model["temperature"] = 0
+        body, plan = preview(api, "reconcile")
+        assert "temperature" in plan["items"][0]["diff"]
+        assert plan["items"][0]["operation"] == "review additional fields"
+        apply(api, body)
+        commit(root)
+        assert not preview(api)[1]["preview_revision"]
+        model["temperature"] = 1
+        assert preview(api)[1]["items"][0]["drift"]
+        assert preview(api)[1]["preview_revision"]

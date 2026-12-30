@@ -2,7 +2,7 @@
 
 import re
 
-from .delivery import CHANGED, RECOVERY, formatted, identity, ordered, subset
+from .delivery import CHANGED, RECOVERY, formatted, identity, includes, ordered, subset
 from .schema import digest
 from .workspace_git import patch
 
@@ -80,7 +80,7 @@ class Resources:
             check_data(after, self.target)
         baseline = self.plan.baseline.get(ref)
         current = self.ids.get(ref)
-        drift = bool(baseline and baseline != [current, digest(before)])
+        drift = bool(baseline and baseline[:2] != [current, digest(before)])
         self.plan.items.append(
             {
                 "resource": ref,
@@ -131,7 +131,8 @@ class Resources:
                         f"Check existing remote names and pull or link {ref} before creating it."
                     )
                 seen.add(key)
-            changed = before is None or not subset(payload, before)
+            accepted = baseline == [self.ids.get(ref), digest(before), digest(payload)]
+            changed = before is None or (not accepted and not subset(payload, before))
             operation = ("create" if before is None else "update") if changed else "unchanged"
             if changed:
                 self.writes.append(ref)
@@ -189,7 +190,7 @@ class Resources:
             before = await self.get(ref)
             initial = self.payload(ref, preview=False, initial=True)
             if (
-                not subset(initial, before)
+                not includes(initial, before)
                 or before.get(field) != initial.get(field)
                 and before.get(field)
             ):
@@ -241,6 +242,13 @@ class Resources:
                 self.observe(ref, "not applied", actual, payload)
                 p.warnings.append(
                     "The original version is still present. Confirming permits a new review. No request is repeated."
+                )
+            elif includes(payload, actual):
+                self.link(ref, remote_id, "pushed")
+                self.observe(ref, "review additional fields", payload, actual)
+                p.baseline[ref] = [remote_id, digest(actual), digest(payload)]
+                p.warnings.append(
+                    f"Check the extra provider fields on {ref}. Confirming accepts them for this exact resource and request."
                 )
             else:
                 raise ValueError(

@@ -108,6 +108,25 @@ def subset(expected, actual):
     return all(k in actual and digest(value) == digest(actual[k]) for k, value in expected.items())
 
 
+def includes(expected, actual):
+    """Readback can add provider defaults. Authored schema keys must still match exactly."""
+    if isinstance(expected, dict) and isinstance(actual, dict):
+        return all(
+            k in actual
+            and (
+                digest(v) == digest(actual[k])
+                if k in ("parameters", "schema")
+                else includes(v, actual[k])
+            )
+            for k, v in expected.items()
+        )
+    if isinstance(expected, list) and isinstance(actual, list):
+        return len(expected) == len(actual) and all(
+            includes(a, b) for a, b in zip(expected, actual, strict=True)
+        )
+    return digest(expected) == digest(actual)
+
+
 def ordered(dependencies):
     remaining = {k: set(d) for k, d in dependencies.items()}
     result = []

@@ -98,7 +98,7 @@ def resource(path, source):
             model["messages"] = [{"role": "system", "content": body}] + [
                 m for m in model.get("messages", []) if m.get("role") != "system"
             ]
-    if set(data) & (SERVER - {"latestVersion"}):
+    if "_platformDefault" in data or set(data) & (SERVER - {"latestVersion"}):
         raise ValueError(f"Remove server-managed fields from {path}. Use state for resource IDs.")
     data.pop("latestVersion", None)
     return data
@@ -221,7 +221,11 @@ class Vapi(Resources):
             for v in (plan.source(ignore) or "").splitlines()
             if v.strip() and not v.strip().startswith(("#", "!"))
         ]
-        self.rows = {ref: row for ref, row in self.rows.items() if not self.ignored(ref)}
+        self.rows = {
+            ref: row
+            for ref, row in self.rows.items()
+            if not self.ignored(ref) and not stock_personality(row["kind"], self.ids.get(ref, ""))
+        }
         self.pulled = {}
 
     def ignored(self, ref):
