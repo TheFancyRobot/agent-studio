@@ -7,8 +7,9 @@ import { join } from "node:path";
 
 const button = (page: Page, name: string) =>
   page.getByRole("button", { name, exact: true });
-const test = base.extend<{ root: string }>({
-  root: async ({ page }, use) => {
+const test = base.extend<{ root: string; adapter: string }>({
+  adapter: ["vapi", { option: true }],
+  root: async ({ page, adapter }, use) => {
     const folder = mkdtempSync(join(tmpdir(), "delivery-review-"));
     const env = Object.fromEntries(
       Object.entries(process.env).filter(
@@ -17,7 +18,7 @@ const test = base.extend<{ root: string }>({
     );
     const server = spawn(
       "../.venv/bin/python",
-      ["../tests/delivery_browser.py", folder],
+      ["../tests/delivery_browser.py", folder, adapter],
       { env },
     );
     let log = "";
@@ -109,4 +110,61 @@ test("review a Vapi dependency plan and reconcile provider IDs with the keyboard
     JSON.parse(readFileSync(join(root, "state/desk-dev/state.json"), "utf8"))
       .assistants.desk.uuid,
   ).toBe("issued-2");
+});
+
+test.describe("ElevenLabs workspace", () => {
+  test.use({ adapter: "elevenlabs" });
+  test("check a branch version and affected agents before changing a shared tool", async ({
+    page,
+    root,
+  }, info) => {
+    const press = (name: string) => button(page, name).press("Enter");
+    const dialog = page.getByRole("dialog", { name: "Provider delivery" });
+    const select = (name: string, value: string) =>
+      dialog.getByRole("combobox", { name, exact: true }).selectOption(value);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.emulateMedia({ colorScheme: "light" });
+    await press("Workspaces");
+    await press("Resources");
+    await press("Provider delivery");
+    await select("Destination", "sandbox");
+    await expect(dialog).toContainText("Agent branch beta");
+    await select("Action", "deploy");
+    await expect(button(page, "Preview changes")).toBeDisabled();
+    await select("Resource type", "agents");
+    await press("Preview changes");
+    await expect(dialog).toContainText("Provider version version_A");
+    await expect(dialog).toContainText("Agent branch beta · preview");
+    await expect(dialog).not.toContainText("tools/ticket");
+    await page.screenshot({
+      path: info.outputPath("delivery-branch-light.png"),
+    });
+    await press("Back to delivery");
+    await select("Resource type", "tools");
+    await page.setViewportSize({ width: 320, height: 740 });
+    await page.emulateMedia({ colorScheme: "dark" });
+    await press("Preview changes");
+    await expect(dialog).toContainText("Affected agents and branches");
+    await expect(dialog).toContainText("agent_one / preview (beta)");
+    await expect(dialog).toContainText("Shared across agent versions");
+    expect(
+      await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth),
+    ).toBeTruthy();
+    await page.screenshot({
+      path: info.outputPath("delivery-shared-dark.png"),
+    });
+    await dialog.getByRole("checkbox").press("Space");
+    await press("Deploy to provider");
+    await expect(page.getByText(/^Sent 1 provider/)).toBeVisible();
+    await press("Provider delivery");
+    await select("Destination", "sandbox");
+    await press("Preview changes");
+    await expect(dialog).toContainText("verified · tools/ticket");
+    await dialog.getByRole("checkbox").press("Space");
+    await press("Record results");
+    await expect(page.getByText(/^Reviewed 1/)).toBeVisible();
+    expect(readFileSync(join(root, "agents.json"), "utf8")).toContain(
+      "preview",
+    );
+  });
 });

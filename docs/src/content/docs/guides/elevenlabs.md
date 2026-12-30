@@ -11,6 +11,8 @@ Use the **elevenlabs** target for a deployed [ElevenLabs agent](https://elevenla
 Opening a conversation can cost money, even if setup fails or no check passes. Each attempt opens a new conversation. Anyone with access to this Studio service can launch one. Configure spending limits, retention and safe tools at the provider. Studio cannot intercept the agent’s server-side actions. Disabling local recording does not change provider retention.
 :::
 
+To review agent branches or update shared tools and tests before a call, use [provider delivery](/agent-studio/guides/provider-delivery/#compare-and-pull-elevenlabs-files). The delivery account is configured separately from voice testing.
+
 ## Prepare a single test
 
 Use an isolated agent with **16 kHz PCM** input and output. Enable audio and interruption events. Set the first message to match the greeting setting below. Studio checks the [session audio formats](https://elevenlabs.io/docs/eleven-agents/customization/events/client-events) before sending caller speech. It does not supply dynamic variables, configuration overrides or client tools.

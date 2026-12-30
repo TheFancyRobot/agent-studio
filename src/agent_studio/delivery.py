@@ -24,15 +24,16 @@ from .worktree import PreviewTree, Tree, relative
 
 CHANGED = "The checkout, account, policy or remote result changed. Review a fresh plan."
 RECOVERY = "A delivery needs reconciliation. Review the provider result before retrying."
-HOSTS = {"vapi": "https://api.vapi.ai"}
+HOSTS = {"vapi": "https://api.vapi.ai", "elevenlabs": "https://api.elevenlabs.io"}
 
 
 class Destination(Schema):
-    type: Literal["vapi"]
+    type: Literal["vapi", "elevenlabs"]
     provider: Name
     environment: Name
     account: Name
-    org: Name
+    org: Name | None = None
+    agent_branch: str | None = Field(default=None, min_length=1, max_length=256)
     mode: Literal["read", "direct", "ci"] = "read"
     branch: str | None = None
     key_env: str | None = Field(default=None, pattern=r"^STUDIO_DELIVERY_[A-Z0-9_]+$")
@@ -78,6 +79,14 @@ def policy(path, root):
         ):
             raise ValueError
         for target in parsed.targets.values():
+            if target.type == "vapi" and (not target.org or target.agent_branch):
+                raise ValueError
+            if target.type == "elevenlabs" and (
+                target.org
+                or target.bindings
+                or (target.agent_branch and not target.agent_branch.isprintable())
+            ):
+                raise ValueError
             if target.mode != "read" and not target.branch:
                 raise ValueError
             if target.mode == "ci":
@@ -101,11 +110,6 @@ def identity(value):
 
 def formatted(value):
     return json.dumps(value, sort_keys=True, ensure_ascii=False, allow_nan=False, indent=2) + "\n"
-
-
-def subset(expected, actual):
-    """Vapi PATCH preserves omitted top-level fields and replaces supplied subtrees."""
-    return all(k in actual and digest(value) == digest(actual[k]) for k, value in expected.items())
 
 
 def includes(expected, actual):
@@ -163,6 +167,8 @@ def committed(tree, path):
 
 
 def headers(target, key):
+    if target.type == "elevenlabs":
+        return {"xi-api-key": key}
     return {"Authorization": "Bearer " + key}
 
 
@@ -197,6 +203,15 @@ class Plan:
         self.expected_paths = {}
         self.key = ""
         self.bucket = digest([target.type, target.account])
+        self.scope = digest(
+            [
+                target.provider,
+                target.environment,
+                target.org,
+                target.agent_branch,
+                self.state["branch"],
+            ]
+        )
         self.record = service.read(self.bucket)
         self.pending = self.record.get("pending")
         self.baseline = self.record.get("baseline", {}).copy()
@@ -206,13 +221,18 @@ class Plan:
             not self.pending
             or self.pending["commit"] != self.commit
             or self.pending["target"] != body.target
+            or self.pending.get("scope", self.scope) != self.scope
         ):
             raise ValueError("Reopen the original target and commit with a pending delivery.")
 
     def mapping(self, target):
         provider = self.definitions.layout.providers.get(target.provider)
         env = provider.environments.get(target.environment) if provider else None
-        if not env or provider.type != target.type or (env.org or target.environment) != target.org:
+        if (
+            not env
+            or provider.type != target.type
+            or (target.type == "vapi" and (env.org or target.environment) != target.org)
+        ):
             raise ValueError(
                 "The mapped provider, environment or organization does not match the delivery policy."
             )
@@ -305,6 +325,10 @@ class Plan:
             "branch": self.state["branch"],
             "target": self.body.target,
             "account": self.target.account,
+            "type": self.target.type,
+            "provider": self.target.provider,
+            "environment": self.target.environment,
+            "agent_branch": self.target.agent_branch,
             "action": self.body.action,
             "items": self.items,
             "files": files,
@@ -340,9 +364,13 @@ class Plan:
             return {
                 "message": "Recorded the reviewed provider versions. Local files already match."
             }
-        return {
-            "message": f"Reviewed {len(self.items)} resources. Updated {len(self.changes)} local files. Review Git changes."
-        }
+        reviewed = f"Reviewed {len(self.items)} resource{'s' if len(self.items) != 1 else ''}."
+        action = (
+            f"Updated {len(self.changes)} local file{'s' if len(self.changes) != 1 else ''}. Review Git changes."
+            if self.changes
+            else "No local files changed."
+        )
+        return {"message": f"{reviewed} {action}"}
 
 
 class Delivery:
@@ -376,7 +404,16 @@ class Delivery:
             pending = self.read(digest([target.type, target.account])).get("pending")
             result[name] = {
                 **target.model_dump(
-                    include={"type", "provider", "environment", "account", "org", "mode", "branch"}
+                    include={
+                        "type",
+                        "provider",
+                        "environment",
+                        "account",
+                        "org",
+                        "mode",
+                        "branch",
+                        "agent_branch",
+                    }
                 ),
                 "destination": target.remote or HOSTS[target.type],
                 "pending": {"target": pending["target"], "commit": pending["commit"]}
@@ -399,8 +436,12 @@ class Delivery:
                 raise ValueError("Reopen with the Git remote approved for this CI destination.")
             if target.mode == "ci" and body.action not in ("handoff", "promote"):
                 raise ValueError("This destination permits CI handoff only.")
+            if body.action == "promote" and target.type != "vapi":
+                raise ValueError("Choose Vapi destinations for promotion.")
             if bool(body.source or body.pipeline) != (body.action == "promote") or (
-                body.kind and body.action != "pull"
+                body.kind
+                and body.action != "pull"
+                and not (target.type == "elevenlabs" and body.action in ("compare", "deploy"))
             ):
                 raise ValueError("Choose inputs for this delivery action.")
             try:
@@ -424,6 +465,7 @@ class Delivery:
                 ) from None
 
     async def _review(self, body, target):
+        from .delivery_elevenlabs import ElevenLabs
         from .delivery_vapi import Vapi
 
         request = body.model_dump(exclude={"preview_revision"})
@@ -473,7 +515,7 @@ class Delivery:
                     "The CI workflow may deploy this commit. Studio stops at the Git push."
                 )
             else:
-                adapter = Vapi(plan)
+                adapter = Vapi(plan) if target.type == "vapi" else ElevenLabs(plan)
                 await adapter.prepare()
             plan.recheck()
             expected = plan.validate_files()
