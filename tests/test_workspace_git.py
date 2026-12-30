@@ -356,3 +356,37 @@ def test_reject_branch_without_valid_project_or_with_tracked_private_data(repo):
             assert status(api)["branch"] == start
             assert api.get("/api/project").status_code == 200
         assert not (repo / ".agent-studio").exists()
+
+
+def test_staging_observes_git_filemode_settings(repo):
+    git(repo, "config", "core.filemode", "false")
+    tracked = repo / "existing"
+    tracked.write_text("a")
+    commit(repo)
+    with client(repo) as api:
+        for path in (tracked, repo / "new"):
+            path.write_text("b")
+            path.chmod(0o755)
+            stage(api, path.name)
+            assert git(repo, "ls-files", "-s", path.name).startswith("100644 ")
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_stage_and_commit_replacements_between_directories_and_files(repo, reverse):
+    old, new = ("name/item", "name") if reverse else ("name", "name/item")
+    (repo / old).parent.mkdir(exist_ok=True)
+    (repo / old).write_text("old")
+    commit(repo)
+    (repo / old).unlink()
+    if reverse:
+        (repo / "name").rmdir()
+    (repo / new).parent.mkdir(exist_ok=True)
+    (repo / new).write_text("new")
+    with client(repo) as api:
+        assert {f["path"] for f in status(api)["files"]} == {old, new}
+        stage(api, old)
+        stage(api, new)
+        body, _ = prepare(api, [new, old])
+        api.post("/api/git/commit", json=body).raise_for_status()
+        assert git(repo, "show", "HEAD:" + new) == "new"
+        assert not git(repo, "status", "--porcelain")

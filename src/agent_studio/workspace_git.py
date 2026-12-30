@@ -28,14 +28,18 @@ def checkout(workspace):
     return root
 
 
-def _allowed(tree, path):
+def _allowed(tree, path, deleted):
     try:
         if path == ".gitignore":
             file = tree.root / path
-            return not os.path.lexists(file) or (
-                not file.is_symlink() and file.is_file() and file.stat().st_nlink == 1
+            return (
+                deleted
+                or not os.path.lexists(file)
+                or (not file.is_symlink() and file.is_file() and file.stat().st_nlink == 1)
             )
-        return tree.kind(relative(path)) in (None, "file")
+        name = relative(path)
+        # A removed entry may now have a file for a parent, or itself be a directory.
+        return deleted or tree.kind(name) in (None, "file")
     except (ValueError, OSError):
         return False
 
@@ -83,7 +87,7 @@ def status(workspace):
         if (
             not path.isprintable()
             or any(mode not in (b"000000", b"100644", b"100755") for mode in modes)
-            or not _allowed(tree, path)
+            or not _allowed(tree, path, not conflict and "D" in xy)
         ):
             hidden += 1
             continue
@@ -197,9 +201,19 @@ def reviewed_file(workspace, path, revision):
         if row["unstaged"]:
             current = None if row["unstaged"] == "D" else _working(workspace, path)
             if current is not None:
-                mode = "100755" if (root / path).lstat().st_mode & 0o100 else "100644"
+                if row["unstaged"] != "?":
+                    mode = row["modes"][2]
+                else:
+                    trust = git(
+                        root, "config", "--bool", "--default", "true", "core.fileMode"
+                    ).strip()
+                    mode = (
+                        "100755"
+                        if trust == b"true" and (root / path).lstat().st_mode & 0o100
+                        else "100644"
+                    )
             diffs["unstaged"] = patch(
-                path, indexed, current, root=None if row["unstaged"] == "?" else root
+                path, indexed, current, root=None if row["unstaged"] in ("?", "D") else root
             )
     except (OSError, UnicodeError):
         raise ValueError("Review unreadable or binary files in your Git client.") from None

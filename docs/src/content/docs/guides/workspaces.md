@@ -157,7 +157,7 @@ Studio shows ordinary UTF-8 files up to 1 MB and 4,000 lines across the two vers
 
 ## Commit selected files
 
-Configure a Git author name and email on your workstation first. In **Workspaces → Git**, open a change and select **Stage file**. This stages the whole working file. If some lines are already staged, compare both versions before replacing the staged copy. **Unstage file** restores the index entry from the current commit and leaves your working copy in place. Staging or unstaging can replace a version you saved only in the index.
+Configure a Git author name and email on your workstation first. In **Workspaces → Git**, open a change and select **Stage file**. This stages the whole working file and respects Git’s executable-bit setting. If replacing a file with a directory or the reverse, stage the deletions first and include them with the new paths in the same commit. If some lines are already staged, compare both versions before replacing the staged copy. **Unstage file** restores the index entry from the current commit and leaves your working copy in place. Staging or unstaging can replace a version you saved only in the index.
 
 1. Stage `studio.config.yml`, `.gitignore` and the files for the example you want to keep. Use **Commit files** and check the exact paths to include. A filter on the Git list does not select files.
 2. Enter a commit message and select **Review commit**. Compare the staged text with the previous commit, then choose **Create commit**. Later edits and other staged files stay in place. This records a local commit. It does not push or deploy anything.

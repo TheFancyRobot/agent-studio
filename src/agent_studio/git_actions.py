@@ -155,7 +155,7 @@ def commit(workspace, body):
     with TemporaryDirectory() as folder:
         index = Path(folder) / "index"
         git(root, "read-tree", state["commit"] or "--empty", index=index)
-        for path in body.paths:
+        for path in sorted(body.paths, key=lambda item: staged[item]["index"] is not None):
             row = staged[path]
             _entry(root, path, row["modes"][1], row["index"], index=index)
         ready(workspace, state["revision"])
