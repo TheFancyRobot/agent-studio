@@ -218,7 +218,10 @@ class Plan:
         )
         self.record = service.read(self.bucket)
         self.pending = self.record.get("pending")
-        self.baseline = self.record.get("baseline", {}).copy()
+        # An unfinished write blocks the account. Logical IDs belong to one mapping.
+        self.baseline_key = digest([target.provider, target.environment, target.org])
+        self.previous_baseline = self.record.get("baselines", {}).get(self.baseline_key, {})
+        self.baseline = self.previous_baseline.copy()
         if self.pending and body.action != "reconcile":
             raise ValueError(RECOVERY)
         if body.action == "reconcile" and (
@@ -385,7 +388,9 @@ class Plan:
             ) from None
 
     def save(self, pending):
-        self.service.write(self.bucket, {"baseline": self.baseline, "pending": pending})
+        self.record.setdefault("baselines", {})[self.baseline_key] = self.baseline
+        self.record["pending"] = pending
+        self.service.write(self.bucket, self.record)
 
     def apply_files(self, expected):
         self.recheck()
@@ -556,11 +561,8 @@ class Delivery:
                 await adapter.prepare()
             plan.recheck()
             expected = plan.validate_files()
-            if (
-                body.action == "pull"
-                and not plan.changes
-                and plan.baseline != plan.record.get("baseline", {})
-            ):
+            record_pull = body.action == "pull" and plan.baseline != plan.previous_baseline
+            if record_pull and not plan.changes:
                 plan.warnings.append(
                     "Files already match. Confirm to record the reviewed IDs and provider versions in private history."
                 )
@@ -580,8 +582,7 @@ class Delivery:
                 confirmable = body.action != "compare" and (
                     bool(plan.changes)
                     or body.action in ("reconcile", "handoff")
-                    or body.action == "pull"
-                    and plan.baseline != plan.record.get("baseline", {})
+                    or record_pull
                     or body.action == "deploy"
                     and bool(adapter.writes)
                 )
