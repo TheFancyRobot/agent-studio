@@ -180,6 +180,13 @@ def test_operator_yaml_overrides_saved_directory_even_in_a_stale_tab(studio, rep
     ],
 )
 def test_clone_real_checkout_without_network(studio, repo, tmp_path, monkeypatch, remote, branch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / ".config"))
+    (tmp_path / ".gitconfig").write_text(
+        '[credential "https://git.example.org"]\n'
+        "    helper = fixture\n    useHttpPath = true\n    username = test\n"
+        '[url "https://unrelated.example.org/"]\n    insteadOf = https://git.example.org/\n'
+    )
     if branch != "empty":
         checkouts.git(repo, "add", "studio.yaml")
         checkouts.git(
@@ -204,6 +211,10 @@ def test_clone_real_checkout_without_network(studio, repo, tmp_path, monkeypatch
             assert env["GIT_ALLOW_PROTOCOL"] == ("https" if remote == URL else "ssh")
             assert env["GIT_TERMINAL_PROMPT"] == "0" and env["GIT_CONFIG_GLOBAL"] == os.devnull
             assert "STUDIO_KEY_FILE" not in env
+            if remote == URL:
+                keys = [env[f"GIT_CONFIG_KEY_{i}"] for i in range(int(env["GIT_CONFIG_COUNT"]))]
+                assert "credential.https://git.example.org.helper" in keys
+                assert all(key.startswith("credential.") for key in keys)
             # Replace only the transport. Exercise Git, staging, installation and registration.
             env["GIT_ALLOW_PROTOCOL"] = "file"
             args[-2] = repo.as_uri()
@@ -230,6 +241,86 @@ def test_clone_real_checkout_without_network(studio, repo, tmp_path, monkeypatch
     assert studio.post(CLONE, json=body).status_code == 422
     added = studio.post(LIST, json=clone).raise_for_status().json()
     assert checkouts.registered(added["id"]) == destination
+
+
+def test_git_matches_scoped_helpers_in_order_without_unrelated_config(tmp_path, monkeypatch):
+    # No host configuration or real account. These helpers only answer a fictional request.
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    checkouts._prepare()
+    env = {
+        "HOME": str(tmp_path),
+        "PATH": os.environ["PATH"],
+        "XDG_CONFIG_HOME": str(tmp_path / "config"),
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_TERMINAL_PROMPT": "0",
+    }
+    (tmp_path / ".gitconfig").write_text(
+        '[credential]\n    helper = "!sh ~/stop"\n'
+        '[credential "https://git.example.org"]\n'
+        "    helper =\n    username = operator\n    useHttpPath = true\n"
+        '    helper = "!sh ~/first"\n    helper = "!sh ~/second"\n'
+        '[credential "https://other.example.org"]\n    helper = "!sh ~/stop"\n'
+        '[url "https://other.example.org/"]\n    insteadOf = https://git.example.org/\n'
+    )
+    (tmp_path / "stop").write_text("echo quit=true\n")
+    (tmp_path / "first").write_text('cat > "$HOME/request"\n')
+    (tmp_path / "second").write_text(
+        'grep -qx username=operator "$HOME/request" && '
+        'grep -qx path=demo/juniper.git "$HOME/request" && echo password=fictional\n'
+    )
+    checkouts._credential_config(env)
+    env["GIT_CONFIG_GLOBAL"] = os.devnull
+    reply = subprocess.run(
+        ["git", "credential", "fill"],
+        input=f"url={URL}\n\n",
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=5,
+        check=True,
+    )
+    assert "password=fictional" in reply.stdout
+
+
+def test_yaml_change_during_a_clone_requires_reconfirmation(studio, monkeypatch, tmp_path):
+    current = studio.get(DIRECTORY).json()
+    managed = tmp_path / "managed"
+
+    def checkout(root, *args, **kwargs):
+        if args[0] == "clone":
+            Path(args[-1]).mkdir()
+            Path(current["yaml"]).write_text(f"clone_directory: {managed}\n")
+        return b"refs/heads/main"
+
+    monkeypatch.setattr(checkouts, "git", checkout)
+    response = studio.post(CLONE, json={"url": URL, "revision": current["revision"]})
+    assert response.status_code == 422 and "Clone directory changed" in response.text
+    assert not list(Path(current["directory"]).iterdir())
+    assert not managed.exists() and not checkouts.workspaces()
+
+
+def test_failed_clone_install_releases_only_its_empty_directory(studio, monkeypatch):
+    current = studio.get(DIRECTORY).json()
+    parent = Path(current["directory"])
+    target = parent / "juniper"
+    body = {"url": URL, "revision": current["revision"]}
+
+    def checkout(root, *args, **kwargs):
+        if args[0] == "clone":
+            Path(args[-1]).mkdir()
+        return b"refs/heads/main"
+
+    def fail(path, destination):
+        raise PermissionError("failed to install")
+
+    monkeypatch.setattr(checkouts, "git", checkout)
+    monkeypatch.setattr(Path, "rename", fail)
+    assert studio.post(CLONE, json=body).status_code == 422
+    assert not list(parent.iterdir())
+    target.mkdir()
+    assert studio.post(CLONE, json=body).status_code == 422
+    assert target.is_dir()
 
 
 def test_clone_rejects_unsafe_urls_and_cleans_up_failures(studio, monkeypatch):

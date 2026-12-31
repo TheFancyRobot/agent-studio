@@ -3,7 +3,7 @@
 import os
 import re
 import stat
-from contextlib import nullcontext
+from contextlib import nullcontext, suppress
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 
@@ -157,7 +157,7 @@ def clone(remote):
                 "--",
                 remote.url,
                 str(root),
-                transport=(scheme, remote.url),
+                transport=scheme,
             )
             # Git also returns success when the remote names a missing default branch.
             if not checkouts.git(
@@ -171,7 +171,15 @@ def clone(remote):
                 raise ValueError("Clone directory changed. Reopen the form before cloning.")
             root.chmod(0o700)
             destination.mkdir(mode=0o700)
-            root.rename(destination)
+            reserved = destination.lstat()
+            try:
+                root.rename(destination)
+            except OSError:
+                # Release only our own still-empty reservation so a retry can succeed.
+                with suppress(OSError):
+                    if os.path.samestat(reserved, destination.lstat()):
+                        destination.rmdir()
+                raise
         return {"path": str(destination)}
     except OSError:
         raise ValueError(

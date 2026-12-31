@@ -14,15 +14,46 @@ from uuid import uuid4
 from .startup import _user_directory, check_directory, data_home
 
 
+def _credential_config(env):
+    # Keep ordered helpers, empty resets and URL scopes. Let Git match the remote.
+    config = subprocess.run(
+        [
+            "git",
+            "config",
+            "-z",
+            "--get-regexp",
+            r"^credential(\..*)?\.(helper|usehttppath|username)$",
+        ],
+        cwd=_registry(),
+        env=env,
+        check=False,
+        capture_output=True,
+        timeout=5,
+    )
+    if config.returncode not in (0, 1):
+        raise ValueError("Check your Git credential settings before cloning.")
+    entries = os.fsdecode(config.stdout).split("\0")[:-1]
+    env["GIT_CONFIG_COUNT"] = str(len(entries))
+    for index, entry in enumerate(entries):
+        key, separator, value = entry.partition("\n")
+        env[f"GIT_CONFIG_KEY_{index}"] = key
+        env[f"GIT_CONFIG_VALUE_{index}"] = value if separator else "true"
+
+
 def git(root, *args, public=False, transport=None):
     # Git must use this checkout, not the parent process's repository or index.
     env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "STUDIO_"))}
+    if transport == "https":
+        try:
+            _credential_config(env)
+        except (OSError, subprocess.TimeoutExpired):
+            raise ValueError("Could not read Git credential settings. Check Git access.") from None
     if public or transport:
         env.update(
             GIT_CONFIG_GLOBAL=os.devnull,
             GIT_CONFIG_NOSYSTEM="1",
             GIT_TERMINAL_PROMPT="0",
-            GIT_ALLOW_PROTOCOL=transport[0] if transport else "https",
+            GIT_ALLOW_PROTOCOL=transport or "https",
         )
     if transport:
         env["GIT_SSH_COMMAND"] = "ssh -o BatchMode=yes"
@@ -38,22 +69,6 @@ def git(root, *args, public=False, transport=None):
             *args,
         )
     try:
-        if transport and transport[0] == "https":
-            # Only inherit the host's matching credential helper, never URL rewrites or hooks.
-            helper = subprocess.run(
-                ["git", "config", "--get-urlmatch", "credential.helper", transport[1]],
-                cwd=root,
-                env={k: v for k, v in env.items() if not k.startswith("GIT_")},
-                check=False,
-                capture_output=True,
-                timeout=5,
-            )
-            if helper.returncode == 0 and helper.stdout.strip():
-                env.update(
-                    GIT_CONFIG_COUNT="1",
-                    GIT_CONFIG_KEY_0="credential.helper",
-                    GIT_CONFIG_VALUE_0=os.fsdecode(helper.stdout.rstrip(b"\n")),
-                )
         return subprocess.check_output(
             ["git", "--no-optional-locks", "-c", "core.fsmonitor=false", *args],
             cwd=root,

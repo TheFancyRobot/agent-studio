@@ -48,7 +48,7 @@ clone_directory: ~/dev/studio-projects
 
 **YAML always wins.** Studio reads this machine file again on every save and clone. The field becomes read-only under **Managed by YAML**. If the setting changes while the form is open, reopen the form to confirm the new path. An invalid file blocks cloning. Correct the file or remove it to restore the saved browser preference or default. A repository's own configuration cannot change this setting.
 
-For private repositories, configure a matching Git HTTPS credential helper or noninteractive SSH access on the Studio machine. Studio skips Git URL rewrites, submodules, templates and custom checkout filters. If the default branch is missing or your repository needs interactive authentication or extra setup, use your trusted Git client first and add the resulting local checkout.
+For private repositories, configure Git HTTPS credential helpers or noninteractive SSH access on the Studio machine. Git applies the configured helper order, resets, username and `useHttpPath` settings for the URL. Studio skips Git URL rewrites, submodules, templates and custom checkout filters. If the default branch is missing or your repository needs interactive authentication or extra setup, use your trusted Git client first and add the resulting local checkout.
 
 ## Choose a provider starter
 
