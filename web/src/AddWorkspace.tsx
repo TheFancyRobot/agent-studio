@@ -1,7 +1,7 @@
-import { useEffect, useImperativeHandle, useState, type Ref } from "react";
+import { useEffect, useState, type Ref } from "react";
 import { FormResult, Modal, Seg } from "./editor";
 import { api } from "./types";
-import type { ResourceDraft } from "./Workspaces";
+import { useWorkspaceDraft, type WorkspaceDraft } from "./useWorkspaceDraft";
 
 type Location = {
   directory: string;
@@ -18,7 +18,7 @@ export function AddWorkspace({
   close,
   added,
 }: {
-  draftRef: Ref<ResourceDraft>;
+  draftRef: Ref<WorkspaceDraft>;
   close: () => void;
   added: (result: Added) => void;
 }) {
@@ -50,11 +50,16 @@ export function AddWorkspace({
       });
     return () => abort.abort();
   }, [remote, attempt]);
-  useImperativeHandle(draftRef, () => ({
-    canLeave: () => !busy,
-    state: window.history.state,
-    url: location.href,
-  }));
+  const canLeave = useWorkspaceDraft(
+    draftRef,
+    !!busy,
+    !!changed,
+    "Discard the unsaved clone directory?",
+  );
+
+  function cancel() {
+    if (canLeave()) close();
+  }
 
   async function saveDirectory() {
     if (!settings) return;
@@ -110,7 +115,7 @@ export function AddWorkspace({
   }
 
   return (
-    <Modal title="Add workspace" busy={!!busy} close={close}>
+    <Modal title="Add workspace" busy={!!busy} close={cancel}>
       <form
         id="add-workspace"
         className="editor-body"
@@ -126,7 +131,7 @@ export function AddWorkspace({
           {mapping ? (
             <>
               <FormResult>Review the proposed studio.config.yml</FormResult>
-              <p>
+              <p className="whitespace-pre-wrap">
                 Studio found no project definition in {mapping.path}. Save this
                 file to connect the repository.
               </p>
@@ -140,7 +145,7 @@ export function AddWorkspace({
                 values={["Local repository", "Remote repository"]}
                 current={source}
                 choose={(value) => {
-                  if (source === value) return;
+                  if (source === value || !canLeave()) return;
                   choose(value);
                   load(undefined);
                   report("");
@@ -209,8 +214,10 @@ export function AddWorkspace({
                             : "Configure in YAML"}
                         </summary>
                         Set <code>clone_directory</code> in{" "}
-                        <code>{settings.yaml}</code>. YAML always takes
-                        precedence.
+                        <code className="whitespace-pre-wrap">
+                          {settings.yaml}
+                        </code>
+                        . YAML always takes precedence.
                       </details>
                       {changed ? (
                         <p>Save the new directory before cloning.</p>
@@ -218,7 +225,7 @@ export function AddWorkspace({
                         folder && (
                           <p>
                             Clone to{" "}
-                            <code>
+                            <code className="whitespace-pre-wrap">
                               {settings.directory.replace(/\/$/, "")}/{folder}
                             </code>
                           </p>
@@ -252,7 +259,11 @@ export function AddWorkspace({
               </p>
             </>
           )}
-          {message && <p role="status">{message}</p>}
+          {message && (
+            <p className="whitespace-pre-wrap" role="status">
+              {message}
+            </p>
+          )}
         </fieldset>
       </form>
       <div className="p-4 space-y-3 border-t border-base-300">
@@ -263,7 +274,7 @@ export function AddWorkspace({
             className="btn btn-ghost"
             type="button"
             disabled={!!busy}
-            onClick={close}
+            onClick={cancel}
           >
             Cancel
           </button>

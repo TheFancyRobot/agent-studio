@@ -103,6 +103,13 @@ test("switch running checkouts and review provider edits with the keyboard", asy
     await other.setViewportSize({ width: 320, height: 740 });
     await other.emulateMedia({ colorScheme: "dark" });
     await button(other, "Workspaces").press("Enter");
+    const picker = other.getByRole("dialog", { name: "Workspaces" });
+    await expect(button(other, "Add workspace")).toBeInViewport();
+    await expect(button(other, "Git")).toBeInViewport();
+    expect(
+      await picker.evaluate((el) => el.scrollWidth <= el.clientWidth),
+    ).toBeTruthy();
+    await other.screenshot({ path: info.outputPath("picker-dark.png") });
     await button(other, "Resources").press("Enter");
     await button(other, "New resource").press("Enter");
     await other.getByLabel("Resource ID", { exact: true }).fill("desk");
@@ -219,7 +226,7 @@ test("add local and remote workspaces from a non-Git project", async ({
       { env },
     );
     const address = await open([local], env);
-    const checkout = join(base, "pizza place");
+    const checkout = join(base, "pizza  place");
     execFileSync("git", ["init", "-q", "--template=", checkout]);
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.emulateMedia({ colorScheme: "light" });
@@ -245,7 +252,11 @@ test("add local and remote workspaces from a non-Git project", async ({
     ).toBeFocused();
     expect(existsSync(config)).toBe(false);
     await button(page, "Save mapping and add").press("Enter");
-    await expect(page.getByText(/Added pizza place/)).toBeVisible();
+    await expect(page.getByText(/Added pizza +place/)).toBeVisible();
+    await expect(page.getByText("pizza place", { exact: true })).toHaveCSS(
+      "white-space",
+      "pre-wrap",
+    );
     expect(existsSync(config)).toBe(true);
     const id = (
       await page.locator("pre").filter({ hasText: "ags open --id" }).innerText()
@@ -278,6 +289,14 @@ test("add local and remote workspaces from a non-Git project", async ({
     await button(page, "Retry loading directory").press("Enter");
     await directory.fill(parent);
     await expect(button(page, "Clone and add")).toBeDisabled();
+    const dismiss = page.waitForEvent("dialog").then(async (dialog) => {
+      const message = dialog.message();
+      await dialog.dismiss();
+      return message;
+    });
+    await page.keyboard.press("Escape");
+    expect(await dismiss).toContain("Discard the unsaved clone directory");
+    await expect(directory).toHaveValue(parent);
     await button(page, "Save directory").press("Enter");
     await expect(
       form.getByText("Clone directory saved for this machine."),
@@ -287,7 +306,7 @@ test("add local and remote workspaces from a non-Git project", async ({
     await add.press("Enter");
     await button(page, "Remote repository").press("Enter");
     await expect(directory).toHaveValue(parent);
-    const managed = join(base, "controlled");
+    const managed = join(base, "controlled  directory");
     writeFileSync(settings, "clone_directory: " + managed + "\n");
     await input.fill("https://git.example.org/team/pizza.git");
     await button(page, "Clone and add").press("Enter");
@@ -303,8 +322,8 @@ test("add local and remote workspaces from a non-Git project", async ({
     await input.fill("https://git.example.org/team/pizza.git");
     await expect(form.getByText(/Managed by YAML/)).toBeVisible();
     await expect(
-      form.getByText(join(managed, "pizza"), { exact: true }),
-    ).toBeVisible();
+      form.locator("code").filter({ hasText: join(managed, "pizza") }),
+    ).toHaveCSS("white-space", "pre-wrap");
     await expect(button(page, "Clone and add")).toBeInViewport();
     await page.screenshot({ path: info.outputPath("add-remote-dark.png") });
     expect(

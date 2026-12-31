@@ -33,55 +33,87 @@ def _credential_config(env):
     if config.returncode not in (0, 1):
         raise ValueError("Check your Git credential settings before cloning.")
     entries = os.fsdecode(config.stdout).split("\0")[:-1]
-    env["GIT_CONFIG_COUNT"] = str(len(entries))
-    for index, entry in enumerate(entries):
+    offset = int(env.get("GIT_CONFIG_COUNT", 0))
+    env["GIT_CONFIG_COUNT"] = str(offset + len(entries))
+    for index, entry in enumerate(entries, offset):
         key, separator, value = entry.partition("\n")
         env[f"GIT_CONFIG_KEY_{index}"] = key
         env[f"GIT_CONFIG_VALUE_{index}"] = value if separator else "true"
 
 
-def git(root, *args, public=False, transport=None):
+def git_environment():
     # Git must use this checkout, not the parent process's repository or index.
     env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "STUDIO_"))}
-    if transport == "https":
-        try:
-            _credential_config(env)
-        except (OSError, subprocess.TimeoutExpired):
-            raise ValueError("Could not read Git credential settings. Check Git access.") from None
-    if public or transport:
-        env.update(
-            GIT_CONFIG_GLOBAL=os.devnull,
-            GIT_CONFIG_NOSYSTEM="1",
-            GIT_TERMINAL_PROMPT="0",
-            GIT_ALLOW_PROTOCOL=transport or "https",
-        )
+    env.update(GIT_NO_LAZY_FETCH="1", GIT_TERMINAL_PROMPT="0")
+    return env
+
+
+def git(root, *args, isolated=False, index=None, data=None, transport=None, missing_ok=False):
+    env = git_environment()
+    if index is not None:
+        env["GIT_INDEX_FILE"] = os.fspath(index)
     if transport:
-        env["GIT_SSH_COMMAND"] = "ssh -o BatchMode=yes"
+        scheme, url = transport
+        env.update(GIT_ALLOW_PROTOCOL=scheme)
+        if scheme == "https":
+            # A URL-specific value takes precedence over a generic -c option.
+            env.update(
+                GIT_CONFIG_COUNT="1",
+                GIT_CONFIG_KEY_0=f"http.{url}.followRedirects",
+                GIT_CONFIG_VALUE_0="false",
+            )
+        # Only contact the reviewed destination, even if Git advertises extra bundles.
         args = (
             "-c",
-            f"core.hooksPath={os.devnull}",
-            "-c",
             "http.followRedirects=false",
+            "-c",
+            "submodule.recurse=false",
             "-c",
             "transfer.bundleURI=false",
             "-c",
             "fetch.bundleURI=",
             *args,
         )
+    if isolated:
+        if transport and scheme == "https":
+            try:
+                _credential_config(env)
+            except (OSError, subprocess.TimeoutExpired):
+                raise ValueError(
+                    "Could not read Git credential settings. Check Git access."
+                ) from None
+        env.setdefault("GIT_ALLOW_PROTOCOL", "https")
+        env.update(
+            GIT_CONFIG_GLOBAL=os.devnull,
+            GIT_CONFIG_NOSYSTEM="1",
+            GIT_SSH_COMMAND="ssh -o BatchMode=yes",
+        )
     try:
         return subprocess.check_output(
             ["git", "--no-optional-locks", "-c", "core.fsmonitor=false", *args],
             cwd=root,
+            input=data,
             env=env,
             stderr=subprocess.DEVNULL,
-            timeout=90 if public or transport else 15,
+            timeout=90 if isolated or transport else 15,
         )
     except FileNotFoundError:
         raise ValueError("Install Git to use a repository workspace.") from None
-    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+    except subprocess.TimeoutExpired:
+        if transport:
+            raise ValueError("Git timed out. Check the remote branch before retrying.") from None
+        raise ValueError("Git took too long. Review this checkout in your Git client.") from None
+    except subprocess.CalledProcessError as exc:
+        if missing_ok and exc.returncode == 1:
+            return b""
+        if isolated and transport:
+            raise ValueError(
+                "Could not clone. Check the repository URL and your HTTPS credential helper "
+                "or SSH access. If you need to sign in, clone in Git and add the local repository."
+            ) from None
         if transport:
             raise ValueError(
-                "Could not clone. Check the repository URL and your Git access."
+                "Check the destination, Git credentials and remote history before retrying."
             ) from None
         raise ValueError(
             "Cannot use this checkout. Check Git access and the repository root."
@@ -172,14 +204,15 @@ def identity_of(root):
     ]
 
 
-def read_definition(path, identity):
+def read_definition(path, identity, *, newline=None):
     if identity is None:
-        return path.read_text()
+        with path.open(newline=newline) as stream:
+            return stream.read()
     try:
         if identity_of(path.parent) != identity:
             raise ValueError("Checkout changed. Stop Studio and verify the workspace registration.")
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-        with os.fdopen(fd, encoding="utf-8") as stream:
+        with os.fdopen(fd, encoding="utf-8", newline=newline) as stream:
             info = os.fstat(fd)
             if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
                 raise ValueError("Use a regular unlinked project definition.")

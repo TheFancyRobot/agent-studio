@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from agent_studio import checkouts, storage
+from agent_studio import checkouts, git_remote, storage
 from agent_studio.api import create_app
 from agent_studio.workspace import Workspace, init
 
@@ -173,10 +173,12 @@ def test_operator_yaml_overrides_saved_directory_even_in_a_stale_tab(studio, rep
     ("remote", "branch"),
     [
         (URL, "main"),
-        ("git@git.example.org:team/juniper.git", "main"),
-        ("ssh://git@git.example.org:2222/juniper", "main"),
+        ("build-bot@git.example.org:team/juniper.git", "main"),
+        ("ssh://build-bot@git.example.org:2222/juniper", "main"),
         (URL, "missing"),
         (URL, "empty"),
+        (URL, "filtered"),
+        (URL, "private"),
     ],
 )
 def test_clone_real_checkout_without_network(studio, repo, tmp_path, monkeypatch, remote, branch):
@@ -187,6 +189,13 @@ def test_clone_real_checkout_without_network(studio, repo, tmp_path, monkeypatch
         "    helper = fixture\n    useHttpPath = true\n    username = test\n"
         '[url "https://unrelated.example.org/"]\n    insteadOf = https://git.example.org/\n'
     )
+    if branch == "filtered":
+        (repo / ".gitattributes").write_text("*.yaml filter=operator\n")
+        checkouts.git(repo, "add", ".gitattributes")
+    if branch == "private":
+        (repo / ".agent-studio").mkdir()
+        (repo / ".agent-studio/fixture").write_text("test")
+        checkouts.git(repo, "add", "-f", ".agent-studio/fixture")
     if branch != "empty":
         checkouts.git(repo, "add", "studio.yaml")
         checkouts.git(
@@ -206,7 +215,12 @@ def test_clone_real_checkout_without_network(studio, repo, tmp_path, monkeypatch
     def offline(args, **kwargs):
         if "clone" in args:
             assert args[-3:-1] == ["--", remote]
-            assert "--no-recurse-submodules" in args and "--template=" in args
+            assert {"--no-recurse-submodules", "--template=", "--no-checkout"} <= set(args)
+            assert {
+                "http.followRedirects=false",
+                "transfer.bundleURI=false",
+                "fetch.bundleURI=",
+            } <= set(args)
             env = kwargs["env"]
             assert env["GIT_ALLOW_PROTOCOL"] == ("https" if remote == URL else "ssh")
             assert env["GIT_TERMINAL_PROMPT"] == "0" and env["GIT_CONFIG_GLOBAL"] == os.devnull
@@ -214,7 +228,11 @@ def test_clone_real_checkout_without_network(studio, repo, tmp_path, monkeypatch
             if remote == URL:
                 keys = [env[f"GIT_CONFIG_KEY_{i}"] for i in range(int(env["GIT_CONFIG_COUNT"]))]
                 assert "credential.https://git.example.org.helper" in keys
-                assert all(key.startswith("credential.") for key in keys)
+                assert keys[0] == f"http.{remote}.followRedirects"
+                assert env["GIT_CONFIG_VALUE_0"] == "false"
+                assert all(key.startswith("credential.") for key in keys[1:])
+            else:
+                assert "BatchMode=yes" in env["GIT_SSH_COMMAND"]
             # Replace only the transport. Exercise Git, staging, installation and registration.
             env["GIT_ALLOW_PROTOCOL"] = "file"
             args[-2] = repo.as_uri()
@@ -227,9 +245,15 @@ def test_clone_real_checkout_without_network(studio, repo, tmp_path, monkeypatch
     body = {"url": remote, "revision": location["revision"]}
     destination = tmp_path / "Pizza projects" / "juniper"
     response = studio.post(CLONE, json=body)
-    if branch == "missing":
-        assert response.status_code == 422 and "Default branch unavailable" in response.text
+    errors = {
+        "missing": "Default branch unavailable",
+        "filtered": "filters",
+        "private": "private evidence",
+    }
+    if branch in errors:
+        assert response.status_code == 422 and errors[branch] in response.text
         assert not destination.exists()
+        assert not list(destination.parent.iterdir()) and not checkouts.workspaces()
         return
     clone = response.raise_for_status().json()
     assert clone["path"] == str(destination)
@@ -288,12 +312,12 @@ def test_yaml_change_during_a_clone_requires_reconfirmation(studio, monkeypatch,
     managed = tmp_path / "managed"
 
     def checkout(root, *args, **kwargs):
-        if args[0] == "clone":
+        if "clone" in args:
             Path(args[-1]).mkdir()
             Path(current["yaml"]).write_text(f"clone_directory: {managed}\n")
-        return b"refs/heads/main"
+        return b""
 
-    monkeypatch.setattr(checkouts, "git", checkout)
+    monkeypatch.setattr(git_remote, "git", checkout)
     response = studio.post(CLONE, json={"url": URL, "revision": current["revision"]})
     assert response.status_code == 422 and "Clone directory changed" in response.text
     assert not list(Path(current["directory"]).iterdir())
@@ -307,14 +331,14 @@ def test_failed_clone_install_releases_only_its_empty_directory(studio, monkeypa
     body = {"url": URL, "revision": current["revision"]}
 
     def checkout(root, *args, **kwargs):
-        if args[0] == "clone":
+        if "clone" in args:
             Path(args[-1]).mkdir()
-        return b"refs/heads/main"
+        return b""
 
     def fail(path, destination):
         raise PermissionError("failed to install")
 
-    monkeypatch.setattr(checkouts, "git", checkout)
+    monkeypatch.setattr(git_remote, "git", checkout)
     monkeypatch.setattr(Path, "rename", fail)
     assert studio.post(CLONE, json=body).status_code == 422
     assert not list(parent.iterdir())
@@ -328,11 +352,11 @@ def test_clone_rejects_unsafe_urls_and_cleans_up_failures(studio, monkeypatch):
     destination = Path(current["directory"])
 
     def fail(*args, **kwargs):
-        assert args[1] == "clone"
+        assert "clone" in args
         Path(args[-1]).mkdir()
         raise OSError("internal path")
 
-    monkeypatch.setattr(checkouts, "git", fail)
+    monkeypatch.setattr(git_remote, "git", fail)
     for url in (
         "file:///repo",
         "/repo",
@@ -350,3 +374,18 @@ def test_clone_rejects_unsafe_urls_and_cleans_up_failures(studio, monkeypatch):
     failure = studio.post(CLONE, json={"url": URL, "revision": current["revision"]})
     assert failure.status_code == 422 and "internal path" not in failure.text
     assert not list(destination.iterdir())
+
+
+def test_web_clone_explains_git_access_without_returning_git_output(studio, monkeypatch):
+    current = studio.get(DIRECTORY).json()
+
+    def failed_clone(args, **kwargs):
+        assert "clone" in args
+        raise subprocess.CalledProcessError(128, args, stderr=b"private detail")
+
+    monkeypatch.setattr(subprocess, "check_output", failed_clone)
+    response = studio.post(CLONE, json={"url": URL, "revision": current["revision"]})
+    assert response.status_code == 422
+    assert "credential helper" in response.text and "SSH" in response.text
+    assert "private detail" not in response.text and URL not in response.text
+    assert not list(Path(current["directory"]).iterdir())

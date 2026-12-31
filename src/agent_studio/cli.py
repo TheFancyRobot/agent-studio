@@ -701,6 +701,12 @@ def main(*, quick_start=False):
         sub = subs.add_parser(name)
         default = None if name == "open" or (name == "serve" and quick_start) else Path(".")
         sub.add_argument("directory", nargs="?", default=default, type=Path)
+        if name in {"open", "serve"}:
+            sub.add_argument(
+                "--git-remote",
+                metavar="NAME",
+                help="Enable reviewed transfers to this configured Git remote",
+            )
         if name == "open":
             sub.add_argument("--id", help="Reopen a registered checkout by workspace ID")
         if name == "init":
@@ -749,6 +755,10 @@ def main(*, quick_start=False):
     workspace = subs.add_parser("workspace", help="Manage private checkout registrations")
     actions = workspace.add_subparsers(required=True, dest="action")
     actions.add_parser("list", help="List local checkout IDs and private storage paths")
+    clone = actions.add_parser("clone", help="Clone a trusted Git repository into a new directory")
+    clone.add_argument("repository")
+    clone.add_argument("directory", type=Path)
+    clone.add_argument("--branch")
     relink = actions.add_parser("relink", help="Associate existing history with a moved checkout")
     relink.add_argument("id")
     relink.add_argument("directory", type=Path)
@@ -819,7 +829,11 @@ def main(*, quick_start=False):
             if args["action"] == "relink":
                 relink(args["id"], args["directory"])
                 return
-            if args["action"] == "inspect":
+            if args["action"] == "clone":
+                from .git_remote import clone
+
+                result = clone(args["repository"], args["directory"], args["branch"])
+            elif args["action"] == "inspect":
                 result = inspect_checkout(args["directory"], args["save"])
             elif args["action"] == "split":
                 result = split_checkout(args["directory"], args["apply"])
@@ -914,6 +928,7 @@ def main(*, quick_start=False):
                             created_key=created_key,
                             port=studio_port(),
                             expected_id=args.get("id"),
+                            remote_name=args.get("git_remote"),
                         )
                         del created_key
                         print(
@@ -928,7 +943,11 @@ def main(*, quick_start=False):
                         os.environ.pop("STUDIO_PORT", None)
                 return
             app = create_app(
-                root, created_key=created_key, port=studio_port(), expected_id=args.get("id")
+                root,
+                created_key=created_key,
+                port=studio_port(),
+                expected_id=args.get("id"),
+                remote_name=args.get("git_remote"),
             )
             del created_key
             uvicorn.run(

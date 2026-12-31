@@ -25,7 +25,9 @@ New workspaces open on **Create your first scenario** with no scenarios or suite
 
 With no path, `ags serve` opens the current directory if it contains `studio.config.yml` or `studio.yaml`. Otherwise it opens the default workspace at `~/.local/share/agent-studio/workspace`. If `XDG_DATA_HOME` is an absolute directory, Studio uses that location in place of `~/.local/share`. The directories at the data home, Agent Studio, and workspace levels must belong to you. Only your account may write to the first two or access the workspace. The Agent Studio directory and workspace must be actual directories. The server prints the path it opened.
 
-Choose the folder menu in the header, then **Add workspace** to [register a local repository or clone a remote](/agent-studio/guides/workspaces/#add-a-repository-in-the-browser). This also works from a non-Git workspace. New Git workspaces store private evidence outside the checkout. Existing workspaces keep their history in place.
+Choose the folder menu in the header, then **Add workspace** to [register a local repository or clone a remote](/agent-studio/guides/workspaces/#add-a-repository-in-the-browser). This also works from a non-Git workspace.
+
+New Git workspaces store private evidence outside the checkout. Existing workspaces keep their history in place. [Open multiple workspaces or reconnect a moved checkout](/agent-studio/guides/workspaces/#work-side-by-side).
 
 For a new directory of your choice, run `uv run --locked ags init ../my-tests` once, then `uv run --locked ags serve ../my-tests`. On a headless machine, [configure a private key file](/agent-studio/guides/encryption/#use-a-private-key-file) before starting. Installed wheels with bundled browser assets do not need Node or npm at startup.
 

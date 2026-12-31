@@ -48,7 +48,22 @@ clone_directory: ~/dev/studio-projects
 
 **YAML always wins.** Studio reads this machine file again on every save and clone. The field becomes read-only under **Managed by YAML**. If the setting changes while the form is open, reopen the form to confirm the new path. An invalid file blocks cloning. Correct the file or remove it to restore the saved browser preference or default. A repository's own configuration cannot change this setting.
 
-For private repositories, configure Git HTTPS credential helpers or noninteractive SSH access on the Studio machine. Git applies the configured helper order, resets, username and `useHttpPath` settings for the URL. Studio skips Git URL rewrites, submodules, templates and custom checkout filters. If the default branch is missing or your repository needs interactive authentication or extra setup, use your trusted Git client first and add the resulting local checkout.
+For private repositories, use an HTTPS credential helper or noninteractive SSH access on the Studio machine. The browser clone uses Git’s system and user credential settings, including ordered helpers, resets, username and `useHttpPath`. A helper configured only inside another checkout does not apply. Studio ignores Git URL rewrites and disables submodules, hooks and templates for web clones.
+
+For repositories that require an interactive sign-in, custom filters, special encodings or a different default branch, clone in your Git client first and use **Local repository**.
+
+## Clone a trusted repository
+
+Use a new directory with an existing parent outside any checkout. Replace the example URL and branch with your own, or omit `--branch` for the default branch.
+
+```sh
+.venv/bin/ags workspace clone https://github.com/your-account/your-agents.git ../support --branch review/desk
+.venv/bin/ags workspace inspect ../support
+```
+
+Clone creates an owner-only checkout directory, names the remote `origin` and prints the checkout path and branch. It does not open a service, copy private history, initialize submodules or install dependencies. Review the mapping and save it if needed. An empty provider template can have no organizations to discover. Add the [configuration](#map-an-existing-repository) for the account you intend to use.
+
+Use an absolute local path, HTTPS or SSH. Studio supports both `git@host:owner/repo.git` and `ssh://build-bot@example.org:2222/team/repo.git`. Configure a Git credential helper or SSH agent first. Studio uses your installed Git and disables terminal prompts and HTTP redirects, including URL-specific redirect settings. Studio skips extra bundle downloads advertised by a server or configured through `fetch.bundleURI`. Your Git settings stay unchanged. Use the full clone URL. Studio checks the temporary checkout’s Git configuration with the same initial branch Git will use for the clone. It refuses URL rewrites and competing origin URLs, including those from conditional configuration files. Studio disables hooks while checking out the incoming files. Use your Git client if you have configured hooks for these operations. Never include a password, access token, query string or fragment in a remote URL. Inspect filters in your Git client before cloning a repository that requires them.
 
 ## Choose a provider starter
 
@@ -171,6 +186,50 @@ Preview checks syntax and shows direct Vapi references missing from this connect
 While Studio prepares the preview, the fields are locked. Choose **Back to editor** to revise the draft. If browser Back would reopen a run list and discard your changes, cancel the prompt to keep editing.
 
 Review every changed path, including new registry entries. If the checkout changes during review, return to the editor, copy your draft somewhere private and reopen the file after refreshing. Compare it with the latest version before submitting again. After an interruption, review the resource and its registry together before retrying.
+
+## Review Git changes
+
+Open the checkout menu and choose **Git**. The header shows your local branch and commit. A new branch can have no commits yet. A detached checkout shows the current commit without a branch. Ahead and behind counts compare with the last fetched upstream. Studio uses the local Git snapshot and disables lazy fetching.
+
+Git can run configured filters during status checks. For tracked files, Git compares a temporary snapshot of the validated file and its applicable `.gitattributes` rules with the actual index. This respects line-ending rules without adding the working copy to the repository's object database. The diff displays carriage returns as `␍`. Review unstaged edits that use a custom filter driver in your Git client. Drivers can depend on other checkout files outside the snapshot.
+
+After saving the repair desk example, filter by `desk.md` and open the file. **Unstaged** compares your working copy with the index. **Staged** compares the index with the current commit. If you edit a staged file again, review both versions. Renames appear as a deletion and an addition. Open a file to read its latest contents. A diff stays fixed while open. Use **Refresh list** after changing files in another application. Conflicts require resolution in your Git client.
+
+Studio shows ordinary UTF-8 files up to 1 MB and 4,000 lines across the two versions. The root `.gitignore` has a 256,000 character limit. Check binary files, links, submodules, unusually named files and hidden paths other than the root `.gitignore` in your Git client. A count of excluded changes means the checkout still has changes. Keep secrets outside the checkout. Git can show untracked files that are not ignored. The Git view can read files outside the resource mapping, including unrelated edits in a monorepo.
+
+## Commit selected files
+
+Configure a Git author name and email on your workstation first. In **Workspaces → Git**, open a change and select **Stage file**. Studio stages the reviewed file using Git’s line-ending rules and executable-bit setting. Check **Staged** to see the text Git will commit. If replacing a file with a directory or the reverse, stage the deletions first and include them with the new paths in the same commit. If some lines are already staged, compare both versions before replacing the staged copy. **Unstage file** restores the index entry from the current commit and leaves your working copy in place. If the file has both staged and unstaged changes, Studio asks before either action because you could lose edits saved only in the index. Cancel to keep both versions.
+
+1. Stage `studio.config.yml`, `.gitignore` and the files for the example you want to keep. Use **Commit files** and check up to 100 paths to include. At the limit, uncheck one file before selecting another. A filter on the Git list does not select files.
+2. Enter a commit message and select **Review commit**. Compare the staged text with the previous commit, then choose **Create commit**. Later edits and other staged files stay in place. This records a local commit. It does not push or deploy anything.
+3. Check the new commit ID and remaining changes. If another client changes the index, refresh and review again. If Git reports an error, inspect `git status` and `git log -1` before retrying. Studio honors Git’s commit signing setting and updates the selected branch only if its previous commit still matches. Repositories using executable commit hooks require your Git client.
+
+## Work on a branch
+
+After the first commit, choose **Branches**. Enter a new local branch name such as `review/desk` and choose **Create branch**. It starts at the current commit and carries your local edits. To switch to an existing branch, finish active runs, commit or move pending changes yourself and select the branch. Check its commit before switching. Studio locks that branch while switching. Use your Git client if a checkout hook is executable or registered in Git configuration, even if the registered command is disabled. Studio disables hooks during the switch so a hook added by the incoming branch cannot run. If the branch moves before Studio locks it, refresh the list and review the new commit. For repositories using reftable storage, switch existing branches in your Git client. Use a full checkout with consistent capitalization and Unicode spelling for Studio paths. The target must contain a usable Studio definition without tracked private history. Move ignored files and directories out of the target Studio paths, including differently capitalized copies. If Studio reports a switched branch with an invalid project, inspect the checkout and switch back with your Git client before editing. Use your Git client for filtered files, custom encodings, sparse checkouts or files marked assume-unchanged. Studio does not force a switch, overwrite an ignored file or automatically stash changes.
+
+The checkout keeps its private history and credentials across branch changes. A linked worktree has its own registration. Resolve an unfinished merge, a branch held by another worktree or an incompatible project in your Git client. If Git changes during the switch, inspect `git status` and `git log -1` before editing. Refresh Studio afterward.
+
+## Fetch, pull or push a branch
+
+Studio queues other Git changes, project saves and run starts until the transfer finishes. You can still read run history.
+
+Review the destination in the terminal. Choose one trusted non-mirror remote with the same single fetch and push URL. Avoid chained URL rewrites. For each push, Studio checks the effective URLs and hooks again with the temporary remote name it will use for the transfer. This keeps Git from updating unrelated local branches through custom tracking rules. The temporary name is never saved in your Git configuration. Enabling transfers authorizes any client of this loopback service to use your Git credentials with that remote. Omit `--git-remote` to keep remote transfers off.
+
+```sh
+git -C ../support remote -v
+.venv/bin/ags open ../support --git-remote origin
+```
+
+1. In **Workspaces → Git**, [create or select a topic branch](#work-on-a-branch) with a commit. Choose **Remote**, check the URL and select **Fetch branch**. This reads the same branch name on that remote and updates its tracking ref if present. If the tracking ref points at another ref, repair it in your Git client before fetching. It leaves working files in place.
+2. Compare the two commit IDs, ahead and behind counts and affected paths. Review the commit history and contents with your Git client. A new remote branch includes the entire reachable history. Check that no commit contains secrets, including files deleted later.
+3. If behind, finish active runs and commit or move all pending changes. **Pull branch** advances a clean checkout to the reviewed commit. If ahead, **Push branch** sends the commits. **Publish branch** creates a missing branch. Staged files, later edits and local tags stay local. A push can run workflows or trigger a deployment on the host. Check required pull requests and protections first.
+4. Fetch again to verify the two commits match. If a fetch fails, retry **Fetch branch** in the same dialog. Studio checks the current branch and destination again. If the branch or destination changed, refresh and review again. Reopen Studio after changing the remote configuration.
+
+Studio compares again at confirmation and accepts only fast-forward updates or a new branch. A pull locks the current branch and `HEAD` and checks that the branch and commit still match your review before updating files. Git checks for ignored files and directories while updating the checkout. If any block the pull, move them to safety before retrying. Finish any pending squash in your Git client first. Use that client for pulls in reftable repositories, where Git cannot lock the branch and update its recovery reference separately. A push uses a Git lease against the exact reviewed remote commit after verifying ancestry. If the histories diverge, reconcile them with your Git client. Studio never automatically stashes or resolves a conflict.
+
+Use a complete checkout. For shallow or rewritten history, Git hooks, branch-specific merge options, unusual paths, more than 500 affected paths, private files or complex remotes, use your Git client. Path checks cannot detect secrets inside arbitrary files. If credentials fail or a transfer times out, inspect the remote branch and `git status` before retrying. A push can succeed even if its reply is lost. If a pull is interrupted, check `git diff`, `git diff --cached` and `git log -1` before retrying. The checkout and branch can finish updating at different times.
 
 ## Edit Studio definitions
 

@@ -1,4 +1,5 @@
-import { useEffect, useImperativeHandle, useState, type Ref } from "react";
+import { useState, type Ref } from "react";
+import { useWorkspaceDraft, type WorkspaceDraft } from "./useWorkspaceDraft";
 import {
   ArrowUpRight,
   FileText,
@@ -9,6 +10,8 @@ import {
 import { FileDiff, FormResult, Modal, Seg } from "./editor";
 import { AddWorkspace } from "./AddWorkspace";
 import { api } from "./types";
+import { useFileData } from "./useFileData";
+import { GitChanges } from "./GitChanges";
 
 type Checkout = {
   id: string;
@@ -42,28 +45,6 @@ type Preview = {
   preview_revision: string;
 };
 
-function useFileData<T>(url: string) {
-  const [data, setData] = useState<T>();
-  const [error, setError] = useState("");
-  useEffect(() => {
-    if (!url) return;
-    const abort = new AbortController();
-    api<T>(url, undefined, "GET", false, abort.signal)
-      .then(setData)
-      .catch((e) => {
-        if (!abort.signal.aborted) setError(e.message);
-      });
-    return () => abort.abort();
-  }, [url]);
-  return { data, error };
-}
-
-export type ResourceDraft = {
-  canLeave: () => boolean;
-  state: unknown;
-  url: string;
-};
-
 export function Workspaces({
   checkout,
   close,
@@ -71,7 +52,7 @@ export function Workspaces({
 }: {
   checkout?: string;
   close: () => void;
-  draftRef: Ref<ResourceDraft>;
+  draftRef: Ref<WorkspaceDraft>;
 }) {
   const [view, choose] = useState("Checkouts");
   const [version, refresh] = useState(0);
@@ -79,9 +60,9 @@ export function Workspaces({
   const [query, search] = useState("");
   const [adding, setAdding] = useState(false);
   const [recent, setRecent] = useState("");
-  function reload(path = "") {
+  function reload(message = "") {
     refresh((v) => v + 1);
-    report(path ? "Saved " + path + " in this checkout." : "");
+    report(message);
   }
   return (
     <Modal title="Workspaces" close={close}>
@@ -89,7 +70,7 @@ export function Workspaces({
         <div className="flex flex-wrap items-center gap-2">
           {checkout ? (
             <Seg
-              values={["Checkouts", "Resources"]}
+              values={["Checkouts", "Resources", "Git"]}
               current={view}
               choose={(v) => {
                 search("");
@@ -119,11 +100,15 @@ export function Workspaces({
         <input
           className="input w-full"
           type="search"
-          aria-label={"Find " + view.toLowerCase()}
+          aria-label={
+            view === "Git" ? "Find changed files" : "Find " + view.toLowerCase()
+          }
           placeholder={
             view === "Checkouts"
-              ? "Find a checkout by name or ID"
-              : "Filter by path, provider or environment"
+              ? "Find by name or ID"
+              : view === "Git"
+                ? "Filter changed files"
+                : "Filter by path, provider or environment"
           }
           value={query}
           onChange={(e) => {
@@ -131,19 +116,30 @@ export function Workspaces({
             report("");
           }}
         />
-        {saved && <FormResult>{saved}</FormResult>}
+        {saved && (
+          <FormResult>
+            <span className="whitespace-pre-wrap">{saved}</span>
+          </FormResult>
+        )}
         {view === "Checkouts" ? (
           <Checkouts
             key={version}
             query={query.trim().toLowerCase()}
             recent={recent}
           />
+        ) : view === "Git" ? (
+          <GitChanges
+            key={version}
+            query={query.trim().toLowerCase()}
+            draftRef={draftRef}
+            done={reload}
+          />
         ) : (
           <Resources
             key={version}
             draftRef={draftRef}
             query={query.trim().toLowerCase()}
-            saved={reload}
+            saved={(path) => reload("Saved " + path + " in this checkout.")}
           />
         )}
         {adding && (
@@ -185,7 +181,7 @@ function Checkouts({ query, recent }: { query: string; recent: string }) {
             <div className="flex flex-wrap items-center gap-2">
               <FolderGit2 />
               <div className="min-w-0 flex-1">
-                <strong>{row.name}</strong>
+                <strong className="whitespace-pre-wrap">{row.name}</strong>
                 <div className="muted font-mono">
                   {row.id ? row.id.slice(0, 8) : "History in checkout"}
                 </div>
@@ -254,7 +250,7 @@ function Resources({
   draftRef,
 }: {
   query: string;
-  draftRef: Ref<ResourceDraft>;
+  draftRef: Ref<WorkspaceDraft>;
   saved: (path: string) => void;
 }) {
   const { data, error } = useFileData<Catalog>("resources");
@@ -336,7 +332,7 @@ function ResourceEditor({
   draftRef,
 }: {
   catalog: Catalog;
-  draftRef: Ref<ResourceDraft>;
+  draftRef: Ref<WorkspaceDraft>;
   row?: Resource;
   close: () => void;
   saved: (path: string) => void;
@@ -364,24 +360,12 @@ function ResourceEditor({
     id !== "" ||
     index !== 0 ||
     extension !== destinations[0]?.formats[0];
-  function canLeave() {
-    return (
-      !busy && (!dirty || window.confirm("Discard unsaved resource changes?"))
-    );
-  }
-  useImperativeHandle(draftRef, () => ({
-    canLeave,
-    state: window.history.state,
-    url: location.href,
-  }));
-  useEffect(() => {
-    if (!dirty) return;
-    const warn = (event: BeforeUnloadEvent) => {
-      event.preventDefault();
-    };
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [dirty]);
+  const canLeave = useWorkspaceDraft(
+    draftRef,
+    busy,
+    dirty,
+    "Discard unsaved resource changes?",
+  );
 
   async function submit() {
     wait(true);

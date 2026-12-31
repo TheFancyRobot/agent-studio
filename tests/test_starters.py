@@ -78,8 +78,8 @@ def test_vapi_full_uses_only_the_pinned_tree(directory, monkeypatch):
     original = checkouts.git
     calls = []
 
-    def template(root, *args, public=False):
-        if not public:
+    def template(root, *args, isolated=False):
+        if not isolated:
             return original(root, *args)
         calls.append(args[2:])
         if "read-tree" in args:

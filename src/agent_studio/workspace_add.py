@@ -3,13 +3,13 @@
 import os
 import re
 import stat
-from contextlib import nullcontext, suppress
+from contextlib import nullcontext
 from pathlib import Path
-from tempfile import NamedTemporaryFile, TemporaryDirectory
+from tempfile import NamedTemporaryFile
 
 from pydantic import Field
 
-from . import checkouts
+from . import checkouts, git_remote
 from .definitions import Definitions, read_checkout
 from .layouts import CONFIG, discover, load_yaml
 from .schema import Schema, digest, parse
@@ -124,15 +124,15 @@ def settings(change=None):
 
 def clone(remote):
     match = re.fullmatch(
-        r"(?:(https://|ssh://(?:[\w][\w.-]*@)?)[\w][\w.-]*(?::[0-9]{1,5})?/|[\w.]+@[\w][\w.-]*:)"
+        rf"(?:(?:https://|ssh://(?:{git_remote.SSH_USER}@)?)[\w][\w.-]*(?::[0-9]{{1,5}})?/"
+        rf"|{git_remote.SSH_USER}@[\w][\w.-]*:)"
         r"(?:[\w-][\w.-]*/)*([\w-][\w.-]*)/?",
         remote.url,
         re.ASCII,
     )
     if not match:
         raise ValueError("Use a credential-free HTTPS or SSH Git URL.")
-    name = match[2].removesuffix(".git")
-    scheme = "https" if match[1] == "https://" else "ssh"
+    name = match[1].removesuffix(".git")
     current = settings()
     if current["revision"] != remote.revision:
         raise ValueError("Clone directory changed. Reopen the form before cloning.")
@@ -146,40 +146,13 @@ def clone(remote):
         parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         if parent.resolve() != parent:
             raise ValueError("Clone directory changed. Reopen the form before cloning.")
-        with TemporaryDirectory(dir=parent) as tmp:
-            root = Path(tmp) / "checkout"
-            checkouts.git(
-                parent,
-                "clone",
-                "--no-local",
-                "--template=",
-                "--no-recurse-submodules",
-                "--",
-                remote.url,
-                str(root),
-                transport=scheme,
-            )
-            # Git also returns success when the remote names a missing default branch.
-            if not checkouts.git(
-                root, "for-each-ref", "--count=1", "refs/heads/", public=True
-            ) and checkouts.git(root, "for-each-ref", "--count=1", "refs/remotes/", public=True):
-                raise ValueError(
-                    "Default branch unavailable. Fix it or clone a branch in your Git client "
-                    "and add the local repository."
-                )
+
+        def check_destination():
             if settings()["revision"] != remote.revision or parent.resolve() != parent:
                 raise ValueError("Clone directory changed. Reopen the form before cloning.")
-            root.chmod(0o700)
-            destination.mkdir(mode=0o700)
-            reserved = destination.lstat()
-            try:
-                root.rename(destination)
-            except OSError:
-                # Release only our own still-empty reservation so a retry can succeed.
-                with suppress(OSError):
-                    if os.path.samestat(reserved, destination.lstat()):
-                        destination.rmdir()
-                raise
+            _destination(parent, checkouts._registry())
+
+        git_remote.clone(remote.url, destination, confirm_web_destination=check_destination)
         return {"path": str(destination)}
     except OSError:
         raise ValueError(
