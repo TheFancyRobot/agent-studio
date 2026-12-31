@@ -22,6 +22,7 @@ from . import (
     transcription,
     workspace_add,
     workspace_git,
+    workspace_sessions,
 )
 from .cases import (
     CaseRevision,
@@ -159,9 +160,26 @@ class Turn(Schema):
     text: Text | None
 
 
-def create_app(root: Path, *, created_key=None, port=None, expected_id=None, remote_name=None):
+def create_app(
+    root: Path,
+    *,
+    created_key=None,
+    port=None,
+    expected_id=None,
+    remote_name=None,
+    browser=None,
+    worker=None,
+):
     remote = git_remote.bind(root.resolve(), remote_name)
-    w = Workspace(root, created_key=created_key, expected_id=expected_id)
+    w = Workspace(root, created_key=created_key, expected_id=expected_id, browser=browser)
+    sessions = worker or workspace_sessions.Sessions(
+        {
+            "id": w.directory.parent.name if w.registered else "",
+            "name": w.checkout_name or "Local workspace",
+            "port": port,
+        }
+    )
+    writes = 0
 
     checkout_lock = asyncio.Lock()
 
@@ -174,11 +192,16 @@ def create_app(root: Path, *, created_key=None, port=None, expected_id=None, rem
     @asynccontextmanager
     async def lifespan(app):
         async with AsyncExitStack() as services:
+            if worker is None:
+                services.push_async_callback(sessions.stop)
             try:
                 w.recover()
                 await w.recheck_settings(services)
                 if w.registered and port:
-                    w.resources.enter_context(checkouts.advertise(w.directory.parent, port))
+                    stack = w.resources
+                    if worker is not None:
+                        stack = stack.enter_context(worker.advertisement)
+                    stack.enter_context(checkouts.advertise(w.directory.parent, port))
                 yield {"services": services}
             finally:
                 await w.stop()
@@ -188,6 +211,7 @@ def create_app(root: Path, *, created_key=None, port=None, expected_id=None, rem
 
     @app.middleware("http")
     async def local(request: Request, call_next):
+        nonlocal writes
         origin = request.headers.get("origin")
         if (origin and origin != "http://" + request.headers["host"]) or request.headers.get(
             "sec-fetch-site"
@@ -198,7 +222,14 @@ def create_app(root: Path, *, created_key=None, port=None, expected_id=None, rem
             and request.headers.get("content-type", "").split(";")[0] != "application/json"
         ):
             return JSONResponse({"detail": "Expected JSON"}, 415)
-        res = await call_next(request)
+        writing = worker is not None and request.method != "GET"
+        if worker is not None and worker.should_exit:
+            return JSONResponse({"detail": "Workspace is closing."}, 409)
+        writes += writing
+        try:
+            res = await call_next(request)
+        finally:
+            writes -= writing
         res.headers["Content-Security-Policy"] = (
             "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'"
         )
@@ -241,11 +272,57 @@ def create_app(root: Path, *, created_key=None, port=None, expected_id=None, rem
         return discover()
 
     @app.get("/api/workspaces")
-    def workspaces():
+    def workspaces(browser: bool = False):
         rows = checkouts.picker(w.directory.parent if w.registered else None)
-        if w.checkout_name and not w.registered:
-            rows.insert(0, {"name": w.checkout_name, "id": "", "current": True, "port": None})
+        if worker is not None:
+            if not worker.home["id"]:
+                rows.insert(0, {**worker.home, "current": False})
+            for row in rows:
+                if row["current"]:
+                    row["can_close"] = True
+        elif not w.registered and (w.checkout_name or browser):
+            rows.insert(
+                0,
+                {
+                    "name": w.checkout_name or "Local workspace",
+                    "id": "",
+                    "current": True,
+                    "port": None,
+                },
+            )
         return rows
+
+    def require_browser(request: Request):
+        if (
+            request.headers.get("x-studio-client") != "web"
+            or request.headers.get("origin") != "http://" + request.headers["host"]
+        ):
+            raise HTTPException(403, "Use the local Studio workspace menu.")
+
+    @app.post("/api/workspaces/open", dependencies=[Depends(require_browser)])
+    async def open_workspace(request: Request):
+        data = await limited_body(request, 128 * 1024, "Workspace request too large")
+        try:
+            selection = workspace_sessions.Open.model_validate_json(data)
+        except ValidationError:
+            raise ValueError("Check your workspace and passphrase fields.") from None
+        finally:
+            data.clear()
+        result = await sessions.open(selection.message())
+        if "error" in result:
+            raise ValueError(result["error"])
+        return result
+
+    @app.post("/api/workspaces/close", dependencies=[Depends(require_browser)])
+    async def close_workspace(body: workspace_sessions.Selection):
+        if not worker or body.id != w.directory.parent.name:
+            raise ValueError("Choose the current browser-opened workspace.")
+        if writes > 1 or w.jobs or w.publishing or w.preparing_speech or w.transcription_pending:
+            raise HTTPException(
+                409, "Finish active runs and changes before closing this workspace."
+            )
+        worker.request_close()
+        return {"port": worker.home["port"]}
 
     @app.post("/api/workspaces")
     def add_workspace(body: workspace_add.Local):
@@ -361,6 +438,14 @@ def create_app(root: Path, *, created_key=None, port=None, expected_id=None, rem
     async def case_sources(name: Name, revision: CaseRevision, traces: bool = False):
         return w.datasets.sources(name, revision, traces=traces)
 
+    async def limited_body(request, limit, detail):
+        data = bytearray()
+        async for chunk in request.stream():
+            if len(data) + len(chunk) > limit:
+                raise HTTPException(413, detail)
+            data.extend(chunk)
+        return data
+
     async def account_body(request, model, *, stores_credentials=False):
         # FastAPI's default validation responses can echo a rejected key or request.
         if (
@@ -375,11 +460,7 @@ def create_app(root: Path, *, created_key=None, port=None, expected_id=None, rem
         limit = 8192
         if model in (Account, RealtimeLookup):
             limit += 6 * (4096 + (INSTRUCTION_BYTES if model is Account else 0))
-        data = bytearray()
-        async for chunk in request.stream():
-            if len(data) + len(chunk) > limit:
-                raise HTTPException(413, "Account data too large")
-            data.extend(chunk)
+        data = await limited_body(request, limit, "Account data too large")
         try:
             body = model.model_validate_json(data)
         except ValidationError:
@@ -655,7 +736,7 @@ def create_app(root: Path, *, created_key=None, port=None, expected_id=None, rem
 
         async def stream():
             previous = None
-            while not await request.is_disconnected():
+            while not (worker and worker.should_exit) and not await request.is_disconnected():
                 run = w.snapshot(id)
                 if previous != run:
                     yield "data: " + json.dumps(run) + "\n\n"

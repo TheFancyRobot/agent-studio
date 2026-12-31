@@ -97,20 +97,28 @@ def _cipher(password, salt):
     return AESGCM(kdf.derive(password.encode()))
 
 
+class WrongPassphrase(ValueError):
+    pass
+
+
 def _unwrap(data, password):
     body = data[len(WRAPPED) :]
     try:
         seed = _cipher(password, body[:16]).decrypt(body[16:28], body[28:108], WRAPPED + body[108:])
     except InvalidTag:
-        raise ValueError("Incorrect passphrase or damaged workspace header.") from None
+        raise WrongPassphrase("Incorrect passphrase or damaged workspace header.") from None
     return MLKEM1024PrivateKey.from_seed_bytes(seed)
 
 
-def _wrap(key, header):
-    password = _prompt("New workspace passphrase (at least 12 characters): ")
+def _wrap(key, header, supplied=None):
+    password = (
+        _prompt("New workspace passphrase (at least 12 characters): ")
+        if supplied is None
+        else supplied
+    )
     if len(password.strip()) < 12:
         raise ValueError("Choose a passphrase of at least 12 characters.")
-    if password != _prompt("Confirm workspace passphrase: "):
+    if supplied is None and password != _prompt("Confirm workspace passphrase: "):
         raise ValueError("Passphrases do not match.")
     salt, nonce = os.urandom(16), os.urandom(12)
     sealed = _cipher(password, salt).encrypt(nonce, key.private_bytes_raw(), WRAPPED + header)
@@ -203,13 +211,21 @@ def _offer(folder, data, password):
         print(f"Passphrase saved in {store}. Keep a separate recovery copy.", file=sys.stderr)
 
 
-def _unlock(folder, data, startup):
+class PassphraseRequired(Exception):
+    """An interactive browser open needs another step before it can proceed."""
+
+
+def _unlock(folder, data, startup, browser=None):
+    if browser is not None and browser.action == "unlock":
+        return _unwrap(data, browser.passphrase.get_secret_value()), None
     if startup and (folder / REMEMBERED).is_file():
         with suppress(Exception):
             saved = _keyring().get_password(PASSPHRASES, _account(folder, data))
             if saved:
                 return _unwrap(data, saved), None
         print("Saved passphrase unavailable. Unlock manually.", file=sys.stderr)
+    if browser is not None:
+        raise PassphraseRequired("unlock")
     password = _prompt("Unlock workspace with passphrase: ")
     return _unwrap(data, password), password
 
@@ -236,7 +252,7 @@ def _write_header(stream, data):
         raise ValueError("Workspace key header verification failed")
 
 
-def _new_secret(root, folder, key_file):
+def _new_secret(root, folder, key_file, *, supplied=None):
     key = _key(root, None, key_file)
     secret, header = key.public_key().encapsulate()
     data = header
@@ -244,6 +260,8 @@ def _new_secret(root, folder, key_file):
     store = os.getenv("STUDIO_KEY_STORE", DEFAULT_STORE)
     if key_file:
         key = _key(root, header, key_file)
+    elif supplied is not None:
+        data, _ = _wrap(key, header, supplied)
     elif store == "passphrase":
         data, password = _wrap(key, header)
     elif store == "keyring":
@@ -322,7 +340,7 @@ def unlock_mode(folder):
     return "passphrase" if path.stat().st_size == WRAPPED_SIZE else "keyring"
 
 
-def _open(root, folder, created_key=None, *, startup=False):
+def _open(root, folder, created_key=None, *, startup=False, browser=None):
     path = folder / DATABASE
     header = folder / HEADER
     if path.is_symlink() or header.is_symlink() or not path.is_file() or not path.stat().st_size:
@@ -337,7 +355,7 @@ def _open(root, folder, created_key=None, *, startup=False):
             if data != expected:
                 raise ValueError("Workspace key header verification failed")
         elif len(data) == WRAPPED_SIZE and not os.getenv("STUDIO_KEY_FILE"):
-            key, password = _unlock(folder, data, startup)
+            key, password = _unlock(folder, data, startup, browser)
         else:
             key = _key(root, data, os.getenv("STUDIO_KEY_FILE"))
         raw = "x'" + key.decapsulate(data[-HEADER_SIZE:]).hex() + "'"
@@ -365,14 +383,14 @@ def _authenticate(db):
 
 
 @contextmanager
-def staged_history(root, folder, *, plaintext=False):
+def staged_history(root, folder, *, plaintext=False, supplied=None):
     stage = folder.parent / STAGING
     stage.mkdir(mode=0o700)
     try:
         raw, key, password = (
             (None, None, None)
             if plaintext
-            else _new_secret(root, stage, os.getenv("STUDIO_KEY_FILE"))
+            else _new_secret(root, stage, os.getenv("STUDIO_KEY_FILE"), supplied=supplied)
         )
         with closing(_connect(stage / DATABASE, raw)) as db:
             db.execute("CREATE TABLE runs(id TEXT PRIMARY KEY, body TEXT NOT NULL)")
@@ -393,13 +411,30 @@ def storage(root, *, initial_key=None):
 
 
 @contextmanager
-def open_history(root, *, initial_key=None, expected_id=None):
+def open_history(root, *, initial_key=None, expected_id=None, browser=None):
     root = root.resolve()
     with locked(root, create=expected_id is None) as folder:
         if expected_id is not None and (folder.parent == root or folder.parent.name != expected_id):
             raise ValueError("Selected workspace changed. Check ags workspace list.")
-        if not folder.exists():
-            with staged_history(root, folder) as (stage, created_key):
+        initialized = folder.exists()
+        if browser is not None:
+            if not expected_id or initial_key is not None or os.getenv("STUDIO_KEY_FILE"):
+                raise ValueError("Browser opens require a registered workspace with its own key.")
+            if not initialized:
+                if not (folder.parent / "unopened").is_file():
+                    raise ValueError("Missing workspace history.")
+                if browser.action == "open":
+                    raise PassphraseRequired("create")
+                if browser.action != "create":
+                    raise ValueError("Workspace encryption has not been set up.")
+            elif browser.action == "create" or (
+                browser.action == "unlock" and unlock_mode(folder) != "passphrase"
+            ):
+                raise ValueError("Workspace encryption changed. Reopen the workspace list.")
+        if not initialized:
+            with staged_history(
+                root, folder, supplied=browser.passphrase.get_secret_value() if browser else None
+            ) as (stage, created_key):
                 stage.rename(folder)
         else:
             created_key = initial_key
@@ -407,8 +442,8 @@ def open_history(root, *, initial_key=None, expected_id=None):
         if folder.parent != root:
             (folder.parent / "unopened").unlink(missing_ok=True)
         del initial_key
-        db, key = _open(root, folder, created_key, startup=True)
-        del created_key
+        db, key = _open(root, folder, created_key, startup=True, browser=browser)
+        del created_key, browser
         encrypted = key is not None
         del key
         with closing(db):

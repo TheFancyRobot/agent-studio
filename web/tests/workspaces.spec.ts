@@ -85,10 +85,7 @@ test("switch running checkouts and review provider edits with the keyboard", asy
     await search.fill("appointments");
     await expect(page.getByText("Current", { exact: true })).toHaveCount(0);
     await expect(page.getByText("Stopped")).toBeVisible();
-    const command = (
-      await page.locator("pre").filter({ hasText: "ags open --id" }).innerText()
-    ).split(" ");
-    const otherAddress = await open(command.slice(2), second);
+    const otherAddress = await open([join(base, "appointments")], second);
     await button(page, "Refresh list").press("Enter");
     const link = page.getByRole("link", {
       name: "Open appointments in a new tab",
@@ -217,7 +214,7 @@ test("add local and remote workspaces from a non-Git project", async ({
   page,
 }, info) => {
   test.setTimeout(60000);
-  const { base, env, open, cleanup } = services(page);
+  const { base, env, open, create, cleanup } = services(page);
   try {
     const local = join(base, "legacy");
     execFileSync(
@@ -258,19 +255,78 @@ test("add local and remote workspaces from a non-Git project", async ({
       "pre-wrap",
     );
     expect(existsSync(config)).toBe(true);
-    const id = (
-      await page.locator("pre").filter({ hasText: "ags open --id" }).innerText()
-    )
-      .split(" ")
-      .pop()!;
-    const key = join(base, "pizza.key");
-    execFileSync(studio, ["keygen", key], { env });
-    const url = await open(["--id", id], { ...env, STUDIO_KEY_FILE: key });
-    await button(page, "Refresh list").press("Enter");
+    const row = page.getByRole("listitem").filter({ hasText: "pizza place" });
+    const start = row.getByRole("button", { name: "Open pizza place" });
+    await expect(page.getByText(/ags open --id/)).toHaveCount(0);
+    await start.press("Enter");
+    const setup = page.getByRole("dialog", { name: "Set up encryption" });
+    await expect(setup.getByLabel("New passphrase")).toBeFocused();
+    await expect(setup.getByLabel("New passphrase")).toHaveAttribute(
+      "type",
+      "password",
+    );
+    await page.keyboard.press("Escape");
+    await expect(start).toBeFocused();
+    await start.press("Enter");
+    await expect(setup.getByLabel("New passphrase")).toBeFocused();
+    await page.screenshot({ path: info.outputPath("setup-light.png") });
+    await setup.getByLabel("New passphrase").fill("short");
+    await setup.getByLabel("Confirm passphrase").fill("short");
+    await button(page, "Encrypt and open").press("Enter");
+    await expect(setup.getByRole("alert")).toContainText("12 characters");
+    const password = "test workspace passphrase";
+    await setup.getByLabel("New passphrase").fill(password);
+    await setup.getByLabel("Confirm passphrase").fill("different input");
+    await button(page, "Encrypt and open").press("Enter");
+    await expect(setup.getByRole("alert")).toContainText("match");
+    await setup.getByLabel("New passphrase").fill(password);
+    await setup.getByLabel("Confirm passphrase").fill(password);
+    await button(page, "Encrypt and open").press("Enter");
+    await expect(page).toHaveTitle(/pizza +place · Agent Studio/);
+    const url = new URL(page.url()).origin;
+    const project = await (await page.request.get(url + "/api/project")).json();
+    expect(project.encrypted).toBe(true);
+    expect(project.unlock_mode).toBe("passphrase");
+    await trigger.press("Enter");
+    await button(page, "Switch to Local workspace").press("Enter");
+    await expect(page).toHaveURL(address + "/");
+    await trigger.press("Enter");
     await expect(
       page.getByRole("link", { name: "Open pizza place in a new tab" }),
     ).toHaveAttribute("href", url + "/");
 
+    await button(page, "Switch to pizza place").press("Enter");
+    await expect(page).toHaveURL(url + "/");
+    await trigger.press("Enter");
+    await button(page, "Close workspace").press("Enter");
+    await button(page, "Close and return").press("Enter");
+    await expect(page).toHaveURL(address + "/");
+    await trigger.press("Enter");
+    await start.press("Enter");
+    const unlock = page.getByRole("dialog", { name: "Unlock workspace" });
+    await expect(unlock.getByLabel("Passphrase")).toBeFocused();
+    await expect(unlock.getByLabel("Passphrase")).toHaveAttribute(
+      "type",
+      "password",
+    );
+    await unlock.getByLabel("Passphrase").fill("an incorrect passphrase");
+    await button(page, "Unlock and open").press("Enter");
+    await expect(unlock.getByRole("alert")).toContainText(
+      "Incorrect passphrase",
+    );
+    await expect(unlock.getByLabel("Passphrase")).toHaveValue("");
+    await page.screenshot({ path: info.outputPath("unlock-retry-light.png") });
+    await unlock.getByLabel("Passphrase").fill(password);
+    await button(page, "Unlock and open").press("Enter");
+    await expect(page).toHaveTitle(/pizza +place · Agent Studio/);
+    await trigger.press("Enter");
+    await button(page, "Switch to Local workspace").press("Enter");
+    await expect(page).toHaveURL(address + "/");
+    await trigger.press("Enter");
+
+    expect(JSON.stringify(await page.context().storageState())).not.toContain(
+      password,
+    );
     await page.setViewportSize({ width: 360, height: 750 });
     await page.emulateMedia({ colorScheme: "dark" });
     const settings = join(env.XDG_DATA_HOME, "agent-studio/settings.yaml");
@@ -345,8 +401,24 @@ test("add local and remote workspaces from a non-Git project", async ({
     await expect(page.getByText(/Added pizza\./)).toBeVisible();
     await expect(page.getByText("pizza place", { exact: true })).toBeVisible();
     await page.screenshot({ path: info.outputPath("added-dark.png") });
+    await button(page, "Open pizza").press("Enter");
+    await expect(setup.getByLabel("New passphrase")).toBeFocused();
+    await expect(button(page, "Encrypt and open")).toBeInViewport();
+    await page.screenshot({ path: info.outputPath("setup-dark.png") });
+    await page.keyboard.press("Escape");
     await page.keyboard.press("Escape");
     await expect(trigger).toBeFocused();
+    const independent = await open(
+      [join(base, "independent")],
+      create("independent", "vapi"),
+    );
+    await trigger.press("Enter");
+    await button(page, "Switch to independent").press("Enter");
+    await expect(page).toHaveURL(independent + "/");
+    await expect(page).toHaveTitle("independent · Agent Studio");
+    await page.goBack();
+    await expect(page).toHaveURL(address + "/");
+    await expect(trigger).toContainText("Local workspace");
   } finally {
     await cleanup();
   }

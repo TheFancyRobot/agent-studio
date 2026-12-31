@@ -492,11 +492,16 @@ for (const colorScheme of ["dark", "light"] as const) {
       await settings(page);
       await button(page, "Security").press("Enter");
       await expect(steps).toContainText("current passphrase");
+      await expect(steps).toContainText("Never paste a JSON path into a shell");
+      await expect(
+        steps.getByText("agent-studio set-passphrase .", { exact: true }),
+      ).toBeVisible();
       await expect(
         page.getByRole("link", { name: "back up the recovery key" }),
       ).toHaveAttribute("href", /#back-up-and-recover$/);
       await expect(steps).toContainText("including all quotes");
       await expect(toggle).toBeChecked();
+      await expect(toggle).toHaveAccessibleDescription(/Only the terminal/);
       await expect(toggle).toHaveAccessibleDescription(/automatic unlock/);
       await toggle.press("Space");
       await expect(toggle).not.toBeChecked();

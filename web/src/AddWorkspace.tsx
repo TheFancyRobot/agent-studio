@@ -254,8 +254,8 @@ export function AddWorkspace({
                 </p>
               )}
               <p>
-                Open it from your terminal after adding it. History and accounts
-                stay separate.
+                After adding, choose Open to set up encryption. Each workspace
+                keeps its own history and accounts.
               </p>
             </>
           )}

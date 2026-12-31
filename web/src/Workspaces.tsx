@@ -9,16 +9,16 @@ import {
 } from "lucide-react";
 import { FileDiff, FormResult, Modal, Seg } from "./editor";
 import { AddWorkspace } from "./AddWorkspace";
+import {
+  WorkspaceAccess,
+  type Checkout,
+  type Action,
+  workspaceUrl,
+} from "./WorkspaceAccess";
 import { api } from "./types";
 import { useFileData } from "./useFileData";
 import { GitChanges } from "./GitChanges";
 
-type Checkout = {
-  id: string;
-  name: string;
-  current: boolean;
-  port: number | null;
-};
 type Resource = {
   provider: string;
   environment: string;
@@ -124,6 +124,7 @@ export function Workspaces({
         {view === "Checkouts" ? (
           <Checkouts
             key={version}
+            draftRef={draftRef}
             query={query.trim().toLowerCase()}
             recent={recent}
           />
@@ -151,7 +152,7 @@ export function Workspaces({
               setRecent(id);
               search("");
               refresh((v) => v + 1);
-              report("Added " + name + ". Run the command below to open it.");
+              report("Added " + name + ". Choose Open to finish setup.");
             }}
           />
         )}
@@ -160,8 +161,45 @@ export function Workspaces({
   );
 }
 
-function Checkouts({ query, recent }: { query: string; recent: string }) {
-  const { data, error } = useFileData<Checkout[]>("workspaces");
+function Checkouts({
+  query,
+  recent,
+  draftRef,
+}: {
+  query: string;
+  recent: string;
+  draftRef: Ref<WorkspaceDraft>;
+}) {
+  const { data, error } = useFileData<Checkout[]>("workspaces?browser=true");
+  const [selected, select] = useState<{ row: Checkout; action: Action }>();
+  const [busy, setBusy] = useState(false);
+  const [problem, fail] = useState("");
+
+  async function access(row: Checkout, action: Action, fields?: FormData) {
+    if (row.port && !row.id) return location.assign(workspaceUrl(row.port));
+    select({ row, action });
+    fail("");
+    setBusy(true);
+    try {
+      const result = await api<
+        { port: number } | { step: "create" | "unlock" }
+      >(
+        action === "close" ? "workspaces/close" : "workspaces/open",
+        action === "close"
+          ? { id: row.id }
+          : { id: row.id, action, ...Object.fromEntries(fields ?? []) },
+      );
+      if ("step" in result) return select({ row, action: result.step });
+      const url = workspaceUrl(result.port);
+      select(undefined);
+      if (action === "close") location.replace(url);
+      else location.assign(url);
+    } catch (e) {
+      fail((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
   if (error) return <FormResult role="alert">{error}</FormResult>;
   if (!data) return <FormResult>Loading checkouts…</FormResult>;
   const matches = data
@@ -180,38 +218,47 @@ function Checkouts({ query, recent }: { query: string; recent: string }) {
           <li key={row.id} className="py-3">
             <div className="flex flex-wrap items-center gap-2">
               <FolderGit2 />
-              <div className="min-w-0 flex-1">
+              <div className="min-w-0 flex-1 basis-36">
                 <strong className="whitespace-pre-wrap">{row.name}</strong>
-                <div className="muted font-mono">
-                  {row.id ? row.id.slice(0, 8) : "History in checkout"}
-                </div>
+                <div className="muted font-mono">{row.id.slice(0, 8)}</div>
               </div>
               {row.current ? (
-                <span className="text-primary font-semibold">Current</span>
-              ) : row.port ? (
-                <a
-                  className="btn btn-sm"
-                  rel="noreferrer"
-                  target="_blank"
-                  href={"http://" + location.hostname + ":" + row.port + "/"}
-                  aria-label={"Open " + row.name + " in a new tab"}
-                >
-                  Open tab <ArrowUpRight />
-                </a>
+                <>
+                  <span className="text-primary font-semibold">Current</span>
+                  {row.can_close && (
+                    <button
+                      className="btn btn-sm"
+                      onClick={() => select({ row, action: "close" })}
+                    >
+                      Close workspace
+                    </button>
+                  )}
+                </>
               ) : (
-                <span className="muted">Stopped</span>
+                <div className="flex flex-wrap items-center gap-2 ml-auto">
+                  {row.port ? (
+                    <a
+                      className="btn btn-ghost btn-sm"
+                      rel="noreferrer"
+                      target="_blank"
+                      href={workspaceUrl(row.port)}
+                      aria-label={"Open " + row.name + " in a new tab"}
+                    >
+                      Open tab <ArrowUpRight />
+                    </a>
+                  ) : (
+                    <span className="muted">Stopped</span>
+                  )}
+                  <button
+                    className="btn btn-sm"
+                    aria-label={(row.port ? "Switch to " : "Open ") + row.name}
+                    onClick={() => access(row, "open")}
+                  >
+                    {row.port ? "Switch" : "Open"}
+                  </button>
+                </div>
               )}
             </div>
-            {!row.port && !row.current && (
-              <div className="mt-2">
-                <span className="muted">
-                  Start in a terminal, then refresh this list.
-                </span>
-                <pre className="bg-base-200 rounded-field p-2 select-all text-sm">
-                  ags open --id {row.id}
-                </pre>
-              </div>
-            )}
           </li>
         ))}
       </ul>
@@ -222,24 +269,30 @@ function Checkouts({ query, recent }: { query: string; recent: string }) {
             : "Add a local or remote Git repository to get started."}
         </p>
       )}
-      <details>
-        <summary>Create a starter in your terminal</summary>
-        <p className="my-2">
-          Run one of these in your terminal. Choose a new directory for a
-          starter.
-        </p>
-        <pre className="bg-base-200 rounded-field p-2 text-sm">
-          {"ags init ../support --provider vapi\nags open ../support"}
-        </pre>
+      <p className="muted">
+        Switching leaves other workspaces running and unlocked.{" "}
         <a
-          className="link link-primary inline-block mt-2"
+          className="link link-primary"
           target="_blank"
           rel="noreferrer"
           href="https://thefancyrobot.github.io/agent-studio/guides/workspaces/"
         >
-          Provider starters and existing repositories
+          Workspace guide
         </a>
-      </details>
+      </p>
+      {selected && (
+        <WorkspaceAccess
+          {...selected}
+          draftRef={draftRef}
+          busy={busy}
+          error={problem}
+          submit={(fields) => access(selected.row, selected.action, fields)}
+          close={() => {
+            select(undefined);
+            fail("");
+          }}
+        />
+      )}
     </>
   );
 }

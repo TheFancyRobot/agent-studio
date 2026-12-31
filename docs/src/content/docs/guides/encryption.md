@@ -11,7 +11,11 @@ sidebar:
 
 For a [registered Git workspace](/agent-studio/guides/workspaces/#find-and-protect-your-evidence), run `ags workspace list`. References to `.agent-studio/` and `.agent-studio-staging/` below are relative to the listed **private** directory. Legacy histories remain in their original workspace. Always give the checkout path to Studio commands. Keep external keys and backups outside both directories. Backups used for encryption or rotation must be on the same filesystem as the evidence.
 
-In the local startup terminal, find **Opening workspace at**. Both `ags serve` and `agent-studio serve` print the resolved directory. Without a local `studio.config.yml` or `studio.yaml`, `ags serve` can open a separate data directory. Check this path before stopping Studio. In Bash or zsh, copy the entire path after **Opening workspace at** as one argument, keeping every quote exactly as printed. Studio quotes spaces, dollar signs and embedded apostrophes for the shell. For example, use `agent-studio set-passphrase '/work/$HOME lab'` for a literal `$HOME lab` directory. Adding double quotes or removing single quotes can change the path. Use the same directory for [key backup](#back-up-and-recover) and passphrase changes. Keep the terminal output private.
+For a checkout opened in the browser, match its ID in the folder menu to the entry in `ags workspace list`. Use this JSON listing only to identify the checkout. Never paste a JSON path into a shell. Choose **Close workspace** to release the lock. For maintenance, open a terminal in the verified checkout root and use `.` for the workspace directory. For example, after [backing up your key](#back-up-and-recover), run `agent-studio set-passphrase .` there to change the passphrase.
+
+For a separately started service, find **Opening workspace at** in its terminal. Both `ags serve` and `agent-studio serve` print the resolved directory. Without a local `studio.config.yml` or `studio.yaml`, `ags serve` can open a separate data directory. Check this path before stopping Studio.
+
+In Bash or zsh, copy the entire path after **Opening workspace at** as one argument, keeping every quote exactly as printed. Studio quotes spaces, dollar signs and embedded apostrophes for the shell. For example, use `agent-studio set-passphrase '/work/$HOME lab'` for a literal `$HOME lab` directory. Adding double quotes or removing single quotes can change the path. Use the same directory for [key backup](#back-up-and-recover) and passphrase changes. Keep the terminal output private.
 
 Studio checks encrypted database pages before serving evidence. Large recording libraries can take longer to open. While Studio is running, use `.venv/bin/agent-studio project`. Look for `"encrypted": true` in the top-level result. The same field is available in the MCP `project` tool and `GET /api/project`. A value of `false` means anyone with the files can read the evidence. Only the local operator can change storage or export a key.
 
@@ -25,13 +29,15 @@ The [local Faster Whisper helper](/agent-studio/guides/speech-profiles/#start-fa
 
 ## Choose where to keep the key
 
-**Startup passphrase** is the default. At `init`, `encrypt` or first serve of a checkout with no history, enter a unique passphrase of at least 12 characters twice in the terminal. Use a password manager. Enter it at startup unless you save it in your system keychain. Opening another tab, refreshing the page and running tests against the same server require no additional prompts. The server starts only after a successful unlock. A failed prompt never creates plaintext history.
+**Startup passphrase** is the default. In a running Studio, [open a registered checkout](/agent-studio/guides/workspaces/#open-and-switch-workspaces) and enter a unique passphrase of at least 12 characters twice. Choose **Encrypt and open**. At `init`, `encrypt` or first serve from the command line, enter it in that terminal instead. Use a password manager. Studio cannot restore a lost passphrase.
+
+Enter the passphrase on subsequent opens unless your system keychain already unlocks the workspace. Opening another tab, refreshing the page and running tests against the same server require no additional prompts. The server starts only after a successful unlock. A failed prompt never creates plaintext history. Opening existing plaintext history keeps it in its [current format](#encrypt-an-existing-workspace).
 
 Open **Settings → Security** to see the storage mode. For an unattended service, use a [private file](#use-a-private-key-file). To store the workspace key directly in macOS Keychain or Linux Secret Service without creating a passphrase, set `STUDIO_KEY_STORE=keyring` when creating or encrypting a workspace. Existing OS-managed workspaces keep using that store automatically. An explicit `STUDIO_KEY_FILE` takes precedence.
 
 ### Remember a passphrase
 
-After you create a passphrase or manually unlock Studio at startup, the terminal offers to save the passphrase in macOS Keychain or Linux Secret Service. Press Enter to decline. Enter **y** or **yes** only on a trusted computer. Anyone with access to your unlocked keychain could open the workspace. Keep a separate [recovery key](#back-up-and-recover).
+When you create a passphrase or manually unlock Studio in a terminal, the terminal offers to save the passphrase in macOS Keychain or Linux Secret Service. Press Enter to decline. Enter **y** or **yes** only on a trusted computer. Browser opens can use a previously saved entry. They never add a passphrase to the system keychain. Anyone with access to your unlocked keychain could open the workspace. Keep a separate [recovery key](#back-up-and-recover).
 
 On the next start, Studio tries the saved passphrase for that workspace location. Your operating system may ask for permission. If the entry is missing, outdated or unavailable, enter your passphrase manually. Moving or copying the workspace requires a new unlock. If Studio cannot confirm a save, it still opens the workspace.
 

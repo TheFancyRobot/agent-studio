@@ -584,7 +584,9 @@ function Security({
               Credentials, history and recordings are encrypted together.
             </p>
             <h4 className="font-medium">
-              Set or change the startup passphrase
+              {project.unlock_mode === "passphrase"
+                ? "Change the startup passphrase"
+                : "Set a startup passphrase"}
             </h4>
             <ol className="list-decimal pl-5 space-y-2">
               <li>
@@ -595,11 +597,12 @@ function Security({
                     : "Have your current passphrase ready, even if Studio unlocks automatically."}
               </li>
               <li>
-                Find “Opening workspace at” in the startup terminal and confirm
-                the path.
+                For a browser-opened workspace, match its ID in{" "}
+                <code>ags workspace list</code> to identify the checkout. Never
+                paste a JSON path into a shell.
               </li>
               <li>
-                Stop Studio, then{" "}
+                Choose Close workspace or stop its service, then{" "}
                 <a
                   className="link"
                   href="https://thefancyrobot.github.io/agent-studio/guides/encryption/#back-up-and-recover"
@@ -611,9 +614,10 @@ function Security({
                 .
               </li>
               <li>
-                Run <code>agent-studio set-passphrase</code> followed by a space
-                and the path exactly as printed, including all quotes (Bash or
-                zsh).
+                Run <code>agent-studio set-passphrase .</code> from the verified
+                workspace folder. In Bash or zsh you can replace the final dot
+                with the path after “Opening workspace at” in the startup
+                terminal, including all quotes.
               </li>
               {project.unlock_mode === "file" && (
                 <li>
@@ -682,7 +686,7 @@ function Security({
             <p id="keychain-help" className="muted">
               {project.keychain_prompt === null
                 ? "The server disabled this prompt with STUDIO_KEYCHAIN_PROMPT."
-                : "Studio asks in Terminal when you create a passphrase or unlock manually."}{" "}
+                : "Only the terminal offers to save a passphrase. The browser can use a saved one."}{" "}
               Turning this off keeps any saved passphrase and automatic unlock.
             </p>
           </div>
