@@ -8,9 +8,11 @@ import { join } from "node:path";
 const button = (page: Page, name: string) =>
   page.getByRole("button", { name, exact: true });
 const test = base.extend<{
+  withRemote: boolean;
   checkout: { root: string; git: (...args: string[]) => string };
 }>({
-  checkout: async ({ page }, use) => {
+  withRemote: [false, { option: true }],
+  checkout: async ({ page, withRemote }, use) => {
     const base = mkdtempSync(join(tmpdir(), "studio-git-"));
     const root = join(base, "workspace");
     const studio = "../.venv/bin/ags";
@@ -31,7 +33,14 @@ const test = base.extend<{
     git("config", "user.name", "Studio tests");
     git("config", "user.email", "studio@example.invalid");
     git("config", "commit.gpgsign", "false");
-    const server = spawn(studio, ["open", root], { env });
+    const args = ["open", root];
+    if (withRemote) {
+      const remote = join(base, "bare  remote");
+      git("init", "--bare", "--template=", "-b", "review/desk", remote);
+      git("remote", "add", "origin", remote);
+      args.push("--git-remote", "origin");
+    }
+    const server = spawn(studio, args, { env });
     let log = "";
     server.stdout.on("data", (chunk) => (log += chunk));
     try {
@@ -237,4 +246,109 @@ test("stage reviewed bytes, commit one file and switch a clean branch", async ({
     page.getByText("Switched to " + original, { exact: true }),
   ).toBeVisible();
   expect(git("branch", "--show-current")).toBe(original);
+});
+
+test.describe("remote transfers", () => {
+  test.use({ withRemote: true });
+  test("publish and pull reviewed commits and stop on divergence", async ({
+    checkout: { root, git },
+    page,
+  }, info) => {
+    const press = (name: string) => button(page, name).press("Enter");
+    writeFileSync(join(root, "order  notes.md"), "Demo");
+    git("add", "-A");
+    git("commit", "-qm", "First");
+    git("branch", "-M", "review/desk");
+    await page.setViewportSize({ width: 320, height: 740 });
+    await page.emulateMedia({ colorScheme: "dark" });
+    await press("Workspaces");
+    await press("Git");
+    await press("Remote");
+    const dialog = page.getByRole("dialog", { name: "Remote" });
+    await expect(dialog).toContainText("origin · review/desk");
+    await expect(dialog).toContainText(/bare  remote/, { useInnerText: true });
+    await press("Fetch branch");
+    await expect(dialog).toContainText("1 ahead · 0 behind");
+    await expect(dialog).toContainText("studio.config.yml");
+    await expect(
+      dialog.getByRole("list", { name: "Changed paths" }),
+    ).toContainText(/order  notes\.md/, { useInnerText: true });
+    expect(
+      await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth),
+    ).toBeTruthy();
+    await page.screenshot({ path: info.outputPath("git-remote-dark.png") });
+    await press("Publish branch");
+    await expect(page.getByText(/^Pushed through /)).toBeVisible();
+
+    git("config", "branch.review/desk.remote", "origin");
+    git("config", "branch.review/desk.merge", "refs/heads/review/desk");
+    const other = join(root, "..", "other");
+    git("clone", "--no-local", git("remote", "get-url", "origin"), other);
+    writeFileSync(join(other, "new file"), "other editor");
+    git("-C", other, "add", "-A");
+    const push = () => {
+      git(
+        "-C",
+        other,
+        "-c",
+        "user.name=Other",
+        "-c",
+        "user.email=other@example.invalid",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-qam",
+        "External edit",
+      );
+      git("-C", other, "push", "-q");
+    };
+    push();
+    await page.setViewportSize({ width: 1280, height: 760 });
+    await page.emulateMedia({ colorScheme: "light" });
+    await press("Refresh list");
+    await press("Remote");
+    await press("Fetch branch");
+    await expect(dialog).toContainText("0 ahead · 1 behind");
+    writeFileSync(join(other, "new file"), "second edit");
+    push();
+    await page.route(
+      "**/api/git/fetch",
+      async (route) => {
+        // Simulate a lost response after Git already updated the tracking ref.
+        expect((await route.fetch()).ok()).toBeTruthy();
+        await route.fulfill({
+          status: 503,
+          json: { detail: "Temporary fetch failure" },
+        });
+      },
+      { times: 1 },
+    );
+    await press("Fetch branch");
+    await expect(dialog).toContainText("Temporary fetch failure");
+    await expect(button(page, "Pull branch")).toHaveCount(0);
+    await press("Fetch branch");
+    await expect(dialog).toContainText("0 ahead · 2 behind");
+    await page.keyboard.press("Escape");
+    await expect(
+      page.getByText("origin/review/desk · 0 ahead · 2 behind"),
+    ).toBeVisible();
+    await press("Remote");
+    await press("Fetch branch");
+    await expect(dialog).toContainText("0 ahead · 2 behind");
+    await page.screenshot({ path: info.outputPath("git-remote-light.png") });
+    await press("Pull branch");
+    await expect(page.getByText(/^Pulled through /)).toBeVisible();
+    expect(git("show", "HEAD:new file")).toBe("second edit");
+    writeFileSync(join(other, "new file"), "remote version");
+    push();
+    writeFileSync(join(root, "new file"), "local version");
+    git("commit", "-qam", "Local edit");
+    await press("Refresh list");
+    await press("Remote");
+    await press("Fetch branch");
+    await expect(dialog).toContainText("History diverged");
+    await expect(button(page, "Pull branch")).toHaveCount(0);
+    await expect(button(page, "Push branch")).toHaveCount(0);
+    expect(git("show", "HEAD:new file")).toBe("local version");
+  });
 });

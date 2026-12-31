@@ -21,10 +21,32 @@ def git_environment():
     return env
 
 
-def git(root, *args, public=False, index=None, data=None):
+def git(root, *args, public=False, index=None, data=None, transport=None, missing_ok=False):
     env = git_environment()
     if index is not None:
         env["GIT_INDEX_FILE"] = os.fspath(index)
+    if transport:
+        scheme, url = transport
+        env.update(GIT_ALLOW_PROTOCOL=scheme)
+        if scheme == "https":
+            # A URL-specific value takes precedence over a generic -c option.
+            env.update(
+                GIT_CONFIG_COUNT="1",
+                GIT_CONFIG_KEY_0=f"http.{url}.followRedirects",
+                GIT_CONFIG_VALUE_0="false",
+            )
+        # Only contact the reviewed destination, even if Git advertises extra bundles.
+        args = (
+            "-c",
+            "http.followRedirects=false",
+            "-c",
+            "submodule.recurse=false",
+            "-c",
+            "transfer.bundleURI=false",
+            "-c",
+            "fetch.bundleURI=",
+            *args,
+        )
     if public:
         env.update(
             GIT_CONFIG_GLOBAL=os.devnull,
@@ -39,13 +61,21 @@ def git(root, *args, public=False, index=None, data=None):
             input=data,
             env=env,
             stderr=subprocess.DEVNULL,
-            timeout=90 if public else 15,
+            timeout=90 if public or transport else 15,
         )
     except FileNotFoundError:
         raise ValueError("Install Git to use a repository workspace.") from None
     except subprocess.TimeoutExpired:
+        if transport:
+            raise ValueError("Git timed out. Check the remote branch before retrying.") from None
         raise ValueError("Git took too long. Review this checkout in your Git client.") from None
-    except subprocess.CalledProcessError:
+    except subprocess.CalledProcessError as exc:
+        if missing_ok and exc.returncode == 1:
+            return b""
+        if transport:
+            raise ValueError(
+                "Check the destination, Git credentials and remote history before retrying."
+            ) from None
         raise ValueError(
             "Cannot use this checkout. Check Git access and the repository root."
         ) from None

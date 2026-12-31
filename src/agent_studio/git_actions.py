@@ -80,19 +80,21 @@ def ready(workspace, revision):
     return state
 
 
-def check_configured_hooks(root, *hooks):
+def check_configured_hooks(root, *hooks, config=()):
     # Git 2.54 supports hook commands but not the event-wide disable switch.
     events = {name.encode() for name in hooks}
-    for key in set(git(root, "config", "--name-only", "--list", "-z").split(b"\0")):
+    for key in set(git(root, *config, "config", "--name-only", "--list", "-z").split(b"\0")):
         if key.startswith(b"hook.") and key.endswith(b".event"):
-            configured = git(root, "config", "-z", "--get-all", os.fsdecode(key))
+            configured = git(root, *config, "config", "-z", "--get-all", os.fsdecode(key))
             if events.intersection(configured.split(b"\0")):
                 raise ValueError("Use your Git client for configured Git hooks.")
 
 
-def check_hooks(root, *hooks):
-    check_configured_hooks(root, *hooks)
-    directory = root / os.fsdecode(git(root, "rev-parse", "--git-path", "hooks").rstrip(b"\n"))
+def check_hooks(root, *hooks, config=()):
+    check_configured_hooks(root, *hooks, config=config)
+    directory = root / os.fsdecode(
+        git(root, *config, "rev-parse", "--git-path", "hooks").rstrip(b"\n")
+    )
     if any(os.access(directory / name, os.X_OK) for name in hooks):
         raise ValueError("This checkout has active Git hooks. Use your Git client.")
 
@@ -332,7 +334,7 @@ def validate_target(root, oid):
         for row in git(root, "ls-files", "-v", "-z").split(b"\0")
     ):
         raise ValueError("Use a full checkout without hidden index changes.")
-    check_filters(root, oid, definitions.files if definitions else [SINGLE])
+    check_filters(root, oid, tree.entries)
 
 
 def check_filters(root, oid, paths):
@@ -380,13 +382,19 @@ def branches(workspace):
     return result
 
 
-@contextmanager
 def _pin_branch(root, name, target):
-    # Reftable locks all refs, which would prevent switch from updating HEAD after writing files.
+    return ref_transaction(root, f"verify refs/heads/{name} {target}")
+
+
+@contextmanager
+def ref_transaction(root, instruction):
+    # Reftable has one lock for all refs. Switch needs HEAD, and merge needs ORIG_HEAD.
     storage = git(root, "rev-parse", "--show-ref-format").strip()
     if storage not in (b"files", b"--show-ref-format"):  # Older Git echoes unknown options.
-        raise ValueError("Use your Git client to switch branches with this reference storage.")
-    # Git locks the verified ref at prepare and releases it on EOF.
+        raise ValueError(
+            "Use your Git client to switch branches or pull with this reference storage."
+        )
+    # Prepare takes the ref locks. EOF aborts the transaction if the checkout fails.
     with subprocess.Popen(
         [
             "git",
@@ -403,8 +411,9 @@ def _pin_branch(root, name, target):
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
     ) as tx:
+        finish = None
         try:
-            tx.stdin.write(f"verify refs/heads/{name} {target}\nprepare\n".encode())
+            tx.stdin.write(f"{instruction}\nprepare\n".encode())
             tx.stdin.flush()
             if (
                 not select.select([tx.stdout], [], [], 15)[0]
@@ -412,11 +421,19 @@ def _pin_branch(root, name, target):
             ):
                 raise ValueError(STALE)
             yield
+            finish = b"commit\n"
         finally:
             try:
-                tx.communicate(timeout=15)
+                output, _ = tx.communicate(finish, timeout=15)
             except subprocess.TimeoutExpired:
                 tx.kill()
+                raise ValueError(
+                    "Git timed out. Check git status and git log before retrying."
+                ) from None
+            if finish and (tx.returncode or output != b"commit: ok\n"):
+                raise ValueError(
+                    "Git could not finish. Check git status and git log before retrying."
+                )
 
 
 def switch(workspace, body):
@@ -458,14 +475,20 @@ def switch(workspace, body):
                 "--",
                 name,
             )
+    verify_checkout(workspace, name, body.target or state["commit"], validate=bool(body.target))
+    return {"branch": name}
+
+
+def verify_checkout(workspace, branch, oid, *, validate=True):
     after = status(workspace)
-    if after["branch"] != name or after["commit"] != (body.target or state["commit"]):
-        raise ValueError("The branch changed during the switch. Check git status and git log.")
-    if body.target:
+    if after["branch"] != branch or after["commit"] != oid:
+        raise ValueError(
+            "The branch changed during the switch or pull. Check git status and git log."
+        )
+    if validate:
         try:
-            parse(read_checkout(root))
+            parse(read_checkout(workspace.path.parent))
         except (OSError, ValueError):
             raise ValueError(
-                "The branch switched but the project is invalid. Inspect the checkout in your Git client."
+                "Git updated the checkout but the project is invalid. Inspect it in your Git client."
             ) from None
-    return {"branch": name}
