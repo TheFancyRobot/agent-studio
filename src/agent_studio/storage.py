@@ -394,13 +394,15 @@ def storage(root, *, initial_key=None):
 
 @contextmanager
 def open_history(root, *, initial_key=None, expected_id=None):
+    root = root.resolve()
     with locked(root, create=expected_id is None) as folder:
-        if expected_id is not None and (
-            folder.parent == root or folder.parent.name != expected_id or not folder.exists()
-        ):
+        if expected_id is not None and (folder.parent == root or folder.parent.name != expected_id):
             raise ValueError("Selected workspace changed. Check ags workspace list.")
         if not folder.exists():
             with staged_history(root, folder) as (stage, created_key):
+                # A browser registration defers key creation to the first interactive open.
+                if folder.parent != root:
+                    (folder.parent / "unopened").unlink(missing_ok=True)
                 stage.rename(folder)
         else:
             created_key = initial_key

@@ -13,7 +13,9 @@ Studio binds to `127.0.0.1`. The local API has no user authentication or per-cli
 
 Open only trusted local checkouts. New [Git workspaces](/agent-studio/guides/workspaces/) keep private data under a local registration. Keep this data home outside Git and accessible only to your account. A relink intentionally authorizes the selected checkout to reuse that evidence and account configuration. Separate services isolate stored data but inherit the settings in their launch environment. A loopback port is not an access control.
 
-Any client with local access to a registered workspace can list registered names, IDs and live ports. It can read mapped files and change supported provider resources in the active checkout. Preview revisions detect stale edits. They do not authenticate a user. Inspect the mapping before opening a checkout, especially broad globs. Keep sensitive files outside every mapping. Review any starter’s code, credentials and CI workflows before running or publishing it. Studio reads mapped TypeScript as text only.
+Any client with local access to Studio can list registered names, IDs and live ports. It can [add a checkout](/agent-studio/guides/workspaces/#add-a-repository-in-the-browser), request a mapping write, see the clone and settings paths, change the web preference or initiate a Git clone using your HTTPS helper or SSH access. The operator's YAML setting takes precedence. Treat access to the local port as permission to use those capabilities. Studio never asks for a workspace passphrase through the browser.
+
+Local clients can read mapped files and change supported provider resources in the active checkout. Preview revisions detect stale edits. They do not authenticate a user. Inspect the mapping before opening a checkout, especially broad globs. Keep sensitive files outside every mapping. Review any starter’s code, credentials and CI workflows before running or publishing it. Studio reads mapped TypeScript as text only.
 
 ## Before enabling a real provider
 

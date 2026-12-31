@@ -392,8 +392,10 @@ def test_git_checkout_with_legacy_history_offers_its_own_mapped_files(repo):
     )
     with client(repo) as api:
         assert api.get("/api/project").json()["checkout"] == repo.name
+        (other,) = checkouts.workspaces()
         assert api.get("/api/workspaces").json() == [
-            {"name": repo.name, "id": "", "current": True, "port": None}
+            {"name": repo.name, "id": "", "current": True, "port": None},
+            {"name": "unrelated", "id": other["id"], "current": False, "port": None},
         ]
         save, _ = propose(api, draft(api, path, "type: function\n# desk\n"))
         api.put("/api/resources", json=save).raise_for_status()

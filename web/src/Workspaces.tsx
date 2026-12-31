@@ -7,6 +7,7 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { FileDiff, FormResult, Modal, Seg } from "./editor";
+import { AddWorkspace } from "./AddWorkspace";
 import { api } from "./types";
 
 type Checkout = {
@@ -64,9 +65,11 @@ export type ResourceDraft = {
 };
 
 export function Workspaces({
+  checkout,
   close,
   draftRef,
 }: {
+  checkout?: string;
   close: () => void;
   draftRef: Ref<ResourceDraft>;
 }) {
@@ -74,23 +77,29 @@ export function Workspaces({
   const [version, refresh] = useState(0);
   const [saved, report] = useState("");
   const [query, search] = useState("");
+  const [adding, setAdding] = useState(false);
+  const [recent, setRecent] = useState("");
   function reload(path = "") {
     refresh((v) => v + 1);
-    report(path);
+    report(path ? "Saved " + path + " in this checkout." : "");
   }
   return (
     <Modal title="Workspaces" close={close}>
       <div className="p-4 space-y-4 wrap-anywhere">
         <div className="flex flex-wrap items-center gap-2">
-          <Seg
-            values={["Checkouts", "Resources"]}
-            current={view}
-            choose={(v) => {
-              search("");
-              report("");
-              choose(v);
-            }}
-          />
+          {checkout ? (
+            <Seg
+              values={["Checkouts", "Resources"]}
+              current={view}
+              choose={(v) => {
+                search("");
+                report("");
+                choose(v);
+              }}
+            />
+          ) : (
+            <strong>Git checkouts</strong>
+          )}
           <button
             className="btn btn-ghost btn-sm ml-auto"
             onClick={() => reload()}
@@ -98,6 +107,14 @@ export function Workspaces({
           >
             <RefreshCw />
           </button>
+          {view === "Checkouts" && (
+            <button
+              className="btn btn-primary btn-sm"
+              onClick={() => setAdding(true)}
+            >
+              <Plus /> Add workspace
+            </button>
+          )}
         </div>
         <input
           className="input w-full"
@@ -109,11 +126,18 @@ export function Workspaces({
               : "Filter by path, provider or environment"
           }
           value={query}
-          onChange={(e) => search(e.target.value)}
+          onChange={(e) => {
+            search(e.target.value);
+            report("");
+          }}
         />
-        {saved && <FormResult>Saved {saved} in this checkout.</FormResult>}
+        {saved && <FormResult>{saved}</FormResult>}
         {view === "Checkouts" ? (
-          <Checkouts key={version} query={query.trim().toLowerCase()} />
+          <Checkouts
+            key={version}
+            query={query.trim().toLowerCase()}
+            recent={recent}
+          />
         ) : (
           <Resources
             key={version}
@@ -122,12 +146,25 @@ export function Workspaces({
             saved={reload}
           />
         )}
+        {adding && (
+          <AddWorkspace
+            draftRef={draftRef}
+            close={() => setAdding(false)}
+            added={({ id, name }) => {
+              setAdding(false);
+              setRecent(id);
+              search("");
+              refresh((v) => v + 1);
+              report("Added " + name + ". Run the command below to open it.");
+            }}
+          />
+        )}
       </div>
     </Modal>
   );
 }
 
-function Checkouts({ query }: { query: string }) {
+function Checkouts({ query, recent }: { query: string; recent: string }) {
   const { data, error } = useFileData<Checkout[]>("workspaces");
   if (error) return <FormResult role="alert">{error}</FormResult>;
   if (!data) return <FormResult>Loading checkouts…</FormResult>;
@@ -135,6 +172,7 @@ function Checkouts({ query }: { query: string }) {
     .filter((row) => (row.name + " " + row.id).toLowerCase().includes(query))
     .sort(
       (a, b) =>
+        (recent ? Number(b.id === recent) - Number(a.id === recent) : 0) ||
         Number(b.current) - Number(a.current) ||
         Number(!!b.port) - Number(!!a.port) ||
         a.name.localeCompare(b.name),
@@ -181,9 +219,15 @@ function Checkouts({ query }: { query: string }) {
           </li>
         ))}
       </ul>
-      {!matches.length && <p>No matching checkouts.</p>}
+      {!matches.length && (
+        <p>
+          {query
+            ? "No matching checkouts."
+            : "Add a local or remote Git repository to get started."}
+        </p>
+      )}
       <details>
-        <summary>Create or open another checkout</summary>
+        <summary>Create a starter in your terminal</summary>
         <p className="my-2">
           Run one of these in your terminal. Choose a new directory for a
           starter.

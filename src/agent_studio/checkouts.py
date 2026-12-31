@@ -14,27 +14,60 @@ from uuid import uuid4
 from .startup import _user_directory, check_directory, data_home
 
 
-def git(root, *args, public=False):
+def git(root, *args, public=False, transport=None):
     # Git must use this checkout, not the parent process's repository or index.
     env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "STUDIO_"))}
-    if public:
+    if public or transport:
         env.update(
             GIT_CONFIG_GLOBAL=os.devnull,
             GIT_CONFIG_NOSYSTEM="1",
             GIT_TERMINAL_PROMPT="0",
-            GIT_ALLOW_PROTOCOL="https",
+            GIT_ALLOW_PROTOCOL=transport[0] if transport else "https",
+        )
+    if transport:
+        env["GIT_SSH_COMMAND"] = "ssh -o BatchMode=yes"
+        args = (
+            "-c",
+            f"core.hooksPath={os.devnull}",
+            "-c",
+            "http.followRedirects=false",
+            "-c",
+            "transfer.bundleURI=false",
+            "-c",
+            "fetch.bundleURI=",
+            *args,
         )
     try:
+        if transport and transport[0] == "https":
+            # Only inherit the host's matching credential helper, never URL rewrites or hooks.
+            helper = subprocess.run(
+                ["git", "config", "--get-urlmatch", "credential.helper", transport[1]],
+                cwd=root,
+                env={k: v for k, v in env.items() if not k.startswith("GIT_")},
+                check=False,
+                capture_output=True,
+                timeout=5,
+            )
+            if helper.returncode == 0 and helper.stdout.strip():
+                env.update(
+                    GIT_CONFIG_COUNT="1",
+                    GIT_CONFIG_KEY_0="credential.helper",
+                    GIT_CONFIG_VALUE_0=os.fsdecode(helper.stdout.rstrip(b"\n")),
+                )
         return subprocess.check_output(
             ["git", "--no-optional-locks", "-c", "core.fsmonitor=false", *args],
             cwd=root,
             env=env,
             stderr=subprocess.DEVNULL,
-            timeout=90 if public else 15,
+            timeout=90 if public or transport else 15,
         )
     except FileNotFoundError:
         raise ValueError("Install Git to use a repository workspace.") from None
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+        if transport:
+            raise ValueError(
+                "Could not clone. Check the repository URL and your Git access."
+            ) from None
         raise ValueError(
             "Cannot use this checkout. Check Git access and the repository root."
         ) from None
@@ -93,10 +126,10 @@ def _registry():
     return data_home() / "agent-studio" / "workspaces"
 
 
-def _prepare(root):
+def _prepare(root=None):
     registry = _registry()
     if any(
-        os.path.lexists(p / ".git") or (p.exists() and p.samefile(root))
+        os.path.lexists(p / ".git") or (root is not None and p.exists() and p.samefile(root))
         for p in (registry, *registry.parents)
     ):
         raise ValueError("Choose an application data directory outside the checkout.")
@@ -257,7 +290,7 @@ def picker(current):
         {
             "name": Path(record["path"]).name,
             "id": record["id"],
-            "current": current.name == record["id"],
+            "current": current is not None and current.name == record["id"],
             "port": _port(Path(record["private"])),
         }
         for record in workspaces()
@@ -328,8 +361,9 @@ def private_root(root, *, create):
                     raise ValueError(
                         "Conflicting local and private evidence. Preserve both before continuing."
                     )
-                if not os.path.lexists(folder / ".agent-studio") and not os.path.lexists(
-                    folder / ".agent-studio-staging"
+                if not any(
+                    os.path.lexists(folder / name)
+                    for name in (".agent-studio", ".agent-studio-staging", "unopened")
                 ):
                     raise ValueError(
                         "Missing evidence. Restore the private history before continuing."
@@ -351,6 +385,7 @@ def private_root(root, *, create):
         finally:
             if (
                 new
+                and not (folder / "unopened").exists()
                 and not os.path.lexists(folder / ".agent-studio")
                 and not os.path.lexists(folder / ".agent-studio-staging")
             ):
