@@ -339,6 +339,8 @@ def test_clone_existing_repo_protects_files_and_ignores_local_hooks(pair):
         "https://token@example.org/repo",
         "https://example.org/repo?token=secret",
         "ssh://user:pass@example.org/repo",
+        "ssh://-user@example.org/repo",
+        "-user@example.org:repo",
         "ext::bad",
         "-oProxyCommand=unsafe",
         "http://example.org/repo",
@@ -355,6 +357,8 @@ def test_untrusted_url_never_echoed_or_passed_to_git(url):
 
 def test_supported_transports_and_masked_credential_errors(pair):
     assert git_remote.protocol("git@example.org:work/project.git") == "ssh"
+    assert git_remote.protocol("build-bot@example.org:work/project.git") == "ssh"
+    assert git_remote.protocol("ssh://build-bot@example.org:22/work/project.git") == "ssh"
     assert git_remote.protocol("ssh://git@example.org:22/work/project.git") == "ssh"
     assert git_remote.protocol("https://example.org/work/project.git") == "https"
     local, _, _ = pair

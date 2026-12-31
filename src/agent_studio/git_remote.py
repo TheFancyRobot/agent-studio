@@ -25,6 +25,8 @@ from .schema import Schema, digest
 from .workspace_git import STALE, checkout
 from .worktree import path_key
 
+SSH_USER = r"[\w.][\w.-]*"
+
 
 class Fetch(Schema):
     revision: str
@@ -43,7 +45,7 @@ def protocol(url):
         return "file"
     if any(c.isspace() or c in "?#\\" for c in url):
         raise ValueError(invalid)
-    if re.fullmatch(r"(?:[\w.]+@)?[\w][\w.-]*:[\w./~-]+", url) and "://" not in url:
+    if re.fullmatch(rf"(?:{SSH_USER}@)?[\w][\w.-]*:[\w./~-]+", url) and "://" not in url:
         return "ssh"
     try:
         parts = urlsplit(url)
@@ -56,7 +58,7 @@ def protocol(url):
             and (
                 parts.username is None
                 or parts.scheme == "ssh"
-                and re.fullmatch(r"[\w.]+", parts.username)
+                and re.fullmatch(SSH_USER, parts.username)
             )
             and parts.port != 0
         ):
