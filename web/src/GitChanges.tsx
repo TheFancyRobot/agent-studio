@@ -86,7 +86,9 @@ export function GitChanges({ query }: { query: string }) {
                 disabled={file.conflict}
               >
                 <span className="min-w-0">
-                  <span className="block font-mono text-sm">{file.path}</span>
+                  <span className="block font-mono text-sm whitespace-pre-wrap">
+                    {file.path}
+                  </span>
                   <span className="block muted">
                     {file.conflict
                       ? "Conflict"
