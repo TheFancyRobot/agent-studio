@@ -1984,36 +1984,24 @@ function App() {
         <img src="/assets/switchback-teal.svg" width="32" height="32" alt="" />
         <strong className="workspace-title tracking-tight">Agent Studio</strong>
         <div className="ml-auto flex items-center gap-1">
-          {p.checkout ? (
-            <button
-              className="btn btn-sm btn-ghost"
-              aria-label="Workspaces"
-              title={p.checkout}
-              aria-haspopup="dialog"
-              onClick={() => modal("workspaces")}
-            >
-              <FolderGit2 />
-              <span className="max-sm:hidden truncate max-w-[26vw]">
-                {p.checkout}
-              </span>
-              {refreshError === OFFLINE ? (
-                <span className="text-error max-sm:sr-only">Disconnected</span>
-              ) : (
-                <span className="sr-only">Local workspace</span>
-              )}
-              <ChevronDown className="max-sm:hidden" />
-            </button>
-          ) : (
-            <span className="muted hidden sm:flex items-center gap-2 mr-4">
-              <span
-                className={
-                  "size-2 rounded-full " +
-                  (refreshError === OFFLINE ? "bg-error" : "bg-success")
-                }
-              />
-              {refreshError === OFFLINE ? "Disconnected" : "Local workspace"}
+          <button
+            className="btn btn-sm btn-ghost"
+            aria-label="Workspaces"
+            title={p.checkout ?? "Workspaces"}
+            aria-haspopup="dialog"
+            onClick={() => modal("workspaces")}
+          >
+            <FolderGit2 />
+            <span className="max-sm:hidden truncate whitespace-pre max-w-[26vw]">
+              {p.checkout ?? "Local workspace"}
             </span>
-          )}
+            {refreshError === OFFLINE ? (
+              <span className="text-error max-sm:sr-only">Disconnected</span>
+            ) : p.checkout ? (
+              <span className="sr-only">Local workspace</span>
+            ) : null}
+            <ChevronDown className="max-sm:hidden" />
+          </button>
           <a
             className="btn btn-ghost btn-sm"
             href="https://thefancyrobot.github.io/agent-studio/"
@@ -3739,7 +3727,11 @@ function App() {
         </main>
       </div>
       {dialog === "workspaces" && (
-        <Workspaces close={() => modal("")} draftRef={workspaceDraft} />
+        <Workspaces
+          checkout={p.checkout}
+          close={() => modal("")}
+          draftRef={workspaceDraft}
+        />
       )}
       {(dialog === "case-plans" ||
         dialog === "case-replay" ||

@@ -110,7 +110,11 @@ def init(root, *, plaintext=False, examples=False, split=False, providers=None):
     root.mkdir(parents=True, exist_ok=True)
     root = root.resolve()
     with locked(root, create=True) as folder:
-        if any(os.path.lexists(root / p) for p in (SINGLE, CONFIG)) or folder.exists():
+        if (
+            any(os.path.lexists(root / p) for p in (SINGLE, CONFIG))
+            or folder.exists()
+            or (folder.parent != root and (folder.parent / "unopened").exists())
+        ):
             raise ValueError("Workspace already exists")
         checkout = checkouts.identity_of(root)
         source = Path(__file__).with_name("studio.yaml").read_text() if examples else EMPTY_PROJECT

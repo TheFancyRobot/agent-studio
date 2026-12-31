@@ -1,7 +1,15 @@
 import { expect, test, type Page } from "@playwright/test";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, readFileSync, rmSync, appendFileSync } from "node:fs";
+import {
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  appendFileSync,
+  writeFileSync,
+  existsSync,
+  realpathSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -9,11 +17,8 @@ const studio = "../.venv/bin/agent-studio";
 const button = (page: Page, name: string) =>
   page.getByRole("button", { name, exact: true });
 
-test("switch running checkouts and review provider edits with the keyboard", async ({
-  page,
-}, info) => {
-  test.setTimeout(60000);
-  const base = mkdtempSync(join(tmpdir(), "studio-providers-"));
+function services(page: Page) {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), "studio-providers-")));
   const servers: ChildProcess[] = [];
   const env = Object.fromEntries(
     Object.entries(process.env).filter(([key]) => !key.startsWith("STUDIO_")),
@@ -48,6 +53,24 @@ test("switch running checkouts and review provider edits with the keyboard", asy
     return address;
   }
 
+  async function cleanup() {
+    for (const server of servers) {
+      if (server.exitCode === null && server.signalCode === null) {
+        const exited = once(server, "exit");
+        server.kill();
+        await exited;
+      }
+    }
+    rmSync(base, { recursive: true, force: true });
+  }
+  return { base, env, create, open, cleanup };
+}
+
+test("switch running checkouts and review provider edits with the keyboard", async ({
+  page,
+}, info) => {
+  test.setTimeout(60000);
+  const { base, create, open, cleanup } = services(page);
   try {
     const first = create("repair-desk", "vapi");
     const second = create("appointments", "elevenlabs");
@@ -80,6 +103,13 @@ test("switch running checkouts and review provider edits with the keyboard", asy
     await other.setViewportSize({ width: 320, height: 740 });
     await other.emulateMedia({ colorScheme: "dark" });
     await button(other, "Workspaces").press("Enter");
+    const picker = other.getByRole("dialog", { name: "Workspaces" });
+    await expect(button(other, "Add workspace")).toBeInViewport();
+    await expect(button(other, "Git")).toBeInViewport();
+    expect(
+      await picker.evaluate((el) => el.scrollWidth <= el.clientWidth),
+    ).toBeTruthy();
+    await other.screenshot({ path: info.outputPath("picker-dark.png") });
     await button(other, "Resources").press("Enter");
     await button(other, "New resource").press("Enter");
     await other.getByLabel("Resource ID", { exact: true }).fill("desk");
@@ -179,13 +209,145 @@ test("switch running checkouts and review provider edits with the keyboard", asy
     await page.keyboard.press("Escape");
     await expect(trigger).toBeFocused();
   } finally {
-    for (const server of servers) {
-      if (server.exitCode === null && server.signalCode === null) {
-        const exited = once(server, "exit");
-        server.kill();
-        await exited;
-      }
-    }
-    rmSync(base, { recursive: true, force: true });
+    await cleanup();
+  }
+});
+
+test("add local and remote workspaces from a non-Git project", async ({
+  page,
+}, info) => {
+  test.setTimeout(60000);
+  const { base, env, open, cleanup } = services(page);
+  try {
+    const local = join(base, "legacy");
+    execFileSync(
+      studio,
+      ["init", local, "--legacy", "--plaintext", "--examples"],
+      { env },
+    );
+    const address = await open([local], env);
+    const checkout = join(base, "pizza  place");
+    execFileSync("git", ["init", "-q", "--template=", checkout]);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.goto(address);
+    const trigger = button(page, "Workspaces");
+    await expect(trigger).toContainText("Local workspace");
+    await trigger.press("Enter");
+    await expect(button(page, "Resources")).toHaveCount(0);
+    const add = button(page, "Add workspace");
+    await add.press("Enter");
+    const form = page.getByRole("dialog", {
+      name: "Add workspace",
+      exact: true,
+    });
+    await form.getByLabel("Repository path").fill(checkout);
+    await page.screenshot({ path: info.outputPath("add-light.png") });
+    await form
+      .getByRole("button", { name: "Add workspace", exact: true })
+      .press("Enter");
+    const config = join(checkout, "studio.config.yml");
+    await expect(
+      form.getByText("Review the proposed studio.config.yml"),
+    ).toBeFocused();
+    expect(existsSync(config)).toBe(false);
+    await button(page, "Save mapping and add").press("Enter");
+    await expect(page.getByText(/Added pizza +place/)).toBeVisible();
+    await expect(page.getByText("pizza place", { exact: true })).toHaveCSS(
+      "white-space",
+      "pre-wrap",
+    );
+    expect(existsSync(config)).toBe(true);
+    const id = (
+      await page.locator("pre").filter({ hasText: "ags open --id" }).innerText()
+    )
+      .split(" ")
+      .pop()!;
+    const key = join(base, "pizza.key");
+    execFileSync(studio, ["keygen", key], { env });
+    const url = await open(["--id", id], { ...env, STUDIO_KEY_FILE: key });
+    await button(page, "Refresh list").press("Enter");
+    await expect(
+      page.getByRole("link", { name: "Open pizza place in a new tab" }),
+    ).toHaveAttribute("href", url + "/");
+
+    await page.setViewportSize({ width: 360, height: 750 });
+    await page.emulateMedia({ colorScheme: "dark" });
+    const settings = join(env.XDG_DATA_HOME, "agent-studio/settings.yaml");
+    writeFileSync(settings, "clone_directory: [");
+    await add.press("Enter");
+    await button(page, "Remote repository").press("Enter");
+    const input = form.getByLabel("Repository URL");
+    const directory = form.getByLabel("Clone directory");
+    const parent = join(base, "clones");
+    const issue = form.getByRole("alert");
+    await expect(issue).toContainText("Invalid YAML");
+    await input.fill("https://git.example.org/team/pizza.git");
+    await expect(issue).toContainText("Invalid YAML");
+    await expect(button(page, "Clone and add")).toBeDisabled();
+    rmSync(settings);
+    await button(page, "Retry loading directory").press("Enter");
+    await directory.fill(parent);
+    await expect(button(page, "Clone and add")).toBeDisabled();
+    const dismiss = page.waitForEvent("dialog").then(async (dialog) => {
+      const message = dialog.message();
+      await dialog.dismiss();
+      return message;
+    });
+    await page.keyboard.press("Escape");
+    expect(await dismiss).toContain("Discard the unsaved clone directory");
+    await expect(directory).toHaveValue(parent);
+    await button(page, "Save directory").press("Enter");
+    await expect(
+      form.getByText("Clone directory saved for this machine."),
+    ).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(add).toBeFocused();
+    await add.press("Enter");
+    await button(page, "Remote repository").press("Enter");
+    await expect(directory).toHaveValue(parent);
+    const managed = join(base, "controlled  directory");
+    writeFileSync(settings, "clone_directory: " + managed + "\n");
+    await input.fill("https://git.example.org/team/pizza.git");
+    await button(page, "Clone and add").press("Enter");
+    await expect(form.getByRole("alert")).toContainText(
+      "Clone directory changed",
+    );
+    await page.keyboard.press("Escape");
+    await add.press("Enter");
+    await button(page, "Remote repository").press("Enter");
+    await expect(directory).toHaveValue(managed);
+    await expect(directory).not.toBeEditable();
+    await expect(button(page, "Save directory")).toHaveCount(0);
+    await input.fill("https://git.example.org/team/pizza.git");
+    await expect(form.getByText(/Managed by YAML/)).toBeVisible();
+    await expect(
+      form.locator("code").filter({ hasText: join(managed, "pizza") }),
+    ).toHaveCSS("white-space", "pre-wrap");
+    await expect(button(page, "Clone and add")).toBeInViewport();
+    await page.screenshot({ path: info.outputPath("add-remote-dark.png") });
+    expect(
+      await form.evaluate((el) => el.scrollWidth <= el.clientWidth),
+    ).toBeTruthy();
+    const clone = join(managed, "pizza");
+    await page.route("**/api/workspaces/clone", async (route) => {
+      const body = route.request().postDataJSON();
+      expect(body.url).toBe("https://git.example.org/team/pizza.git");
+      expect(body.revision).toMatch(/^[a-f0-9]{64}$/);
+      execFileSync("git", ["init", "-q", "--template=", clone]);
+      writeFileSync(
+        join(clone, "studio.yaml"),
+        "version: 1\nproject: Pizza\nscenarios: []\n",
+      );
+      await route.fulfill({ json: { path: clone } });
+    });
+    await button(page, "Clone and add").press("Enter");
+    await expect(page.getByText(/Added pizza\./)).toBeVisible();
+    await expect(page.getByText("pizza place", { exact: true })).toBeVisible();
+    await page.screenshot({ path: info.outputPath("added-dark.png") });
+    await page.keyboard.press("Escape");
+    await expect(trigger).toBeFocused();
+  } finally {
+    await cleanup();
   }
 });

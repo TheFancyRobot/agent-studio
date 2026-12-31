@@ -73,7 +73,9 @@ def _transport(url):
     return protocol(url), url
 
 
-def clone(url, destination, branch=None):
+def clone(url, destination, branch=None, *, confirm_web_destination=None):
+    # Browser clones use only the selected transport and the machine’s credential helpers.
+    isolated = confirm_web_destination is not None
     transport = _transport(url)
     destination = destination.absolute()
     parent = destination.parent.resolve(strict=True)
@@ -87,15 +89,19 @@ def clone(url, destination, branch=None):
         args = ["--branch", branch]
     with TemporaryDirectory(dir=parent) as folder:
         root = Path(folder) / "checkout"
-        # Probe the same path and initial branch without running configured init hooks.
-        initial = git(parent, "var", "GIT_DEFAULT_BRANCH").removesuffix(b"\n")
-        init_config = ("-c", "init.defaultBranch=" + os.fsdecode(initial))
-        git(parent, *init_config, "init", "--quiet", "--template=", str(root), public=True)
-        git(root, "config", "--local", "remote.origin.url", url)
-        check_configured_hooks(root, "reference-transaction", "post-index-change", "post-checkout")
-        if git(root, "remote", "get-url", "--all", "origin") != os.fsencode(url) + b"\n":
-            raise ValueError("Use the full clone URL without Git URL rewrites.")
-        root.rename(Path(folder) / "probe")
+        init_config = ()
+        if not isolated:
+            # Probe the same path and initial branch without running configured init hooks.
+            initial = git(parent, "var", "GIT_DEFAULT_BRANCH").removesuffix(b"\n")
+            init_config = ("-c", "init.defaultBranch=" + os.fsdecode(initial))
+            git(parent, *init_config, "init", "--quiet", "--template=", str(root), isolated=True)
+            git(root, "config", "--local", "remote.origin.url", url)
+            check_configured_hooks(
+                root, "reference-transaction", "post-index-change", "post-checkout"
+            )
+            if git(root, "remote", "get-url", "--all", "origin") != os.fsencode(url) + b"\n":
+                raise ValueError("Use the full clone URL without Git URL rewrites.")
+            root.rename(Path(folder) / "probe")
         git(
             parent,
             *init_config,
@@ -111,16 +117,30 @@ def clone(url, destination, branch=None):
             "--",
             url,
             str(root),
+            isolated=isolated,
             transport=transport,
         )
-        head = git(root, "symbolic-ref", "HEAD").decode().strip().removeprefix("refs/heads/")
-        if git(root, "for-each-ref", "--count=1", "refs/heads/"):
-            tree = CommitTree(root, "HEAD")
-            check_hooks(root, "post-index-change")
-            check_filters(root, "HEAD", tree.entries)
-            git(root, *NO_HOOKS, "read-tree", "-m", "-u", "HEAD")
-        elif git(root, "for-each-ref", "--count=1", "refs/remotes/"):
+        head = (
+            git(root, "symbolic-ref", "HEAD", isolated=isolated)
+            .decode()
+            .strip()
+            .removeprefix("refs/heads/")
+        )
+        if git(root, "for-each-ref", "--count=1", "refs/heads/", isolated=isolated):
+            tree = CommitTree(root, "HEAD", isolated=isolated)
+            if not isolated:
+                check_hooks(root, "post-index-change")
+            check_filters(root, "HEAD", tree.entries, isolated=isolated)
+            git(root, *NO_HOOKS, "read-tree", "-m", "-u", "HEAD", isolated=isolated)
+        elif git(root, "for-each-ref", "--count=1", "refs/remotes/", isolated=isolated):
+            if isolated:
+                raise ValueError(
+                    "Default branch unavailable. Fix it or clone a branch in your Git client "
+                    "and add the local repository."
+                )
             raise ValueError("The default branch is unavailable. Specify --branch.")
+        if isolated:
+            confirm_web_destination()
         root.chmod(0o700)
         destination.mkdir(mode=0o700)
         reserved = destination.lstat()

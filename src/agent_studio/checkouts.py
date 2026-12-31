@@ -14,6 +14,33 @@ from uuid import uuid4
 from .startup import _user_directory, check_directory, data_home
 
 
+def _credential_config(env):
+    # Keep ordered helpers, empty resets and URL scopes. Let Git match the remote.
+    config = subprocess.run(
+        [
+            "git",
+            "config",
+            "-z",
+            "--get-regexp",
+            r"^credential(\..*)?\.(helper|usehttppath|username)$",
+        ],
+        cwd=_registry(),
+        env=env,
+        check=False,
+        capture_output=True,
+        timeout=5,
+    )
+    if config.returncode not in (0, 1):
+        raise ValueError("Check your Git credential settings before cloning.")
+    entries = os.fsdecode(config.stdout).split("\0")[:-1]
+    offset = int(env.get("GIT_CONFIG_COUNT", 0))
+    env["GIT_CONFIG_COUNT"] = str(offset + len(entries))
+    for index, entry in enumerate(entries, offset):
+        key, separator, value = entry.partition("\n")
+        env[f"GIT_CONFIG_KEY_{index}"] = key
+        env[f"GIT_CONFIG_VALUE_{index}"] = value if separator else "true"
+
+
 def git_environment():
     # Git must use this checkout, not the parent process's repository or index.
     env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "STUDIO_"))}
@@ -21,7 +48,7 @@ def git_environment():
     return env
 
 
-def git(root, *args, public=False, index=None, data=None, transport=None, missing_ok=False):
+def git(root, *args, isolated=False, index=None, data=None, transport=None, missing_ok=False):
     env = git_environment()
     if index is not None:
         env["GIT_INDEX_FILE"] = os.fspath(index)
@@ -47,12 +74,19 @@ def git(root, *args, public=False, index=None, data=None, transport=None, missin
             "fetch.bundleURI=",
             *args,
         )
-    if public:
+    if isolated:
+        if transport and scheme == "https":
+            try:
+                _credential_config(env)
+            except (OSError, subprocess.TimeoutExpired):
+                raise ValueError(
+                    "Could not read Git credential settings. Check Git access."
+                ) from None
+        env.setdefault("GIT_ALLOW_PROTOCOL", "https")
         env.update(
             GIT_CONFIG_GLOBAL=os.devnull,
             GIT_CONFIG_NOSYSTEM="1",
-            GIT_TERMINAL_PROMPT="0",
-            GIT_ALLOW_PROTOCOL="https",
+            GIT_SSH_COMMAND="ssh -o BatchMode=yes",
         )
     try:
         return subprocess.check_output(
@@ -61,7 +95,7 @@ def git(root, *args, public=False, index=None, data=None, transport=None, missin
             input=data,
             env=env,
             stderr=subprocess.DEVNULL,
-            timeout=90 if public or transport else 15,
+            timeout=90 if isolated or transport else 15,
         )
     except FileNotFoundError:
         raise ValueError("Install Git to use a repository workspace.") from None
@@ -72,6 +106,11 @@ def git(root, *args, public=False, index=None, data=None, transport=None, missin
     except subprocess.CalledProcessError as exc:
         if missing_ok and exc.returncode == 1:
             return b""
+        if isolated and transport:
+            raise ValueError(
+                "Could not clone. Check the repository URL and your HTTPS credential helper "
+                "or SSH access. If you need to sign in, clone in Git and add the local repository."
+            ) from None
         if transport:
             raise ValueError(
                 "Check the destination, Git credentials and remote history before retrying."
@@ -134,10 +173,10 @@ def _registry():
     return data_home() / "agent-studio" / "workspaces"
 
 
-def _prepare(root):
+def _prepare(root=None):
     registry = _registry()
     if any(
-        os.path.lexists(p / ".git") or (p.exists() and p.samefile(root))
+        os.path.lexists(p / ".git") or (root is not None and p.exists() and p.samefile(root))
         for p in (registry, *registry.parents)
     ):
         raise ValueError("Choose an application data directory outside the checkout.")
@@ -299,7 +338,7 @@ def picker(current):
         {
             "name": Path(record["path"]).name,
             "id": record["id"],
-            "current": current.name == record["id"],
+            "current": current is not None and current.name == record["id"],
             "port": _port(Path(record["private"])),
         }
         for record in workspaces()
@@ -370,8 +409,9 @@ def private_root(root, *, create):
                     raise ValueError(
                         "Conflicting local and private evidence. Preserve both before continuing."
                     )
-                if not os.path.lexists(folder / ".agent-studio") and not os.path.lexists(
-                    folder / ".agent-studio-staging"
+                if not any(
+                    os.path.lexists(folder / name)
+                    for name in (".agent-studio", ".agent-studio-staging", "unopened")
                 ):
                     raise ValueError(
                         "Missing evidence. Restore the private history before continuing."
@@ -393,6 +433,7 @@ def private_root(root, *, create):
         finally:
             if (
                 new
+                and not (folder / "unopened").exists()
                 and not os.path.lexists(folder / ".agent-studio")
                 and not os.path.lexists(folder / ".agent-studio-staging")
             ):

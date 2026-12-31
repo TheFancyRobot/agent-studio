@@ -14,7 +14,15 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import Field, SecretStr, ValidationError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import checkouts, git_actions, git_remote, provider_files, transcription, workspace_git
+from . import (
+    checkouts,
+    git_actions,
+    git_remote,
+    provider_files,
+    transcription,
+    workspace_add,
+    workspace_git,
+)
 from .cases import (
     CaseRevision,
     Curation,
@@ -234,11 +242,26 @@ def create_app(root: Path, *, created_key=None, port=None, expected_id=None, rem
 
     @app.get("/api/workspaces")
     def workspaces():
-        if w.registered:
-            return checkouts.picker(w.directory.parent)
-        if w.checkout_name:
-            return [{"name": w.checkout_name, "id": "", "current": True, "port": None}]
-        return []
+        rows = checkouts.picker(w.directory.parent if w.registered else None)
+        if w.checkout_name and not w.registered:
+            rows.insert(0, {"name": w.checkout_name, "id": "", "current": True, "port": None})
+        return rows
+
+    @app.post("/api/workspaces")
+    def add_workspace(body: workspace_add.Local):
+        return workspace_add.add(body)
+
+    @app.get("/api/workspaces/clone-directory")
+    def clone_directory():
+        return workspace_add.settings()
+
+    @app.put("/api/workspaces/clone-directory")
+    def save_directory(body: workspace_add.Directory):
+        return workspace_add.settings(body)
+
+    @app.post("/api/workspaces/clone")
+    def clone_workspace(body: workspace_add.Remote):
+        return workspace_add.clone(body)
 
     @app.get("/api/git")
     def git_status():

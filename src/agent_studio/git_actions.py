@@ -244,12 +244,12 @@ def commit(workspace, body):
 class CommitTree(Tree):
     """Read definitions directly from a commit, without checking it out or running filters."""
 
-    def __init__(self, root, oid):
+    def __init__(self, root, oid, *, isolated=False):
         self.root = root
         self.entries = {}
         self.spellings = {}
         self.children = {}
-        raw = git(root, "ls-tree", "-rz", "-t", oid)
+        raw = git(root, "ls-tree", "-rz", "-t", oid, isolated=isolated)
         if len(raw) > 16_000_000 or raw.count(b"\0") > 100_000:
             raise ValueError("Verify this large checkout in your Git client.")
         for record in raw.split(b"\0"):
@@ -337,11 +337,11 @@ def validate_target(root, oid):
     check_filters(root, oid, tree.entries)
 
 
-def check_filters(root, oid, paths):
+def check_filters(root, oid, paths, *, isolated=False):
     # Apple Git 2.39 can read the target's attributes through a temporary index.
     with TemporaryDirectory() as folder:
         index = Path(folder) / "index"
-        git(root, "read-tree", oid, index=index)
+        git(root, "read-tree", oid, index=index, isolated=isolated)
         attrs = git(
             root,
             "check-attr",
@@ -351,6 +351,7 @@ def check_filters(root, oid, paths):
             "filter",
             "working-tree-encoding",
             index=index,
+            isolated=isolated,
             data=b"".join(os.fsencode(p) + b"\0" for p in paths),
         )
     if any(value not in (b"unspecified", b"unset") for value in attrs.split(b"\0")[2::3]):

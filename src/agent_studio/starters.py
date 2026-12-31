@@ -16,7 +16,9 @@ VAPI_COMMIT = "8f2dbb7b5d74b9a1891eea3ed0c9fe8670f035eb"
 def _vapi_gitops(root, cache):
     # Keep the upstream history and any remote configuration out of the new repository.
     def git(*args):
-        return checkouts.git(root, f"--git-dir={cache}", f"--work-tree={root}", *args, public=True)
+        return checkouts.git(
+            root, f"--git-dir={cache}", f"--work-tree={root}", *args, isolated=True
+        )
 
     try:
         git("init", "-q", "--template=", "--object-format=sha1")

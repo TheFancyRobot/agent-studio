@@ -25,6 +25,33 @@ Choose a passphrase in the terminal. Open the printed loopback URL. A new reposi
 
 Review both the repository and your shell settings before enabling credentials. Only open trusted local checkouts. Never accept a checkout with tracked evidence. Git commands can use local configuration. Do not use a shared account or open an untrusted copy of a Git directory.
 
+## Add a repository in the browser
+
+Select the folder menu in the header. It shows the checkout name or **Local workspace**. Choose **Add workspace**. Only add repositories you trust.
+
+- **Local repository** uses an existing Git checkout in place. Enter its root on the Studio machine, for example `~/dev/customer-service`, and choose **Add workspace**. For a monorepo, select the Git root and map provider subdirectories there.
+- **Remote repository** clones the default branch. Use a full HTTPS or SSH URL such as `https://github.com/your-team/customer-service.git` or `git@github.com:your-team/customer-service.git`. Keep tokens and passwords out of the URL. Check the destination and choose **Clone and add**. Studio creates the parent directory if needed. An existing destination, even an empty one, stops the clone.
+
+Studio registers projects that already have `studio.config.yml` or `studio.yaml`. Otherwise, review the proposed `studio.config.yml` before choosing **Save mapping and add**. Cancel to leave the files unchanged. A completed clone stays on disk even if you cancel or validation fails. Fix any definition errors and retry with **Local repository**.
+
+The new entry appears as **Stopped**. Run its `ags open --id ID` command in a separate terminal. From a Studio source checkout, use `.venv/bin/ags` in place of `ags`. Create the encryption key at first open, keep the terminal running and refresh the list. Choose **Open tab** to [work side by side](#work-side-by-side). Registration never copies credentials or runs tests.
+
+### Choose the clone directory
+
+In **Remote repository**, edit **Clone directory** and choose **Save directory**. This preference applies to future clones across the same Studio data home. Existing copies stay where they are. The default is `~/.local/share/agent-studio/checkouts`. Choose a directory outside other Git repositories and private history.
+
+To override the browser setting, create `~/.local/share/agent-studio/settings.yaml` as your own regular file. An absolute `XDG_DATA_HOME` replaces `~/.local/share` in both paths. Use an absolute path or start it with `~/`.
+
+```yaml
+clone_directory: ~/dev/studio-projects
+```
+
+**YAML always wins.** Studio reads this machine file again on every save and clone. The field becomes read-only under **Managed by YAML**. If the setting changes while the form is open, reopen the form to confirm the new path. An invalid file blocks cloning. Correct the file or remove it to restore the saved browser preference or default. A repository's own configuration cannot change this setting.
+
+For private repositories, use an HTTPS credential helper or noninteractive SSH access on the Studio machine. The browser clone uses Git’s system and user credential settings, including ordered helpers, resets, username and `useHttpPath`. A helper configured only inside another checkout does not apply. Studio ignores Git URL rewrites and disables submodules, hooks and templates for web clones.
+
+For repositories that require an interactive sign-in, custom filters, special encodings or a different default branch, clone in your Git client first and use **Local repository**.
+
 ## Clone a trusted repository
 
 Use a new directory with an existing parent outside any checkout. Replace the example URL and branch with your own, or omit `--branch` for the default branch.
@@ -230,7 +257,7 @@ Replace `REVISION` with the conversion revision from the preview. Studio verifie
 
 Run `ags open` in a separate terminal for each checkout. With `STUDIO_PORT` unset, the OS picks a free loopback port. For example, if the printed port is 52140, use `STUDIO_PORT=52140 .venv/bin/ags project` in your CLI terminal. Use the same port for that checkout's MCP process or REST client. The port can change on restart. For a fixed port, use `STUDIO_PORT=8766 .venv/bin/ags serve ../customer-service`. The existing `serve` default is 8765.
 
-Open the checkout menu in the header. Under **Checkouts**, filter by directory name or workspace ID. Choose **Open tab** for another running service. For a stopped checkout, run the displayed `ags open --id ID` command in a separate terminal, unlock it there and refresh the list. If a saved path no longer matches the registered checkout, [verify the move](#move-or-restore-a-checkout). The directory lists Git workspaces with separate private storage. A Git workspace with older in-place history shows only its own checkout. You can still edit mapped files there and reopen it by path.
+Open the folder menu in the header and filter by directory name or workspace ID. Choose **Open tab** for another running service. For a stopped checkout, run the displayed `ags open --id ID` command in a separate terminal, unlock it there and refresh the list. If a saved path no longer matches the registered checkout, [verify the move](#move-or-restore-a-checkout). The directory lists Git workspaces with separate private storage. Git workspaces with older in-place history also show the current checkout. Reopen those by path.
 
 Two services cannot open the same evidence at once. Each service has separate stored accounts, settings and runs. Shell environment overrides apply to every child that inherits them. Start each service from the intended account environment. Switching Git branches keeps the private history. A second clone or linked worktree has a separate history. Save drafts before changing branches.
 
