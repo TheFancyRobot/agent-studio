@@ -5,13 +5,13 @@ sidebar:
   order: 3
 ---
 
-For Vapi or Retell, [save an account in Settings → Integrations](/agent-studio/guides/accounts/) and choose the discovered target in **Test setup**. For environment configuration, stop Studio. Set variables in the shell that starts the server, then restart it. No configuration is read from test YAML for URLs, plugins or credentials. Use a secret manager to inject keys. WebSocket transports require WSS off loopback. [Custom model and speech endpoints](/agent-studio/guides/settings/#connect-an-openai-compatible-endpoint) accept HTTP and HTTPS. On a shared machine, other local users may access the Studio service.
+For Vapi, Retell, ElevenLabs Agents or OpenAI Realtime, [save an account in Settings → Integrations](/agent-studio/guides/accounts/) and choose the discovered target in **Test setup**. For environment configuration, stop Studio. Set variables in the shell that starts the server, then restart it. No configuration is read from test YAML for URLs, plugins or credentials. Use a secret manager to inject keys. WebSocket transports require WSS off loopback. [Custom model and speech endpoints](/agent-studio/guides/settings/#connect-an-openai-compatible-endpoint) accept HTTP and HTTPS. On a shared machine, other local users may access the Studio service.
 
 :::caution[External actions]
 Use a test agent with isolated tools and test accounts. Only the built-in demos guarantee simulated scheduling. Provider agents and Pipecat bots control their own handlers. A text request can still spend money, send a message or update a record. Cancel stops Studio's job and cannot undo existing requests.
 :::
 
-For a phone leg already in a room, [check an active SIP call](/agent-studio/guides/livekit/#test-an-active-sip-call). To test an agent inside a room, [join LiveKit as a caller](/agent-studio/guides/livekit/). For a caller-first speech model, [test an OpenAI Realtime session](/agent-studio/guides/realtime/). For a deployed ElevenLabs agent, [connect by agent ID](/agent-studio/guides/elevenlabs/). For an existing Deepgram Settings message, [test the Voice Agent](/agent-studio/guides/deepgram/). For a server that exchanges binary audio directly, [connect a PCM WebSocket](/agent-studio/guides/websocket/). Choose **pipecat** for the Pipecat eval protocol.
+For a phone leg already in a room, [check an active SIP call](/agent-studio/guides/livekit/#test-an-active-sip-call). To test an agent inside a room, [join LiveKit as a caller](/agent-studio/guides/livekit/). For a caller-first speech model, [test an OpenAI Realtime session](/agent-studio/guides/realtime/). For a deployed ElevenLabs agent, [connect an account or use an agent ID](/agent-studio/guides/elevenlabs/). For an existing Deepgram Settings message, [test the Voice Agent](/agent-studio/guides/deepgram/). For a server that exchanges binary audio directly, [connect a PCM WebSocket](/agent-studio/guides/websocket/). Choose **pipecat** for the Pipecat eval protocol.
 
 ## Local inference
 

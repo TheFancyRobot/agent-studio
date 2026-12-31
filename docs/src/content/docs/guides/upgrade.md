@@ -72,7 +72,7 @@ Leave **Refresh targets** alone during an offline rehearsal. If discovery failed
 
 If a key fails, evidence is missing or the server stops during startup, stop the new build. Preserve the candidate copy for diagnosis. Restore the untouched backup into a **fresh directory** and open it with the old application and its matching key. Repeat the checks above. Do not point an old application at history written by a newer build.
 
-Older builds that support only Retell chat cannot load accounts saved with [Retell voice](/agent-studio/guides/retell/) enabled. Keep the backup taken before enabling that option.
+Older builds that support only Retell chat cannot load accounts saved with [Retell voice](/agent-studio/guides/retell/) enabled. Builds that predate saved [ElevenLabs Agents](/agent-studio/guides/elevenlabs/) or [OpenAI Realtime](/agent-studio/guides/realtime/) profiles cannot open a workspace containing those accounts. Keep the backup taken before enabling these options.
 
 Rollback restores the snapshot time. New results, revocations and retry records created afterward can be absent. Review those differences before restoring access or resuming automation. A restored backup cannot reverse a provider call, a tool action or an external publication.
 

@@ -96,7 +96,11 @@ export function Workspaces({
           value={query}
           onChange={(e) => search(e.target.value)}
         />
-        {saved && <FormResult>{saved}</FormResult>}
+        {saved && (
+          <FormResult>
+            <span className="whitespace-pre-wrap">{saved}</span>
+          </FormResult>
+        )}
         {view === "Checkouts" ? (
           <Checkouts key={version} query={query.trim().toLowerCase()} />
         ) : view === "Git" ? (

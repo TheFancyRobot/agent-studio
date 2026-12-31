@@ -94,12 +94,13 @@ test("review staged and working copy changes separately with the keyboard", asyn
   checkout: { root, git },
   page,
 }, info) => {
-  const file = join(root, "help desk.md");
+  const name = "help  desk.md";
+  const file = join(root, name);
   writeFileSync(file, "Original\n");
   git("add", "-A");
   git("commit", "-qm", "Start");
   writeFileSync(file, "In the index\n");
-  git("add", "--", "help desk.md");
+  git("add", "--", name);
   writeFileSync(file, "Local edit\n");
   writeFileSync(join(root, "private.key"), "Hidden");
   const before = git("status", "--short");
@@ -122,6 +123,7 @@ test("review staged and working copy changes separately with the keyboard", asyn
       .getByRole("searchbox", { name: "Find changed files" })
       .fill("desk");
     const row = dialog.getByRole("button", { name: /help desk.md/ });
+    await expect(row.getByText(name)).toHaveCSS("white-space", "pre-wrap");
     await expect(row).toContainText("Staged · modified / Unstaged · modified");
     await row.press("Enter");
     const staged = page.getByRole("region", { name: "Staged", exact: true });
@@ -129,7 +131,25 @@ test("review staged and working copy changes separately with the keyboard", asyn
     await expect(staged).toContainText("+In the index");
     await expect(staged).not.toContainText("Local edit");
     await expect(working).toContainText("+Local edit");
+    for (const [action, prompt] of [
+      ["Stage file", "Replace the staged version?"],
+      ["Unstage file", "Unstage this file and discard the staged version?"],
+    ]) {
+      let message = "";
+      page.once("dialog", (d) => {
+        message = d.message();
+        return d.dismiss();
+      });
+      await button(page, action).press("Enter");
+      expect(message).toContain(prompt);
+      expect(git("show", ":" + name)).toBe("In the index");
+      expect(git("diff", "--", name)).toContain("+Local edit");
+    }
     const diff = page.getByRole("dialog", { name: "help desk.md" });
+    await expect(diff.getByRole("heading", { name })).toHaveCSS(
+      "white-space",
+      "pre-wrap",
+    );
     for (const el of [dialog, diff])
       expect(
         await el.evaluate((el) => el.scrollWidth <= el.clientWidth),
@@ -151,7 +171,8 @@ test("stage reviewed bytes, commit one file and switch a clean branch", async ({
 }, info) => {
   await page.setViewportSize({ width: 320, height: 740 });
   await page.emulateMedia({ colorScheme: "dark" });
-  const file = join(root, "desk.md");
+  const pathName = "order  desk.md";
+  const file = join(root, pathName);
   writeFileSync(file, "Draft\n");
   const original = git("branch", "--show-current");
   const press = (name: string) => button(page, name).press("Enter");
@@ -162,12 +183,12 @@ test("stage reviewed bytes, commit one file and switch a clean branch", async ({
     await page.getByRole("button").filter({ hasText: name }).press("Enter");
     await expect(button(page, "Stage file")).toBeEnabled();
   };
-  await openFile("desk.md");
+  await openFile(pathName);
   writeFileSync(file, "Reviewed\n");
   await press("Stage file");
   await expect(page.getByRole("alert")).toContainText("Git changed");
   await page.keyboard.press("Escape");
-  for (const path of ["desk.md", "studio.config.yml", ".gitignore"]) {
+  for (const path of [pathName, "studio.config.yml", ".gitignore"]) {
     await openFile(path);
     await press("Stage file");
     await expect(
@@ -178,10 +199,15 @@ test("stage reviewed bytes, commit one file and switch a clean branch", async ({
   const select = async (name: string) =>
     page.getByRole("checkbox", { name }).press("Space");
   await select("studio.config.yml");
-  await select("desk.md");
+  const label = page.getByText(pathName + " · added", { exact: true });
+  expect(await label.innerText()).toBe(pathName + " · added");
+  await select(pathName);
   await page.getByLabel("Commit message").fill("First version");
   await press("Review commit");
   const review = page.getByRole("dialog", { name: "Review commit" });
+  expect(
+    await review.getByRole("heading", { name: pathName }).innerText(),
+  ).toBe(pathName);
   await expect(review).toContainText("+Reviewed");
   await expect(review).not.toContainText(".gitignore");
   expect(
@@ -191,8 +217,8 @@ test("stage reviewed bytes, commit one file and switch a clean branch", async ({
   writeFileSync(file, "Newer edit\n");
   await press("Create commit");
   await expect(page.getByText(/^Created commit /)).toBeVisible();
-  expect(git("show", "HEAD:desk.md")).toBe("Reviewed");
-  expect(git("diff", "--name-only")).toBe("desk.md");
+  expect(git("show", "HEAD:" + pathName)).toBe("Reviewed");
+  expect(git("diff", "--name-only")).toBe(pathName);
   expect(git("diff", "--cached", "--name-only")).toBe(".gitignore");
   await press("Branches");
   await page.getByLabel("New branch name").fill("review/desk");

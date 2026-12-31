@@ -21,6 +21,7 @@ from . import apple, checkouts, transcription
 from .adapters import (
     PipecatResult,
     adapters,
+    add_account_audio,
     add_retell_voice,
     add_voice,
     chat_adapter,
@@ -454,7 +455,7 @@ class Workspace:
                         f"Voice calls unavailable for {label}. Install the retell extra and restart Studio."
                     )
                     continue
-            elif not account["targets"]:
+            elif not account["targets"] and not account["catalog_count"]:
                 if account["provider"] == "retell":
                     issues.append(
                         f"{label} has no active chat agents. Enable voice calls under Manage "
@@ -617,15 +618,21 @@ class Workspace:
     def activate(self, account, checked, catalog=None, *, restoring=False):
         label = account.label
         shadowed = label in self.overrides
-        targets = {} if shadowed else account.targets()
+        targets = {}
         labels = {}
-        if not shadowed:
+        if not shadowed and not account.voice_only:
+            targets = account.targets()
             for target, (adapter, meta) in account.named_targets(catalog or ()).items():
                 targets[target] = adapter
                 labels[target] = meta
         speech = {}
         retell_voice = account.provider == "retell" and account.voice and not shadowed
-        if retell_voice:
+        if account.voice_only and not shadowed:
+            try:
+                add_account_audio(targets, speech, labels, account, catalog or (), self.active)
+            except (ValueError, PackageNotFoundError):
+                pass  # Preserve the catalog until speech and the voice extra are ready.
+        elif retell_voice:
             try:
                 add_retell_voice(targets, speech, labels, account, catalog or (), self.active)
             except (ValueError, PackageNotFoundError):
@@ -646,8 +653,16 @@ class Workspace:
             raise ValueError("Account conflicts with a configured target.")
         if not restoring:
             # SecretStr masks its value on ordinary serialization. Only this write includes it.
-            body = account.model_dump(mode="json")
+            body = account.model_dump(
+                mode="json", exclude={"model", "output_voice", "instructions"}
+            )
             body["key"] = account.key.get_secret_value()
+            if account.provider == "openai-realtime":
+                body.update(
+                    model=account.model,
+                    output_voice=account.output_voice,
+                    instructions=account.instructions.get_secret_value(),
+                )
             with self.db:
                 self.db.execute(
                     "INSERT OR REPLACE INTO accounts VALUES (?,?,?)",
@@ -683,6 +698,8 @@ class Workspace:
             self.accounts[label]["voice_count"] = sum(
                 entry.kind == "voice_agent" for entry in catalog or ()
             )
+        if account.provider == "openai-realtime":
+            self.accounts[label].update(model=account.model, output_voice=account.output_voice)
         if not restoring:
             self._check_speech()
 
@@ -720,6 +737,11 @@ class Workspace:
             keep: dict[str, object] = {"org_id": previous.org_id or account.org_id}
             if not account.key.get_secret_value():
                 keep["key"] = previous.key
+            if (
+                account.provider == "openai-realtime"
+                and not account.instructions.get_secret_value()
+            ):
+                keep["instructions"] = previous.instructions
             if not explicit:
                 keep.update(
                     assistant_id=previous.assistant_id,
@@ -747,6 +769,21 @@ class Workspace:
         if not saved or not ref.revision:
             raise ValueError("Choose a saved account and its current revision.")
         return Account.model_validate_json(saved[0])
+
+    async def realtime_models(self, lookup):
+        from .model_catalog import realtime_models
+
+        ref = lookup.account
+        if ref is None:
+            if not lookup.key.get_secret_value():
+                raise ValueError("Enter an OpenAI key to list Realtime models.")
+            return await realtime_models(lookup.key)
+        if ref.provider != "openai-realtime" or lookup.key.get_secret_value():
+            raise ValueError("Choose a saved Realtime profile or supply a new key.")
+        self.check_change(ref)
+        result = await realtime_models(self._saved_account(ref).key)
+        self.check_change(ref)
+        return result
 
     async def refresh_account(self, ref):
         self.check_change(ref)

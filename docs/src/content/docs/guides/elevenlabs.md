@@ -13,7 +13,18 @@ Opening a conversation can cost money, even if setup fails or no check passes. E
 
 ## Prepare a single test
 
-Use an isolated agent with **16 kHz PCM** input and output. Enable audio and interruption events. Set the first message to match the greeting setting below. Studio checks the [session audio formats](https://elevenlabs.io/docs/eleven-agents/customization/events/client-events) before sending caller speech. It does not supply dynamic variables, configuration overrides or client tools.
+Use an isolated agent with **16 kHz PCM** input and output. In the agent’s [client events](https://elevenlabs.io/docs/eleven-agents/customization/events/client-events), enable `audio`, `interruption` and `agent_response_complete`. For a saved profile, Studio checks the agent before requesting a signed URL. If the agent reports its event list, it must include both `audio` and `agent_response_complete`. Studio checks the session audio formats before sending caller speech. It does not supply dynamic variables, configuration overrides or client tools.
+
+1. Start Studio with the voice extra. Under **Settings → Integrations**, configure [Caller voice and Reply transcription](/agent-studio/guides/speech-profiles/). The caller voice can be local even when the agent runs at ElevenLabs.
+2. In **Provider accounts**, choose **Add account → ElevenLabs Agents**. Enter a profile name such as `qa` and a key with permission to read the test agents and obtain signed conversation URLs. This key is separate from any speech profile.
+3. Choose **Verify and save**. Studio lists [active agents](https://elevenlabs.io/docs/api-reference/agents/list) without opening a session. Check the target count. Complete any missing speech setup, then choose **Back to workspace**.
+4. In **Test setup → Target**, choose the agent under **ElevenLabs Agents · qa**. Confirm the profile, name and **Voice** mode. Use **Refresh targets** to pick up new agents. No restart is needed.
+
+At launch Studio [reads the selected agent](https://elevenlabs.io/docs/api-reference/agents/get) to check its ID, audio formats and current first message. It stops before requesting a session if the agent is archived or set to text only. A nonblank message tells Studio to listen for a greeting. A blank message lets the caller speak first. When ElevenLabs returns a version ID, Studio requests a [signed URL](https://elevenlabs.io/docs/api-reference/conversations/get-signed-url) for that version so a traffic split cannot change who speaks first. Each attempt reads the settings again. A successful catalog lookup alone cannot verify these steps.
+
+## Use a server-configured agent
+
+For a single public agent or an existing server configuration, the independent target `elevenlabs` remains available alongside saved profiles. Choose the greeting setting to match the agent.
 
 1. Install the voice extra with `uv sync --locked --extra voice` and configure [both speech profiles](/agent-studio/guides/speech-profiles/). Use a local recognizer to keep the reply audio on your machine after receiving it.
 2. On the **server**, set `STUDIO_ELEVENLABS_AGENT_ID` to the test agent ID. For a private agent, inject `STUDIO_ELEVENLABS_AGENT_KEY` with a secret manager. Studio requests a [signed URL](https://elevenlabs.io/docs/api-reference/conversations/get-signed-url) for each attempt. With no key it uses the public connection. The caller voice key is separate.
@@ -33,9 +44,11 @@ Run `.venv/bin/agent-studio project` in another terminal. Expect **elevenlabs** 
 
 ## Run and inspect
 
-Choose a single scripted test with one attempt, select **elevenlabs**, check the speech profiles and run it once. From the CLI, `.venv/bin/agent-studio run confirm --target elevenlabs --wait` runs the sample appointment question. Use the same target in REST or MCP. Check the question and expected date first. An unrelated test agent can correctly fail this check.
+Choose a single scripted test with one attempt. In **Test setup → Target**, select your agent under the saved profile or choose **elevenlabs** for the server configuration. Check the speech profiles and run the test once.
 
-Studio separates the greeting from graded turns. It transcribes received audio with your selected recognizer and ignores provider transcripts and response text. When the agent explicitly marks an [audio chunk](https://elevenlabs.io/docs/eleven-agents/api-reference/eleven-agents/websocket.md) as unfinished, Studio waits for a final chunk. If the agent omits the marker, a pause of about 800 ms can split a long answer. Use [local recording](/agent-studio/guides/connect/#review-call-audio) with fictional data to check what was heard. Audio marked as stale after an interruption is discarded. Checks requiring tool events can be inconclusive because the deployment controls its tools.
+For a saved account, read the exact key under `project.targets` and pass it to CLI, REST or MCP. For the server target, `.venv/bin/agent-studio run confirm --target elevenlabs --wait` runs the sample appointment question. Check the question and expected date first. An unrelated test agent can correctly fail this check.
+
+Studio separates the greeting from graded turns. It transcribes received audio with your selected recognizer and ignores provider transcripts and response text. When an [audio chunk](https://elevenlabs.io/docs/eleven-agents/api-reference/eleven-agents/websocket.md) is marked unfinished, Studio sends silent input frames while waiting for a final chunk or a matching `agent_response_complete` event. If the agent omits the marker, a pause of about 800 ms can split a long answer. Use [local recording](/agent-studio/guides/connect/#review-call-audio) with fictional data to check what was heard. Audio marked as stale after an interruption is discarded. Checks requiring tool events can be inconclusive because the deployment controls its tools.
 
 ## Troubleshoot a failed call
 
@@ -44,4 +57,4 @@ Studio separates the greeting from graded turns. It transcribes received audio w
 - **Call ended during a turn.** Check provider errors, timeouts and client tool requests. A client tool request or a request for MCP approval ends the session without executing or approving the tool. Check provider activity and charges before deciding to run again.
 - **Wrong transcript.** Check the recording, speech language and recognizer. Rejudging reuses saved evidence. A fresh call incurs a new session.
 
-The automated checks use a local WebSocket agent, synthetic PCM and a simulated signing response. Live ElevenLabs verification remains open.
+The automated checks use a local WebSocket agent, synthetic PCM and a simulated signing response. A separate live check used a private test agent with no tools. Studio kept the greeting separate, recognized the spoken appointment time and passed the single-turn booking check. ElevenLabs confirmed the conversation ended. Live interruptions and longer conversations remain unverified.
