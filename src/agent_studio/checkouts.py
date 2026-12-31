@@ -17,6 +17,7 @@ from .startup import _user_directory, check_directory, data_home
 def git(root, *args, public=False):
     # Git must use this checkout, not the parent process's repository or index.
     env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "STUDIO_"))}
+    env.update(GIT_NO_LAZY_FETCH="1", GIT_TERMINAL_PROMPT="0")
     if public:
         env.update(
             GIT_CONFIG_GLOBAL=os.devnull,
@@ -34,7 +35,9 @@ def git(root, *args, public=False):
         )
     except FileNotFoundError:
         raise ValueError("Install Git to use a repository workspace.") from None
-    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+    except subprocess.TimeoutExpired:
+        raise ValueError("Git took too long. Review this checkout in your Git client.") from None
+    except subprocess.CalledProcessError:
         raise ValueError(
             "Cannot use this checkout. Check Git access and the repository root."
         ) from None
@@ -124,14 +127,15 @@ def identity_of(root):
     ]
 
 
-def read_definition(path, identity):
+def read_definition(path, identity, *, newline=None):
     if identity is None:
-        return path.read_text()
+        with path.open(newline=newline) as stream:
+            return stream.read()
     try:
         if identity_of(path.parent) != identity:
             raise ValueError("Checkout changed. Stop Studio and verify the workspace registration.")
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-        with os.fdopen(fd, encoding="utf-8") as stream:
+        with os.fdopen(fd, encoding="utf-8", newline=newline) as stream:
             info = os.fstat(fd)
             if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
                 raise ValueError("Use a regular unlinked project definition.")

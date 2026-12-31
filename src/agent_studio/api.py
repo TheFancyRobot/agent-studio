@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import Field, SecretStr, ValidationError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import checkouts, provider_files, transcription
+from . import checkouts, provider_files, transcription, workspace_git
 from .cases import (
     CaseRevision,
     Curation,
@@ -230,6 +230,14 @@ def create_app(root: Path, *, created_key=None, port=None, expected_id=None):
         if w.checkout_name:
             return [{"name": w.checkout_name, "id": "", "current": True, "port": None}]
         return []
+
+    @app.get("/api/git")
+    def git_status():
+        return workspace_git.status(w)
+
+    @app.get("/api/git/diff")
+    def git_diff(path: str, revision: str):
+        return workspace_git.review(w, path, revision)
 
     @app.get("/api/resources")
     async def resources():
