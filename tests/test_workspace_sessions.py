@@ -2,6 +2,7 @@
 
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from pathlib import Path
 
 import httpx
@@ -43,7 +44,11 @@ def wait_closed(identifier):
     folder = checkouts._registry() / identifier
     for _ in range(150):
         if not checkouts._port(folder):
-            return
+            try:
+                with checkouts.exclusive(folder):
+                    return
+            except ValueError:
+                pass
         time.sleep(0.05)
     pytest.fail("Browser workspace did not stop")
 
@@ -82,7 +87,7 @@ def test_browser_creates_and_reopens_only_the_selected_history(home, tmp_path, m
         assert not project["managed_roles"]
         assert opened.get("/api/runs").json() == []
         assert opened.post(CLOSE, json={"id": identifier}).json() == {"port": 18801}
-    wait_closed(identifier)
+        assert home.get("/api/workspaces").json()[0]["port"] is None
     assert start(home, identifier).json() == {"step": "unlock"}
     for mode, secret in [("create", SECRET), ("unlock", "wrong " + SECRET)]:
         response = start(home, identifier, mode, secret)
@@ -141,6 +146,33 @@ def test_switch_keeps_active_run_and_close_retains_evidence(home, tmp_path):
     with client(port) as reopened:
         assert reopened.get(f"/api/runs/{run_id}").json()["execution"] == "cancelled"
         assert len(reopened.get("/api/runs").json()) == 1
+
+
+def test_owner_shutdown_finishes_event_stream_before_stopping_run(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "private"))
+    root = tmp_path / "launcher"
+    init(root)
+    with ExitStack() as clients:
+        with TestClient(create_app(root, port=18801), base_url=HOME, headers=WEB) as api:
+            checkout = tmp_path / "appointments"
+            identifier = add(api, checkout)
+            (checkout / "studio.yaml").write_text(
+                Path(storage.__file__).with_name("studio.yaml").read_text()
+            )
+            port = start(api, identifier, "create", SECRET).raise_for_status().json()["port"]
+            child = clients.enter_context(client(port))
+            run = child.post("/api/runs", json={"selection": "confirm", "manual": True})
+            run_id = run.raise_for_status().json()["ids"][0]
+            response = clients.enter_context(child.stream("GET", f"/api/runs/{run_id}/events"))
+            lines = response.raise_for_status().iter_lines()
+            assert next(lines).startswith("data: ")
+        # The browser remains connected while the owner stops its workers.
+        assert all(not line or line.startswith("data: ") for line in lines)
+    wait_closed(identifier)
+    with TestClient(create_app(root, port=18801), base_url=HOME, headers=WEB) as api:
+        port = start(api, identifier, "unlock", SECRET).raise_for_status().json()["port"]
+        with client(port) as reopened:
+            assert reopened.get(f"/api/runs/{run_id}").json()["execution"] == "cancelled"
 
 
 def test_uses_only_existing_saved_passphrase_and_falls_back_to_web(home, tmp_path, key_store):

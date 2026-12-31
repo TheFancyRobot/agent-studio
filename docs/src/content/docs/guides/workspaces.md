@@ -272,7 +272,7 @@ Each running checkout uses a separate loopback port. Choose **Open tab** in the 
 
 Two services cannot open the same evidence at once. Each service has separate stored accounts, settings and runs. Switching Git branches keeps the private history. A second clone or linked worktree has a separate history. Save drafts before changing branches.
 
-Browser launches leave the original service's provider overrides, plugins, private key file and Git remote authorization behind. For a checkout that requires those launch options, run `ags open --id ID` with its own environment and refresh the list. Reopen older in-place histories by path. Stop separately launched services where you started them. For a fixed port, use `STUDIO_PORT=8766 .venv/bin/ags serve ../customer-service`. The default for `serve` is 8765.
+Browser launches leave the original service's provider overrides, plugins, private key file and Git remote authorization behind. For a checkout that requires those launch options, run `ags open --id ID` with its own environment and refresh the list. Reopen older in-place histories by path. If a separately started service doesn't list your original workspace, use browser **Back** to return. Stop separately launched services where you started them. For a fixed port, use `STUDIO_PORT=8766 .venv/bin/ags serve ../customer-service`. The default for `serve` is 8765.
 
 ## Find and protect your evidence
 

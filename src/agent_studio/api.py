@@ -198,7 +198,10 @@ def create_app(
                 w.recover()
                 await w.recheck_settings(services)
                 if w.registered and port:
-                    w.resources.enter_context(checkouts.advertise(w.directory.parent, port))
+                    stack = w.resources
+                    if worker is not None:
+                        stack = stack.enter_context(worker.advertisement)
+                    stack.enter_context(checkouts.advertise(w.directory.parent, port))
                 yield {"services": services}
             finally:
                 await w.stop()
@@ -318,7 +321,7 @@ def create_app(
             raise HTTPException(
                 409, "Finish active runs and changes before closing this workspace."
             )
-        worker.should_exit = True
+        worker.request_close()
         return {"port": worker.home["port"]}
 
     @app.post("/api/workspaces")
@@ -733,7 +736,7 @@ def create_app(
 
         async def stream():
             previous = None
-            while not await request.is_disconnected():
+            while not (worker and worker.should_exit) and not await request.is_disconnected():
                 run = w.snapshot(id)
                 if previous != run:
                     yield "data: " + json.dumps(run) + "\n\n"

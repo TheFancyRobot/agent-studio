@@ -176,7 +176,7 @@ function Checkouts({
   const [problem, fail] = useState("");
 
   async function access(row: Checkout, action: Action, fields?: FormData) {
-    if (row.port && !row.id) return location.replace(workspaceUrl(row.port));
+    if (row.port && !row.id) return location.assign(workspaceUrl(row.port));
     select({ row, action });
     fail("");
     setBusy(true);
@@ -189,8 +189,11 @@ function Checkouts({
           ? { id: row.id }
           : { id: row.id, action, ...Object.fromEntries(fields ?? []) },
       );
-      if ("port" in result) location.replace(workspaceUrl(result.port));
-      else select({ row, action: result.step });
+      if ("step" in result) return select({ row, action: result.step });
+      const url = workspaceUrl(result.port);
+      select(undefined);
+      if (action === "close") location.replace(url);
+      else location.assign(url);
     } catch (e) {
       fail((e as Error).message);
     } finally {

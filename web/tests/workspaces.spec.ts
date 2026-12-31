@@ -214,7 +214,7 @@ test("add local and remote workspaces from a non-Git project", async ({
   page,
 }, info) => {
   test.setTimeout(60000);
-  const { base, env, open, cleanup } = services(page);
+  const { base, env, open, create, cleanup } = services(page);
   try {
     const local = join(base, "legacy");
     execFileSync(
@@ -301,14 +301,6 @@ test("add local and remote workspaces from a non-Git project", async ({
     await button(page, "Close workspace").press("Enter");
     await button(page, "Close and return").press("Enter");
     await expect(page).toHaveURL(address + "/");
-    await expect
-      .poll(
-        async () =>
-          (
-            await (await page.request.get(address + "/api/workspaces")).json()
-          )[0].port,
-      )
-      .toBeNull();
     await trigger.press("Enter");
     await start.press("Enter");
     const unlock = page.getByRole("dialog", { name: "Unlock workspace" });
@@ -416,6 +408,17 @@ test("add local and remote workspaces from a non-Git project", async ({
     await page.keyboard.press("Escape");
     await page.keyboard.press("Escape");
     await expect(trigger).toBeFocused();
+    const independent = await open(
+      [join(base, "independent")],
+      create("independent", "vapi"),
+    );
+    await trigger.press("Enter");
+    await button(page, "Switch to independent").press("Enter");
+    await expect(page).toHaveURL(independent + "/");
+    await expect(page).toHaveTitle("independent · Agent Studio");
+    await page.goBack();
+    await expect(page).toHaveURL(address + "/");
+    await expect(trigger).toContainText("Local workspace");
   } finally {
     await cleanup();
   }
