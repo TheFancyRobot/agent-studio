@@ -411,7 +411,7 @@ def test_clone_refuses_git_url_rewrites_before_connecting(pair, monkeypatch):
     assert not target.exists()
 
 
-@pytest.mark.parametrize("setting", ["rewrite", "command", "remote"])
+@pytest.mark.parametrize("setting", ["rewrite", "command", "remote", "onbranch"])
 def test_clone_checks_destination_config_before_connecting(pair, monkeypatch, setting):
     root, bare, other = pair
     monkeypatch.setenv("HOME", str(root.parent))
@@ -419,19 +419,102 @@ def test_clone_checks_destination_config_before_connecting(pair, monkeypatch, se
     rules = root.parent / "destination.config"
     marker = root.parent / "ran"
     config = ("config", "--file", str(rules))
-    if setting == "rewrite":
+    if setting in {"rewrite", "onbranch"}:
         git(root.parent, *config, f"url.{other}.insteadOf", str(bare))
     elif setting == "remote":
         git(root.parent, *config, "remote.origin.url", str(other))
     else:
         git(root.parent, *config, "hook.notice.command", f'touch "{marker}"')
         git(root.parent, *config, "hook.notice.event", "reference-transaction")
-    git(root.parent, "config", "--global", f"includeIf.gitdir:{root.parent}/**/.path", str(rules))
+    condition = f"gitdir:{root.parent}/**/"
+    if setting == "onbranch":
+        git(root.parent, "config", "--global", "init.defaultBranch", "studio-start")
+        condition = "onbranch:studio-start"
+    git(root.parent, "config", "--global", f"includeIf.{condition}.path", str(rules))
     assert git(root.parent, "ls-remote", "--get-url", str(bare)) == str(bare)
     target = root.parent / "clone"
     with pytest.raises(ValueError, match="hooks" if setting == "command" else "URL rewrites"):
         git_remote.clone(str(bare), target)
     assert not target.exists() and not marker.exists()
+
+
+@pytest.mark.parametrize("race", ["switch", "commit"])
+def test_pull_rechecks_head_after_the_last_status_read(pair, monkeypatch, race):
+    root, _, other = pair
+    git(root, "branch", "elsewhere")
+    write(other, "upstream")
+    git(other, "push")
+    ready = git_remote.ready
+    compared = False
+
+    def change_after_check(workspace, revision):
+        nonlocal compared
+        state = ready(workspace, revision)
+        if revision is None:
+            compared = True
+        elif compared and race == "switch":
+            git(root, "switch", "-q", "elsewhere")
+        elif compared:
+            git(root, "commit", "-qm", "concurrent", "--allow-empty")
+        return state
+
+    with client(root) as api:
+        plan = fetch(api).raise_for_status().json()
+        monkeypatch.setattr(git_remote, "ready", change_after_check)
+        assert transfer(api, plan).status_code == 422
+        assert git(root, "rev-parse", "elsewhere") == plan["local"]
+        if race == "switch":
+            assert git(root, "branch", "--show-current") == "elsewhere"
+            assert git(root, "rev-parse", "trunk") == plan["local"]
+        else:
+            assert git(root, "log", "-1", "--format=%s") == "concurrent"
+        assert not (root / "upstream").exists()
+        assert not git(root, "status", "--porcelain")
+
+
+def test_pull_keeps_head_and_branch_locked_during_checkout(pair, monkeypatch):
+    root, _, other = pair
+    git(root, "branch", "elsewhere")
+    write(other, "upstream")
+    git(other, "push")
+    attempted = False
+
+    def during_checkout(folder, *args, **kwargs):
+        nonlocal attempted
+        if "read-tree" in args and "-u" in args:
+            with pytest.raises(ValueError):
+                git(root, "symbolic-ref", "HEAD", "refs/heads/elsewhere")
+            with pytest.raises(ValueError):
+                git(root, "update-ref", "refs/heads/trunk", plan["local"])
+            attempted = True
+        return checkouts.git(folder, *args, **kwargs)
+
+    with client(root) as api:
+        plan = fetch(api).raise_for_status().json()
+        monkeypatch.setattr(git_remote, "git", during_checkout)
+        transfer(api, plan).raise_for_status()
+        assert attempted and git(root, "rev-parse", "trunk") == plan["remote"]
+        assert git(root, "rev-parse", "elsewhere") == plan["local"]
+
+
+def test_pull_aborts_and_releases_locks_if_an_ignored_file_blocks_checkout(pair):
+    root, _, other = pair
+    write(other, "scratch")
+    git(other, "push")
+    (root / ".git/info").mkdir(exist_ok=True)
+    (root / ".git/info/exclude").write_text("scratch\n")
+    note = root / "scratch"
+    note.write_text("local")
+    with client(root) as api:
+        plan = fetch(api).raise_for_status().json()
+        result = transfer(api, plan)
+        assert result.status_code == 422 and "ignored" in result.text
+        assert git(root, "rev-parse", "HEAD") == plan["local"]
+        assert note.read_text() == "local"
+        assert not git(root, "status", "--porcelain")
+        note.unlink()
+        transfer(api, plan).raise_for_status()
+        assert note.read_text() == "example"
 
 
 def test_branch_squash_configuration_cannot_stage_a_pull(pair):
@@ -475,6 +558,31 @@ def test_never_expand_an_effective_git_url_twice(pair):
     git(root, "remote", "set-url", "origin", "workspace-repo")
     with pytest.raises(ValueError, match="rewrite"):
         git_remote.bind(root, "origin")
+
+
+@pytest.mark.parametrize("setting", ["insteadOf", "pushInsteadOf", "hook"])
+def test_push_checks_the_temporary_remote_configuration(pair, setting):
+    root, bare, _ = pair
+    alternate = root.parent / "alternate"
+    git(root, "clone", "--bare", "--no-local", str(bare), str(alternate))
+    git(root, "config", f"url.{bare}.insteadOf", "studio-alias")
+    git(root, "remote", "set-url", "origin", "studio-alias")
+    rules = root.parent / "push.config"
+    config = ("config", "--file", str(rules))
+    if setting != "hook":
+        git(root, *config, f"url.{alternate}.{setting}", str(bare))
+    else:
+        git(root, *config, "hook.notice.event", "pre-push")
+        git(root, *config, "hook.notice.command", "true")
+    git(root, "config", f"includeIf.hasconfig:remote.*.url:{bare}.path", str(rules))
+    write(root, "outgoing")
+    with client(root) as api:
+        plan = fetch(api).raise_for_status().json()
+        result = transfer(api, plan)
+        assert result.status_code == 422
+        assert ("hooks" if setting == "hook" else "URL rewrites") in result.text
+        assert git(bare, "rev-parse", "trunk") == plan["remote"]
+        assert git(alternate, "rev-parse", "trunk") == plan["remote"]
 
 
 def test_push_does_not_apply_operator_tracking_maps_to_local_branches(pair):

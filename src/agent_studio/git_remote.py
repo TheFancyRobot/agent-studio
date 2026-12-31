@@ -17,12 +17,13 @@ from .git_actions import (
     check_filters,
     check_hooks,
     ready,
+    ref_transaction,
     supported_branch,
     validate_target,
     verify_checkout,
 )
 from .schema import Schema, digest
-from .workspace_git import STALE, checkout
+from .workspace_git import STALE, checkout, status
 from .worktree import path_key
 
 SSH_USER = r"[\w.][\w.-]*"
@@ -86,8 +87,10 @@ def clone(url, destination, branch=None):
         args = ["--branch", branch]
     with TemporaryDirectory(dir=parent) as folder:
         root = Path(folder) / "checkout"
-        # Clone rereads conditional Git settings after init. Probe that exact path first.
-        git(parent, "init", "--quiet", "--template=", str(root), public=True)
+        # Probe the same path and initial branch without running configured init hooks.
+        initial = git(parent, "var", "GIT_DEFAULT_BRANCH").removesuffix(b"\n")
+        init_config = ("-c", "init.defaultBranch=" + os.fsdecode(initial))
+        git(parent, *init_config, "init", "--quiet", "--template=", str(root), public=True)
         git(root, "config", "--local", "remote.origin.url", url)
         check_configured_hooks(root, "reference-transaction", "post-index-change", "post-checkout")
         if git(root, "remote", "get-url", "--all", "origin") != os.fsencode(url) + b"\n":
@@ -95,6 +98,7 @@ def clone(url, destination, branch=None):
         root.rename(Path(folder) / "probe")
         git(
             parent,
+            *init_config,
             *NO_HOOKS,
             "clone",
             "--origin",
@@ -293,27 +297,19 @@ def exchange(workspace, remote, body):
         if git(root, "config", "--default", "", "--get", f"branch.{branch}.mergeOptions").strip():
             raise ValueError("Use your Git client for a branch with custom merge options.")
         check_filters(root, local, result["paths"])
-        validate_target(root, tip)
         ready(workspace, latest["revision"])
-        git(
-            root,
-            "-c",
-            "submodule.recurse=false",
-            *NO_HOOKS,
-            "-c",
-            "hook.post-merge.enabled=false",
-            "merge",
-            "--ff-only",
-            "--no-squash",
-            "--no-autostash",
-            "--no-overwrite-ignore",
-            "--no-edit",
-            "--no-stat",
-            tip,
-        )
+        # An update through HEAD locks both HEAD and its referent at the reviewed commit.
+        with ref_transaction(root, f"update HEAD {tip} {local}"):
+            if (
+                git(root, "symbolic-ref", "--no-recurse", "HEAD").strip() != ref.encode()
+                or git(root, "symbolic-ref", "--quiet", ref, missing_ok=True)
+                or status(workspace)["revision"] != latest["revision"]
+            ):
+                raise ValueError(STALE)
+            validate_target(root, tip)
+            git(root, *NO_HOOKS, "read-tree", "--no-recurse-submodules", "-m", "-u", local, tip)
         verify_checkout(workspace, branch, tip)
         return {"commit": tip}
-    check_hooks(root, "pre-push")
     # The explicit lease checks the reviewed tip atomically, including an absent branch.
     # Only an ancestor proved by the fresh comparison above may be advanced.
     if tip:
@@ -321,10 +317,22 @@ def exchange(workspace, remote, body):
     # Git 2.56 can look up fetch mappings even for URL pushes. Use a one-command
     # remote with the reviewed URL and no fetch mapping or persistent config.
     destination = "studio-" + uuid4().hex
+    config = ("-c", f"remote.{destination}.url={remote['url']}")
+    transport = _transport(remote["url"])
+    # Adding a URL can activate conditional settings, including hooks and URL rewrites.
+    check_hooks(root, "pre-push", "reference-transaction", config=config)
+    # remote get-url ignores command-line-only remotes on supported Git versions.
+    routes = git(root, *config, "remote", "-v", transport=transport).split(b"\n")
+    prefix = destination.encode() + b"\t"
+    expected = prefix + os.fsencode(remote["url"])
+    if [line for line in routes if line.startswith(prefix)] != [
+        expected + b" (fetch)",
+        expected + b" (push)",
+    ]:
+        raise ValueError("Use a single push URL without further Git URL rewrites.")
     git(
         root,
-        "-c",
-        f"remote.{destination}.url={remote['url']}",
+        *config,
         "push",
         "--no-follow-tags",
         "--recurse-submodules=no",
@@ -332,6 +340,6 @@ def exchange(workspace, remote, body):
         "--",
         destination,
         local + ":" + ref,
-        transport=_transport(remote["url"]),
+        transport=transport,
     )
     return {"commit": local}
