@@ -380,7 +380,7 @@ function GitDialog({
                 <p className="whitespace-pre-wrap">{text}</p>
                 {preview.files.map((f) => (
                   <section className="space-y-2" key={f.path}>
-                    <h3>{f.path}</h3>
+                    <h3 className="whitespace-pre-wrap">{f.path}</h3>
                     {f.modes[0] !== f.modes[1] && (
                       <p className="muted">
                         Mode {f.modes[0]} → {f.modes[1]}
@@ -438,7 +438,10 @@ function GitDialog({
                 {state.files
                   .filter((f) => f.staged)
                   .map((f) => (
-                    <label className="row cursor-pointer" key={f.path}>
+                    <label
+                      className="row cursor-pointer whitespace-pre-wrap"
+                      key={f.path}
+                    >
                       <input
                         type="checkbox"
                         className="checkbox checkbox-sm"
