@@ -3,6 +3,8 @@
 import os
 from difflib import unified_diff
 from io import StringIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from . import checkouts
 from .checkouts import git
@@ -140,7 +142,7 @@ def _working(workspace, path):
     return Tree(root, workspace.checkout).read(relative(path), limit=MAX_FILE)
 
 
-def patch(path, before, after, *, root=None):
+def patch(path, before, after, *, tree=None):
     for text in (before, after):
         if text is not None and ("\0" in text or len(text.encode()) > MAX_FILE):
             raise ValueError("Review binary files or files larger than 1 MB in your Git client.")
@@ -148,21 +150,39 @@ def patch(path, before, after, *, root=None):
     right = StringIO(after or "").readlines()
     if len(left) + len(right) > 4000:
         raise ValueError("Review this long file in your Git client.")
-    if root is not None:
-        # Git applies the checkout's line ending rules before comparing with the index.
-        diff = git(
-            root,
-            "--literal-pathspecs",
-            "diff",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--no-color",
-            "--no-renames",
-            "--no-relative",
-            "--no-prefix",
-            "--",
-            path,
-        )
+    if tree is not None and after is not None:
+        # Keep Git's index-aware line ending rules without reopening the reviewed path.
+        name = Path(path) if path == ".gitignore" else relative(path)
+        with TemporaryDirectory() as folder:
+            snapshot = Path(folder) / name
+            snapshot.parent.mkdir(parents=True, exist_ok=True)
+            snapshot.write_bytes(after.encode())
+            for parent in name.parents:
+                attributes = tree.git_attributes(parent)
+                if attributes is not None:
+                    (Path(folder) / parent / ".gitattributes").write_bytes(attributes.encode())
+            # An optional filter that depends on other checkout files can silently
+            # fall back to raw text in the temporary tree.
+            worktree = "--work-tree=" + folder
+            attr = git(tree.root, worktree, "check-attr", "-z", "filter", "--", path)
+            if attr.split(b"\0")[2] not in (b"unspecified", b"unset"):
+                raise ValueError("Review files with custom Git filters in your Git client.")
+            diff = git(
+                tree.root,
+                worktree,
+                "-c",
+                "core.fileMode=false",
+                "--literal-pathspecs",
+                "diff",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--no-color",
+                "--no-renames",
+                "--no-relative",
+                "--no-prefix",
+                "--",
+                path,
+            )
         if len(diff) > 2 * MAX_FILE + 128000:
             raise ValueError("Review this large diff in your Git client.")
         text = diff.decode().rstrip("\n")
@@ -196,7 +216,10 @@ def review(workspace, path, revision):
         if row["unstaged"]:
             current = None if row["unstaged"] == "D" else _working(workspace, path)
             diffs["unstaged"] = patch(
-                path, indexed, current, root=None if row["unstaged"] == "?" else root
+                path,
+                indexed,
+                current,
+                tree=None if row["unstaged"] == "?" else Tree(root, workspace.checkout),
             )
     except (OSError, UnicodeError):
         raise ValueError("Review unreadable or binary files in your Git client.") from None

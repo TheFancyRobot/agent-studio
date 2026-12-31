@@ -81,6 +81,12 @@ class Tree:
 
     def read(self, path, *, optional=False, limit=256000, parent=None):
         relative(str(path))
+        return self._read(path, optional=optional, limit=limit, parent=parent)
+
+    def git_attributes(self, directory):
+        return self._read(directory / ".gitattributes", optional=True, limit=256000, parent=None)
+
+    def _read(self, path, *, optional, limit, parent):
         try:
             with self.directory(path.parent) if parent is None else nullcontext(parent) as folder:
                 fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder)

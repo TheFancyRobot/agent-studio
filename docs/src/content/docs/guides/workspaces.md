@@ -149,7 +149,9 @@ Review every changed path, including new registry entries. If the checkout chang
 
 ## Review Git changes
 
-Open the checkout menu and choose **Git**. The header shows your local branch and commit. A new branch can have no commits yet. A detached checkout shows the current commit without a branch. Ahead and behind counts compare with the last fetched upstream. Studio uses the local Git snapshot and disables lazy fetching. Review any installed Git filters you have configured, since they may run during status checks. The diff displays carriage returns as `␍`.
+Open the checkout menu and choose **Git**. The header shows your local branch and commit. A new branch can have no commits yet. A detached checkout shows the current commit without a branch. Ahead and behind counts compare with the last fetched upstream. Studio uses the local Git snapshot and disables lazy fetching.
+
+Git can run configured filters during status checks. For tracked files, Git compares a temporary snapshot of the validated file and its applicable `.gitattributes` rules with the actual index. This respects line-ending rules without adding the working copy to the repository's object database. The diff displays carriage returns as `␍`. Review unstaged edits that use a custom filter driver in your Git client. Drivers can depend on other checkout files outside the snapshot.
 
 After saving the repair desk example, filter by `desk.md` and open the file. **Unstaged** compares your working copy with the index. **Staged** compares the index with the current commit. If you edit a staged file again, review both versions. Renames appear as a deletion and an addition. Open a file to read its latest contents. A diff stays fixed while open. Use **Refresh list** after changing files in another application. Conflicts require resolution in your Git client.
 

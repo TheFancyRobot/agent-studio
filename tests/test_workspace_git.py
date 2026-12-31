@@ -4,7 +4,7 @@ import subprocess
 import pytest
 from fastapi.testclient import TestClient
 
-from agent_studio import checkouts
+from agent_studio import checkouts, workspace_git
 from agent_studio.api import create_app
 from agent_studio.workspace import init
 
@@ -201,3 +201,71 @@ def test_git_review_uses_working_tree_filters_and_preserves_ignore_endings(repo)
         assert "-first" not in change and "-second\n+third" in change
         change = read(api, ignore.name).json()["unstaged"]
         assert "-.env" not in change and "-.private\r\n+.private" in change
+
+
+def test_unstaged_diff_filters_the_validated_snapshot_without_writing_objects(repo, monkeypatch):
+    (repo / ".gitattributes").write_text("*.txt text eol=crlf\n")
+    file = repo / "menu.txt"
+    file.write_bytes(b"original\r\n")
+    commit(repo)
+    file.write_bytes(b"reviewed\r\n")
+    objects = git(repo, "count-objects", "-v")
+    working = workspace_git._working
+
+    def edit_after_read(workspace, path):
+        snapshot = working(workspace, path)
+        file.write_bytes(b"later edit\r\n")
+        return snapshot
+
+    monkeypatch.setattr(workspace_git, "_working", edit_after_read)
+    with client(repo) as api:
+        diff = read(api, file.name).raise_for_status().json()["unstaged"]
+    assert "-original\n+reviewed" in diff and "later edit" not in diff and "\r" not in diff
+    assert git(repo, "count-objects", "-v") == objects
+
+
+@pytest.mark.parametrize("rule", ["", "*.txt text=auto", "*.txt text=auto eol=lf"])
+def test_review_preserves_existing_crlf_in_the_index(repo, rule):
+    git(repo, "config", "core.autocrlf", "false")
+    file = repo / "menu.txt"
+    file.write_bytes(b"first\r\nsecond\r\n")
+    commit(repo)
+    git(repo, "config", "core.autocrlf", "true")
+    (repo / ".gitattributes").write_text(rule)
+    file.write_bytes(b"first\r\nthird\r\n")
+    with client(repo) as api:
+        diff = read(api, file.name).raise_for_status().json()["unstaged"]
+    assert "-first" not in diff and "-second\r\n+third\r" in diff
+
+
+def test_review_uses_nested_attributes_and_index_fallback(repo):
+    git(repo, "config", "core.autocrlf", "false")
+    folder = repo / "orders"
+    folder.mkdir()
+    attrs = folder / ".gitattributes"
+    attrs.write_text("*.txt text eol=crlf\n")
+    file = folder / "menu.txt"
+    file.write_bytes(b"first\r\nsecond\r\n")
+    commit(repo)
+    file.write_bytes(b"first\r\nthird\r\n")
+    with client(repo) as api:
+        attrs.unlink()
+        diff = read(api, "orders/menu.txt").raise_for_status().json()["unstaged"]
+        assert "-first" not in diff and "-second\n+third" in diff
+        attrs.write_text("*.txt -text\n")
+        diff = read(api, "orders/menu.txt").raise_for_status().json()["unstaged"]
+        assert "-first" in diff and "+third\r" in diff
+        (repo.parent / "copy").hardlink_to(attrs)
+        assert read(api, "orders/menu.txt").status_code == 422
+
+
+def test_review_directs_custom_filter_drivers_to_the_git_client(repo):
+    file = repo / "menu.txt"
+    file.write_text("initial\n")
+    commit(repo)
+    file.write_text("edit\n")
+    (repo / ".gitattributes").write_text("*.txt filter=checkout-specific\n")
+    with client(repo) as api:
+        response = read(api, file.name)
+        assert response.status_code == 422
+        assert "filter" in response.json()["detail"]
