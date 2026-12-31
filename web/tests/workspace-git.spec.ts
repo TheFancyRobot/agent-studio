@@ -122,6 +122,20 @@ test("review staged and working copy changes separately with the keyboard", asyn
     await expect(staged).toContainText("+In the index");
     await expect(staged).not.toContainText("Local edit");
     await expect(working).toContainText("+Local edit");
+    for (const [action, prompt] of [
+      ["Stage file", "Replace the staged version?"],
+      ["Unstage file", "Unstage this file and discard the staged version?"],
+    ]) {
+      let message = "";
+      page.once("dialog", (d) => {
+        message = d.message();
+        return d.dismiss();
+      });
+      await button(page, action).press("Enter");
+      expect(message).toContain(prompt);
+      expect(git("show", ":" + name)).toBe("In the index");
+      expect(git("diff", "--", name)).toContain("+Local edit");
+    }
     const diff = page.getByRole("dialog", { name: "help desk.md" });
     await expect(diff.getByRole("heading", { name })).toHaveCSS(
       "white-space",

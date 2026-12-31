@@ -206,7 +206,9 @@ function Review({
                     file.staged &&
                     file.unstaged &&
                     !window.confirm(
-                      "Replace the staged version? Your working file will stay in place.",
+                      stage
+                        ? "Replace the staged version? Your working file will stay in place."
+                        : "Unstage this file and discard the staged version? Your working file will stay in place.",
                     )
                   )
                     return;
