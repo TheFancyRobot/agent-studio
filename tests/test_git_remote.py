@@ -481,7 +481,7 @@ def test_pull_keeps_head_and_branch_locked_during_checkout(pair, monkeypatch):
 
     def during_checkout(folder, *args, **kwargs):
         nonlocal attempted
-        if "read-tree" in args and "-u" in args:
+        if "merge" in args:
             with pytest.raises(ValueError):
                 git(root, "symbolic-ref", "HEAD", "refs/heads/elsewhere")
             with pytest.raises(ValueError):
@@ -502,26 +502,68 @@ def test_pull_aborts_and_releases_locks_if_an_ignored_file_blocks_checkout(pair)
     write(other, "scratch")
     git(other, "push")
     (root / ".git/info").mkdir(exist_ok=True)
-    exclude = root / ".git/info/exclude"
-    exclude.write_text("scratch\n")
+    (root / ".git/info/exclude").write_text("scratch\n")
     note = root / "scratch"
     note.write_text("local")
     with client(root) as api:
         plan = fetch(api).raise_for_status().json()
-        result = transfer(api, plan)
-        assert result.status_code == 422 and "ignored" in result.text
+        assert transfer(api, plan).status_code == 422
         assert git(root, "rev-parse", "HEAD") == plan["local"]
         assert note.read_text() == "local"
         assert not git(root, "status", "--porcelain")
         note.unlink()
-        # A background build could recreate this file after validation.
-        result = transfer(api, plan)
-        assert result.status_code == 422 and "ignore" in result.text
-        assert git(root, "rev-parse", "HEAD") == plan["local"]
-        assert not note.exists()
-        exclude.unlink()
         transfer(api, plan).raise_for_status()
         assert note.read_text() == "example"
+        assert not (root / ".git/SQUASH_MSG").exists()
+
+
+@pytest.mark.parametrize("output", ["junk.log", "junk/data.log"])
+def test_pull_preserves_ignored_build_outputs_created_during_checkout(pair, monkeypatch, output):
+    root, _, other = pair
+    write(other, output.split("/")[0])
+    git(other, "push")
+    (root / ".git/info").mkdir(exist_ok=True)
+    (root / ".git/info/exclude").write_text("*.log\n/junk/\n")
+    note = root / output
+
+    def during_checkout(folder, *args, **kwargs):
+        if "merge" in args:
+            note.parent.mkdir(exist_ok=True)
+            note.write_text("build output")
+        return checkouts.git(folder, *args, **kwargs)
+
+    with client(root) as api:
+        plan = fetch(api).raise_for_status().json()
+        monkeypatch.setattr(git_remote, "git", during_checkout)
+        assert transfer(api, plan).status_code == 422
+        assert git(root, "rev-parse", "trunk") == plan["local"]
+        assert note.read_text() == "build output"
+        assert not git(root, "status", "--porcelain")
+        assert not (root / ".git/SQUASH_MSG").exists()
+
+
+@pytest.mark.parametrize("reason", ["SQUASH_MSG", "reftable"])
+def test_pull_refuses_unsafe_reference_updates_before_checkout(pair, reason):
+    root, bare, other = pair
+    if reason == "reftable":
+        if git(root, "rev-parse", "--show-ref-format") == "--show-ref-format":
+            pytest.skip("This Git predates reftable.")
+        root = root.parent / "reftable"
+        git(root.parent, "clone", "--template=", "--ref-format=reftable", str(bare), str(root))
+    else:
+        (root / ".git/SQUASH_MSG").write_text("prior work")
+    write(other, "upstream")
+    git(other, "push")
+    with client(root) as api:
+        plan = fetch(api).raise_for_status().json()
+        result = transfer(api, plan)
+        assert result.status_code == 422
+        assert ("reference storage" if reason == "reftable" else reason) in result.text
+        assert git(root, "rev-parse", "HEAD") == plan["local"]
+        assert not (root / "upstream").exists()
+        assert not git(root, "status", "--porcelain")
+        if reason == "SQUASH_MSG":
+            assert (root / ".git/SQUASH_MSG").read_text() == "prior work"
 
 
 def test_branch_squash_configuration_cannot_stage_a_pull(pair):

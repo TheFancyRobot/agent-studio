@@ -265,6 +265,38 @@ def _compare(root, remote, local, branch):
     }
 
 
+def _checkout_pull(root, tip):
+    # --squash leaves HEAD to the prepared transaction. Unlike read-tree, merge can
+    # protect ignored files at checkout time. The branch still advances to the exact tip.
+    message = root / os.fsdecode(git(root, "rev-parse", "--git-path", "SQUASH_MSG").rstrip(b"\n"))
+    try:
+        with message.open("xb") as reserved:
+            try:
+                git(
+                    root,
+                    "-c",
+                    "submodule.recurse=false",
+                    *NO_HOOKS,
+                    "-c",
+                    "hook.post-merge.enabled=false",
+                    "merge",
+                    "--ff-only",
+                    "--squash",
+                    "--no-autostash",
+                    "--no-overwrite-ignore",
+                    "--no-edit",
+                    "--no-stat",
+                    tip,
+                )
+            finally:
+                if os.path.samestat(os.fstat(reserved.fileno()), message.lstat()):
+                    message.unlink()
+    except OSError:
+        raise ValueError(
+            "Check SQUASH_MSG and finish any pending squash in your Git client."
+        ) from None
+
+
 def exchange(workspace, remote, body):
     if not remote:
         raise ValueError("Reopen the checkout with --git-remote NAME to enable transfers.")
@@ -307,22 +339,7 @@ def exchange(workspace, remote, body):
             ):
                 raise ValueError(STALE)
             validate_target(root, tip)
-            # A build may create an ignored file after validation. read-tree would replace it.
-            added = git(
-                root,
-                "diff-tree",
-                "--no-renames",
-                "--diff-filter=A",
-                "-r",
-                "-z",
-                "--name-only",
-                local,
-                tip,
-                "--",
-            )
-            if added and git(root, "check-ignore", "--stdin", "-z", data=added, missing_ok=True):
-                raise ValueError("Use your Git client to pull new files covered by ignore rules.")
-            git(root, *NO_HOOKS, "read-tree", "--no-recurse-submodules", "-m", "-u", local, tip)
+            _checkout_pull(root, tip)
         verify_checkout(workspace, branch, tip)
         return {"commit": tip}
     # The explicit lease checks the reviewed tip atomically, including an absent branch.

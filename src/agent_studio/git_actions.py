@@ -321,12 +321,6 @@ def validate_target(root, oid):
         if not name:
             continue
         path = Path(path_key(os.fsdecode(name)))
-        # read-tree -u may overwrite ignored files, including inside a replaced directory.
-        for entry in (path, *path.parents):
-            if str(entry) in tree.spellings:
-                target = tree.spellings[str(entry)]
-                if entry == path or target is None or tree.entries[target][0] != "040000":
-                    raise ValueError("Move ignored files that overlap the incoming checkout.")
         if not any(private(p) for p in path.parts) and any(
             path.is_relative_to(target) or target.is_relative_to(path) for target in paths
         ):
@@ -389,15 +383,17 @@ def branches(workspace):
 
 
 def _pin_branch(root, name, target):
-    # Reftable locks all refs, which would prevent switch from updating HEAD after writing files.
-    storage = git(root, "rev-parse", "--show-ref-format").strip()
-    if storage not in (b"files", b"--show-ref-format"):  # Older Git echoes unknown options.
-        raise ValueError("Use your Git client to switch branches with this reference storage.")
     return ref_transaction(root, f"verify refs/heads/{name} {target}")
 
 
 @contextmanager
 def ref_transaction(root, instruction):
+    # Reftable has one lock for all refs. Switch needs HEAD, and merge needs ORIG_HEAD.
+    storage = git(root, "rev-parse", "--show-ref-format").strip()
+    if storage not in (b"files", b"--show-ref-format"):  # Older Git echoes unknown options.
+        raise ValueError(
+            "Use your Git client to switch branches or pull with this reference storage."
+        )
     # Prepare takes the ref locks. EOF aborts the transaction if the checkout fails.
     with subprocess.Popen(
         [
