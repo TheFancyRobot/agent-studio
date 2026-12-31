@@ -1,4 +1,6 @@
-import { useState } from "react";
+import { useState, type Ref } from "react";
+import { api } from "./types";
+import { useWorkspaceDraft, type WorkspaceDraft } from "./useWorkspaceDraft";
 import { GitBranch } from "lucide-react";
 import { FileDiff, FormResult, Modal } from "./editor";
 import { useFileData } from "./useFileData";
@@ -30,9 +32,14 @@ const names: Record<string, string> = {
   "?": "new",
 };
 
-export function GitChanges({ query }: { query: string }) {
+type Actions = {
+  draftRef: Ref<WorkspaceDraft>;
+  done: (message: string) => void;
+};
+type Selection = Change | "Commit files" | "Branches";
+export function GitChanges({ query, ...actions }: { query: string } & Actions) {
   const { data, error } = useFileData<Status>("git");
-  const [selected, select] = useState<Change>();
+  const [selected, select] = useState<Selection>();
   if (error) return <FormResult role="alert">{error}</FormResult>;
   if (!data) return <FormResult>Reading Git status…</FormResult>;
   const files = data.files.filter((f) => f.path.toLowerCase().includes(query));
@@ -55,6 +62,29 @@ export function GitChanges({ query }: { query: string }) {
           </p>
         )}
       </div>
+      <div className="flex flex-wrap gap-2">
+        <button
+          className="btn btn-sm"
+          onClick={() => select("Branches")}
+          disabled={!data.commit || !!data.conflicts}
+        >
+          Branches
+        </button>
+        <button
+          className="btn btn-sm btn-primary"
+          disabled={
+            !data.branch ||
+            !!data.conflicts ||
+            !data.files.some((f) => f.staged)
+          }
+          onClick={() => select("Commit files")}
+        >
+          Commit files
+        </button>
+      </div>
+      {!data.branch && (
+        <p className="muted">Create a branch before committing.</p>
+      )}
       {data.conflicts > 0 && (
         <p className="text-warning">
           Resolve {data.conflicts} conflicted{" "}
@@ -106,18 +136,32 @@ export function GitChanges({ query }: { query: string }) {
         </ul>
       )}
       {selected && (
-        <Modal title={selected.path} close={() => select(undefined)}>
-          <Review file={selected} revision={data.revision} />
-        </Modal>
+        <GitDialog
+          selection={selected}
+          state={data}
+          close={() => select(undefined)}
+          {...actions}
+        />
       )}
     </>
   );
 }
 
-function Review({ file, revision }: { file: Change; revision: string }) {
-  const { data, error } = useFileData<{ staged?: string; unstaged?: string }>(
-    "git/diff?" + new URLSearchParams({ path: file.path, revision }),
-  );
+type Apply = (path: string, body: unknown, message: string) => void;
+function Review({
+  file,
+  revision,
+  apply,
+}: {
+  file: Change;
+  revision: string;
+  apply: Apply;
+}) {
+  const { data, error } = useFileData<{
+    staged?: string;
+    unstaged?: string;
+    file_revision: string;
+  }>("git/diff?" + new URLSearchParams({ path: file.path, revision }));
   if (error)
     return (
       <div className="p-4">
@@ -154,9 +198,299 @@ function Review({ file, revision }: { file: Change; revision: string }) {
               ) : (
                 <p>No text changes.</p>
               )}
+              <button
+                className="btn btn-sm"
+                onClick={() => {
+                  const stage = side === "unstaged";
+                  if (
+                    file.staged &&
+                    file.unstaged &&
+                    !window.confirm(
+                      stage
+                        ? "Replace the staged version? Your working file will stay in place."
+                        : "Unstage this file and discard the staged version? Your working file will stay in place.",
+                    )
+                  )
+                    return;
+                  apply(
+                    "index",
+                    {
+                      action: stage ? "stage" : "unstage",
+                      path: file.path,
+                      revision,
+                      file_revision: data.file_revision,
+                    },
+                    (stage ? "Staged " : "Unstaged ") + file.path,
+                  );
+                }}
+              >
+                {side === "staged" ? "Unstage file" : "Stage file"}
+              </button>
             </section>
           ),
       )}
     </div>
+  );
+}
+
+type CommitPreview = {
+  files: { path: string; diff: string; modes: string[] }[];
+  preview_revision: string;
+};
+function GitDialog({
+  state,
+  selection,
+  close,
+  draftRef,
+  done,
+}: Actions & {
+  state: Status;
+  selection: Selection;
+  close: () => void;
+}) {
+  const [busy, wait] = useState(false);
+  const [error, fail] = useState("");
+  const [text, write] = useState("");
+  const [paths, choose] = useState<string[]>([]);
+  const [preview, review] = useState<CommitPreview>();
+  const { revision, branch } = state;
+  const branches = useFileData<Record<string, string>>(
+    selection === "Branches" ? "git/branches" : "",
+  );
+  const canLeave = useWorkspaceDraft(
+    draftRef,
+    busy,
+    !!text || !!paths.length,
+    "Discard unsaved Git changes in this form?",
+  );
+  async function apply(path: string, body: unknown, message: string) {
+    wait(true);
+    fail("");
+    try {
+      if (path === "commit/preview") {
+        review(await api<CommitPreview>("git/" + path, body));
+      } else {
+        const result = await api<{ commit?: string }>("git/" + path, body);
+        done(message + (result.commit?.slice(0, 9) ?? ""));
+      }
+    } catch (e) {
+      fail((e as Error).message);
+    } finally {
+      wait(false);
+    }
+  }
+  const commit = { paths, revision, message: text };
+  const atLimit = paths.length >= 100;
+  return (
+    <Modal
+      title={
+        preview
+          ? "Review commit"
+          : typeof selection === "string"
+            ? selection
+            : selection.path
+      }
+      busy={busy}
+      close={() => {
+        if (canLeave()) close();
+      }}
+    >
+      <fieldset disabled={busy} className="min-w-0">
+        {typeof selection !== "string" ? (
+          <Review file={selection} revision={revision} apply={apply} />
+        ) : selection === "Branches" ? (
+          <div className="p-4 space-y-4 wrap-anywhere">
+            <p>
+              Current · {branch ?? "Detached HEAD"} ·{" "}
+              {state.commit?.slice(0, 9)}
+            </p>
+            <label className="field">
+              New branch name
+              <input
+                className="input"
+                value={text}
+                maxLength={240}
+                placeholder="review/desk"
+                onChange={(e) => write(e.target.value)}
+              />
+            </label>
+            <button
+              className="btn btn-primary"
+              disabled={!text.trim()}
+              onClick={() =>
+                apply(
+                  "branches",
+                  { name: text, revision },
+                  "Created and switched to " + text,
+                )
+              }
+            >
+              Create branch
+            </button>
+            <h3>Local branches</h3>
+            {!!(state.files.length || state.hidden) && (
+              <p className="muted">
+                Commit or move pending changes to switch to an existing branch.
+              </p>
+            )}
+            {branches.error ? (
+              <FormResult role="alert">{branches.error}</FormResult>
+            ) : !branches.data ? (
+              <FormResult>Reading branches…</FormResult>
+            ) : (
+              <ul>
+                {Object.entries(branches.data).map(([name, target]) => (
+                  <li key={name}>
+                    <button
+                      className="row"
+                      disabled={
+                        name === branch ||
+                        !!state.files.length ||
+                        !!state.hidden ||
+                        !!text
+                      }
+                      onClick={() => {
+                        if (
+                          window.confirm(
+                            "Switch to " +
+                              name +
+                              " at " +
+                              target.slice(0, 9) +
+                              "?",
+                          )
+                        )
+                          apply(
+                            "branches",
+                            { name, target, revision },
+                            "Switched to " + name,
+                          );
+                      }}
+                    >
+                      {name} · {target.slice(0, 9)}{" "}
+                      {branch === name ? "· Current" : ""}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        ) : (
+          <div className="p-4 space-y-4 wrap-anywhere">
+            <p>
+              Commit to <strong>{branch}</strong> · {paths.length} selected
+            </p>
+            {preview ? (
+              <>
+                <p className="whitespace-pre-wrap">{text}</p>
+                {preview.files.map((f) => (
+                  <section className="space-y-2" key={f.path}>
+                    <h3 className="whitespace-pre-wrap">{f.path}</h3>
+                    {f.modes[0] !== f.modes[1] && (
+                      <p className="muted">
+                        Mode {f.modes[0]} → {f.modes[1]}
+                      </p>
+                    )}
+                    {f.diff ? (
+                      <FileDiff diff={f.diff.replaceAll("\r", "␍")} />
+                    ) : (
+                      <p>No text changes.</p>
+                    )}
+                  </section>
+                ))}
+                <p className="muted">
+                  Only these staged versions go into the commit. Other staged
+                  files stay staged. Nothing is pushed.
+                </p>
+                <div className="flex flex-wrap justify-end gap-2">
+                  <button
+                    className="btn"
+                    onClick={() => {
+                      review(undefined);
+                      fail("");
+                    }}
+                  >
+                    Back to selection
+                  </button>
+                  <button
+                    className="btn btn-primary"
+                    onClick={() =>
+                      apply(
+                        "commit",
+                        {
+                          ...commit,
+                          preview_revision: preview.preview_revision,
+                        },
+                        "Created commit ",
+                      )
+                    }
+                  >
+                    Create commit
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <p className="muted">
+                  Choose up to 100 staged files, regardless of your search
+                  filter.
+                </p>
+                {atLimit && (
+                  <p role="status">
+                    100-file limit reached. Deselect a file to include another.
+                  </p>
+                )}
+                {state.files
+                  .filter((f) => f.staged)
+                  .map((f) => (
+                    <label
+                      className="row cursor-pointer whitespace-pre-wrap"
+                      key={f.path}
+                    >
+                      <input
+                        type="checkbox"
+                        className="checkbox checkbox-sm"
+                        checked={paths.includes(f.path)}
+                        disabled={atLimit && !paths.includes(f.path)}
+                        onChange={(e) => {
+                          if (!e.target.checked)
+                            choose(paths.filter((p) => p !== f.path));
+                          else if (!atLimit) choose([...paths, f.path]);
+                        }}
+                      />
+                      {f.path} · {names[f.staged!]}
+                    </label>
+                  ))}
+                <label className="field">
+                  Commit message
+                  <textarea
+                    className="textarea"
+                    value={text}
+                    maxLength={8000}
+                    onChange={(e) => write(e.target.value)}
+                  />
+                </label>
+                <button
+                  className="btn btn-primary"
+                  disabled={!text.trim() || !paths.length}
+                  onClick={() => apply("commit/preview", commit, "")}
+                >
+                  Review commit
+                </button>
+              </>
+            )}
+          </div>
+        )}
+        {busy && (
+          <div className="p-4">
+            <FormResult>Working…</FormResult>
+          </div>
+        )}
+        {error && (
+          <div className="p-4">
+            <FormResult role="alert">{error}</FormResult>
+          </div>
+        )}
+      </fieldset>
+    </Modal>
   );
 }

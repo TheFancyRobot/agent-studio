@@ -11,6 +11,8 @@ Studio binds to `127.0.0.1`. The local API has no user authentication or per-cli
 
 ## Git workspaces
 
+Local clients can stage files, create local commits and switch branches. Studio binds a file action to the reviewed version and builds a temporary index for a commit from the selected staged files. It refuses unresolved operations, executable or configured commit hooks and branch checkouts that would introduce tracked Studio evidence. The service serializes Git writes with run starts and takes a Git reference lock on the reviewed destination during a branch switch. Git identity, signing and local configuration stay under operator control. Do not change the checkout concurrently. Inspect the current branch, index and log after interruptions.
+
 A local client can list changed files in the active checkout and review their staged and unstaged text. This includes public files outside the mapped directories. Keep secrets outside the checkout. The Git view excludes hidden paths except for the root `.gitignore`, and rejects linked files and nested repositories. Local Git configuration and installed filters must be trusted. Studio disables optional Git locks, external diffs and text conversion during review.
 
 Open only trusted local checkouts. New [Git workspaces](/agent-studio/guides/workspaces/) keep private data under a local registration. Keep this data home outside Git and accessible only to your account. A relink intentionally authorizes the selected checkout to reuse that evidence and account configuration. Separate services isolate stored data but inherit the settings in their launch environment. A loopback port is not an access control.

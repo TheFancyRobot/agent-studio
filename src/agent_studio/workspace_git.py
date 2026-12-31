@@ -30,14 +30,18 @@ def checkout(workspace):
     return root
 
 
-def _allowed(tree, path):
+def _allowed(tree, path, deleted):
     try:
         if path == ".gitignore":
             file = tree.root / path
-            return not os.path.lexists(file) or (
-                not file.is_symlink() and file.is_file() and file.stat().st_nlink == 1
+            return (
+                deleted
+                or not os.path.lexists(file)
+                or (not file.is_symlink() and file.is_file() and file.stat().st_nlink == 1)
             )
-        return tree.kind(relative(path)) in (None, "file")
+        name = relative(path)
+        # A removed entry may now have a file for a parent, or itself be a directory.
+        return deleted or tree.kind(name) in (None, "file")
     except (ValueError, OSError):
         return False
 
@@ -85,7 +89,7 @@ def status(workspace):
         if (
             not path.isprintable()
             or any(mode not in (b"000000", b"100644", b"100755") for mode in modes)
-            or not _allowed(tree, path)
+            or not _allowed(tree, path, not conflict and "D" in xy)
         ):
             hidden += 1
             continue
@@ -142,7 +146,24 @@ def _working(workspace, path):
     return Tree(root, workspace.checkout).read(relative(path), limit=MAX_FILE)
 
 
-def patch(path, before, after, *, tree=None):
+def _snapshot(tree, path, after, folder):
+    name = Path(path) if path == ".gitignore" else relative(path)
+    snapshot = Path(folder) / name
+    snapshot.parent.mkdir(parents=True, exist_ok=True)
+    snapshot.write_bytes(after.encode())
+    for parent in name.parents:
+        attributes = tree.git_attributes(parent)
+        if attributes is not None:
+            (Path(folder) / parent / ".gitattributes").write_bytes(attributes.encode())
+    # An optional filter that depends on other checkout files can silently
+    # fall back to raw text in the temporary tree.
+    worktree = "--work-tree=" + folder
+    attr = git(tree.root, worktree, "check-attr", "-z", "filter", "--", path)
+    if attr.split(b"\0")[2] not in (b"unspecified", b"unset"):
+        raise ValueError("Review files with custom Git filters in your Git client.")
+
+
+def patch(path, before, after, *, root=None, folder=None):
     for text in (before, after):
         if text is not None and ("\0" in text or len(text.encode()) > MAX_FILE):
             raise ValueError("Review binary files or files larger than 1 MB in your Git client.")
@@ -150,39 +171,23 @@ def patch(path, before, after, *, tree=None):
     right = StringIO(after or "").readlines()
     if len(left) + len(right) > 4000:
         raise ValueError("Review this long file in your Git client.")
-    if tree is not None and after is not None:
-        # Keep Git's index-aware line ending rules without reopening the reviewed path.
-        name = Path(path) if path == ".gitignore" else relative(path)
-        with TemporaryDirectory() as folder:
-            snapshot = Path(folder) / name
-            snapshot.parent.mkdir(parents=True, exist_ok=True)
-            snapshot.write_bytes(after.encode())
-            for parent in name.parents:
-                attributes = tree.git_attributes(parent)
-                if attributes is not None:
-                    (Path(folder) / parent / ".gitattributes").write_bytes(attributes.encode())
-            # An optional filter that depends on other checkout files can silently
-            # fall back to raw text in the temporary tree.
-            worktree = "--work-tree=" + folder
-            attr = git(tree.root, worktree, "check-attr", "-z", "filter", "--", path)
-            if attr.split(b"\0")[2] not in (b"unspecified", b"unset"):
-                raise ValueError("Review files with custom Git filters in your Git client.")
-            diff = git(
-                tree.root,
-                worktree,
-                "-c",
-                "core.fileMode=false",
-                "--literal-pathspecs",
-                "diff",
-                "--no-ext-diff",
-                "--no-textconv",
-                "--no-color",
-                "--no-renames",
-                "--no-relative",
-                "--no-prefix",
-                "--",
-                path,
-            )
+    if folder is not None and after is not None:
+        diff = git(
+            root,
+            "--work-tree=" + folder,
+            "-c",
+            "core.fileMode=false",
+            "--literal-pathspecs",
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-color",
+            "--no-renames",
+            "--no-relative",
+            "--no-prefix",
+            "--",
+            path,
+        )
         if len(diff) > 2 * MAX_FILE + 128000:
             raise ValueError("Review this large diff in your Git client.")
         text = diff.decode().rstrip("\n")
@@ -200,7 +205,7 @@ def patch(path, before, after, *, tree=None):
     )
 
 
-def review(workspace, path, revision):
+def reviewed_file(workspace, path, revision, folder):
     state = status(workspace)
     row = next((r for r in state["files"] if r["path"] == path), None)
     if not row or state["revision"] != revision:
@@ -211,18 +216,39 @@ def review(workspace, path, revision):
     try:
         indexed = _blob(root, row["index"])
         diffs = {}
+        current = mode = None
         if row["staged"]:
             diffs["staged"] = patch(path, _blob(root, row["head"]), indexed)
         if row["unstaged"]:
             current = None if row["unstaged"] == "D" else _working(workspace, path)
+            if current is not None:
+                _snapshot(Tree(root, workspace.checkout), path, current, folder)
+                if row["unstaged"] != "?":
+                    mode = row["modes"][2]
+                else:
+                    trust = git(
+                        root, "config", "--bool", "--default", "true", "core.fileMode"
+                    ).strip()
+                    mode = (
+                        "100755"
+                        if trust == b"true" and (root / path).lstat().st_mode & 0o100
+                        else "100644"
+                    )
             diffs["unstaged"] = patch(
                 path,
                 indexed,
                 current,
-                tree=None if row["unstaged"] == "?" else Tree(root, workspace.checkout),
+                root=root,
+                folder=None if row["unstaged"] == "?" else folder,
             )
     except (OSError, UnicodeError):
         raise ValueError("Review unreadable or binary files in your Git client.") from None
     if status(workspace)["revision"] != revision:
         raise ValueError(STALE)
-    return diffs
+    diffs["file_revision"] = digest([revision, path, diffs, current, mode])
+    return diffs, row, current, mode
+
+
+def review(workspace, path, revision):
+    with TemporaryDirectory() as folder:
+        return reviewed_file(workspace, path, revision, folder)[0]

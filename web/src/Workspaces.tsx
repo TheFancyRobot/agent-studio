@@ -1,4 +1,5 @@
-import { useEffect, useImperativeHandle, useState, type Ref } from "react";
+import { useState, type Ref } from "react";
+import { useWorkspaceDraft, type WorkspaceDraft } from "./useWorkspaceDraft";
 import {
   ArrowUpRight,
   FileText,
@@ -43,26 +44,20 @@ type Preview = {
   preview_revision: string;
 };
 
-export type ResourceDraft = {
-  canLeave: () => boolean;
-  state: unknown;
-  url: string;
-};
-
 export function Workspaces({
   close,
   draftRef,
 }: {
   close: () => void;
-  draftRef: Ref<ResourceDraft>;
+  draftRef: Ref<WorkspaceDraft>;
 }) {
   const [view, choose] = useState("Checkouts");
   const [version, refresh] = useState(0);
   const [saved, report] = useState("");
   const [query, search] = useState("");
-  function reload(path = "") {
+  function reload(message = "") {
     refresh((v) => v + 1);
-    report(path);
+    report(message);
   }
   return (
     <Modal title="Workspaces" close={close}>
@@ -101,17 +96,26 @@ export function Workspaces({
           value={query}
           onChange={(e) => search(e.target.value)}
         />
-        {saved && <FormResult>Saved {saved} in this checkout.</FormResult>}
+        {saved && (
+          <FormResult>
+            <span className="whitespace-pre-wrap">{saved}</span>
+          </FormResult>
+        )}
         {view === "Checkouts" ? (
           <Checkouts key={version} query={query.trim().toLowerCase()} />
         ) : view === "Git" ? (
-          <GitChanges key={version} query={query.trim().toLowerCase()} />
+          <GitChanges
+            key={version}
+            query={query.trim().toLowerCase()}
+            draftRef={draftRef}
+            done={reload}
+          />
         ) : (
           <Resources
             key={version}
             draftRef={draftRef}
             query={query.trim().toLowerCase()}
-            saved={reload}
+            saved={(path) => reload("Saved " + path + " in this checkout.")}
           />
         )}
       </div>
@@ -202,7 +206,7 @@ function Resources({
   draftRef,
 }: {
   query: string;
-  draftRef: Ref<ResourceDraft>;
+  draftRef: Ref<WorkspaceDraft>;
   saved: (path: string) => void;
 }) {
   const { data, error } = useFileData<Catalog>("resources");
@@ -284,7 +288,7 @@ function ResourceEditor({
   draftRef,
 }: {
   catalog: Catalog;
-  draftRef: Ref<ResourceDraft>;
+  draftRef: Ref<WorkspaceDraft>;
   row?: Resource;
   close: () => void;
   saved: (path: string) => void;
@@ -312,24 +316,12 @@ function ResourceEditor({
     id !== "" ||
     index !== 0 ||
     extension !== destinations[0]?.formats[0];
-  function canLeave() {
-    return (
-      !busy && (!dirty || window.confirm("Discard unsaved resource changes?"))
-    );
-  }
-  useImperativeHandle(draftRef, () => ({
-    canLeave,
-    state: window.history.state,
-    url: location.href,
-  }));
-  useEffect(() => {
-    if (!dirty) return;
-    const warn = (event: BeforeUnloadEvent) => {
-      event.preventDefault();
-    };
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [dirty]);
+  const canLeave = useWorkspaceDraft(
+    draftRef,
+    busy,
+    dirty,
+    "Discard unsaved resource changes?",
+  );
 
   async function submit() {
     wait(true);
