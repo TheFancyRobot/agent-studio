@@ -597,9 +597,9 @@ function Security({
                     : "Have your current passphrase ready, even if Studio unlocks automatically."}
               </li>
               <li>
-                For a browser-opened checkout, match its workspace ID in{" "}
-                <code>ags workspace list</code>. Otherwise confirm the path
-                after “Opening workspace at” in the startup terminal.
+                For a browser-opened workspace, match its ID in{" "}
+                <code>ags workspace list</code> to identify the checkout. Never
+                paste a JSON path into a shell.
               </li>
               <li>
                 Choose Close workspace or stop its service, then{" "}
@@ -614,9 +614,10 @@ function Security({
                 .
               </li>
               <li>
-                Run <code>agent-studio set-passphrase</code> followed by a space
-                and the path exactly as printed, including all quotes (Bash or
-                zsh).
+                Run <code>agent-studio set-passphrase .</code> from the verified
+                workspace folder. In Bash or zsh you can replace the final dot
+                with the path after “Opening workspace at” in the startup
+                terminal, including all quotes.
               </li>
               {project.unlock_mode === "file" && (
                 <li>
@@ -685,7 +686,7 @@ function Security({
             <p id="keychain-help" className="muted">
               {project.keychain_prompt === null
                 ? "The server disabled this prompt with STUDIO_KEYCHAIN_PROMPT."
-                : "Studio asks in Terminal when you create a passphrase or unlock manually."}{" "}
+                : "Only the terminal offers to save a passphrase. The browser can use a saved one."}{" "}
               Turning this off keeps any saved passphrase and automatic unlock.
             </p>
           </div>
