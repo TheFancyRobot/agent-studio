@@ -1033,17 +1033,20 @@ def add_pcm(
     carrier=None,
     sip_hangup=None,
     saved=None,
+    profiles=None,
 ):
     from .voice_worker import PcmCall
 
-    profiles = voice_profiles(saved)
-    if not all(profiles.values()):
-        raise ValueError(f"Configure both STUDIO_TTS and STUDIO_STT for {name} audio")
-    try:
-        version("pipecat-ai")
-    except PackageNotFoundError:
-        raise ValueError("Install the voice extra for WebSocket audio") from None
+    if profiles is None:
+        profiles = voice_profiles(saved)
+        if not all(profiles.values()):
+            raise ValueError(f"Configure both STUDIO_TTS and STUDIO_STT for {name} audio")
+        try:
+            version("pipecat-ai")
+        except PackageNotFoundError:
+            raise ValueError("Install the voice extra for WebSocket audio") from None
     speech[name] = profiles
+    opening = "agent" if greeting else "caller"
     registry[name] = Adapter(
         lambda: PcmCall(
             url,
@@ -1055,13 +1058,50 @@ def add_pcm(
             carrier=carrier,
             sip_hangup=sip_hangup,
         ),
-        f"PCM16 · {rate} Hz · {'agent' if greeting else 'caller'} first"
+        f"PCM16 · {rate} Hz · "
+        + (f"{opening} first" if greeting is not None else "agent settings")
         + (f" · {carrier.name} check" if carrier else "")
         + (" · SIP hangup on cancel" if sip_hangup else ""),
         mode="telephony" if name == "livekit-sip" else "audio",
         acoustic_fixtures=name == "websocket"
         and urlsplit(url).hostname in {"localhost", "127.0.0.1", "::1"},
     )
+
+
+def add_account_audio(registry, speech, labels, account, catalog, saved):
+    from . import realtime
+    from .schema import digest
+
+    profiles = voice_profiles(saved)
+    if not all(profiles.values()):
+        return
+    version("pipecat-ai")
+    key = account.key.get_secret_value()
+    for entry in catalog:
+        if account.provider == "elevenlabs":
+            target = f"{account.label}.{digest([entry.id])[:24]}"
+            add_pcm(
+                registry,
+                speech,
+                target,
+                None,
+                16000,
+                None,
+                key,
+                elevenlabs_agent=entry.id,
+                profiles=profiles,
+            )
+            label, kind = entry.name, "agent"
+        else:
+            target = f"{account.label}.{entry.id}"
+            url, config = realtime.configuration(
+                account.model, account.output_voice, account.instructions.get_secret_value()
+            )
+            add_pcm(
+                registry, speech, target, url, realtime.RATE, False, key, config, profiles=profiles
+            )
+            label, kind = f"{account.model} · {account.output_voice}", "model"
+        labels[target] = {"label": label, "kind": kind, "account": account.label}
 
 
 def voice_requirements(saved):

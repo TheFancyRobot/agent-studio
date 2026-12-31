@@ -48,7 +48,7 @@ A rejected launch returns HTTP 422. Check `reason` alongside `detail`. The CLI a
 
 If the response was lost, check `GET /api/launches/{key}` before trying again. Reuse the original key and request to avoid duplicate calls.
 
-To run against a discovered Vapi or Retell target, find its account and display name in `project.targets`. Pass the exact target key as `--target` or `target`. A target passed to a suite launch applies to all members for that launch. See [account refresh commands](/agent-studio/guides/accounts/#automate-setup) to retrieve a changed catalog.
+To run against a saved Vapi, Retell, ElevenLabs or OpenAI Realtime target, find its account and display name in `project.targets`. Pass the exact target key as `--target` or `target`. A target passed to a suite launch applies to all members for that launch. See [account refresh commands](/agent-studio/guides/accounts/#automate-setup) to retrieve a changed catalog.
 
 For CI, [use `--gate`](/agent-studio/guides/verification/) to return only counts and a decision under the project or suite policy.
 
