@@ -305,7 +305,7 @@ function Remote({
                   Paths in these commits ({plan.paths.length})
                 </summary>
                 <ul
-                  className="max-h-52 overflow-auto font-mono text-sm"
+                  className="max-h-52 overflow-auto font-mono text-sm whitespace-pre-wrap"
                   tabIndex={0}
                   aria-label="Changed paths"
                 >

@@ -229,6 +229,7 @@ test.describe("remote transfers", () => {
     page,
   }, info) => {
     const press = (name: string) => button(page, name).press("Enter");
+    writeFileSync(join(root, "order  notes.md"), "Demo");
     git("add", "-A");
     git("commit", "-qm", "First");
     git("branch", "-M", "review/desk");
@@ -242,6 +243,9 @@ test.describe("remote transfers", () => {
     await press("Fetch branch");
     await expect(dialog).toContainText("1 ahead · 0 behind");
     await expect(dialog).toContainText("studio.config.yml");
+    await expect(
+      dialog.getByRole("list", { name: "Changed paths" }),
+    ).toContainText(/order  notes\.md/, { useInnerText: true });
     expect(
       await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth),
     ).toBeTruthy();
