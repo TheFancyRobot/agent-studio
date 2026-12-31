@@ -25,7 +25,7 @@ New workspaces open on **Create your first scenario** with no scenarios or suite
 
 With no path, `ags serve` opens the current directory if it contains `studio.config.yml` or `studio.yaml`. Otherwise it opens the default workspace at `~/.local/share/agent-studio/workspace`. If `XDG_DATA_HOME` is an absolute directory, Studio uses that location in place of `~/.local/share`. The directories at the data home, Agent Studio, and workspace levels must belong to you. Only your account may write to the first two or access the workspace. The Agent Studio directory and workspace must be actual directories. The server prints the path it opened.
 
-Choose the folder menu in the header, then **Add workspace** to [register a local repository or clone a remote](/agent-studio/guides/workspaces/#add-a-repository-in-the-browser). This also works from a non-Git workspace.
+Choose the folder menu in the header, then **Add workspace** to [register a local repository or clone a remote](/agent-studio/guides/workspaces/#add-a-repository-in-the-browser). This also works from a non-Git workspace. Choose **Open** beside a stopped checkout to [set up encryption or unlock it](/agent-studio/guides/workspaces/#open-and-switch-workspaces). **Switch** takes you to a running workspace in the same tab.
 
 New Git workspaces store private evidence outside the checkout. Existing workspaces keep their history in place. [Open multiple workspaces or reconnect a moved checkout](/agent-studio/guides/workspaces/#work-side-by-side).
 

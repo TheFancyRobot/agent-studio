@@ -257,7 +257,7 @@ def change_summary(before: Project, after: Project) -> list[str]:
 
 
 class Workspace:
-    def __init__(self, root, *, created_key=None, expected_id=None):
+    def __init__(self, root, *, created_key=None, expected_id=None, browser=None):
         try:
             self.gate = GatePolicy.model_validate_json(os.getenv("STUDIO_GATE_POLICY", "{}"))
         except ValueError:
@@ -287,7 +287,9 @@ class Workspace:
         self.evaluator = load_role(evaluator, "evaluator") if evaluator else None
         with ExitStack() as stack:
             self.db, self.encrypted, self.directory = stack.enter_context(
-                open_history(root, initial_key=created_key, expected_id=expected_id)
+                open_history(
+                    root, initial_key=created_key, expected_id=expected_id, browser=browser
+                )
             )
             self.registered = self.directory.parent != root
             self._schema()

@@ -584,7 +584,9 @@ function Security({
               Credentials, history and recordings are encrypted together.
             </p>
             <h4 className="font-medium">
-              Set or change the startup passphrase
+              {project.unlock_mode === "passphrase"
+                ? "Change the startup passphrase"
+                : "Set a startup passphrase"}
             </h4>
             <ol className="list-decimal pl-5 space-y-2">
               <li>
@@ -595,11 +597,12 @@ function Security({
                     : "Have your current passphrase ready, even if Studio unlocks automatically."}
               </li>
               <li>
-                Find “Opening workspace at” in the startup terminal and confirm
-                the path.
+                For a browser-opened checkout, match its workspace ID in{" "}
+                <code>ags workspace list</code>. Otherwise confirm the path
+                after “Opening workspace at” in the startup terminal.
               </li>
               <li>
-                Stop Studio, then{" "}
+                Choose Close workspace or stop its service, then{" "}
                 <a
                   className="link"
                   href="https://thefancyrobot.github.io/agent-studio/guides/encryption/#back-up-and-recover"

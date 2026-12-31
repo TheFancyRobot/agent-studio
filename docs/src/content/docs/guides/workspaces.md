@@ -7,6 +7,8 @@ sidebar:
 
 A Git workspace pairs a local checkout with private storage on this machine. Commit your test definitions. Keep credentials, run history and recordings in the private store. Reviewing and sharing the repository does not share your evidence.
 
+If Studio is already running, [add a repository](#add-a-repository-in-the-browser) or [open and switch workspaces](#open-and-switch-workspaces) from the folder menu. You can set up encryption there without opening a terminal.
+
 ## Create or open a checkout
 
 Install [Studio and Git](/agent-studio/guides/quickstart/). From the Studio source directory, create a sibling repository and open it.
@@ -34,7 +36,7 @@ Select the folder menu in the header. It shows the checkout name or **Local work
 
 Studio registers projects that already have `studio.config.yml` or `studio.yaml`. Otherwise, review the proposed `studio.config.yml` before choosing **Save mapping and add**. Cancel to leave the files unchanged. A completed clone stays on disk even if you cancel or validation fails. Fix any definition errors and retry with **Local repository**.
 
-The new entry appears as **Stopped**. Run its `ags open --id ID` command in a separate terminal. From a Studio source checkout, use `.venv/bin/ags` in place of `ags`. Create the encryption key at first open, keep the terminal running and refresh the list. Choose **Open tab** to [work side by side](#work-side-by-side). Registration never copies credentials or runs tests.
+The new entry appears as **Stopped**. Choose [Open](#open-and-switch-workspaces) to use it. Registration never copies credentials or runs tests.
 
 ### Choose the clone directory
 
@@ -51,6 +53,17 @@ clone_directory: ~/dev/studio-projects
 For private repositories, use an HTTPS credential helper or noninteractive SSH access on the Studio machine. The browser clone uses Git’s system and user credential settings, including ordered helpers, resets, username and `useHttpPath`. A helper configured only inside another checkout does not apply. Studio ignores Git URL rewrites and disables submodules, hooks and templates for web clones.
 
 For repositories that require an interactive sign-in, custom filters, special encodings or a different default branch, clone in your Git client first and use **Local repository**.
+
+## Open and switch workspaces
+
+1. In the header, choose **Local workspace** or the current checkout name. Find a registered checkout by name or ID and choose **Open**.
+2. On first open, enter a unique passphrase of at least 12 characters twice. Keep a copy in a password manager. Choose **Encrypt and open**. Cancelling before submission leaves the checkout registered with no new history.
+3. For an existing [passphrase workspace](/agent-studio/guides/encryption/#choose-where-to-keep-the-key), choose **Unlock and open** after entering the original passphrase. If the system keychain already unlocks this workspace, Studio opens it directly. A failed unlock leaves the history in place.
+4. Check the name in the header. Use **Switch** to move to a running workspace in this tab, or **Open tab** to [work side by side](#work-side-by-side). From a checkout opened here, you can also switch back to the original workspace.
+
+**Switching and closing a tab leave services running and unlocked.** To stop a workspace opened from the browser, switch to it, open the folder menu and choose **Close workspace → Close and return**. Save edits in other tabs first. Finish active runs and wait for writes to complete. All tabs for this workspace disconnect. The current tab returns to the original workspace and other workspaces keep running.
+
+Keep the original Studio service running. Stopping it also stops the workspaces it opened. After restarting, use **Open** again. Use **Refresh list** if the state changes in another tab. If a saved path no longer matches, [verify the move](#move-or-restore-a-checkout) before retrying. Preserve the original history and [check recovery options](/agent-studio/guides/encryption/#if-something-goes-wrong) if unlocking still fails.
 
 ## Clone a trusted repository
 
@@ -255,11 +268,11 @@ Replace `REVISION` with the conversion revision from the preview. Studio verifie
 
 ## Work side by side
 
-Run `ags open` in a separate terminal for each checkout. With `STUDIO_PORT` unset, the OS picks a free loopback port. For example, if the printed port is 52140, use `STUDIO_PORT=52140 .venv/bin/ags project` in your CLI terminal. Use the same port for that checkout's MCP process or REST client. The port can change on restart. For a fixed port, use `STUDIO_PORT=8766 .venv/bin/ags serve ../customer-service`. The existing `serve` default is 8765.
+Each running checkout uses a separate loopback port. Choose **Open tab** in the folder menu to keep both tabs available. Use the port in that tab's address for CLI, MCP or REST. For example, if the port is 52140, use `STUDIO_PORT=52140 .venv/bin/ags project`. The port can change on restart.
 
-Open the folder menu in the header and filter by directory name or workspace ID. Choose **Open tab** for another running service. For a stopped checkout, run the displayed `ags open --id ID` command in a separate terminal, unlock it there and refresh the list. If a saved path no longer matches the registered checkout, [verify the move](#move-or-restore-a-checkout). The directory lists Git workspaces with separate private storage. Git workspaces with older in-place history also show the current checkout. Reopen those by path.
+Two services cannot open the same evidence at once. Each service has separate stored accounts, settings and runs. Switching Git branches keeps the private history. A second clone or linked worktree has a separate history. Save drafts before changing branches.
 
-Two services cannot open the same evidence at once. Each service has separate stored accounts, settings and runs. Shell environment overrides apply to every child that inherits them. Start each service from the intended account environment. Switching Git branches keeps the private history. A second clone or linked worktree has a separate history. Save drafts before changing branches.
+Browser launches leave the original service's provider overrides, plugins, private key file and Git remote authorization behind. For a checkout that requires those launch options, run `ags open --id ID` with its own environment and refresh the list. Reopen older in-place histories by path. Stop separately launched services where you started them. For a fixed port, use `STUDIO_PORT=8766 .venv/bin/ags serve ../customer-service`. The default for `serve` is 8765.
 
 ## Find and protect your evidence
 
