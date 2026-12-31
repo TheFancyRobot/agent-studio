@@ -400,12 +400,12 @@ def open_history(root, *, initial_key=None, expected_id=None):
             raise ValueError("Selected workspace changed. Check ags workspace list.")
         if not folder.exists():
             with staged_history(root, folder) as (stage, created_key):
-                # A browser registration defers key creation to the first interactive open.
-                if folder.parent != root:
-                    (folder.parent / "unopened").unlink(missing_ok=True)
                 stage.rename(folder)
         else:
             created_key = initial_key
+        # Keep browser registrations retryable until the history is installed.
+        if folder.parent != root:
+            (folder.parent / "unopened").unlink(missing_ok=True)
         del initial_key
         db, key = _open(root, folder, created_key, startup=True)
         del created_key

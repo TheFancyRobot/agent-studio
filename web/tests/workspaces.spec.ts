@@ -262,13 +262,21 @@ test("add local and remote workspaces from a non-Git project", async ({
 
     await page.setViewportSize({ width: 360, height: 750 });
     await page.emulateMedia({ colorScheme: "dark" });
+    const settings = join(env.XDG_DATA_HOME, "agent-studio/settings.yaml");
+    writeFileSync(settings, "clone_directory: [");
     await add.press("Enter");
     await button(page, "Remote repository").press("Enter");
     const input = form.getByLabel("Repository URL");
     const directory = form.getByLabel("Clone directory");
     const parent = join(base, "clones");
-    await directory.fill(parent);
+    const issue = form.getByRole("alert");
+    await expect(issue).toContainText("Invalid YAML");
     await input.fill("https://git.example.org/team/pizza.git");
+    await expect(issue).toContainText("Invalid YAML");
+    await expect(button(page, "Clone and add")).toBeDisabled();
+    rmSync(settings);
+    await button(page, "Retry loading directory").press("Enter");
+    await directory.fill(parent);
     await expect(button(page, "Clone and add")).toBeDisabled();
     await button(page, "Save directory").press("Enter");
     await expect(
@@ -280,10 +288,7 @@ test("add local and remote workspaces from a non-Git project", async ({
     await button(page, "Remote repository").press("Enter");
     await expect(directory).toHaveValue(parent);
     const managed = join(base, "controlled");
-    writeFileSync(
-      join(env.XDG_DATA_HOME, "agent-studio/settings.yaml"),
-      "clone_directory: " + managed + "\n",
-    );
+    writeFileSync(settings, "clone_directory: " + managed + "\n");
     await input.fill("https://git.example.org/team/pizza.git");
     await button(page, "Clone and add").press("Enter");
     await expect(form.getByRole("alert")).toContainText(
@@ -297,6 +302,10 @@ test("add local and remote workspaces from a non-Git project", async ({
     await expect(button(page, "Save directory")).toHaveCount(0);
     await input.fill("https://git.example.org/team/pizza.git");
     await expect(form.getByText(/Managed by YAML/)).toBeVisible();
+    await expect(
+      form.getByText(join(managed, "pizza"), { exact: true }),
+    ).toBeVisible();
+    await expect(button(page, "Clone and add")).toBeInViewport();
     await page.screenshot({ path: info.outputPath("add-remote-dark.png") });
     expect(
       await form.evaluate((el) => el.scrollWidth <= el.clientWidth),

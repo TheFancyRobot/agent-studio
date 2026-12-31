@@ -73,6 +73,26 @@ def test_add_from_non_git_preserves_checkout_and_defers_unlock(studio, repo, mon
         Workspace(repo, expected_id=added["id"])
 
 
+def test_retry_after_first_history_install_fails(studio, repo, monkeypatch):
+    added = studio.post(LIST, json={"path": str(repo)}).raise_for_status().json()
+    rename = Path.rename
+
+    def interrupted(path, destination):
+        if path.name == storage.STAGING:
+            raise OSError("interrupted installation")
+        return rename(path, destination)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "rename", interrupted)
+        with pytest.raises(OSError, match="interrupted installation"):
+            Workspace(repo, expected_id=added["id"])
+    opened = Workspace(repo, expected_id=added["id"])
+    try:
+        assert opened.encrypted and not (opened.directory.parent / "unopened").exists()
+    finally:
+        opened.resources.close()
+
+
 def test_mapping_requires_current_preview_and_explicit_save(studio, repo):
     (repo / "studio.yaml").unlink()
     body = {"path": str(repo)}
@@ -150,14 +170,30 @@ def test_operator_yaml_overrides_saved_directory_even_in_a_stale_tab(studio, rep
 
 
 @pytest.mark.parametrize(
-    "remote",
-    [URL, "git@git.example.org:team/juniper.git", "ssh://git@git.example.org:2222/juniper"],
+    ("remote", "branch"),
+    [
+        (URL, "main"),
+        ("git@git.example.org:team/juniper.git", "main"),
+        ("ssh://git@git.example.org:2222/juniper", "main"),
+        (URL, "missing"),
+        (URL, "empty"),
+    ],
 )
-def test_clone_real_checkout_without_network(studio, repo, tmp_path, monkeypatch, remote):
-    checkouts.git(repo, "add", "studio.yaml")
-    checkouts.git(
-        repo, "-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "Demo"
-    )
+def test_clone_real_checkout_without_network(studio, repo, tmp_path, monkeypatch, remote, branch):
+    if branch != "empty":
+        checkouts.git(repo, "add", "studio.yaml")
+        checkouts.git(
+            repo,
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.org",
+            "commit",
+            "-qm",
+            "Demo",
+        )
+    if branch == "missing":
+        checkouts.git(repo, "symbolic-ref", "HEAD", "refs/heads/missing-default")
     original = subprocess.check_output
 
     def offline(args, **kwargs):
@@ -178,9 +214,17 @@ def test_clone_real_checkout_without_network(studio, repo, tmp_path, monkeypatch
     Path(location["yaml"]).write_text(f"clone_directory: {tmp_path}/Pizza projects\n")
     location = studio.get(DIRECTORY).json()
     body = {"url": remote, "revision": location["revision"]}
-    clone = studio.post(CLONE, json=body).raise_for_status().json()
     destination = tmp_path / "Pizza projects" / "juniper"
+    response = studio.post(CLONE, json=body)
+    if branch == "missing":
+        assert response.status_code == 422 and "Default branch unavailable" in response.text
+        assert not destination.exists()
+        return
+    clone = response.raise_for_status().json()
     assert clone["path"] == str(destination)
+    if branch == "empty":
+        assert "mapping_revision" in studio.post(LIST, json=clone).raise_for_status().json()
+        return
     assert (destination / "studio.yaml").read_bytes() == (repo / "studio.yaml").read_bytes()
     assert checkouts.git(destination, "status", "--porcelain") == b""
     assert studio.post(CLONE, json=body).status_code == 422

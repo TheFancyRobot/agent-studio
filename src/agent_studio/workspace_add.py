@@ -159,6 +159,14 @@ def clone(remote):
                 str(root),
                 transport=(scheme, remote.url),
             )
+            # Git also returns success when the remote names a missing default branch.
+            if not checkouts.git(
+                root, "for-each-ref", "--count=1", "refs/heads/", public=True
+            ) and checkouts.git(root, "for-each-ref", "--count=1", "refs/remotes/", public=True):
+                raise ValueError(
+                    "Default branch unavailable. Fix it or clone a branch in your Git client "
+                    "and add the local repository."
+                )
             if settings()["revision"] != remote.revision or parent.resolve() != parent:
                 raise ValueError("Clone directory changed. Reopen the form before cloning.")
             root.chmod(0o700)

@@ -26,6 +26,7 @@ export function AddWorkspace({
   const [path, setPath] = useState("");
   const [url, setUrl] = useState("");
   const [settings, load] = useState<Location>();
+  const [attempt, retry] = useState(0);
   const [directory, edit] = useState("");
   const [mapping, review] = useState<Mapping>();
   const [busy, wait] = useState("");
@@ -48,7 +49,7 @@ export function AddWorkspace({
         if (!abort.signal.aborted) fail(e.message);
       });
     return () => abort.abort();
-  }, [remote]);
+  }, [remote, attempt]);
   useImperativeHandle(draftRef, () => ({
     canLeave: () => !busy,
     state: window.history.state,
@@ -156,7 +157,7 @@ export function AddWorkspace({
                   value={remote ? url : path}
                   onChange={(event) => {
                     (remote ? setUrl : setPath)(event.target.value);
-                    fail("");
+                    if (!remote || settings) fail("");
                     report("");
                   }}
                   placeholder={
@@ -224,8 +225,19 @@ export function AddWorkspace({
                         )
                       )}
                     </>
+                  ) : error ? (
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() => {
+                        fail("");
+                        retry(attempt + 1);
+                      }}
+                    >
+                      Retry loading directory
+                    </button>
                   ) : (
-                    !error && <p role="status">Loading clone directory…</p>
+                    <p role="status">Loading clone directory…</p>
                   )}
                 </>
               ) : (
