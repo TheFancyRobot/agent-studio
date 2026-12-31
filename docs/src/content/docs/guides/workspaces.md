@@ -149,7 +149,9 @@ Review every changed path, including new registry entries. If the checkout chang
 
 ## Review Git changes
 
-Open the checkout menu and choose **Git**. The header shows your local branch and commit. A new branch can have no commits yet. A detached checkout shows the current commit without a branch. Ahead and behind counts compare with the last fetched upstream. Studio uses the local Git snapshot and disables lazy fetching. Review any installed Git filters you have configured, since they may run during status checks. The diff displays carriage returns as `␍`.
+Open the checkout menu and choose **Git**. The header shows your local branch and commit. A new branch can have no commits yet. A detached checkout shows the current commit without a branch. Ahead and behind counts compare with the last fetched upstream. Studio uses the local Git snapshot and disables lazy fetching.
+
+Git can run configured filters during status checks. For tracked files, Git compares a temporary snapshot of the validated file and its applicable `.gitattributes` rules with the actual index. This respects line-ending rules without adding the working copy to the repository's object database. The diff displays carriage returns as `␍`. Review unstaged edits that use a custom filter driver in your Git client. Drivers can depend on other checkout files outside the snapshot.
 
 After saving the repair desk example, filter by `desk.md` and open the file. **Unstaged** compares your working copy with the index. **Staged** compares the index with the current commit. If you edit a staged file again, review both versions. Renames appear as a deletion and an addition. Open a file to read its latest contents. A diff stays fixed while open. Use **Refresh list** after changing files in another application. Conflicts require resolution in your Git client.
 
@@ -157,7 +159,7 @@ Studio shows ordinary UTF-8 files up to 1 MB and 4,000 lines across the two vers
 
 ## Commit selected files
 
-Configure a Git author name and email on your workstation first. In **Workspaces → Git**, open a change and select **Stage file**. This stages the whole working file and respects Git’s executable-bit setting. If replacing a file with a directory or the reverse, stage the deletions first and include them with the new paths in the same commit. If some lines are already staged, compare both versions before replacing the staged copy. **Unstage file** restores the index entry from the current commit and leaves your working copy in place. Staging or unstaging can replace a version you saved only in the index.
+Configure a Git author name and email on your workstation first. In **Workspaces → Git**, open a change and select **Stage file**. Studio stages the reviewed file using Git’s line-ending rules and executable-bit setting. Check **Staged** to see the text Git will commit. If replacing a file with a directory or the reverse, stage the deletions first and include them with the new paths in the same commit. If some lines are already staged, compare both versions before replacing the staged copy. **Unstage file** restores the index entry from the current commit and leaves your working copy in place. Staging or unstaging can replace a version you saved only in the index.
 
 1. Stage `studio.config.yml`, `.gitignore` and the files for the example you want to keep. Use **Commit files** and check up to 100 paths to include. At the limit, uncheck one file before selecting another. A filter on the Git list does not select files.
 2. Enter a commit message and select **Review commit**. Compare the staged text with the previous commit, then choose **Create commit**. Later edits and other staged files stay in place. This records a local commit. It does not push or deploy anything.

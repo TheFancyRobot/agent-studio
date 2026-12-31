@@ -104,26 +104,40 @@ def _entry(root, path, mode, oid, *, index=None):
         git(root, "--literal-pathspecs", "update-index", "--force-remove", "--", path, index=index)
 
 
+def _stage_blob(root, path, folder):
+    # Git add consults the indexed file and missing .gitattributes. Hash-object ignores them.
+    attrs = [str(parent / ".gitattributes") for parent in Path(path).parents]
+    entries = git(root, "--literal-pathspecs", "ls-files", "--stage", "-z", "--", path, *attrs)
+    index = Path(folder) / ".index"
+    git(root, *NO_HOOKS, "update-index", "-z", "--index-info", data=entries, index=index)
+    # Only the real checkout knows which local ignore exceptions made this path visible.
+    git(
+        root,
+        *NO_HOOKS,
+        "--work-tree=" + folder,
+        "--literal-pathspecs",
+        "add",
+        "--force",
+        "--",
+        path,
+        index=index,
+    )
+    return git(root, "rev-parse", "--verify", ":0:" + path, index=index).decode().strip()
+
+
 def stage(workspace, body):
     root = checkout(workspace)
-    review, row, current, mode = reviewed_file(workspace, body.path, body.revision)
-    if review["file_revision"] != body.file_revision:
-        raise ValueError(STALE)
-    if body.action == "stage" and row["unstaged"]:
-        # Hash the exact reviewed bytes, never a path that could now be a directory.
-        oid = (
-            None
-            if current is None
-            else git(
-                root, "hash-object", "-w", "--path=" + body.path, "--stdin", data=current.encode()
-            )
-            .decode()
-            .strip()
-        )
-    elif body.action == "unstage" and row["staged"]:
-        mode, oid = row["modes"][0], row["head"]
-    else:
-        raise ValueError(STALE)
+    check_hooks(root, "post-index-change")
+    with TemporaryDirectory() as folder:
+        review, row, current, mode = reviewed_file(workspace, body.path, body.revision, folder)
+        if review["file_revision"] != body.file_revision:
+            raise ValueError(STALE)
+        if body.action == "stage" and row["unstaged"]:
+            oid = None if current is None else _stage_blob(root, body.path, folder)
+        elif body.action == "unstage" and row["staged"]:
+            mode, oid = row["modes"][0], row["head"]
+        else:
+            raise ValueError(STALE)
     ready(workspace, body.revision)
     check_hooks(root, "post-index-change")
     _entry(root, body.path, mode, oid)

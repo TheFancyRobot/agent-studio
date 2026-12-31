@@ -99,7 +99,7 @@ export function Modal({
       }}
     >
       <div className="modal-heading sticky top-0 z-10 bg-base-100 flex justify-between items-center gap-2 border-b border-base-300">
-        <h2 className="min-w-0 wrap-anywhere">{title}</h2>
+        <h2 className="min-w-0 wrap-anywhere whitespace-pre-wrap">{title}</h2>
         <button
           className="btn btn-sm btn-ghost"
           disabled={busy}

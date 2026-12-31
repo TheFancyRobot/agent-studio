@@ -85,12 +85,13 @@ test("review staged and working copy changes separately with the keyboard", asyn
   checkout: { root, git },
   page,
 }, info) => {
-  const file = join(root, "help desk.md");
+  const name = "help  desk.md";
+  const file = join(root, name);
   writeFileSync(file, "Original\n");
   git("add", "-A");
   git("commit", "-qm", "Start");
   writeFileSync(file, "In the index\n");
-  git("add", "--", "help desk.md");
+  git("add", "--", name);
   writeFileSync(file, "Local edit\n");
   writeFileSync(join(root, "private.key"), "Hidden");
   const before = git("status", "--short");
@@ -113,6 +114,7 @@ test("review staged and working copy changes separately with the keyboard", asyn
       .getByRole("searchbox", { name: "Find changed files" })
       .fill("desk");
     const row = dialog.getByRole("button", { name: /help desk.md/ });
+    await expect(row.getByText(name)).toHaveCSS("white-space", "pre-wrap");
     await expect(row).toContainText("Staged · modified / Unstaged · modified");
     await row.press("Enter");
     const staged = page.getByRole("region", { name: "Staged", exact: true });
@@ -121,6 +123,10 @@ test("review staged and working copy changes separately with the keyboard", asyn
     await expect(staged).not.toContainText("Local edit");
     await expect(working).toContainText("+Local edit");
     const diff = page.getByRole("dialog", { name: "help desk.md" });
+    await expect(diff.getByRole("heading", { name })).toHaveCSS(
+      "white-space",
+      "pre-wrap",
+    );
     for (const el of [dialog, diff])
       expect(
         await el.evaluate((el) => el.scrollWidth <= el.clientWidth),

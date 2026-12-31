@@ -4,7 +4,7 @@ import subprocess
 import pytest
 from fastapi.testclient import TestClient
 
-from agent_studio import checkouts
+from agent_studio import checkouts, workspace_git
 from agent_studio.api import create_app
 from agent_studio.workspace import init
 
@@ -203,6 +203,80 @@ def test_git_review_uses_working_tree_filters_and_preserves_ignore_endings(repo)
         assert "-.env" not in change and "-.private\r\n+.private" in change
 
 
+def test_unstaged_diff_filters_the_validated_snapshot_without_writing_objects(repo, monkeypatch):
+    (repo / ".gitattributes").write_text("*.txt text eol=crlf\n")
+    file = repo / "menu.txt"
+    file.write_bytes(b"original\r\n")
+    commit(repo)
+    file.write_bytes(b"reviewed\r\n")
+    objects = git(repo, "count-objects", "-v")
+    working = workspace_git._working
+
+    def edit_after_read(workspace, path):
+        snapshot = working(workspace, path)
+        file.write_bytes(b"later edit\r\n")
+        return snapshot
+
+    monkeypatch.setattr(workspace_git, "_working", edit_after_read)
+    with client(repo) as api:
+        diff = read(api, file.name).raise_for_status().json()["unstaged"]
+    assert "-original\n+reviewed" in diff and "later edit" not in diff and "\r" not in diff
+    assert git(repo, "count-objects", "-v") == objects
+
+
+@pytest.mark.parametrize("rule", ["", "*.txt text=auto", "*.txt text=auto eol=lf"])
+def test_review_and_stage_preserve_existing_crlf_in_the_index(repo, rule):
+    git(repo, "config", "core.autocrlf", "false")
+    file = repo / "menu.txt"
+    file.write_bytes(b"first\r\nsecond\r\n")
+    commit(repo)
+    git(repo, "config", "core.autocrlf", "true")
+    (repo / ".gitattributes").write_text(rule)
+    file.write_bytes(b"first\r\nthird\r\n")
+    with client(repo) as api:
+        diff = read(api, file.name).raise_for_status().json()["unstaged"]
+        assert "-first" not in diff and "-second\r\n+third\r" in diff
+        stage(api, file.name)
+        actual = checkouts.git(repo, "show", ":menu.txt")
+        assert not git(repo, "diff", "--name-only")
+    git(repo, "reset", "-q", "HEAD", "--", file.name)
+    git(repo, "add", file.name)
+    assert actual == checkouts.git(repo, "show", ":menu.txt") == file.read_bytes()
+
+
+def test_review_uses_nested_attributes_and_index_fallback(repo):
+    git(repo, "config", "core.autocrlf", "false")
+    folder = repo / "orders"
+    folder.mkdir()
+    attrs = folder / ".gitattributes"
+    attrs.write_text("*.txt text eol=crlf\n")
+    file = folder / "menu.txt"
+    file.write_bytes(b"first\r\nsecond\r\n")
+    commit(repo)
+    file.write_bytes(b"first\r\nthird\r\n")
+    with client(repo) as api:
+        attrs.unlink()
+        diff = read(api, "orders/menu.txt").raise_for_status().json()["unstaged"]
+        assert "-first" not in diff and "-second\n+third" in diff
+        attrs.write_text("*.txt -text\n")
+        diff = read(api, "orders/menu.txt").raise_for_status().json()["unstaged"]
+        assert "-first" in diff and "+third\r" in diff
+        (repo.parent / "copy").hardlink_to(attrs)
+        assert read(api, "orders/menu.txt").status_code == 422
+
+
+def test_review_directs_custom_filter_drivers_to_the_git_client(repo):
+    file = repo / "menu.txt"
+    file.write_text("initial\n")
+    commit(repo)
+    file.write_text("edit\n")
+    (repo / ".gitattributes").write_text("*.txt filter=checkout-specific\n")
+    with client(repo) as api:
+        response = read(api, file.name)
+        assert response.status_code == 422
+        assert "filter" in response.json()["detail"]
+
+
 def action(api, path, operation="stage"):
     state = status(api)
     review = read(api, path, state).raise_for_status().json()
@@ -290,6 +364,45 @@ def test_stage_rechecks_bytes_modes_and_service_and_unstage_keeps_working_file(r
         body, _ = prepare(api, [file.name])
         api.post("/api/git/commit", json=body).raise_for_status()
         assert not git(repo, "ls-tree", "HEAD", "--", file.name)
+
+
+def test_stage_uses_reviewed_bytes_and_indexed_attributes(repo, monkeypatch):
+    folder = repo / "orders"
+    folder.mkdir()
+    attrs = folder / ".gitattributes"
+    attrs.write_text("*.txt text eol=crlf\n")
+    file = folder / "menu.txt"
+    file.write_bytes(b"initial\r\n")
+    commit(repo)
+    attrs.unlink()
+    file.write_bytes(b"reviewed\r\n")
+    working = workspace_git._working
+
+    def edit_after_read(workspace, path):
+        snapshot = working(workspace, path)
+        file.write_bytes(b"later edit\r\n")
+        return snapshot
+
+    with client(repo) as api:
+        body = action(api, "orders/menu.txt")
+        monkeypatch.setattr(workspace_git, "_working", edit_after_read)
+        api.post("/api/git/index", json=body).raise_for_status()
+    assert checkouts.git(repo, "show", ":orders/menu.txt") == b"reviewed\n"
+    assert file.read_bytes() == b"later edit\r\n"
+    assert git(repo, "diff", "--cached", "--name-only") == "orders/menu.txt"
+
+
+def test_stage_honors_checkout_exceptions_to_user_ignore_rules(repo):
+    excludes = repo.parent / "excludes"
+    excludes.write_text("*.txt\n")
+    git(repo, "config", "core.excludesFile", str(excludes))
+    (repo / ".gitignore").write_text("!menu.txt\n")
+    (repo / "menu.txt").write_text("specials")
+    (repo / "ignored.txt").write_text("private")
+    with client(repo) as api:
+        assert read(api, "ignored.txt").status_code == 422
+        stage(api, "menu.txt")
+    assert git(repo, "diff", "--cached", "--name-only") == "menu.txt"
 
 
 def test_stale_index_and_commit_hooks_never_change_head(repo):

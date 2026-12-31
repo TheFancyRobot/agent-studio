@@ -10,6 +10,15 @@ from uuid import uuid4
 
 ENDPOINT = "wss://api.openai.com/v1/realtime"
 RATE = 24000
+INSTRUCTION_BYTES = 65536
+VOICES = {"alloy", "ash", "ballad", "coral", "echo", "sage", "shimmer", "verse", "marin", "cedar"}
+
+
+def audio_model(name):
+    # Translation and transcription models use different session contracts.
+    return re.fullmatch(
+        r"gpt-realtime(?:-\d+(?:\.\d+)*)?(?:-mini)?(?:-\d{4}-\d{2}-\d{2})?", name, re.ASCII
+    )
 
 
 def settings(filename, key):
@@ -37,6 +46,10 @@ def settings(filename, key):
         instructions.encode("utf-8")
     except (ValueError, KeyError, TypeError, OSError, RecursionError):
         raise ValueError("Check the OpenAI Realtime model, voice and instructions file.") from None
+    return configuration(model, voice, instructions)
+
+
+def configuration(model, voice, instructions):
     pcm = {"type": "audio/pcm", "rate": RATE}
     return ENDPOINT + "?model=" + model, {
         "type": "session.update",

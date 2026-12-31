@@ -61,15 +61,20 @@ def resources():
 
 
 def save_account(provider: str, name: str, revision: str = "", voice: bool = False):
-    """Import a Vapi or Retell account from this client's named profile environment. Studio discovers available targets using provider read access. To replace, supply the current revision from project. Use a new profile name for another Vapi organization. Never pass a key as a tool argument."""
+    """Import vapi, retell, elevenlabs or openai-realtime from this client's named profile environment. Realtime reads MODEL, OUTPUT_VOICE and INSTRUCTIONS alongside KEY. Studio checks read access without starting a call. To replace, supply the current revision from project. Use a new profile name for another Vapi organization. Never pass private settings as tool arguments."""
     from .providers import AccountRef
 
     try:
         AccountRef(provider=provider, name=name, revision=revision)
     except ValueError:
         raise StudioInputError("Check the provider, account name and revision.") from None
-    prefix = f"STUDIO_{provider.upper()}_{name.upper()}_"
-    fields = ["org_id", "assistant_id", "squad_id"] if provider == "vapi" else ["agent_id"]
+    prefix = f"STUDIO_{provider.upper().replace('-', '_')}_{name.upper()}_"
+    fields = {
+        "vapi": ["org_id", "assistant_id", "squad_id"],
+        "retell": ["agent_id"],
+        "elevenlabs": [],
+        "openai-realtime": ["model", "output_voice", "instructions"],
+    }[provider]
     values = {
         field: value for field in ["key", *fields] if (value := os.getenv(prefix + field.upper()))
     }

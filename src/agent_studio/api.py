@@ -27,7 +27,8 @@ from .cases import (
 from .integrations import Integration, IntegrationConnection, IntegrationRef
 from .model_catalog import list_models
 from .plugins import discover
-from .providers import KEY_ROLE, Account, AccountRef
+from .providers import KEY_ROLE, Account, AccountRef, RealtimeLookup
+from .realtime import INSTRUCTION_BYTES
 from .schema import Name, Schema, Text
 from .storage import set_keychain_prompt
 from .traces import TRACE_LIMIT, TraceId, read_trace
@@ -338,19 +339,28 @@ def create_app(root: Path, *, created_key=None, port=None, expected_id=None):
             raise ValueError(
                 "Encrypt this workspace or explicitly allow plaintext storage in Settings."
             )
+        # JSON can escape each byte of the Realtime key and instructions as six bytes.
+        limit = 8192
+        if model in (Account, RealtimeLookup):
+            limit += 6 * (4096 + (INSTRUCTION_BYTES if model is Account else 0))
         data = bytearray()
         async for chunk in request.stream():
-            if len(data) + len(chunk) > 8192:
+            if len(data) + len(chunk) > limit:
                 raise HTTPException(413, "Account data too large")
             data.extend(chunk)
         try:
-            return model.model_validate_json(data)
+            body = model.model_validate_json(data)
         except ValidationError:
+            if len(data) > 8192:
+                raise HTTPException(413, "Account data too large") from None
             if model in (Integration, IntegrationConnection, IntegrationRef):
                 raise ValueError("Check the integration, model, voice and key.") from None
             if model in (KeyRef, InferenceKey):
                 raise ValueError("Check the role, provider, revision and private key.") from None
             raise ValueError("Check the provider, profile name and account details.") from None
+        if model is Account and body.provider != "openai-realtime" and len(data) > 8192:
+            raise HTTPException(413, "Account data too large")
+        return body
 
     @app.post("/api/settings/keychain-prompt")
     async def keychain_prompt(body: ToggleSetting):
@@ -403,6 +413,10 @@ def create_app(root: Path, *, created_key=None, port=None, expected_id=None):
         result = w.change_integration(await account_body(request, IntegrationRef))
         await w.prepare_speech()
         return result
+
+    @app.post("/api/accounts/realtime-models")
+    async def realtime_models(request: Request):
+        return await w.realtime_models(await account_body(request, RealtimeLookup))
 
     @app.post("/api/accounts")
     async def save_account(request: Request):

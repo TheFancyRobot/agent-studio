@@ -9,6 +9,7 @@ type Catalog = {
 
 export function ModelPicker({
   role,
+  accountName,
   provider,
   revision,
   apiKey,
@@ -18,7 +19,8 @@ export function ModelPicker({
   azure,
   onSelect,
 }: {
-  role: string;
+  role?: string;
+  accountName?: string;
   provider: string;
   revision: string;
   apiKey: string;
@@ -26,7 +28,7 @@ export function ModelPicker({
   ready: boolean;
   initial?: string;
   azure: boolean;
-  onSelect: () => void;
+  onSelect?: () => void;
 }) {
   const [selected, selectModel] = useState(initial ?? "");
   const [catalog, setCatalog] = useState<Catalog>();
@@ -40,7 +42,7 @@ export function ModelPicker({
     fail("");
     setWaiting(false);
     return () => request.current?.abort();
-  }, [role, provider, revision, apiKey, keepKey]);
+  }, [role, accountName, provider, revision, apiKey, keepKey]);
 
   async function load() {
     const controller = new AbortController();
@@ -48,9 +50,14 @@ export function ModelPicker({
     setWaiting(true);
     fail("");
     try {
+      const realtime = provider === "openai-realtime";
       const data = await api<Catalog>(
-        "integrations/models",
-        { role, provider, revision, key: apiKey, use_saved_key: keepKey },
+        realtime ? "accounts/realtime-models" : "integrations/models",
+        realtime
+          ? keepKey
+            ? { account: { provider, name: accountName, revision } }
+            : { key: apiKey }
+          : { role, provider, revision, key: apiKey, use_saved_key: keepKey },
         "POST",
         false,
         controller.signal,
@@ -121,7 +128,7 @@ export function ModelPicker({
           models={models}
           selected={selected}
           choose={(id) => {
-            if (id !== selected) onSelect();
+            if (id !== selected) onSelect?.();
             selectModel(id);
           }}
         />
