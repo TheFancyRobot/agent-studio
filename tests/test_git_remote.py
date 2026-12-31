@@ -502,7 +502,8 @@ def test_pull_aborts_and_releases_locks_if_an_ignored_file_blocks_checkout(pair)
     write(other, "scratch")
     git(other, "push")
     (root / ".git/info").mkdir(exist_ok=True)
-    (root / ".git/info/exclude").write_text("scratch\n")
+    exclude = root / ".git/info/exclude"
+    exclude.write_text("scratch\n")
     note = root / "scratch"
     note.write_text("local")
     with client(root) as api:
@@ -513,6 +514,12 @@ def test_pull_aborts_and_releases_locks_if_an_ignored_file_blocks_checkout(pair)
         assert note.read_text() == "local"
         assert not git(root, "status", "--porcelain")
         note.unlink()
+        # A background build could recreate this file after validation.
+        result = transfer(api, plan)
+        assert result.status_code == 422 and "ignore" in result.text
+        assert git(root, "rev-parse", "HEAD") == plan["local"]
+        assert not note.exists()
+        exclude.unlink()
         transfer(api, plan).raise_for_status()
         assert note.read_text() == "example"
 

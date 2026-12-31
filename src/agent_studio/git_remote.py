@@ -307,6 +307,21 @@ def exchange(workspace, remote, body):
             ):
                 raise ValueError(STALE)
             validate_target(root, tip)
+            # A build may create an ignored file after validation. read-tree would replace it.
+            added = git(
+                root,
+                "diff-tree",
+                "--no-renames",
+                "--diff-filter=A",
+                "-r",
+                "-z",
+                "--name-only",
+                local,
+                tip,
+                "--",
+            )
+            if added and git(root, "check-ignore", "--stdin", "-z", data=added, missing_ok=True):
+                raise ValueError("Use your Git client to pull new files covered by ignore rules.")
             git(root, *NO_HOOKS, "read-tree", "--no-recurse-submodules", "-m", "-u", local, tip)
         verify_checkout(workspace, branch, tip)
         return {"commit": tip}
