@@ -61,6 +61,20 @@ def transfer(api, plan, **changes):
     return api.post("/api/git/transfer", json={**body, **changes})
 
 
+def test_fetch_rejects_a_dangling_symbolic_tracking_ref(pair):
+    root, _, other = pair
+    write(other, "from upstream")
+    git(other, "push")
+    ref = "refs/remotes/origin/trunk"
+    target = "refs/heads/old-trunk"
+    git(root, "symbolic-ref", ref, target)
+    with client(root) as api:
+        result = fetch(api)
+        assert result.status_code == 422 and "regular remote branch" in result.text
+    assert git(root, "symbolic-ref", "--no-recurse", ref) == target
+    assert not git(root, "for-each-ref", target)
+
+
 def test_pull_and_push_advance_only_the_reviewed_branch(pair):
     root, bare, other = pair
     write(other, "from upstream")
@@ -265,6 +279,35 @@ def test_clone_and_pull_refuse_command_hooks_before_checkout(pair, monkeypatch):
         assert git(local, "rev-parse", "HEAD") == before
 
 
+def test_clone_reports_branch_when_a_tag_has_the_same_name(pair):
+    local, bare, _ = pair
+    git(bare, "tag", "trunk", "refs/heads/trunk")
+    target = local.parent / "duplicate"
+    assert git_remote.clone(str(bare), target)["branch"] == "trunk"
+
+
+@pytest.mark.parametrize("occupied", [False, True])
+def test_failed_clone_only_releases_its_own_empty_reservation(pair, monkeypatch, occupied):
+    local, bare, _ = pair
+    target = local.parent / "new checkout"
+    rename = Path.rename
+
+    def interrupt(path, destination):
+        if destination == target:
+            if occupied:
+                (destination / "keep").write_text("manual edit")
+            raise PermissionError("interrupted install")
+        return rename(path, destination)
+
+    monkeypatch.setattr(Path, "rename", interrupt)
+    with pytest.raises(PermissionError):
+        git_remote.clone(str(bare), target)
+    if occupied:
+        assert (target / "keep").read_text() == "manual edit"
+    else:
+        assert not target.exists()
+
+
 def test_clone_existing_repo_protects_files_and_ignores_local_hooks(pair):
     local, bare, other = pair
     target = local.parent / "duplicate"
@@ -277,6 +320,7 @@ def test_clone_existing_repo_protects_files_and_ignores_local_hooks(pair):
     )
     assert result.returncode == 0, result.stderr
     assert "trunk" in result.stdout and (target / "studio.config.yml").is_file()
+    assert target.stat().st_mode & 0o777 == 0o700
     assert checkouts.identity_of(target) != checkouts.identity_of(local)
     assert not git(target, "status", "--porcelain")
     with pytest.raises(ValueError, match="new directory"):

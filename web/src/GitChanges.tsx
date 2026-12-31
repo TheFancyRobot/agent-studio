@@ -271,7 +271,9 @@ function Remote({
       <h3>
         {state.remote?.name} · {state.branch}
       </h3>
-      <p className="font-mono text-sm">{state.remote?.url}</p>
+      <p className="font-mono text-sm whitespace-pre-wrap">
+        {state.remote?.url}
+      </p>
       {!plan && (
         <p className="muted">
           Fetch checks this branch with your Git credentials. It leaves working

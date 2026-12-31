@@ -2,6 +2,7 @@
 
 import os
 import re
+from contextlib import suppress
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Literal
@@ -106,7 +107,7 @@ def clone(url, destination, branch=None):
             str(root),
             transport=transport,
         )
-        head = git(root, "symbolic-ref", "--short", "HEAD").decode().strip()
+        head = git(root, "symbolic-ref", "HEAD").decode().strip().removeprefix("refs/heads/")
         if git(root, "for-each-ref", "--count=1", "refs/heads/"):
             tree = CommitTree(root, "HEAD")
             check_hooks(root, "post-index-change")
@@ -114,8 +115,17 @@ def clone(url, destination, branch=None):
             git(root, *NO_HOOKS, "read-tree", "-m", "-u", "HEAD")
         elif git(root, "for-each-ref", "--count=1", "refs/remotes/"):
             raise ValueError("The default branch is unavailable. Specify --branch.")
+        root.chmod(0o700)
         destination.mkdir(mode=0o700)
-        root.rename(destination)
+        reserved = destination.lstat()
+        try:
+            root.rename(destination)
+        except OSError:
+            # Release only our own still-empty reservation so a retry can succeed.
+            with suppress(OSError):
+                if os.path.samestat(reserved, destination.lstat()):
+                    destination.rmdir()
+            raise
     return {"checkout": str(destination), "branch": head}
 
 
@@ -196,7 +206,10 @@ def _changes(root, revs):
 def _compare(root, remote, local, branch):
     ref = "refs/heads/" + branch
     tracking = "refs/remotes/" + remote["name"] + "/" + branch
-    if branch == "HEAD" or git(root, "for-each-ref", "--format=%(symref)", tracking).strip():
+    # for-each-ref omits dangling aliases, which fetch would follow into a different branch.
+    if branch == "HEAD" or git(
+        root, "symbolic-ref", "--quiet", "--no-recurse", tracking, missing_ok=True
+    ):
         raise ValueError("Use a regular remote branch.")
     if (
         git(root, "rev-parse", "--is-shallow-repository").strip() == b"true"

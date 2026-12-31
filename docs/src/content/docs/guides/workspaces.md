@@ -34,7 +34,7 @@ Use a new directory with an existing parent outside any checkout. Replace the ex
 .venv/bin/ags workspace inspect ../support
 ```
 
-Clone names the remote `origin` and prints the checkout path and branch. It does not open a service, copy private history, initialize submodules or install dependencies. Review the mapping and save it if needed. An empty provider template can have no organizations to discover. Add the [configuration](#map-an-existing-repository) for the account you intend to use.
+Clone creates an owner-only checkout directory, names the remote `origin` and prints the checkout path and branch. It does not open a service, copy private history, initialize submodules or install dependencies. Review the mapping and save it if needed. An empty provider template can have no organizations to discover. Add the [configuration](#map-an-existing-repository) for the account you intend to use.
 
 Use an absolute local path, HTTPS or SSH (including `git@host:owner/repo.git`). Configure a Git credential helper or SSH agent first. Studio uses your installed Git and disables terminal prompts and HTTP redirects, including URL-specific redirect settings. Studio skips extra bundle downloads advertised by a server or configured through `fetch.bundleURI`. Your Git settings stay unchanged. Use the full clone URL. Studio checks the temporary checkout’s Git configuration before connecting. It refuses URL rewrites and competing origin URLs, including those from conditional configuration files. Studio disables hooks while checking out the incoming files. Use your Git client if you have configured hooks for these operations. Never include a password, access token, query string or fragment in a remote URL. Inspect filters in your Git client before cloning a repository that requires them.
 
@@ -193,7 +193,7 @@ git -C ../support remote -v
 .venv/bin/ags open ../support --git-remote origin
 ```
 
-1. In **Workspaces → Git**, [create or select a topic branch](#work-on-a-branch) with a commit. Choose **Remote**, check the URL and select **Fetch branch**. This reads the same branch name on that remote and updates its tracking ref if present. It leaves working files in place.
+1. In **Workspaces → Git**, [create or select a topic branch](#work-on-a-branch) with a commit. Choose **Remote**, check the URL and select **Fetch branch**. This reads the same branch name on that remote and updates its tracking ref if present. If the tracking ref points at another ref, repair it in your Git client before fetching. It leaves working files in place.
 2. Compare the two commit IDs, ahead and behind counts and affected paths. Review the commit history and contents with your Git client. A new remote branch includes the entire reachable history. Check that no commit contains secrets, including files deleted later.
 3. If behind, finish active runs and commit or move all pending changes. **Pull branch** advances a clean checkout to the reviewed commit. If ahead, **Push branch** sends the commits. **Publish branch** creates a missing branch. Staged files, later edits and local tags stay local. A push can run workflows or trigger a deployment on the host. Check required pull requests and protections first.
 4. Fetch again to verify the two commits match. If a fetch fails, retry **Fetch branch** in the same dialog. Studio checks the current branch and destination again. If the branch or destination changed, refresh and review again. Reopen Studio after changing the remote configuration.

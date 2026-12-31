@@ -21,7 +21,7 @@ def git_environment():
     return env
 
 
-def git(root, *args, public=False, index=None, data=None, transport=None):
+def git(root, *args, public=False, index=None, data=None, transport=None, missing_ok=False):
     env = git_environment()
     if index is not None:
         env["GIT_INDEX_FILE"] = os.fspath(index)
@@ -69,7 +69,9 @@ def git(root, *args, public=False, index=None, data=None, transport=None):
         if transport:
             raise ValueError("Git timed out. Check the remote branch before retrying.") from None
         raise ValueError("Git took too long. Review this checkout in your Git client.") from None
-    except subprocess.CalledProcessError:
+    except subprocess.CalledProcessError as exc:
+        if missing_ok and exc.returncode == 1:
+            return b""
         if transport:
             raise ValueError(
                 "Check the destination, Git credentials and remote history before retrying."

@@ -35,7 +35,7 @@ const test = base.extend<{
     git("config", "commit.gpgsign", "false");
     const args = ["open", root];
     if (withRemote) {
-      const remote = join(base, "remote");
+      const remote = join(base, "bare  remote");
       git("init", "--bare", "--template=", "-b", "review/desk", remote);
       git("remote", "add", "origin", remote);
       args.push("--git-remote", "origin");
@@ -240,6 +240,7 @@ test.describe("remote transfers", () => {
     await press("Remote");
     const dialog = page.getByRole("dialog", { name: "Remote" });
     await expect(dialog).toContainText("origin · review/desk");
+    await expect(dialog).toContainText(/bare  remote/, { useInnerText: true });
     await press("Fetch branch");
     await expect(dialog).toContainText("1 ahead · 0 behind");
     await expect(dialog).toContainText("studio.config.yml");
