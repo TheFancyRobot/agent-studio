@@ -36,7 +36,7 @@ livekit = [
     "livekit>=1.4.0,<2",
 ]
 team = [
-    "psycopg[binary]>=3.3.10,<4",
+    "psycopg[binary]>=3.3.11,<4",
     "webauthn>=3.1.0,<4",
 ]
 
